@@ -17,6 +17,9 @@ export interface CachedDialogMeta {
   muteUntil: number | null;
   watchInbox: boolean;
   hasPhoto: boolean;
+  readOutboxMaxId?: number;
+  lastMessageId?: number;
+  lastMessageOut?: boolean;
 }
 
 const dialogMetaCache = new Map<string, CachedDialogMeta>();
@@ -238,6 +241,12 @@ export async function syncAccountDialogs(
         ? dialog.date * 1000
         : Date.now();
     const lastMessageOut = Boolean(lastMsg?.out);
+    const lastMessageId = lastMsg?.id ?? null;
+    const readOutboxMaxId =
+      dialog.dialog instanceof Api.Dialog ? dialog.dialog.readOutboxMaxId || 0 : 0;
+    const lastMessageRead = Boolean(
+      lastMessageOut && lastMessageId && readOutboxMaxId >= lastMessageId
+    );
     const lastMessageSender = lastMessageOut ? accountNick : title;
 
     const watchInbox = preservedWatch.get(chatId) ?? false;
@@ -249,6 +258,9 @@ export async function syncAccountDialogs(
       muteUntil,
       watchInbox,
       hasPhoto,
+      readOutboxMaxId,
+      ...(lastMessageId ? { lastMessageId } : {}),
+      lastMessageOut,
     });
 
     const docData: DialogDoc = {
@@ -305,6 +317,9 @@ export async function syncAccountDialogs(
         lastMessageSender,
         lastMessageOut,
         lastMessageAt,
+        lastMessageId,
+        readOutboxMaxId,
+        lastMessageRead,
         updatedAt: Date.now(),
       },
       { merge: true }

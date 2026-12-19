@@ -10,7 +10,7 @@ const props = withDefaults(
     hasPhoto?: boolean;
     name: string;
     fallbackColor?: string;
-    size?: 'xs' | 'sm' | 'md' | 'lg';
+    size?: 'xxs' | 'xs' | 'sm' | 'md' | 'lg';
     rounded?: 'full' | 'xl';
   }>(),
   {
@@ -49,6 +49,8 @@ const initials = computed(() => {
 
 const sizeClass = computed(() => {
   switch (props.size) {
+    case 'xxs':
+      return 'h-4 w-4 text-[8px]';
     case 'xs':
       return 'h-5 w-5 text-[9px]';
     case 'sm':

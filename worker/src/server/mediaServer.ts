@@ -9,6 +9,11 @@ import { env } from '../config/env';
 import { getAuth, isFirestoreQuotaExceeded } from '../db/firebase';
 import { accountManager } from '../telegram/accountManager';
 import { entityHasPhoto } from '../telegram/dialogSync';
+import {
+  getBatchMainOutboxStatus,
+  getChatOutboxReadStatus,
+  type BatchOutboxRequestItem,
+} from '../telegram/readReceipts';
 import type { MediaAttachment } from '../types';
 
 const storage = multer.diskStorage({
@@ -92,6 +97,8 @@ export function startMediaServer(): void {
       credentials: true,
     })
   );
+
+  app.use(express.json({ limit: '256kb' }));
 
   app.get('/api/health', (_req, res) => {
     res.json({
@@ -309,6 +316,48 @@ export function startMediaServer(): void {
         res.send(buf);
       } catch {
         res.status(404).end();
+      }
+    }
+  );
+
+  // Live Telegram read-receipts + list of readers (avatars/names/times) for Main chats (0 Firestore reads!)
+  app.get(
+    '/api/telegram/read-receipts/:accountId/:chatId',
+    requireFirebaseAuth,
+    async (req, res) => {
+      try {
+        const accountId = path.basename(String(req.params.accountId || ''));
+        const chatId = String(req.params.chatId || '');
+        const rawMsgId = req.query.msgId ? Number(req.query.msgId) : null;
+        const msgId = rawMsgId && Number.isFinite(rawMsgId) ? rawMsgId : null;
+        const forceRefresh = req.query.refresh === '1';
+
+        if (!accountId || !chatId) {
+          res.status(400).json({ error: 'Thiếu accountId hoặc chatId' });
+          return;
+        }
+
+        const status = await getChatOutboxReadStatus(accountId, chatId, msgId, forceRefresh);
+        res.json({ ok: true, ...status });
+      } catch (err) {
+        res.status(500).json({ error: (err as Error).message });
+      }
+    }
+  );
+
+  // Batch outbox read status + reader avatars for visible Main (Bên ngoài) outgoing chats
+  app.post(
+    '/api/telegram/outbox-status',
+    requireFirebaseAuth,
+    async (req, res) => {
+      try {
+        const items = Array.isArray(req.body?.items)
+          ? (req.body.items as BatchOutboxRequestItem[])
+          : [];
+        const statuses = await getBatchMainOutboxStatus(items);
+        res.json({ ok: true, statuses });
+      } catch (err) {
+        res.status(500).json({ error: (err as Error).message });
       }
     }
   );

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import {
   Archive,
   ArchiveRestore,
@@ -8,6 +8,7 @@ import {
   BellOff,
   Check,
   CheckCheck,
+  Eye,
   Forward,
   ImagePlus,
   Loader2,
@@ -28,13 +29,20 @@ import ForwardMessageModal from '@/components/inbox/ForwardMessageModal.vue';
 import {
   buildTelegramMediaUrl,
   buildUploadedMediaUrl,
+  fetchChatReadReceipts,
   fetchGroupMembers,
   uploadMediaFiles,
 } from '@/config/firebase';
 import { useAuthStore } from '@/stores/auth';
 import { useInboxStore } from '@/stores/inbox';
 import { useToastStore } from '@/stores/toast';
-import type { GroupMemberItem, MediaAttachment, MessageDoc } from '@/types';
+import type {
+  GroupMemberItem,
+  MediaAttachment,
+  MessageDoc,
+  MessageReaderItem,
+  OutboxReadStatusItem,
+} from '@/types';
 import { dispatchWorkerCommand } from '@/utils/commands';
 import { renderTelegramHtmlSafe } from '@/utils/telegramFormat';
 import { formatDateTimeVN } from '@/utils/time';
@@ -61,6 +69,15 @@ const showNoteBox = ref(false);
 const noteDraft = ref('');
 const autoFetchedChats = new Set<string>();
 
+// Live read-receipts & "Ai đã xem" state for Main (Bên ngoài) chats
+const liveReadStatus = ref<OutboxReadStatusItem | null>(null);
+const loadingReadReceipts = ref(false);
+const readersModalOpen = ref(false);
+const readersModalMsgId = ref<number | null>(null);
+const readersModalList = ref<MessageReaderItem[]>([]);
+const loadingModalReaders = ref(false);
+let readPollTimer: number | null = null;
+
 // @mention autocomplete state for groups
 const mentionOpen = ref(false);
 const mentionQuery = ref('');
@@ -72,6 +89,135 @@ let mentionDebounceTimer: number | null = null;
 
 const conv = computed(() => inboxStore.activeConversation);
 const isGroupChat = computed(() => Boolean(conv.value && conv.value.chatType !== 'private'));
+const isMainChat = computed(() => Boolean(conv.value && !conv.value.archived));
+
+const latestOutgoingMsg = computed<MessageDoc | null>(() => {
+  for (let i = inboxStore.messages.length - 1; i >= 0; i--) {
+    if (inboxStore.messages[i].isOutgoing) {
+      return inboxStore.messages[i];
+    }
+  }
+  return null;
+});
+
+const effectiveReadOutboxMaxId = computed(() =>
+  Math.max(
+    conv.value?.readOutboxMaxId || 0,
+    liveReadStatus.value?.readOutboxMaxId || 0
+  )
+);
+
+function isOutgoingMsgRead(msg: MessageDoc): boolean {
+  if (!msg.isOutgoing) return false;
+  if (!isMainChat.value) return true;
+  if (effectiveReadOutboxMaxId.value > 0) {
+    return msg.telegramMsgId <= effectiveReadOutboxMaxId.value;
+  }
+  return Boolean(
+    conv.value?.lastMessageRead &&
+      conv.value.lastMessageId &&
+      msg.telegramMsgId <= conv.value.lastMessageId
+  );
+}
+
+const latestOutgoingReaders = computed<MessageReaderItem[]>(() => {
+  if (!conv.value || !isMainChat.value || !latestOutgoingMsg.value) return [];
+  if (!isOutgoingMsgRead(latestOutgoingMsg.value)) return [];
+  if (liveReadStatus.value && liveReadStatus.value.readers.length > 0) {
+    return liveReadStatus.value.readers;
+  }
+  if (conv.value.chatType === 'private') {
+    return [
+      {
+        id: conv.value.chatId,
+        name: conv.value.chatTitle,
+        username: conv.value.chatUsername || null,
+        hasPhoto: conv.value.hasPhoto !== false,
+        readAt: null,
+      },
+    ];
+  }
+  return [];
+});
+
+async function refreshChatReadReceipts(forceRefresh = false) {
+  if (!conv.value || !isMainChat.value) {
+    liveReadStatus.value = null;
+    return;
+  }
+  const targetAcc = conv.value.accountId;
+  const targetChat = conv.value.chatId;
+  const msgId = latestOutgoingMsg.value?.telegramMsgId ?? conv.value.lastMessageId ?? null;
+
+  loadingReadReceipts.value = true;
+  try {
+    const res = await fetchChatReadReceipts(targetAcc, targetChat, msgId, forceRefresh);
+    if (conv.value?.accountId === targetAcc && conv.value?.chatId === targetChat && res) {
+      liveReadStatus.value = res;
+    }
+  } finally {
+    loadingReadReceipts.value = false;
+  }
+}
+
+function refreshReadersModal() {
+  if (!readersModalMsgId.value) return;
+  const targetMsg =
+    inboxStore.messages.find((m) => m.telegramMsgId === readersModalMsgId.value) ||
+    latestOutgoingMsg.value;
+  if (targetMsg) {
+    void openReadersModal(targetMsg, true);
+  }
+}
+
+async function openReadersModal(msg: MessageDoc, forceRefresh = false) {
+  if (!conv.value || !isMainChat.value) return;
+  readersModalMsgId.value = msg.telegramMsgId;
+  readersModalOpen.value = true;
+
+  // Use already-loaded readers immediately if matching latest outgoing msg
+  if (
+    !forceRefresh &&
+    msg.telegramMsgId === latestOutgoingMsg.value?.telegramMsgId &&
+    latestOutgoingReaders.value.length > 0
+  ) {
+    readersModalList.value = latestOutgoingReaders.value;
+  } else {
+    readersModalList.value = [];
+  }
+
+  loadingModalReaders.value = true;
+  try {
+    const res = await fetchChatReadReceipts(
+      conv.value.accountId,
+      conv.value.chatId,
+      msg.telegramMsgId,
+      forceRefresh
+    );
+    if (res) {
+      if (msg.telegramMsgId === latestOutgoingMsg.value?.telegramMsgId) {
+        liveReadStatus.value = res;
+      }
+      if (res.readers.length > 0) {
+        readersModalList.value = res.readers;
+      } else if (res.isRead && conv.value.chatType === 'private') {
+        readersModalList.value = [
+          {
+            id: conv.value.chatId,
+            name: conv.value.chatTitle,
+            username: conv.value.chatUsername || null,
+            hasPhoto: conv.value.hasPhoto !== false,
+            readAt: null,
+          },
+        ];
+      } else {
+        readersModalList.value = [];
+      }
+    }
+  } finally {
+    loadingModalReaders.value = false;
+  }
+}
 
 /** Merge remote Telegram group participants + recent message senders in this chat */
 const mentionCandidates = computed<GroupMemberItem[]>(() => {
@@ -139,8 +285,15 @@ watch(
     showNoteBox.value = false;
     mentionOpen.value = false;
     remoteMembers.value = [];
+    liveReadStatus.value = null;
+    readersModalOpen.value = false;
 
     if (!newId || !conv.value) return;
+
+    // Load live read receipts for Main (Bên ngoài) chats (0 Firestore reads)
+    if (!conv.value.archived) {
+      void refreshChatReadReceipts(false);
+    }
 
     // Auto-mark read when opening an unread conversation
     if (conv.value.unreadCount > 0) {
@@ -167,8 +320,21 @@ watch(
     if (scrollContainerRef.value) {
       scrollContainerRef.value.scrollTop = scrollContainerRef.value.scrollHeight;
     }
+    if (conv.value && !conv.value.archived && latestOutgoingMsg.value) {
+      void refreshChatReadReceipts(false);
+    }
   }
 );
+
+readPollTimer = window.setInterval(() => {
+  if (!document.hidden && conv.value && !conv.value.archived && latestOutgoingMsg.value) {
+    void refreshChatReadReceipts(false);
+  }
+}, 20_000);
+
+onBeforeUnmount(() => {
+  if (readPollTimer) window.clearInterval(readPollTimer);
+});
 
 async function silentLoadHistory(accountId: string, chatId: string) {
   loadingHistory.value = true;
@@ -414,6 +580,9 @@ async function sendReply() {
     draft.value = '';
     attachments.value = [];
     replyingTo.value = null;
+    if (isMainChat.value) {
+      window.setTimeout(() => void refreshChatReadReceipts(true), 1200);
+    }
   } catch (err) {
     toast.error((err as Error).message);
   } finally {
@@ -724,33 +893,45 @@ function handleKeydown(ev: KeyboardEvent) {
         <div
           v-for="msg in inboxStore.messages"
           :key="msg.id"
-          class="group flex items-end gap-2"
-          :class="msg.isOutgoing ? 'justify-end' : 'justify-start'"
+          class="space-y-1"
         >
-          <!-- Incoming group sender real avatar -->
-          <TelegramAvatar
-            v-if="!msg.isOutgoing && conv.chatType !== 'private' && msg.senderId"
-            :account-id="msg.accountId"
-            :entity-id="msg.senderId"
-            :has-photo="msg.senderHasPhoto !== false"
-            :name="msg.senderName"
-            fallback-color="#334155"
-            size="sm"
-          />
-
-          <!-- Action buttons (outgoing left): Reply, Edit, Forward, Delete -->
           <div
-            v-if="msg.isOutgoing"
-            class="mb-1 flex items-center gap-0.5 opacity-0 transition group-hover:opacity-100"
+            class="group flex items-end gap-2"
+            :class="msg.isOutgoing ? 'justify-end' : 'justify-start'"
           >
-            <button
-              type="button"
-              class="rounded-lg p-1.5 text-slate-500 hover:bg-slate-800 hover:text-sky-400"
-              title="Quote Reply"
-              @click="editingMessage = null; replyingTo = msg"
+            <!-- Incoming group sender real avatar -->
+            <TelegramAvatar
+              v-if="!msg.isOutgoing && conv.chatType !== 'private' && msg.senderId"
+              :account-id="msg.accountId"
+              :entity-id="msg.senderId"
+              :has-photo="msg.senderHasPhoto !== false"
+              :name="msg.senderName"
+              fallback-color="#334155"
+              size="sm"
+            />
+
+            <!-- Action buttons (outgoing left): Seen-by, Reply, Edit, Forward, Delete -->
+            <div
+              v-if="msg.isOutgoing"
+              class="mb-1 flex items-center gap-0.5 opacity-0 transition group-hover:opacity-100"
             >
-              <Reply class="h-3.5 w-3.5" />
-            </button>
+              <button
+                v-if="isMainChat && isOutgoingMsgRead(msg)"
+                type="button"
+                class="rounded-lg p-1.5 text-slate-500 hover:bg-slate-800 hover:text-sky-300"
+                title="Xem những ai đã xem tin nhắn này"
+                @click="openReadersModal(msg, true)"
+              >
+                <Eye class="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                class="rounded-lg p-1.5 text-slate-500 hover:bg-slate-800 hover:text-sky-400"
+                title="Quote Reply"
+                @click="editingMessage = null; replyingTo = msg"
+              >
+                <Reply class="h-3.5 w-3.5" />
+              </button>
             <button
               type="button"
               class="rounded-lg p-1.5 text-slate-500 hover:bg-slate-800 hover:text-amber-400"
@@ -854,10 +1035,21 @@ function handleKeydown(ev: KeyboardEvent) {
               v-html="renderTelegramHtmlSafe(msg.html || msg.text)"
             />
 
-            <div class="mt-1 flex items-center justify-end gap-1 text-[10px] opacity-70">
+            <div class="mt-1 flex items-center justify-end gap-1 text-[10px] opacity-80">
               <span v-if="msg.editedAt" class="italic">đã sửa ·</span>
               <span>{{ formatDateTimeVN(msg.createdAt) }}</span>
-              <CheckCheck v-if="msg.isOutgoing" class="h-3 w-3" />
+              <template v-if="msg.isOutgoing">
+                <CheckCheck
+                  v-if="isOutgoingMsgRead(msg)"
+                  class="h-3.5 w-3.5 text-sky-200"
+                  title="Đã xem"
+                />
+                <Check
+                  v-else
+                  class="h-3 w-3 opacity-75"
+                  title="Đã gửi (chưa xem)"
+                />
+              </template>
             </div>
           </div>
 
@@ -898,6 +1090,62 @@ function handleKeydown(ev: KeyboardEvent) {
               <Loader2 v-if="deletingMsgId === msg.telegramMsgId" class="h-3.5 w-3.5 animate-spin" />
               <Trash2 v-else class="h-3.5 w-3.5" />
             </button>
+          </div>
+          </div>
+
+          <!-- Seen-by bar with Reader Avatars right below the latest outgoing message (Main / Bên ngoài only) -->
+          <div
+            v-if="isMainChat && msg.isOutgoing && latestOutgoingMsg?.id === msg.id"
+            class="flex justify-end pr-1"
+          >
+            <button
+              v-if="isOutgoingMsgRead(msg)"
+              type="button"
+              class="inline-flex items-center gap-1.5 rounded-full bg-slate-900/90 px-2.5 py-0.5 text-[11px] text-sky-300 ring-1 ring-slate-800 transition hover:bg-slate-800 hover:ring-sky-500/40"
+              title="Nhấn để xem danh sách người đã xem & thời gian xem"
+              @click="openReadersModal(msg, true)"
+            >
+              <CheckCheck class="h-3 w-3 shrink-0 text-sky-400" />
+              <span class="font-medium">Đã xem</span>
+              <div
+                v-if="latestOutgoingReaders.length > 0"
+                class="flex items-center -space-x-1"
+              >
+                <TelegramAvatar
+                  v-for="reader in latestOutgoingReaders.slice(0, 5)"
+                  :key="reader.id"
+                  :account-id="conv.accountId"
+                  :entity-id="reader.id"
+                  :has-photo="reader.hasPhoto"
+                  :name="reader.name"
+                  fallback-color="#334155"
+                  size="xxs"
+                  class="ring-1 ring-slate-950"
+                  :title="reader.name"
+                />
+                <span
+                  v-if="latestOutgoingReaders.length > 5"
+                  class="pl-1.5 text-[10px] font-semibold text-slate-400"
+                >
+                  +{{ latestOutgoingReaders.length - 5 }}
+                </span>
+              </div>
+              <span
+                v-if="latestOutgoingReaders.length === 1"
+                class="max-w-36 truncate text-[10px] text-slate-400"
+              >
+                {{ latestOutgoingReaders[0].name }}
+              </span>
+              <Loader2 v-if="loadingReadReceipts" class="h-2.5 w-2.5 animate-spin text-slate-500" />
+            </button>
+
+            <span
+              v-else
+              class="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] text-slate-500"
+            >
+              <Check class="h-3 w-3" />
+              <span>Đã gửi · chưa xem</span>
+            </span>
           </div>
         </div>
       </div>
@@ -1116,5 +1364,91 @@ function handleKeydown(ev: KeyboardEvent) {
       :message="forwardingMessage"
       @close="forwardingMessage = null"
     />
+
+    <!-- Readers Modal ("Đã xem bởi") -->
+    <div
+      v-if="readersModalOpen && conv"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
+      @click.self="readersModalOpen = false"
+    >
+      <div class="flex max-h-[75vh] w-full max-w-sm flex-col overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl">
+        <div class="flex items-center justify-between border-b border-slate-800 px-4 py-3">
+          <div class="flex items-center gap-2">
+            <CheckCheck class="h-4 w-4 text-sky-400" />
+            <h3 class="text-sm font-bold text-white">
+              Đã xem{{ readersModalList.length > 0 ? ` (${readersModalList.length})` : '' }}
+            </h3>
+          </div>
+          <div class="flex items-center gap-1">
+            <button
+              v-if="readersModalMsgId"
+              type="button"
+              :disabled="loadingModalReaders"
+              class="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-sky-300 disabled:opacity-50"
+              title="Làm mới danh sách đã xem"
+              @click="refreshReadersModal"
+            >
+              <RefreshCw class="h-3.5 w-3.5" :class="loadingModalReaders ? 'animate-spin' : ''" />
+            </button>
+            <button
+              type="button"
+              class="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+              @click="readersModalOpen = false"
+            >
+              <X class="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        <div class="flex-1 overflow-y-auto p-2.5">
+          <div
+            v-if="loadingModalReaders && readersModalList.length === 0"
+            class="flex items-center justify-center gap-2 py-8 text-xs text-slate-400"
+          >
+            <Loader2 class="h-4 w-4 animate-spin text-sky-400" />
+            <span>Đang tải danh sách người đã xem từ Telegram...</span>
+          </div>
+
+          <div
+            v-else-if="readersModalList.length === 0"
+            class="px-4 py-8 text-center text-xs leading-relaxed text-slate-400"
+          >
+            <p class="font-medium text-slate-200">Tin nhắn đã được xem trên Telegram.</p>
+            <p class="mt-1 text-[11px] text-slate-500">
+              Telegram chỉ trả danh sách từng người đã xem với chat 1-1 và nhóm nhỏ (≤ 100 thành viên, trong vòng 7 ngày).
+            </p>
+          </div>
+
+          <div v-else class="space-y-1">
+            <div
+              v-for="reader in readersModalList"
+              :key="reader.id"
+              class="flex items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 hover:bg-slate-800/60"
+            >
+              <div class="flex min-w-0 items-center gap-2.5">
+                <TelegramAvatar
+                  :account-id="conv.accountId"
+                  :entity-id="reader.id"
+                  :has-photo="reader.hasPhoto"
+                  :name="reader.name"
+                  fallback-color="#334155"
+                  size="sm"
+                />
+                <div class="min-w-0">
+                  <p class="truncate text-xs font-semibold text-white">{{ reader.name }}</p>
+                  <p v-if="reader.username" class="truncate text-[11px] text-sky-400">
+                    @{{ reader.username }}
+                  </p>
+                </div>
+              </div>
+              <span v-if="reader.readAt" class="shrink-0 text-[10px] text-slate-400">
+                {{ formatDateTimeVN(reader.readAt) }}
+              </span>
+              <CheckCheck v-else class="h-3.5 w-3.5 shrink-0 text-sky-400" />
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 </template>

@@ -8,7 +8,13 @@ import {
 } from 'teleproto';
 import { StringSession } from 'teleproto/sessions';
 import { LogLevel } from 'teleproto/extensions/Logger';
-import { getDb } from '../db/firebase';
+import {
+  clearFirestoreQuotaExceeded,
+  getDb,
+  isFirestoreQuotaExceeded,
+  isQuotaError,
+  markFirestoreQuotaExceeded,
+} from '../db/firebase';
 import {
   detectPhoneCountry,
   localVault,
@@ -178,11 +184,21 @@ class AccountManager {
       updatedAt: Date.now(),
     };
 
-    const db = getDb();
-    await db
-      .collection('accounts')
-      .doc(acc.id)
-      .set(stripUndefined(doc), { merge: true });
+    if (isFirestoreQuotaExceeded()) return;
+    try {
+      const db = getDb();
+      await Promise.race([
+        db.collection('accounts').doc(acc.id).set(stripUndefined(doc), { merge: true }),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('pushPublicDoc timeout (5000ms)')), 5_000)
+        ),
+      ]);
+      clearFirestoreQuotaExceeded();
+    } catch (err) {
+      if (isQuotaError(err)) {
+        markFirestoreQuotaExceeded();
+      }
+    }
   }
 
   async connectSavedAccountsStaggered(): Promise<void> {

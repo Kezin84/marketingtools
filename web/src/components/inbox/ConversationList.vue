@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import {
   Archive,
   ArrowLeft,
   AtSign,
   Bell,
   BellOff,
+  Check,
   CheckCheck,
   Loader2,
   MessageCircle,
@@ -16,9 +17,11 @@ import {
   X,
 } from 'lucide-vue-next';
 import TelegramAvatar from '@/components/common/TelegramAvatar.vue';
+import { fetchBatchOutboxReadStatus } from '@/config/firebase';
 import { useAccountsStore } from '@/stores/accounts';
 import { useInboxStore } from '@/stores/inbox';
 import { useToastStore } from '@/stores/toast';
+import type { ConversationDoc, MessageReaderItem, OutboxReadStatusItem } from '@/types';
 import { dispatchWorkerCommand } from '@/utils/commands';
 import { formatShortTime } from '@/utils/time';
 
@@ -45,6 +48,11 @@ const pickerAccountId = ref('');
 const pickerSearch = ref('');
 const openingDialogId = ref<string | null>(null);
 const markingAllRead = ref(false);
+
+// Live outbox "Đã xem" + reader avatars cache for Main (Bên ngoài) outgoing chats
+const outboxStatusMap = ref<Record<string, OutboxReadStatusItem>>({});
+let outboxDebounceTimer: number | null = null;
+let outboxPollTimer: number | null = null;
 
 watch(
   () => props.selectedAccountId,
@@ -115,6 +123,109 @@ const filteredConversations = computed(() => {
     return (b.lastMessageAt || 0) - (a.lastMessageAt || 0);
   });
 });
+
+// Outgoing conversations in Main (Bên ngoài) eligible for live read-receipts + reader avatars
+const visibleMainOutgoingConvs = computed(() =>
+  filteredConversations.value
+    .filter((c) => !c.archived && c.lastMessageOut)
+    .slice(0, 25)
+);
+
+const visibleMainOutgoingKey = computed(() =>
+  visibleMainOutgoingConvs.value
+    .map((c) => `${c.id}:${c.lastMessageId || c.lastMessageAt}`)
+    .join('|')
+);
+
+async function refreshMainOutboxReadStatus() {
+  if (folderView.value === 'archived') return;
+  const targets = visibleMainOutgoingConvs.value;
+  if (targets.length === 0) return;
+
+  const statuses = await fetchBatchOutboxReadStatus(
+    targets.map((c) => ({
+      accountId: c.accountId,
+      chatId: c.chatId,
+      lastMessageId: c.lastMessageId ?? null,
+      chatType: c.chatType,
+    }))
+  );
+  if (Object.keys(statuses).length > 0) {
+    outboxStatusMap.value = {
+      ...outboxStatusMap.value,
+      ...statuses,
+    };
+  }
+}
+
+watch(
+  [visibleMainOutgoingKey, folderView],
+  () => {
+    if (outboxDebounceTimer) window.clearTimeout(outboxDebounceTimer);
+    if (folderView.value === 'archived') return;
+    outboxDebounceTimer = window.setTimeout(() => {
+      void refreshMainOutboxReadStatus();
+    }, 250);
+  },
+  { immediate: true }
+);
+
+outboxPollTimer = window.setInterval(() => {
+  if (!document.hidden && folderView.value !== 'archived') {
+    void refreshMainOutboxReadStatus();
+  }
+}, 25_000);
+
+onBeforeUnmount(() => {
+  if (outboxDebounceTimer) window.clearTimeout(outboxDebounceTimer);
+  if (outboxPollTimer) window.clearInterval(outboxPollTimer);
+});
+
+function getMainReadState(conv: ConversationDoc): {
+  show: boolean;
+  isRead: boolean;
+  readers: MessageReaderItem[];
+  tooltip: string;
+} {
+  if (conv.archived || !conv.lastMessageOut) {
+    return { show: false, isRead: false, readers: [], tooltip: '' };
+  }
+  const live = outboxStatusMap.value[conv.id];
+  const isRead =
+    live !== undefined
+      ? live.isRead
+      : Boolean(
+          conv.lastMessageRead ||
+            (conv.lastMessageId &&
+              conv.readOutboxMaxId &&
+              conv.readOutboxMaxId >= conv.lastMessageId)
+        );
+
+  let readers: MessageReaderItem[] = [];
+  if (isRead) {
+    if (live && live.readers.length > 0) {
+      readers = live.readers;
+    } else if (conv.chatType === 'private') {
+      readers = [
+        {
+          id: conv.chatId,
+          name: conv.chatTitle,
+          username: conv.chatUsername || null,
+          hasPhoto: conv.hasPhoto !== false,
+          readAt: null,
+        },
+      ];
+    }
+  }
+
+  const tooltip = isRead
+    ? readers.length > 0
+      ? `Đã xem bởi: ${readers.map((r) => r.name).join(', ')}`
+      : 'Đã xem'
+    : 'Đã gửi (chưa xem)';
+
+  return { show: true, isRead, readers, tooltip };
+}
 
 const pickerDialogs = computed(() => {
   if (!pickerAccountId.value) return [];
@@ -508,6 +619,60 @@ async function openDialogInInbox(chatId: string) {
               >
                 {{ conv.unreadCount }}
               </span>
+            </div>
+          </div>
+
+          <!-- Seen / Read status + Reader Avatars for Main (Bên ngoài) outgoing chats -->
+          <div
+            v-if="getMainReadState(conv).show"
+            class="mt-1 flex items-center justify-between gap-2"
+            :title="getMainReadState(conv).tooltip"
+          >
+            <div
+              v-if="getMainReadState(conv).isRead"
+              class="flex min-w-0 items-center gap-1.5 text-[10px] text-sky-400"
+            >
+              <span class="inline-flex shrink-0 items-center gap-0.5 font-medium">
+                <CheckCheck class="h-3 w-3" />
+                <span>Đã xem</span>
+              </span>
+              <div
+                v-if="getMainReadState(conv).readers.length > 0"
+                class="flex items-center -space-x-1"
+              >
+                <TelegramAvatar
+                  v-for="reader in getMainReadState(conv).readers.slice(0, 4)"
+                  :key="reader.id"
+                  :account-id="conv.accountId"
+                  :entity-id="reader.id"
+                  :has-photo="reader.hasPhoto"
+                  :name="reader.name"
+                  fallback-color="#334155"
+                  size="xxs"
+                  class="ring-1 ring-slate-900"
+                  :title="reader.name"
+                />
+                <span
+                  v-if="getMainReadState(conv).readers.length > 4"
+                  class="pl-1.5 text-[9px] font-semibold text-slate-400"
+                >
+                  +{{ getMainReadState(conv).readers.length - 4 }}
+                </span>
+              </div>
+              <span
+                v-if="getMainReadState(conv).readers.length === 1 && conv.chatType !== 'private'"
+                class="truncate text-[10px] text-slate-400"
+              >
+                {{ getMainReadState(conv).readers[0].name }}
+              </span>
+            </div>
+
+            <div
+              v-else
+              class="inline-flex items-center gap-0.5 text-[10px] text-slate-500"
+            >
+              <Check class="h-3 w-3" />
+              <span>Đã gửi</span>
             </div>
           </div>
         </div>

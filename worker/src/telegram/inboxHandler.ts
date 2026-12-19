@@ -1,6 +1,11 @@
 import admin from 'firebase-admin';
 import { Api, TelegramClient } from 'teleproto';
-import { NewMessage, type NewMessageEvent } from 'teleproto/events';
+import {
+  MessageRead,
+  NewMessage,
+  type MessageReadEvent,
+  type NewMessageEvent,
+} from 'teleproto/events';
 import {
   dispatchPushNotification,
   getDb,
@@ -18,6 +23,7 @@ import {
   setCachedDialogMeta,
 } from './dialogSync';
 import { buildSnippet, entitiesToTelegramHtml } from './formatHelper';
+import { invalidateReadReceiptsCache } from './readReceipts';
 
 const attachedClients = new WeakSet<TelegramClient>();
 /** Tracks conversations recently opened on Web UI so live replies appear even in unwatchlisted groups */
@@ -55,6 +61,50 @@ export function attachInboxListener(accountId: string, client: TelegramClient): 
       }
     },
     new NewMessage({})
+  );
+
+  // Realtime outbox read receipts for non-archived (Main / Bên ngoài) chats
+  client.addEventHandler(
+    async (event: MessageReadEvent) => {
+      try {
+        if (!event.outbox || !event.chatId || !event.maxId) return;
+        const chatId = event.chatId.toString();
+        const maxId = Number(event.maxId);
+        if (!Number.isFinite(maxId) || maxId <= 0) return;
+
+        const meta = getCachedDialogMeta(accountId, chatId);
+        // Only track read status for Main (Bên ngoài), skip Archive
+        if (meta?.archived) return;
+
+        const nextMaxId = Math.max(meta?.readOutboxMaxId || 0, maxId);
+        setCachedDialogMeta(accountId, chatId, { readOutboxMaxId: nextMaxId });
+        invalidateReadReceiptsCache(accountId, chatId);
+
+        if (isFirestoreQuotaExceeded()) return;
+        const convId = `${accountId}__${chatId}`;
+        const lastMsgRead =
+          meta?.lastMessageOut && meta?.lastMessageId
+            ? nextMaxId >= meta.lastMessageId
+            : undefined;
+
+        await getDb()
+          .collection('conversations')
+          .doc(convId)
+          .set(
+            {
+              readOutboxMaxId: nextMaxId,
+              ...(lastMsgRead !== undefined ? { lastMessageRead: lastMsgRead } : {}),
+              updatedAt: Date.now(),
+            },
+            { merge: true }
+          );
+      } catch (err) {
+        if (isQuotaError(err)) {
+          markFirestoreQuotaExceeded();
+        }
+      }
+    },
+    new MessageRead({ inbox: false })
   );
 }
 
@@ -194,6 +244,12 @@ async function handleIncomingMessage(
   const convRef = db.collection('conversations').doc(convId);
   const msgRef = convRef.collection('messages').doc(String(msg.id));
 
+  setCachedDialogMeta(accountId, chatId, {
+    lastMessageId: msg.id,
+    lastMessageOut: isOutgoing,
+  });
+  invalidateReadReceiptsCache(accountId, chatId);
+
   await Promise.all([
     msgRef.set(
       {
@@ -241,6 +297,8 @@ async function handleIncomingMessage(
         lastMessageSender: senderName,
         lastMessageOut: isOutgoing,
         lastMessageAt: timestampMs,
+        lastMessageId: msg.id,
+        ...(isOutgoing ? { lastMessageRead: false } : {}),
         lastTriggerReason: triggerReason,
         unreadCount: isOutgoing ? 0 : admin.firestore.FieldValue.increment(1),
         updatedAt: Date.now(),
@@ -455,6 +513,16 @@ export async function recordOutgoingMessagesToFirestore(params: {
 
   const primaryMediaKind = mediaKinds[0] ?? null;
   const snippet = buildSnippet(text, primaryMediaKind);
+  const newestMsgId = messageIds[messageIds.length - 1] ?? null;
+
+  if (newestMsgId) {
+    setCachedDialogMeta(accountId, chatId, {
+      lastMessageId: newestMsgId,
+      lastMessageOut: true,
+    });
+    invalidateReadReceiptsCache(accountId, chatId);
+  }
+
   batch.set(
     convRef,
     {
@@ -467,6 +535,8 @@ export async function recordOutgoingMessagesToFirestore(params: {
       lastMessageSender: accountNick,
       lastMessageOut: true,
       lastMessageAt: createdAt,
+      ...(newestMsgId ? { lastMessageId: newestMsgId } : {}),
+      lastMessageRead: false,
       unreadCount: 0,
       updatedAt: Date.now(),
     },

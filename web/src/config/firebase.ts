@@ -8,7 +8,11 @@ import {
   type Firestore,
 } from 'firebase/firestore';
 import { getMessaging, isSupported, type Messaging } from 'firebase/messaging';
-import type { GroupMemberItem, MediaAttachment } from '@/types';
+import type {
+  GroupMemberItem,
+  MediaAttachment,
+  OutboxReadStatusItem,
+} from '@/types';
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY || 'AIzaSyDU-w0IT2C5ucG28EQGVWJffjlsm23agpo',
@@ -137,4 +141,66 @@ export async function fetchGroupMembers(
     return [];
   }
   return (data.members || []) as GroupMemberItem[];
+}
+
+export async function fetchChatReadReceipts(
+  accountId: string,
+  chatId: string,
+  msgId?: number | null,
+  forceRefresh = false
+): Promise<OutboxReadStatusItem | null> {
+  try {
+    const token = await getAuthIdToken();
+    const params = new URLSearchParams();
+    if (msgId) params.set('msgId', String(msgId));
+    if (forceRefresh) params.set('refresh', '1');
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    const res = await fetch(
+      `${getWorkerBaseUrl()}/api/telegram/read-receipts/${encodeURIComponent(accountId)}/${encodeURIComponent(chatId)}${qs}`,
+      {
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      }
+    );
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) return null;
+    return {
+      readOutboxMaxId: Number(data.readOutboxMaxId || 0),
+      lastMessageId: data.lastMessageId ?? null,
+      lastMessageOut: data.lastMessageOut ?? null,
+      isRead: Boolean(data.isRead),
+      readers: Array.isArray(data.readers) ? data.readers : [],
+      checkedMsgId: data.checkedMsgId ?? null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchBatchOutboxReadStatus(
+  items: Array<{
+    accountId: string;
+    chatId: string;
+    lastMessageId?: number | null;
+    chatType?: string;
+  }>
+): Promise<Record<string, OutboxReadStatusItem>> {
+  if (items.length === 0) return {};
+  try {
+    const token = await getAuthIdToken();
+    const res = await fetch(`${getWorkerBaseUrl()}/api/telegram/outbox-status`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ items }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) return {};
+    return (data.statuses || {}) as Record<string, OutboxReadStatusItem>;
+  } catch {
+    return {};
+  }
 }

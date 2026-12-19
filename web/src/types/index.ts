@@ -91,6 +91,9 @@ export interface ConversationDoc {
   lastMessageSender: string;
   lastMessageOut: boolean;
   lastMessageAt: number;
+  lastMessageId?: number | null;
+  readOutboxMaxId?: number | null;
+  lastMessageRead?: boolean;
   lastTriggerReason?: string;
   unreadCount: number;
   unreadMentionsCount?: number;
@@ -125,6 +128,23 @@ export interface GroupMemberItem {
   username: string | null;
   hasPhoto: boolean;
   isBot?: boolean;
+}
+
+export interface MessageReaderItem {
+  id: string;
+  name: string;
+  username: string | null;
+  hasPhoto: boolean;
+  readAt: number | null;
+}
+
+export interface OutboxReadStatusItem {
+  readOutboxMaxId: number;
+  lastMessageId: number | null;
+  lastMessageOut: boolean | null;
+  isRead: boolean;
+  readers: MessageReaderItem[];
+  checkedMsgId: number | null;
 }
 
 export interface MediaAttachment {
