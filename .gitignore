@@ -1,7 +1,7 @@
 # Dependencies
 node_modules/
 .pnpm-store/
-yarn.lock
+package-lock.json
 
 # Build outputs
 web/dist/
@@ -26,6 +26,7 @@ worker/data/
 # Logs & OS files
 *.log
 npm-debug.log*
+yarn-error.log*
 .DS_Store
 Thumbs.db
 .vscode/

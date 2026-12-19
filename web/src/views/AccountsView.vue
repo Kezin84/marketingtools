@@ -142,7 +142,7 @@ async function toggleDialogMute(accountId: string, chatId: string, nextMuted: bo
       >
         <p class="font-bold">⚠️ Node.js Worker hiện chưa chạy (hoặc mất kết nối Firebase).</p>
         <p class="mt-1 text-amber-200/80">
-          Hãy đảm bảo bạn đã đặt file <code class="rounded bg-black/30 px-1.5 py-0.5">serviceAccountKey.json</code> vào thư mục <code class="rounded bg-black/30 px-1.5 py-0.5">worker/</code> và chạy lệnh <code class="rounded bg-black/30 px-1.5 py-0.5">npm run dev</code> trong <code class="rounded bg-black/30 px-1.5 py-0.5">C:\marketingtool\worker</code>.
+          Hãy đảm bảo bạn đã đặt file <code class="rounded bg-black/30 px-1.5 py-0.5">serviceAccountKey.json</code> vào thư mục <code class="rounded bg-black/30 px-1.5 py-0.5">worker/</code> và chạy lệnh <code class="rounded bg-black/30 px-1.5 py-0.5">yarn dev</code> trong <code class="rounded bg-black/30 px-1.5 py-0.5">C:\marketingtool\worker</code>.
         </p>
       </div>
 

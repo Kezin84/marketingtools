@@ -2,7 +2,7 @@
   "name": "marketingtools",
   "compatibility_date": "2026-12-01",
   "build": {
-    "command": "npm run build"
+    "command": "yarn build"
   },
   "assets": {
     "directory": "./web/dist",

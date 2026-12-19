@@ -54,12 +54,12 @@ Mở **2 cửa sổ PowerShell**:
 - **Terminal 1 — Chạy Node.js Worker (giữ kết nối 11 acc Telegram + Media Server cổng 3847):**
   ```powershell
   cd C:\marketingtool\worker
-  npm run dev
+  yarn dev
   ```
 - **Terminal 2 — Chạy Web Vue 3 (cổng 5173):**
   ```powershell
   cd C:\marketingtool\web
-  npm run dev
+  yarn dev
   ```
 
 Mở trình duyệt tại **http://localhost:5173**:
@@ -76,7 +76,7 @@ Mở trình duyệt tại **http://localhost:5173**:
 - Push repo lên GitHub (file `.gitignore` đã chặn toàn bộ `.env*`, `serviceAccountKey.json` và `worker/data/`).
 - Vào **Cloudflare Dashboard → Workers & Pages → Create → Pages → Connect to Git**:
   - **Root directory**: `web`
-  - **Build command**: `npm run build`
+  - **Build command**: `yarn build`
   - **Build output directory**: `dist`
 - Thêm các biến môi trường `VITE_FIREBASE_*` (giống trong `web/.env.example`) + `VITE_WORKER_URL` (trỏ về URL Cloudflare Tunnel bên dưới).
 - SPA routing đã được cấu hình sẵn bằng `"not_found_handling": "single-page-application"` trong `wrangler.jsonc` (Cloudflare Pages cũng tự động fallback SPA khi không có `404.html`).
