@@ -106,3 +106,84 @@ body {
   color: inherit;
   user-select: text;
 }
+
+/* WYSIWYG Telegram Rich Editor styles */
+.tg-editor {
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.6;
+}
+.tg-editor b,
+.tg-editor strong {
+  font-weight: 700;
+  color: #ffffff;
+}
+.tg-editor i,
+.tg-editor em {
+  font-style: italic;
+}
+.tg-editor u {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.tg-editor s,
+.tg-editor del,
+.tg-editor strike {
+  text-decoration: line-through;
+  opacity: 0.78;
+}
+.tg-editor a,
+.tg-editor .editor-link {
+  color: #38bdf8;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.tg-editor .editor-spoiler {
+  background: rgba(100, 116, 139, 0.34);
+  border: 1px dashed rgba(148, 163, 184, 0.65);
+  border-radius: 5px;
+  padding: 0 5px;
+  color: #cbd5e1;
+}
+.tg-editor code,
+.tg-editor .editor-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.875em;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  color: #7dd3fc;
+  padding: 0.08rem 0.38rem;
+  border-radius: 0.32rem;
+}
+.tg-editor pre,
+.tg-editor .editor-pre {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.85em;
+  background: rgba(2, 6, 23, 0.85);
+  border: 1px solid rgba(51, 65, 85, 0.85);
+  color: #e2e8f0;
+  padding: 0.6rem 0.85rem;
+  border-radius: 0.55rem;
+  margin: 0.45rem 0;
+  overflow-x: auto;
+}
+.tg-editor blockquote,
+.tg-editor .editor-quote {
+  position: relative;
+  border-left: 3px solid #38bdf8;
+  background: rgba(56, 189, 248, 0.11);
+  padding: 0.45rem 0.75rem;
+  border-radius: 0 0.5rem 0.5rem 0;
+  margin: 0.45rem 0;
+}
+.tg-editor .editor-quote-expandable::before {
+  content: 'Trích dẫn thu gọn (Quote+)';
+  display: block;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #38bdf8;
+  margin-bottom: 2px;
+  user-select: none;
+}

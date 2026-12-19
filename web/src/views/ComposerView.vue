@@ -1,19 +1,28 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import {
+  AlertCircle,
   BookmarkPlus,
   CalendarClock,
   Check,
   Clock,
+  Eye,
   FileText,
+  Hash,
+  Info,
   Loader2,
-  Plus,
+  PanelRightClose,
+  PanelRightOpen,
   Repeat,
+  RotateCcw,
+  Search,
   Send,
   Trash2,
   X,
 } from 'lucide-vue-next';
 import TelegramAvatar from '@/components/common/TelegramAvatar.vue';
+import ComposerAccountRail from '@/components/composer/ComposerAccountRail.vue';
+import TargetDialogList from '@/components/composer/TargetDialogList.vue';
 import TelegramEditor from '@/components/composer/TelegramEditor.vue';
 import TelegramPreview from '@/components/composer/TelegramPreview.vue';
 import { useAccountsStore } from '@/stores/accounts';
@@ -21,11 +30,15 @@ import { computeClientNextRunAt, useSchedulesStore } from '@/stores/schedules';
 import { useToastStore } from '@/stores/toast';
 import type { CampaignTarget, MediaAttachment, PostTemplateDoc } from '@/types';
 import { dispatchWorkerCommand } from '@/utils/commands';
+import { extractPlainText, getTelegramCharLimit } from '@/utils/telegramFormat';
 import { toLocalDateTimeInput } from '@/utils/time';
 
 const accountsStore = useAccountsStore();
 const schedulesStore = useSchedulesStore();
 const toast = useToastStore();
+
+// Active left-rail account selection ("__selected__" or accountId)
+const selectedAccountId = ref<string>('');
 
 // Post content state
 const html = ref('');
@@ -34,12 +47,7 @@ const linkPreview = ref(true);
 const silent = ref(false);
 const invertMedia = ref(false);
 
-// Target builder state
-const pickerAccountId = ref('');
-const pickerDialogId = ref('');
-const pickerTopicId = ref<number | null>(null);
-const dialogSearch = ref('');
-const dialogFolderFilter = ref<'all' | 'main' | 'archived'>('all');
+// Multi-account selected targets
 const targets = ref<CampaignTarget[]>([]);
 
 // Dispatch mode: now | native_schedule | recurring_campaign
@@ -57,11 +65,27 @@ const onceMultiDateTime = ref(toLocalDateTimeInput(new Date(Date.now() + 60 * 60
 const delayMinSec = ref(15);
 const delayMaxSec = ref(45);
 
-// Templates
+// Templates & Inspector UI state
 const templateTitle = ref('');
 const templateCategory = ref('Menu / Giới thiệu');
+const templateSearch = ref('');
 const showSaveTemplate = ref(false);
+const inspectorOpen = ref(true);
+const mobileInspectorOpen = ref(false);
+const inspectorTab = ref<'preview' | 'templates'>('preview');
 const submitting = ref(false);
+
+const quickNativePresets = [
+  { id: '15m', label: '+15 phút' },
+  { id: '30m', label: '+30 phút' },
+  { id: '1h', label: '+1 giờ' },
+  { id: '12:00', label: '12:00' },
+  { id: '18:00', label: '18:00' },
+  { id: '20:00', label: '20:00' },
+  { id: 'tomorrow_08', label: '08:00 mai' },
+] as const;
+
+type QuickNativePreset = (typeof quickNativePresets)[number]['id'];
 
 const weekDays = [
   { val: 1, label: 'T2' },
@@ -74,60 +98,95 @@ const weekDays = [
 ];
 
 watch(
-  () => accountsStore.accounts,
+  () => accountsStore.orderedAccounts,
   (list) => {
-    if (!pickerAccountId.value && list.length > 0) {
+    if (!selectedAccountId.value && list.length > 0) {
       const first = list.find((a) => a.status === 'online') || list[0];
-      pickerAccountId.value = first.id;
+      selectedAccountId.value = first.id;
       accountsStore.watchDialogs(first.id);
     }
   },
   { immediate: true }
 );
 
-watch(pickerAccountId, (accId) => {
-  pickerDialogId.value = '';
-  pickerTopicId.value = null;
-  if (accId) {
-    accountsStore.watchDialogs(accId);
+function handleSelectAccount(accountId: string) {
+  selectedAccountId.value = accountId;
+  if (accountId && accountId !== '__selected__') {
+    accountsStore.watchDialogs(accountId);
   }
+}
+
+function targetKey(t: CampaignTarget): string {
+  return `${t.accountId}__${t.chatId}__${t.topMsgId ?? ''}`;
+}
+
+function toggleTarget(target: CampaignTarget) {
+  const key = targetKey(target);
+  const idx = targets.value.findIndex((t) => targetKey(t) === key);
+  if (idx >= 0) {
+    targets.value.splice(idx, 1);
+  } else {
+    targets.value.push(target);
+  }
+}
+
+function addTargets(list: CampaignTarget[]) {
+  const existing = new Set(targets.value.map(targetKey));
+  for (const t of list) {
+    const k = targetKey(t);
+    if (!existing.has(k)) {
+      targets.value.push(t);
+      existing.add(k);
+    }
+  }
+}
+
+function removeTarget(target: CampaignTarget) {
+  const key = targetKey(target);
+  targets.value = targets.value.filter((t) => targetKey(t) !== key);
+}
+
+function clearAccountTargets(accountId: string) {
+  targets.value = targets.value.filter((t) => t.accountId !== accountId);
+}
+
+function clearAllTargets() {
+  targets.value = [];
+}
+
+const uniqueAccountCount = computed(() => {
+  return new Set(targets.value.map((t) => t.accountId)).size;
 });
 
-const selectedAccount = computed(() => accountsStore.getAccountById(pickerAccountId.value));
-const accountDialogs = computed(() => {
-  const list = accountsStore.dialogsByAccount[pickerAccountId.value] || [];
-  const q = dialogSearch.value.trim().toLowerCase();
-  return list
-    .filter((d) => {
-      if (d.canSendMessages === false) return false;
-      if (dialogFolderFilter.value === 'main' && d.archived) return false;
-      if (dialogFolderFilter.value === 'archived' && !d.archived) return false;
-      if (q && !d.title.toLowerCase().includes(q)) return false;
-      return true;
-    })
-    .sort((a, b) => {
-      const pinDiff = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
-      if (pinDiff !== 0) return pinDiff;
-      return (b.lastMessageAt || 0) - (a.lastMessageAt || 0);
-    });
-});
-
-const selectedDialog = computed(() =>
-  accountDialogs.value.find((d) => d.id === pickerDialogId.value) || null
-);
-
-watch(selectedDialog, (dlg) => {
-  pickerTopicId.value = dlg?.isForum && dlg.topics.length > 0 ? dlg.topics[0].id : null;
-});
+const primaryTarget = computed(() => targets.value[0] || null);
 
 const previewSender = computed(() => {
-  const accId = targets.value[0]?.accountId || pickerAccountId.value;
-  return accountsStore.getAccountById(accId);
+  const accId =
+    primaryTarget.value?.accountId ||
+    (selectedAccountId.value !== '__selected__' ? selectedAccountId.value : '');
+  return (
+    accountsStore.getAccountById(accId) ||
+    accountsStore.onlineAccounts[0] ||
+    accountsStore.orderedAccounts[0] ||
+    null
+  );
 });
+
+const plainLength = computed(() => extractPlainText(html.value).length);
+const charLimit = computed(() =>
+  getTelegramCharLimit(attachments.value.length > 0, Boolean(previewSender.value?.isPremium))
+);
+const isOverLimit = computed(() => plainLength.value > charLimit.value);
 
 const previewScheduleLabel = computed(() => {
   if (dispatchMode.value === 'native_schedule' && nativeDateTime.value) {
-    return `${nativeDateTime.value.replace('T', ' ')} (Telegram Native)`;
+    const repeatText =
+      nativeRepeatSec.value === 86400
+        ? ' · lặp 24h'
+        : nativeRepeatSec.value === 604800
+          ? ' · lặp 7 ngày'
+          : '';
+    return `${nativeDateTime.value.replace('T', ' ')} (Telegram Native${repeatText})`;
   }
   if (dispatchMode.value === 'recurring_campaign') {
     if (recurringType.value === 'daily') return `Hàng ngày lúc ${timeOfDay.value}`;
@@ -138,31 +197,35 @@ const previewScheduleLabel = computed(() => {
   return null;
 });
 
-function addTarget() {
-  if (!pickerAccountId.value || !selectedDialog.value) return;
-  const topic = selectedDialog.value.topics.find((t) => t.id === pickerTopicId.value);
-  const exists = targets.value.some(
-    (t) =>
-      t.accountId === pickerAccountId.value &&
-      t.chatId === selectedDialog.value!.id &&
-      (t.topMsgId || null) === (pickerTopicId.value || null)
-  );
-  if (exists) {
-    toast.info('Nhóm/topic này đã có trong danh sách đích.');
-    return;
-  }
-
-  targets.value.push({
-    accountId: pickerAccountId.value,
-    chatId: selectedDialog.value.id,
-    chatTitle: selectedDialog.value.title,
-    topMsgId: pickerTopicId.value ?? null,
-    topicTitle: topic?.title || null,
+const filteredTemplates = computed(() => {
+  const q = templateSearch.value.trim().toLowerCase();
+  if (!q) return schedulesStore.templates;
+  return schedulesStore.templates.filter((tpl) => {
+    const hay = `${tpl.title} ${tpl.category} ${extractPlainText(tpl.html)}`.toLowerCase();
+    return hay.includes(q);
   });
-}
+});
 
-function removeTarget(idx: number) {
-  targets.value.splice(idx, 1);
+function applyQuickNativeTime(preset: QuickNativePreset) {
+  const now = new Date();
+  let targetDate = new Date(now);
+  if (preset === '15m') {
+    targetDate = new Date(now.getTime() + 15 * 60_000);
+  } else if (preset === '30m') {
+    targetDate = new Date(now.getTime() + 30 * 60_000);
+  } else if (preset === '1h') {
+    targetDate = new Date(now.getTime() + 60 * 60_000);
+  } else if (preset === 'tomorrow_08') {
+    targetDate.setDate(targetDate.getDate() + 1);
+    targetDate.setHours(8, 0, 0, 0);
+  } else {
+    const [hh, mm] = preset.split(':').map(Number);
+    targetDate.setHours(hh, mm, 0, 0);
+    if (targetDate.getTime() <= now.getTime() + 60_000) {
+      targetDate.setDate(targetDate.getDate() + 1);
+    }
+  }
+  nativeDateTime.value = toLocalDateTimeInput(targetDate);
 }
 
 function toggleDay(day: number) {
@@ -173,34 +236,45 @@ function toggleDay(day: number) {
   }
 }
 
-function resolveEffectiveTargets(): CampaignTarget[] {
-  if (targets.value.length > 0) return targets.value;
-  if (pickerAccountId.value && selectedDialog.value) {
-    const topic = selectedDialog.value.topics.find((t) => t.id === pickerTopicId.value);
-    return [
-      {
-        accountId: pickerAccountId.value,
-        chatId: selectedDialog.value.id,
-        chatTitle: selectedDialog.value.title,
-        topMsgId: pickerTopicId.value ?? null,
-        topicTitle: topic?.title || null,
-      },
-    ];
+function openInspectorTab(tab: 'preview' | 'templates') {
+  inspectorTab.value = tab;
+  inspectorOpen.value = true;
+  if (window.innerWidth < 1280) {
+    mobileInspectorOpen.value = true;
   }
-  return [];
+}
+
+function toggleInspector() {
+  if (window.innerWidth < 1280) {
+    mobileInspectorOpen.value = !mobileInspectorOpen.value;
+  } else {
+    inspectorOpen.value = !inspectorOpen.value;
+  }
+}
+
+function resetDraft() {
+  if (!html.value.trim() && attachments.value.length === 0) return;
+  if (!confirm('Xoá toàn bộ nội dung và tệp đính kèm đang soạn?')) return;
+  html.value = '';
+  attachments.value = [];
+  toast.info('Đã làm mới khung soạn bài.');
 }
 
 async function handleSubmit() {
-  const effectiveTargets = resolveEffectiveTargets();
-  if (effectiveTargets.length === 0) {
-    toast.error('Hãy chọn ít nhất 1 tài khoản & nhóm đích.');
+  if (targets.value.length === 0) {
+    toast.error('Hãy tích chọn ít nhất 1 nhóm/kênh ở cột danh sách bên trái.');
     return;
   }
   if (!html.value.trim() && attachments.value.length === 0) {
     toast.error('Hãy nhập nội dung bài viết hoặc đính kèm ảnh/video.');
     return;
   }
+  if (isOverLimit.value) {
+    toast.error(`Nội dung vượt quá giới hạn ${charLimit.value} ký tự của Telegram.`);
+    return;
+  }
 
+  const effectiveTargets = [...targets.value];
   submitting.value = true;
   try {
     if (dispatchMode.value === 'recurring_campaign') {
@@ -232,11 +306,11 @@ async function handleSubmit() {
         delayMaxSec: Math.max(Number(delayMinSec.value || 10), Number(delayMaxSec.value || 30)),
         nextRunAt,
       });
-      toast.success('Đã tạo lịch định kỳ / đa nhóm thành công! Xem và quản lý trong mục Lịch hẹn bài.');
+      toast.success('Đã tạo lịch định kỳ / đa nhóm thành công! Quản lý trong mục Lịch hẹn bài.');
       return;
     }
 
-    // Immediate send OR Native Telegram Schedule (1-time)
+    // Immediate send OR Native Telegram Schedule (1-time / native repeat)
     let scheduleUnix: number | null = null;
     if (dispatchMode.value === 'native_schedule') {
       const ms = new Date(nativeDateTime.value).getTime();
@@ -314,460 +388,785 @@ function loadTemplate(tpl: PostTemplateDoc) {
   linkPreview.value = tpl.linkPreview !== false;
   silent.value = Boolean(tpl.silent);
   invertMedia.value = Boolean(tpl.invertMedia);
+  mobileInspectorOpen.value = false;
   toast.info(`Đã nạp mẫu "${tpl.title}"`);
 }
 </script>
 
 <template>
-  <div class="h-screen overflow-y-auto bg-slate-950 p-6">
-    <div class="mx-auto max-w-7xl space-y-6">
-      <!-- Page Header -->
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 class="text-xl font-bold text-white">Soạn bài & Lên lịch chuẩn Telegram</h1>
-          <p class="mt-0.5 text-xs text-slate-400">
-            Hỗ trợ định dạng MTProto đầy đủ, Album 10 ảnh/video, chọn Topic, đẩy Native Schedule hoặc lập lịch định kỳ.
-          </p>
-        </div>
-        <button
-          type="button"
-          class="flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800"
-          @click="showSaveTemplate = !showSaveTemplate"
-        >
-          <BookmarkPlus class="h-4 w-4 text-sky-400" />
-          <span>Lưu thành bài mẫu</span>
-        </button>
-      </div>
+  <!-- 3-Pane Console Layout matching InboxView -->
+  <div class="flex h-screen w-full overflow-hidden bg-slate-950">
+    <!-- Pane 1: Account Rail -->
+    <ComposerAccountRail
+      :selected-account-id="selectedAccountId"
+      :targets="targets"
+      @select="handleSelectAccount"
+      @clear-targets="clearAllTargets"
+    />
 
-      <!-- Save Template Drawer -->
+    <!-- Pane 2: Multi-Select Group / Channel / Forum Picker -->
+    <TargetDialogList
+      :selected-account-id="selectedAccountId"
+      :targets="targets"
+      @toggle-target="toggleTarget"
+      @add-targets="addTargets"
+      @remove-target="removeTarget"
+      @clear-account-targets="clearAccountTargets"
+      @clear-all-targets="clearAllTargets"
+    />
+
+    <!-- Pane 3: Main Compose Workspace (mirrors ChatWindow) -->
+    <section class="flex h-full min-w-0 flex-1 flex-col bg-slate-950">
+      <!-- Top Header Bar -->
+      <header class="flex shrink-0 items-center justify-between gap-3 border-b border-slate-800 bg-slate-900/90 px-5 py-3">
+        <div class="flex min-w-0 items-center gap-3">
+          <TelegramAvatar
+            v-if="previewSender"
+            :account-id="previewSender.id"
+            entity-id="me"
+            :has-photo="previewSender.hasPhoto"
+            :name="previewSender.nick"
+            :fallback-color="previewSender.color"
+            size="md"
+          />
+          <div class="min-w-0">
+            <div class="flex flex-wrap items-center gap-2">
+              <h1 class="truncate text-sm font-bold text-white">Soạn & Đăng bài</h1>
+
+              <button
+                type="button"
+                class="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold transition"
+                :class="
+                  targets.length > 0
+                    ? 'bg-sky-500/15 text-sky-300 ring-1 ring-sky-500/30 hover:bg-sky-500/25'
+                    : 'bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30'
+                "
+                title="Xem danh sách nhóm đích đã chọn"
+                @click="handleSelectAccount('__selected__')"
+              >
+                {{
+                  targets.length > 0
+                    ? `${targets.length} đích · ${uniqueAccountCount} nick`
+                    : 'Chưa chọn nhóm đích'
+                }}
+              </button>
+
+              <span
+                class="hidden shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold sm:inline-flex"
+                :class="
+                  dispatchMode === 'native_schedule'
+                    ? 'bg-indigo-500/15 text-indigo-300'
+                    : dispatchMode === 'recurring_campaign'
+                      ? 'bg-emerald-500/15 text-emerald-300'
+                      : 'bg-amber-500/15 text-amber-300'
+                "
+              >
+                {{
+                  dispatchMode === 'native_schedule'
+                    ? 'Telegram Native'
+                    : dispatchMode === 'recurring_campaign'
+                      ? 'Lịch lặp / Đa nhóm'
+                      : 'Đăng ngay'
+                }}
+              </span>
+            </div>
+
+            <p class="truncate text-[11px] text-slate-400">
+              Chọn nhóm ở cột giữa · soạn chuẩn MTProto · dán ảnh Ctrl+V hoặc kéo thả Album tối đa 10 tệp
+            </p>
+          </div>
+        </div>
+
+        <!-- Header Actions Toolbar -->
+        <div class="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            class="flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition"
+            :class="
+              inspectorTab === 'templates' && (inspectorOpen || mobileInspectorOpen)
+                ? 'border-sky-500/50 bg-sky-500/15 text-sky-300'
+                : 'border-slate-700/80 text-slate-300 hover:bg-slate-800 hover:text-white'
+            "
+            @click="openInspectorTab('templates')"
+          >
+            <FileText class="h-3.5 w-3.5" />
+            <span class="hidden sm:inline">Bài mẫu</span>
+            <span class="rounded-full bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold text-slate-200">
+              {{ schedulesStore.templates.length }}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            class="flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition"
+            :class="
+              showSaveTemplate
+                ? 'border-sky-500/50 bg-sky-500/15 text-sky-300'
+                : 'border-slate-700/80 text-slate-300 hover:bg-slate-800 hover:text-white'
+            "
+            @click="showSaveTemplate = !showSaveTemplate"
+          >
+            <BookmarkPlus class="h-3.5 w-3.5 text-sky-400" />
+            <span class="hidden md:inline">Lưu mẫu</span>
+          </button>
+
+          <button
+            type="button"
+            class="rounded-lg border border-slate-700/80 p-1.5 text-slate-300 transition hover:bg-slate-800 hover:text-rose-300 disabled:opacity-35"
+            title="Xoá nháp hiện tại"
+            :disabled="!html.trim() && attachments.length === 0"
+            @click="resetDraft"
+          >
+            <RotateCcw class="h-4 w-4" />
+          </button>
+
+          <button
+            type="button"
+            class="flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition"
+            :class="
+              inspectorOpen
+                ? 'border-sky-500/40 bg-sky-500/10 text-sky-300 hover:bg-sky-500/20'
+                : 'border-slate-700/80 text-slate-300 hover:bg-slate-800 hover:text-white'
+            "
+            :title="inspectorOpen ? 'Ẩn khung Xem trước / Bài mẫu' : 'Hiện khung Xem trước / Bài mẫu'"
+            @click="toggleInspector"
+          >
+            <PanelRightClose v-if="inspectorOpen" class="hidden h-4 w-4 xl:block" />
+            <PanelRightOpen v-else class="hidden h-4 w-4 xl:block" />
+            <Eye class="h-4 w-4 xl:hidden" />
+            <span class="hidden sm:inline">Xem trước</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Inline Save Template Drawer (mirrors ChatWindow note box) -->
       <div
         v-if="showSaveTemplate"
-        class="flex flex-wrap items-center gap-2.5 rounded-2xl border border-sky-500/30 bg-sky-500/5 p-4 text-xs"
+        class="flex shrink-0 flex-wrap items-center gap-2 border-b border-slate-800 bg-slate-900/95 px-5 py-2.5 text-xs"
       >
         <input
           v-model="templateTitle"
           type="text"
-          placeholder="Tên mẫu bài (VD: Menu trưa SA Kitchen)"
-          class="min-w-64 flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-sky-500"
+          placeholder="Tên mẫu bài (VD: Menu trưa SA Kitchen)..."
+          class="min-w-52 flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100 outline-none focus:border-sky-500"
+          @keydown.enter.prevent="saveAsTemplate"
         />
         <input
           v-model="templateCategory"
           type="text"
           placeholder="Danh mục"
-          class="w-44 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-sky-500"
+          class="w-40 rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100 outline-none focus:border-sky-500"
+          @keydown.enter.prevent="saveAsTemplate"
         />
         <button
           type="button"
-          class="rounded-xl bg-sky-500 px-4 py-2 font-semibold text-white hover:bg-sky-400"
+          class="rounded-xl bg-sky-500 px-3.5 py-1.5 font-semibold text-white hover:bg-sky-400"
           @click="saveAsTemplate"
         >
           Lưu mẫu
         </button>
+        <button
+          type="button"
+          class="rounded-lg p-1 text-slate-400 hover:text-white"
+          @click="showSaveTemplate = false"
+        >
+          <X class="h-4 w-4" />
+        </button>
       </div>
 
-      <div class="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <!-- Left Column: Editor + Targets + Schedule Controls -->
-        <div class="space-y-5 lg:col-span-7">
-          <TelegramEditor
-            v-model="html"
-            v-model:attachments="attachments"
-            :is-premium="Boolean(previewSender?.isPremium)"
-          />
-
-          <!-- Post Options -->
-          <div class="flex flex-wrap gap-4 rounded-2xl border border-slate-800 bg-slate-900/70 px-4 py-3 text-xs text-slate-300">
-            <label class="flex cursor-pointer items-center gap-2">
-              <input v-model="linkPreview" type="checkbox" class="accent-sky-500" />
-              <span>Hiển thị Link Preview</span>
-            </label>
-            <label class="flex cursor-pointer items-center gap-2">
-              <input v-model="silent" type="checkbox" class="accent-sky-500" />
-              <span>Gửi im lặng (không chuông)</span>
-            </label>
-            <label class="flex cursor-pointer items-center gap-2">
-              <input v-model="invertMedia" type="checkbox" class="accent-sky-500" />
-              <span>Đặt ảnh xuống dưới chữ (Invert Media)</span>
-            </label>
-          </div>
-
-          <!-- Target Picker -->
-          <div class="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <h3 class="text-xs font-bold tracking-wide text-slate-200 uppercase">
-                1. Chọn Tài khoản & Nhóm nhận bài
-              </h3>
-              <div class="flex rounded-lg bg-slate-950 p-0.5 text-[11px] font-semibold">
-                <button
-                  v-for="f in [
-                    { id: 'all', label: 'Tất cả' },
-                    { id: 'main', label: 'Bên ngoài' },
-                    { id: 'archived', label: 'Archive' },
-                  ]"
-                  :key="f.id"
-                  type="button"
-                  class="rounded-md px-2.5 py-0.5 transition"
-                  :class="
-                    dialogFolderFilter === f.id
-                      ? 'bg-sky-500 text-white'
-                      : 'text-slate-400 hover:text-slate-200'
-                  "
-                  @click="dialogFolderFilter = f.id as typeof dialogFolderFilter"
-                >
-                  {{ f.label }}
-                </button>
-              </div>
-            </div>
-            <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              <div>
-                <label class="mb-1 block text-[11px] text-slate-400">Tài khoản đăng</label>
-                <select
-                  v-model="pickerAccountId"
-                  class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100"
-                >
-                  <option v-for="acc in accountsStore.accounts" :key="acc.id" :value="acc.id">
-                    {{ acc.nick }} ({{ acc.status === 'online' ? 'Online' : acc.status }})
-                  </option>
-                </select>
-              </div>
-              <div>
-                <label class="mb-1 block text-[11px] text-slate-400">Lọc nhanh tên nhóm</label>
-                <input
-                  v-model="dialogSearch"
-                  type="text"
-                  placeholder="Gõ tên nhóm cần tìm..."
-                  class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 outline-none focus:border-sky-500"
-                />
-              </div>
-            </div>
-
-            <div class="flex flex-wrap items-end gap-2.5">
-              <div class="min-w-56 flex-1">
-                <label class="mb-1 block text-[11px] text-slate-400">
-                  Nhóm / Kênh ({{ accountDialogs.length }} nhóm có quyền đăng)
-                </label>
-                <select
-                  v-model="pickerDialogId"
-                  class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100"
-                >
-                  <option value="">-- Chọn nhóm / kênh --</option>
-                  <option v-for="dlg in accountDialogs" :key="dlg.id" :value="dlg.id">
-                    {{ dlg.pinned ? '📌 ' : '' }}{{ dlg.archived ? '[Archive] ' : '' }}{{ dlg.title }} ({{ dlg.type }}{{ dlg.isForum ? ' · Forum' : '' }})
-                  </option>
-                </select>
-              </div>
-
-              <div v-if="selectedDialog?.isForum && selectedDialog.topics.length > 0" class="w-48">
-                <label class="mb-1 block text-[11px] text-slate-400">Chủ đề (Forum Topic)</label>
-                <select
-                  v-model="pickerTopicId"
-                  class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100"
-                >
-                  <option v-for="t in selectedDialog.topics" :key="t.id" :value="t.id">
-                    # {{ t.title }}
-                  </option>
-                </select>
-              </div>
-
-              <button
-                type="button"
-                class="flex items-center gap-1 rounded-xl bg-slate-800 px-3.5 py-2 text-xs font-semibold text-sky-300 ring-1 ring-slate-700 hover:bg-slate-700 disabled:opacity-40"
-                :disabled="!selectedDialog"
-                @click="addTarget"
-              >
-                <Plus class="h-3.5 w-3.5" />
-                <span>Thêm đích</span>
-              </button>
-            </div>
-
-            <!-- Selected Targets Chips -->
-            <div v-if="targets.length > 0" class="flex flex-wrap gap-2 pt-1">
-              <div
-                v-for="(t, idx) in targets"
-                :key="`${t.accountId}-${t.chatId}-${t.topMsgId}`"
-                class="flex items-center gap-1.5 rounded-full border border-sky-500/30 bg-sky-500/10 py-1 pr-2 pl-1.5 text-xs text-sky-200"
-              >
-                <TelegramAvatar
-                  :account-id="t.accountId"
-                  :entity-id="t.chatId"
-                  :name="t.chatTitle"
-                  :fallback-color="accountsStore.getAccountById(t.accountId)?.color"
-                  size="xs"
-                />
-                <span class="font-semibold">{{ accountsStore.getAccountById(t.accountId)?.nick }}</span>
-                <span class="text-slate-400">→</span>
-                <span>{{ t.chatTitle }}</span>
-                <span v-if="t.topicTitle" class="text-sky-400">#{{ t.topicTitle }}</span>
-                <button
-                  type="button"
-                  class="ml-1 rounded-full p-0.5 text-slate-400 hover:bg-slate-800 hover:text-rose-400"
-                  @click="removeTarget(idx)"
-                >
-                  <X class="h-3 w-3" />
-                </button>
-              </div>
-            </div>
-            <p v-else class="text-[11px] text-slate-500">
-              Bạn có thể bấm <b>+ Thêm đích</b> để gộp nhiều nhóm / nhiều acc cùng lúc, hoặc chỉ chọn 1 nhóm ở trên rồi bấm gửi luôn.
-            </p>
-          </div>
-
-          <!-- Mode Selector -->
-          <div class="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
-            <h3 class="text-xs font-bold tracking-wide text-slate-200 uppercase">
-              2. Chế độ đăng / Hẹn giờ
-            </h3>
-
-            <div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
-              <button
-                type="button"
-                class="flex items-center gap-2 rounded-xl border p-3 text-left text-xs transition"
-                :class="
-                  dispatchMode === 'native_schedule'
-                    ? 'border-sky-500 bg-sky-500/15 text-white'
-                    : 'border-slate-800 bg-slate-950/60 text-slate-400 hover:border-slate-700'
-                "
-                @click="dispatchMode = 'native_schedule'"
-              >
-                <Clock class="h-4 w-4 shrink-0 text-sky-400" />
-                <div>
-                  <p class="font-semibold">Telegram Native</p>
-                  <p class="text-[10px] opacity-80">Tắt máy bài vẫn tự lên</p>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                class="flex items-center gap-2 rounded-xl border p-3 text-left text-xs transition"
-                :class="
-                  dispatchMode === 'recurring_campaign'
-                    ? 'border-sky-500 bg-sky-500/15 text-white'
-                    : 'border-slate-800 bg-slate-950/60 text-slate-400 hover:border-slate-700'
-                "
-                @click="dispatchMode = 'recurring_campaign'"
-              >
-                <Repeat class="h-4 w-4 shrink-0 text-emerald-400" />
-                <div>
-                  <p class="font-semibold">Lịch lặp / Đa nhóm</p>
-                  <p class="text-[10px] opacity-80">Hàng ngày, tuần, giãn cách</p>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                class="flex items-center gap-2 rounded-xl border p-3 text-left text-xs transition"
-                :class="
-                  dispatchMode === 'now'
-                    ? 'border-sky-500 bg-sky-500/15 text-white'
-                    : 'border-slate-800 bg-slate-950/60 text-slate-400 hover:border-slate-700'
-                "
-                @click="dispatchMode = 'now'"
-              >
-                <Send class="h-4 w-4 shrink-0 text-amber-400" />
-                <div>
-                  <p class="font-semibold">Đăng ngay</p>
-                  <p class="text-[10px] opacity-80">Gửi tức thì ngay lập tức</p>
-                </div>
-              </button>
-            </div>
-
-            <!-- Sub-form: Native Schedule -->
-            <div v-if="dispatchMode === 'native_schedule'" class="grid grid-cols-1 gap-3 sm:grid-cols-2 text-xs">
-              <div>
-                <label class="mb-1 block text-slate-400">Ngày & Giờ đăng (giờ máy tính của bạn)</label>
-                <input
-                  v-model="nativeDateTime"
-                  type="datetime-local"
-                  class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-sky-500"
-                />
-              </div>
-              <div>
-                <label class="mb-1 block text-slate-400">Lặp lại Native Telegram (tuỳ chọn)</label>
-                <select
-                  v-model.number="nativeRepeatSec"
-                  class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100"
-                >
-                  <option :value="0">Không lặp (chỉ đăng 1 lần)</option>
-                  <option :value="86400">Mỗi 24 giờ (Native)</option>
-                  <option :value="604800">Mỗi 7 ngày (Native)</option>
-                </select>
-              </div>
-            </div>
-
-            <!-- Sub-form: Recurring / Multi-group Campaign -->
-            <div v-if="dispatchMode === 'recurring_campaign'" class="space-y-3 text-xs">
-              <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label class="mb-1 block text-slate-400">Tên lịch hẹn</label>
-                  <input
-                    v-model="campaignName"
-                    type="text"
-                    placeholder="VD: Đăng menu sáng các nhóm chợ"
-                    class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100"
-                  />
-                </div>
-                <div>
-                  <label class="mb-1 block text-slate-400">Kiểu lịch</label>
-                  <select
-                    v-model="recurringType"
-                    class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100"
-                  >
-                    <option value="daily">Lặp hàng ngày theo khung giờ</option>
-                    <option value="weekly">Lặp theo thứ trong tuần</option>
-                    <option value="interval">Lặp định kỳ mỗi X phút</option>
-                    <option value="once_multi">Hẹn 1 lần (nhiều nhóm có giãn cách)</option>
-                  </select>
-                </div>
-              </div>
-
-              <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <div v-if="recurringType === 'daily' || recurringType === 'weekly'">
-                  <label class="mb-1 block text-slate-400">Giờ đăng (VN UTC+7)</label>
-                  <input
-                    v-model="timeOfDay"
-                    type="time"
-                    class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100"
-                  />
-                </div>
-                <div v-else-if="recurringType === 'interval'">
-                  <label class="mb-1 block text-slate-400">Lặp lại mỗi (phút)</label>
-                  <input
-                    v-model.number="intervalMinutes"
-                    type="number"
-                    min="5"
-                    class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100"
-                  />
-                </div>
-                <div v-else>
-                  <label class="mb-1 block text-slate-400">Ngày & Giờ chạy</label>
-                  <input
-                    v-model="onceMultiDateTime"
-                    type="datetime-local"
-                    class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100"
-                  />
-                </div>
-
-                <div>
-                  <label class="mb-1 block text-slate-400">Giãn cách tối thiểu (giây)</label>
-                  <input
-                    v-model.number="delayMinSec"
-                    type="number"
-                    min="2"
-                    class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100"
-                  />
-                </div>
-                <div>
-                  <label class="mb-1 block text-slate-400">Giãn cách tối đa (giây)</label>
-                  <input
-                    v-model.number="delayMaxSec"
-                    type="number"
-                    min="2"
-                    class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100"
-                  />
-                </div>
-              </div>
-
-              <div v-if="recurringType === 'weekly'">
-                <label class="mb-1.5 block text-slate-400">Chọn các ngày trong tuần</label>
-                <div class="flex flex-wrap gap-1.5">
-                  <button
-                    v-for="d in weekDays"
-                    :key="d.val"
-                    type="button"
-                    class="rounded-lg px-3 py-1.5 font-semibold transition"
-                    :class="
-                      daysOfWeek.includes(d.val)
-                        ? 'bg-sky-500 text-white'
-                        : 'bg-slate-800 text-slate-400 hover:text-white'
-                    "
-                    @click="toggleDay(d.val)"
-                  >
-                    {{ d.label }}
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <!-- Action Button -->
+      <!-- Selected Targets Quick Strip -->
+      <div
+        v-if="targets.length > 0"
+        class="flex shrink-0 items-center gap-2 border-b border-slate-800/80 bg-slate-950/90 px-5 py-2"
+      >
+        <span class="shrink-0 text-[11px] font-semibold text-slate-400">
+          Gửi tới ({{ targets.length }}):
+        </span>
+        <div class="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pb-0.5">
+          <div
+            v-for="t in targets"
+            :key="targetKey(t)"
+            class="flex shrink-0 items-center gap-1.5 rounded-full border border-sky-500/30 bg-sky-500/10 py-0.5 pr-1.5 pl-1 text-[11px] text-sky-200"
+          >
+            <TelegramAvatar
+              :account-id="t.accountId"
+              :entity-id="t.chatId"
+              :name="t.chatTitle"
+              :fallback-color="accountsStore.getAccountById(t.accountId)?.color"
+              size="xs"
+            />
+            <span
+              class="max-w-20 truncate font-semibold"
+              :style="{ color: accountsStore.getAccountById(t.accountId)?.color || '#38bdf8' }"
+            >
+              {{ accountsStore.getAccountById(t.accountId)?.nick }}
+            </span>
+            <span class="text-slate-500">→</span>
+            <span class="max-w-36 truncate text-slate-100">{{ t.chatTitle }}</span>
+            <span v-if="t.topicTitle" class="inline-flex items-center text-sky-400">
+              <Hash class="h-2.5 w-2.5" />{{ t.topicTitle }}
+            </span>
             <button
               type="button"
-              :disabled="submitting"
-              class="flex w-full items-center justify-center gap-2 rounded-xl bg-sky-500 py-3 text-sm font-bold text-white shadow-lg shadow-sky-500/20 transition hover:bg-sky-400 disabled:opacity-50"
-              @click="handleSubmit"
+              class="rounded-full p-0.5 text-slate-400 transition hover:bg-slate-800 hover:text-rose-400"
+              title="Gỡ đích này"
+              @click="removeTarget(t)"
             >
-              <Loader2 v-if="submitting" class="h-4 w-4 animate-spin" />
-              <CalendarClock v-else-if="dispatchMode !== 'now'" class="h-4 w-4" />
-              <Send v-else class="h-4 w-4" />
-              <span v-if="dispatchMode === 'now'">Đăng bài ngay</span>
-              <span v-else-if="dispatchMode === 'native_schedule'">
-                Đẩy lịch hẹn lên Telegram (Native Schedule)
-              </span>
-              <span v-else>Lưu & Kích hoạt lịch định kỳ</span>
+              <X class="h-3 w-3" />
             </button>
           </div>
         </div>
+        <button
+          type="button"
+          class="shrink-0 text-[11px] font-medium text-slate-500 transition hover:text-rose-400"
+          @click="clearAllTargets"
+        >
+          Xoá hết
+        </button>
+      </div>
 
-        <!-- Right Column: Live Telegram Preview + Templates -->
-        <div class="space-y-5 lg:col-span-5">
-          <TelegramPreview
-            :html="html"
-            :attachments="attachments"
-            :sender-name="previewSender?.nick"
-            :sender-color="previewSender?.color"
-            :link-preview="linkPreview"
-            :invert-media="invertMedia"
-            :scheduled-label="previewScheduleLabel"
-          />
+      <!-- Main Body: Scrollable Editor + Docked Right Inspector -->
+      <div class="relative flex min-h-0 flex-1 overflow-hidden">
+        <!-- Editor & Dispatch Settings -->
+        <div class="min-w-0 flex-1 overflow-y-auto p-5">
+          <div class="mx-auto max-w-4xl space-y-4">
+            <!-- Rich Telegram Editor -->
+            <TelegramEditor
+              v-model="html"
+              v-model:attachments="attachments"
+              v-model:link-preview="linkPreview"
+              v-model:silent="silent"
+              v-model:invert-media="invertMedia"
+              :is-premium="Boolean(previewSender?.isPremium)"
+            />
 
-          <!-- Saved Post Templates -->
-          <div class="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
-            <div class="mb-3 flex items-center justify-between">
-              <div class="flex items-center gap-2">
-                <FileText class="h-4 w-4 text-sky-400" />
-                <h3 class="text-xs font-bold tracking-wide text-slate-200 uppercase">
-                  Kho bài mẫu ({{ schedulesStore.templates.length }})
-                </h3>
+            <!-- Mode & Schedule Card -->
+            <div class="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <h2 class="text-xs font-bold tracking-wide text-slate-200 uppercase">
+                  Chế độ đăng & Hẹn giờ
+                </h2>
+                <span v-if="previewScheduleLabel" class="text-[11px] font-medium text-sky-300">
+                  ⏰ {{ previewScheduleLabel }}
+                </span>
+              </div>
+
+              <!-- 3-Mode Selector -->
+              <div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <button
+                  type="button"
+                  class="flex items-center gap-2.5 rounded-xl border p-3 text-left text-xs transition"
+                  :class="
+                    dispatchMode === 'native_schedule'
+                      ? 'border-sky-500 bg-sky-500/15 text-white ring-1 ring-inset ring-sky-500/30'
+                      : 'border-slate-800 bg-slate-950/60 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                  "
+                  @click="dispatchMode = 'native_schedule'"
+                >
+                  <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-sky-500/15 text-sky-400">
+                    <Clock class="h-4 w-4" />
+                  </div>
+                  <div class="min-w-0">
+                    <p class="truncate font-semibold">Telegram Native</p>
+                    <p class="truncate text-[10px] opacity-80">Tắt máy bài vẫn tự lên</p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  class="flex items-center gap-2.5 rounded-xl border p-3 text-left text-xs transition"
+                  :class="
+                    dispatchMode === 'recurring_campaign'
+                      ? 'border-emerald-500 bg-emerald-500/15 text-white ring-1 ring-inset ring-emerald-500/30'
+                      : 'border-slate-800 bg-slate-950/60 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                  "
+                  @click="dispatchMode = 'recurring_campaign'"
+                >
+                  <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-400">
+                    <Repeat class="h-4 w-4" />
+                  </div>
+                  <div class="min-w-0">
+                    <p class="truncate font-semibold">Lịch lặp / Đa nhóm</p>
+                    <p class="truncate text-[10px] opacity-80">Hàng ngày, tuần, giãn cách</p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  class="flex items-center gap-2.5 rounded-xl border p-3 text-left text-xs transition"
+                  :class="
+                    dispatchMode === 'now'
+                      ? 'border-amber-500 bg-amber-500/15 text-white ring-1 ring-inset ring-amber-500/30'
+                      : 'border-slate-800 bg-slate-950/60 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                  "
+                  @click="dispatchMode = 'now'"
+                >
+                  <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-400">
+                    <Send class="h-4 w-4" />
+                  </div>
+                  <div class="min-w-0">
+                    <p class="truncate font-semibold">Đăng ngay</p>
+                    <p class="truncate text-[10px] opacity-80">Gửi tức thì ngay lập tức</p>
+                  </div>
+                </button>
+              </div>
+
+              <!-- Sub-form: Native Schedule -->
+              <div v-if="dispatchMode === 'native_schedule'" class="space-y-3 text-xs">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <span class="mr-1 text-[11px] text-slate-400">Chọn nhanh:</span>
+                  <button
+                    v-for="p in quickNativePresets"
+                    :key="p.id"
+                    type="button"
+                    class="rounded-lg border border-slate-800 bg-slate-950/80 px-2.5 py-1 text-[11px] font-medium text-slate-300 transition hover:border-sky-500/50 hover:bg-sky-500/10 hover:text-sky-300"
+                    @click="applyQuickNativeTime(p.id)"
+                  >
+                    {{ p.label }}
+                  </button>
+                </div>
+
+                <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label class="mb-1 block text-[11px] text-slate-400">
+                      Ngày & Giờ đăng (giờ máy tính của bạn)
+                    </label>
+                    <input
+                      v-model="nativeDateTime"
+                      type="datetime-local"
+                      class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-sky-500"
+                    />
+                  </div>
+                  <div>
+                    <label class="mb-1 block text-[11px] text-slate-400">
+                      Lặp lại Native Telegram (tuỳ chọn)
+                    </label>
+                    <select
+                      v-model.number="nativeRepeatSec"
+                      class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-sky-500"
+                    >
+                      <option :value="0">Không lặp (chỉ đăng 1 lần)</option>
+                      <option :value="86400">Mỗi 24 giờ (Native)</option>
+                      <option :value="604800">Mỗi 7 ngày (Native)</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Sub-form: Recurring / Multi-group Campaign -->
+              <div v-if="dispatchMode === 'recurring_campaign'" class="space-y-3 text-xs">
+                <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label class="mb-1 block text-[11px] text-slate-400">Tên lịch hẹn</label>
+                    <input
+                      v-model="campaignName"
+                      type="text"
+                      placeholder="VD: Đăng menu sáng các nhóm chợ"
+                      class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-sky-500"
+                    />
+                  </div>
+                  <div>
+                    <label class="mb-1 block text-[11px] text-slate-400">Kiểu lịch</label>
+                    <select
+                      v-model="recurringType"
+                      class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-sky-500"
+                    >
+                      <option value="daily">Lặp hàng ngày theo khung giờ</option>
+                      <option value="weekly">Lặp theo thứ trong tuần</option>
+                      <option value="interval">Lặp định kỳ mỗi X phút</option>
+                      <option value="once_multi">Hẹn 1 lần (nhiều nhóm có giãn cách)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div v-if="recurringType === 'daily' || recurringType === 'weekly'">
+                    <label class="mb-1 block text-[11px] text-slate-400">Giờ đăng (VN UTC+7)</label>
+                    <input
+                      v-model="timeOfDay"
+                      type="time"
+                      class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-sky-500"
+                    />
+                  </div>
+                  <div v-else-if="recurringType === 'interval'">
+                    <label class="mb-1 block text-[11px] text-slate-400">Lặp lại mỗi (phút)</label>
+                    <input
+                      v-model.number="intervalMinutes"
+                      type="number"
+                      min="5"
+                      class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-sky-500"
+                    />
+                  </div>
+                  <div v-else>
+                    <label class="mb-1 block text-[11px] text-slate-400">Ngày & Giờ chạy</label>
+                    <input
+                      v-model="onceMultiDateTime"
+                      type="datetime-local"
+                      class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-sky-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label class="mb-1 block text-[11px] text-slate-400">Giãn cách tối thiểu (giây)</label>
+                    <input
+                      v-model.number="delayMinSec"
+                      type="number"
+                      min="2"
+                      class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-sky-500"
+                    />
+                  </div>
+                  <div>
+                    <label class="mb-1 block text-[11px] text-slate-400">Giãn cách tối đa (giây)</label>
+                    <input
+                      v-model.number="delayMaxSec"
+                      type="number"
+                      min="2"
+                      class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-sky-500"
+                    />
+                  </div>
+                </div>
+
+                <div v-if="recurringType === 'weekly'">
+                  <label class="mb-1.5 block text-[11px] text-slate-400">Chọn các ngày trong tuần</label>
+                  <div class="flex flex-wrap gap-1.5">
+                    <button
+                      v-for="d in weekDays"
+                      :key="d.val"
+                      type="button"
+                      class="rounded-lg px-3 py-1.5 font-semibold transition"
+                      :class="
+                        daysOfWeek.includes(d.val)
+                          ? 'bg-sky-500 text-white shadow-sm shadow-sky-500/20'
+                          : 'bg-slate-800 text-slate-400 hover:text-white'
+                      "
+                      @click="toggleDay(d.val)"
+                    >
+                      {{ d.label }}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Sub-form: Immediate Send Info -->
+              <div
+                v-if="dispatchMode === 'now'"
+                class="flex items-start gap-2.5 rounded-xl border border-slate-800 bg-slate-950/70 px-3.5 py-2.5 text-xs text-slate-300"
+              >
+                <Info class="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                <p class="leading-relaxed">
+                  Bài viết sẽ được gửi ngay tới
+                  <b class="text-white">{{ targets.length }} nhóm đích</b> ngay khi bạn bấm nút bên dưới.
+                  <span v-if="targets.length > 3" class="text-amber-300">
+                    Mẹo: Khi rải nhiều nhóm cùng lúc, bạn có thể chuyển sang tab <b>Lịch lặp / Đa nhóm → Hẹn 1 lần</b> để tự giãn cách tự nhiên chống FloodWait.
+                  </span>
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right Inspector (Docked on xl+, Slide-over on < xl) -->
+        <aside
+          v-if="inspectorOpen"
+          class="hidden h-full w-[360px] shrink-0 flex-col border-l border-slate-800 bg-slate-900/50 xl:flex 2xl:w-[400px]"
+        >
+          <!-- Segmented Switcher: Preview | Templates -->
+          <div class="shrink-0 border-b border-slate-800 p-2.5">
+            <div class="grid grid-cols-2 gap-1 rounded-xl bg-slate-950/90 p-1 text-xs font-semibold">
+              <button
+                type="button"
+                class="flex items-center justify-center gap-1.5 rounded-lg py-1.5 transition"
+                :class="
+                  inspectorTab === 'preview'
+                    ? 'bg-slate-800 text-white shadow'
+                    : 'text-slate-400 hover:text-slate-200'
+                "
+                @click="inspectorTab = 'preview'"
+              >
+                <Eye class="h-3.5 w-3.5 text-sky-400" />
+                <span>Xem trước</span>
+              </button>
+              <button
+                type="button"
+                class="flex items-center justify-center gap-1.5 rounded-lg py-1.5 transition"
+                :class="
+                  inspectorTab === 'templates'
+                    ? 'bg-slate-800 text-white shadow'
+                    : 'text-slate-400 hover:text-slate-200'
+                "
+                @click="inspectorTab = 'templates'"
+              >
+                <FileText class="h-3.5 w-3.5 text-sky-400" />
+                <span>Bài mẫu ({{ schedulesStore.templates.length }})</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Tab 1: Live Telegram Preview -->
+          <div v-if="inspectorTab === 'preview'" class="min-h-0 flex-1">
+            <TelegramPreview
+              :html="html"
+              :attachments="attachments"
+              :sender-account-id="previewSender?.id"
+              :sender-name="previewSender?.nick"
+              :sender-color="previewSender?.color"
+              :sender-has-photo="previewSender?.hasPhoto"
+              :target-chat-id="primaryTarget?.chatId"
+              :target-title="primaryTarget?.chatTitle"
+              :target-topic="primaryTarget?.topicTitle"
+              :link-preview="linkPreview"
+              :silent="silent"
+              :invert-media="invertMedia"
+              :scheduled-label="previewScheduleLabel"
+              :full-height="true"
+            />
+          </div>
+
+          <!-- Tab 2: Templates Library -->
+          <div v-else class="flex min-h-0 flex-1 flex-col">
+            <div class="border-b border-slate-800 p-3">
+              <div class="relative">
+                <Search class="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+                <input
+                  v-model="templateSearch"
+                  type="text"
+                  placeholder="Tìm kiếm bài mẫu..."
+                  class="w-full rounded-xl border border-slate-800 bg-slate-950/90 py-2 pr-3 pl-8 text-xs text-slate-100 placeholder-slate-500 outline-none focus:border-sky-500"
+                />
               </div>
             </div>
 
-            <div
-              v-if="schedulesStore.templates.length === 0"
-              class="rounded-xl border border-dashed border-slate-800 py-6 text-center text-xs text-slate-500"
-            >
-              Chưa có mẫu bài nào. Bấm <b>Lưu thành bài mẫu</b> ở góc trên để lưu dùng lại.
+            <div class="flex-1 space-y-2 overflow-y-auto p-3">
+              <div
+                v-if="filteredTemplates.length === 0"
+                class="rounded-xl border border-dashed border-slate-800 px-4 py-10 text-center text-xs text-slate-500"
+              >
+                <FileText class="mx-auto mb-2 h-7 w-7 opacity-40" />
+                <p class="font-medium text-slate-400">Chưa có bài mẫu nào</p>
+                <p class="mt-1">Bấm <b>Lưu mẫu</b> ở thanh trên để lưu bài dùng lại nhiều lần.</p>
+              </div>
+
+              <div
+                v-for="tpl in filteredTemplates"
+                :key="tpl.id"
+                class="rounded-xl border border-slate-800 bg-slate-950/70 p-3 text-xs transition hover:border-slate-700"
+              >
+                <div class="flex items-start justify-between gap-2">
+                  <div class="min-w-0 flex-1">
+                    <p class="truncate font-semibold text-slate-100">{{ tpl.title }}</p>
+                    <p class="mt-0.5 text-[10px] text-slate-400">
+                      {{ tpl.category }} · {{ tpl.attachments?.length || 0 }} media
+                    </p>
+                  </div>
+                  <div class="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      class="flex items-center gap-1 rounded-lg bg-sky-500/15 px-2.5 py-1 text-[11px] font-semibold text-sky-300 transition hover:bg-sky-500/25"
+                      @click="loadTemplate(tpl)"
+                    >
+                      <Check class="h-3 w-3" />
+                      <span>Dùng</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="rounded-lg p-1 text-slate-500 transition hover:bg-slate-800 hover:text-rose-400"
+                      title="Xoá bài mẫu"
+                      @click="schedulesStore.deleteTemplate(tpl.id)"
+                    >
+                      <Trash2 class="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+                <p
+                  v-if="extractPlainText(tpl.html)"
+                  class="mt-2 line-clamp-2 text-[11px] leading-relaxed text-slate-400"
+                >
+                  {{ extractPlainText(tpl.html) }}
+                </p>
+              </div>
+            </div>
+          </div>
+        </aside>
+
+        <!-- Mobile / Compact (< xl) Slide-Over Inspector -->
+        <div
+          v-if="mobileInspectorOpen"
+          class="fixed inset-0 z-40 flex justify-end bg-black/65 backdrop-blur-xs xl:hidden"
+          @click.self="mobileInspectorOpen = false"
+        >
+          <div class="flex h-full w-[380px] max-w-[92vw] flex-col border-l border-slate-700 bg-slate-900 shadow-2xl">
+            <div class="flex items-center justify-between gap-2 border-b border-slate-800 p-2.5">
+              <div class="grid flex-1 grid-cols-2 gap-1 rounded-xl bg-slate-950/90 p-1 text-xs font-semibold">
+                <button
+                  type="button"
+                  class="rounded-lg py-1.5 transition"
+                  :class="inspectorTab === 'preview' ? 'bg-slate-800 text-white' : 'text-slate-400'"
+                  @click="inspectorTab = 'preview'"
+                >
+                  Xem trước
+                </button>
+                <button
+                  type="button"
+                  class="rounded-lg py-1.5 transition"
+                  :class="inspectorTab === 'templates' ? 'bg-slate-800 text-white' : 'text-slate-400'"
+                  @click="inspectorTab = 'templates'"
+                >
+                  Bài mẫu ({{ schedulesStore.templates.length }})
+                </button>
+              </div>
+              <button
+                type="button"
+                class="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+                @click="mobileInspectorOpen = false"
+              >
+                <X class="h-4 w-4" />
+              </button>
             </div>
 
-            <div v-else class="max-h-72 space-y-2 overflow-y-auto">
-              <div
-                v-for="tpl in schedulesStore.templates"
-                :key="tpl.id"
-                class="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2.5 text-xs"
-              >
-                <div class="min-w-0 flex-1">
-                  <p class="truncate font-semibold text-slate-100">{{ tpl.title }}</p>
-                  <p class="text-[11px] text-slate-500">
-                    {{ tpl.category }} · {{ tpl.attachments?.length || 0 }} media
+            <div v-if="inspectorTab === 'preview'" class="min-h-0 flex-1">
+              <TelegramPreview
+                :html="html"
+                :attachments="attachments"
+                :sender-account-id="previewSender?.id"
+                :sender-name="previewSender?.nick"
+                :sender-color="previewSender?.color"
+                :sender-has-photo="previewSender?.hasPhoto"
+                :target-chat-id="primaryTarget?.chatId"
+                :target-title="primaryTarget?.chatTitle"
+                :target-topic="primaryTarget?.topicTitle"
+                :link-preview="linkPreview"
+                :silent="silent"
+                :invert-media="invertMedia"
+                :scheduled-label="previewScheduleLabel"
+                :full-height="true"
+              />
+            </div>
+
+            <div v-else class="flex min-h-0 flex-1 flex-col">
+              <div class="border-b border-slate-800 p-3">
+                <div class="relative">
+                  <Search class="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+                  <input
+                    v-model="templateSearch"
+                    type="text"
+                    placeholder="Tìm kiếm bài mẫu..."
+                    class="w-full rounded-xl border border-slate-800 bg-slate-950/90 py-2 pr-3 pl-8 text-xs text-slate-100 placeholder-slate-500 outline-none focus:border-sky-500"
+                  />
+                </div>
+              </div>
+              <div class="flex-1 space-y-2 overflow-y-auto p-3">
+                <div
+                  v-if="filteredTemplates.length === 0"
+                  class="py-10 text-center text-xs text-slate-500"
+                >
+                  Chưa có bài mẫu nào.
+                </div>
+                <div
+                  v-for="tpl in filteredTemplates"
+                  :key="tpl.id"
+                  class="rounded-xl border border-slate-800 bg-slate-950/70 p-3 text-xs"
+                >
+                  <div class="flex items-start justify-between gap-2">
+                    <div class="min-w-0 flex-1">
+                      <p class="truncate font-semibold text-slate-100">{{ tpl.title }}</p>
+                      <p class="mt-0.5 text-[10px] text-slate-400">
+                        {{ tpl.category }} · {{ tpl.attachments?.length || 0 }} media
+                      </p>
+                    </div>
+                    <div class="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        class="flex items-center gap-1 rounded-lg bg-sky-500/15 px-2.5 py-1 text-[11px] font-semibold text-sky-300 hover:bg-sky-500/25"
+                        @click="loadTemplate(tpl)"
+                      >
+                        <Check class="h-3 w-3" />
+                        <span>Dùng</span>
+                      </button>
+                      <button
+                        type="button"
+                        class="rounded-lg p-1 text-slate-500 hover:bg-slate-800 hover:text-rose-400"
+                        title="Xoá bài mẫu"
+                        @click="schedulesStore.deleteTemplate(tpl.id)"
+                      >
+                        <Trash2 class="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  <p
+                    v-if="extractPlainText(tpl.html)"
+                    class="mt-2 line-clamp-2 text-[11px] leading-relaxed text-slate-400"
+                  >
+                    {{ extractPlainText(tpl.html) }}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  class="flex items-center gap-1 rounded-lg bg-sky-500/15 px-2.5 py-1 text-[11px] font-medium text-sky-300 hover:bg-sky-500/25"
-                  @click="loadTemplate(tpl)"
-                >
-                  <Check class="h-3 w-3" />
-                  <span>Dùng</span>
-                </button>
-                <button
-                  type="button"
-                  class="rounded-lg p-1.5 text-slate-500 hover:bg-slate-800 hover:text-rose-400"
-                  @click="schedulesStore.deleteTemplate(tpl.id)"
-                >
-                  <Trash2 class="h-3.5 w-3.5" />
-                </button>
               </div>
             </div>
           </div>
         </div>
       </div>
-    </div>
+
+      <!-- Sticky Bottom Dispatch Dock (mirrors ChatWindow composer dock) -->
+      <footer class="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-slate-800 bg-slate-900/95 px-5 py-3">
+        <div class="flex min-w-0 flex-wrap items-center gap-3 text-xs">
+          <div
+            v-if="isOverLimit"
+            class="flex items-center gap-1.5 font-semibold text-rose-400"
+          >
+            <AlertCircle class="h-4 w-4 shrink-0" />
+            <span>Vượt quá giới hạn {{ charLimit }} ký tự ({{ plainLength }}/{{ charLimit }})</span>
+          </div>
+          <template v-else>
+            <span
+              class="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-semibold"
+              :class="
+                targets.length > 0
+                  ? 'bg-emerald-500/15 text-emerald-300'
+                  : 'bg-amber-500/15 text-amber-300'
+              "
+            >
+              <Check v-if="targets.length > 0" class="h-3.5 w-3.5" />
+              <AlertCircle v-else class="h-3.5 w-3.5" />
+              <span>
+                {{
+                  targets.length > 0
+                    ? `Sẵn sàng gửi tới ${targets.length} đích (${uniqueAccountCount} nick)`
+                    : 'Hãy tích chọn nhóm đích ở cột giữa'
+                }}
+              </span>
+            </span>
+            <span v-if="previewScheduleLabel" class="hidden truncate text-slate-400 md:inline">
+              · {{ previewScheduleLabel }}
+            </span>
+          </template>
+        </div>
+
+        <button
+          type="button"
+          :disabled="submitting || isOverLimit"
+          class="flex items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-bold text-white shadow-lg transition disabled:opacity-45"
+          :class="
+            dispatchMode === 'recurring_campaign'
+              ? 'bg-emerald-500 shadow-emerald-500/20 hover:bg-emerald-400'
+              : dispatchMode === 'now'
+                ? 'bg-amber-500 text-slate-950 shadow-amber-500/20 hover:bg-amber-400'
+                : 'bg-sky-500 shadow-sky-500/20 hover:bg-sky-400'
+          "
+          @click="handleSubmit"
+        >
+          <Loader2 v-if="submitting" class="h-4 w-4 animate-spin" />
+          <CalendarClock v-else-if="dispatchMode !== 'now'" class="h-4 w-4" />
+          <Send v-else class="h-4 w-4" />
+          <span v-if="dispatchMode === 'now'">
+            Đăng ngay{{ targets.length > 0 ? ` (${targets.length})` : '' }}
+          </span>
+          <span v-else-if="dispatchMode === 'native_schedule'">
+            Đẩy lịch lên Telegram{{ targets.length > 0 ? ` (${targets.length})` : '' }}
+          </span>
+          <span v-else>
+            Lưu & Kích hoạt lịch{{ targets.length > 0 ? ` (${targets.length})` : '' }}
+          </span>
+        </button>
+      </footer>
+    </section>
   </div>
 </template>

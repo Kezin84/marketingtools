@@ -1,58 +1,281 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
+  ArrowDownUp,
+  BellOff,
   Bold,
   Code,
+  Code2,
   EyeOff,
   FileCode2,
+  FileText,
+  Film,
+  Globe,
   ImagePlus,
   Italic,
   Link2,
   Loader2,
   Quote,
+  RemoveFormatting,
+  Sparkles,
   Strikethrough,
   Trash2,
   Underline,
-  FileText,
-  Film,
-  Sparkles,
+  UploadCloud,
 } from 'lucide-vue-next';
 import { buildUploadedMediaUrl, uploadMediaFiles } from '@/config/firebase';
 import { useAuthStore } from '@/stores/auth';
 import { useToastStore } from '@/stores/toast';
 import type { MediaAttachment } from '@/types';
-import { extractPlainText, getTelegramCharLimit } from '@/utils/telegramFormat';
+import {
+  extractPlainText,
+  getTelegramCharLimit,
+  sanitizePastedHtmlToTelegramHtml,
+  serializeEditorDomToTelegramHtml,
+  telegramHtmlToEditorHtml,
+} from '@/utils/telegramFormat';
 import { formatFileSize } from '@/utils/time';
 
-const props = defineProps<{
-  modelValue: string;
-  attachments: MediaAttachment[];
-  isPremium?: boolean;
-}>();
+const props = withDefaults(
+  defineProps<{
+    modelValue: string;
+    attachments: MediaAttachment[];
+    isPremium?: boolean;
+    linkPreview?: boolean;
+    silent?: boolean;
+    invertMedia?: boolean;
+  }>(),
+  {
+    isPremium: false,
+    linkPreview: true,
+    silent: false,
+    invertMedia: false,
+  }
+);
 
 const emit = defineEmits<{
   (e: 'update:modelValue', v: string): void;
   (e: 'update:attachments', v: MediaAttachment[]): void;
+  (e: 'update:linkPreview', v: boolean): void;
+  (e: 'update:silent', v: boolean): void;
+  (e: 'update:invertMedia', v: boolean): void;
 }>();
 
 const authStore = useAuthStore();
 const toast = useToastStore();
 
-const textareaRef = ref<HTMLTextAreaElement | null>(null);
+const editorRef = ref<HTMLDivElement | null>(null);
+const rawTextareaRef = ref<HTMLTextAreaElement | null>(null);
 const fileInputRef = ref<HTMLInputElement | null>(null);
+const linkUrlInputRef = ref<HTMLInputElement | null>(null);
+
+const rawHtmlMode = ref(false);
 const uploading = ref(false);
+const draggingFiles = ref(false);
 const showLinkInput = ref(false);
 const linkUrl = ref('https://');
 const linkText = ref('');
 
+let lastSyncedHtml = '';
+let savedRange: Range | null = null;
+
+// Active format highlights tracked from caret/selection inside WYSIWYG editor
+const activeFormats = ref({
+  bold: false,
+  italic: false,
+  underline: false,
+  strike: false,
+  spoiler: false,
+  quote: false,
+  quoteExpandable: false,
+  code: false,
+  pre: false,
+  link: false,
+});
+
 const plainLength = computed(() => extractPlainText(props.modelValue).length);
+const isEmpty = computed(() => plainLength.value === 0);
 const charLimit = computed(() =>
   getTelegramCharLimit(props.attachments.length > 0, props.isPremium)
 );
 const isOverLimit = computed(() => plainLength.value > charLimit.value);
 
-function wrapSelection(openTag: string, closeTag: string, placeholder = 'nội dung') {
-  const el = textareaRef.value;
+function loadHtmlIntoEditor(telegramHtml: string) {
+  const el = editorRef.value;
+  if (!el) return;
+  el.innerHTML = telegramHtmlToEditorHtml(telegramHtml || '');
+  lastSyncedHtml = telegramHtml || '';
+}
+
+function syncFromEditor() {
+  const el = editorRef.value;
+  if (!el) return;
+  const serialized = serializeEditorDomToTelegramHtml(el);
+  lastSyncedHtml = serialized;
+  if (serialized !== props.modelValue) {
+    emit('update:modelValue', serialized);
+  }
+  updateActiveFormats();
+}
+
+watch(
+  () => props.modelValue,
+  (val) => {
+    if (rawHtmlMode.value) return;
+    if ((val || '') !== lastSyncedHtml) {
+      loadHtmlIntoEditor(val || '');
+    }
+  }
+);
+
+watch(rawHtmlMode, async (isRaw) => {
+  if (!isRaw) {
+    await nextTick();
+    loadHtmlIntoEditor(props.modelValue || '');
+  }
+});
+
+function isSelectionInsideEditor(): boolean {
+  const el = editorRef.value;
+  const sel = window.getSelection();
+  if (!el || !sel || sel.rangeCount === 0) return false;
+  return el.contains(sel.anchorNode) && el.contains(sel.focusNode);
+}
+
+function getEditorRange(): Range | null {
+  const el = editorRef.value;
+  if (!el) return null;
+  const sel = window.getSelection();
+  if (sel && sel.rangeCount > 0 && el.contains(sel.anchorNode) && el.contains(sel.focusNode)) {
+    return sel.getRangeAt(0);
+  }
+  // Focus at end of editor if not currently focused
+  el.focus();
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  range.collapse(false);
+  sel?.removeAllRanges();
+  sel?.addRange(range);
+  return range;
+}
+
+function findAncestor(predicate: (el: HTMLElement) => boolean): HTMLElement | null {
+  const root = editorRef.value;
+  const sel = window.getSelection();
+  if (!root || !sel || sel.rangeCount === 0) return null;
+  let node: Node | null = sel.getRangeAt(0).commonAncestorContainer;
+  while (node && node !== root) {
+    if (node.nodeType === Node.ELEMENT_NODE && predicate(node as HTMLElement)) {
+      return node as HTMLElement;
+    }
+    node = node.parentNode;
+  }
+  return null;
+}
+
+function updateActiveFormats() {
+  if (rawHtmlMode.value || !isSelectionInsideEditor()) {
+    activeFormats.value = {
+      bold: false,
+      italic: false,
+      underline: false,
+      strike: false,
+      spoiler: false,
+      quote: false,
+      quoteExpandable: false,
+      code: false,
+      pre: false,
+      link: false,
+    };
+    return;
+  }
+
+  const quoteEl = findAncestor((el) => el.tagName.toLowerCase() === 'blockquote');
+  const isExpandable = Boolean(
+    quoteEl && (quoteEl.hasAttribute('expandable') || quoteEl.dataset.expandable === 'true')
+  );
+
+  let bold = false;
+  let italic = false;
+  let underline = false;
+  let strike = false;
+  try {
+    bold = document.queryCommandState('bold');
+    italic = document.queryCommandState('italic');
+    underline = document.queryCommandState('underline');
+    strike = document.queryCommandState('strikeThrough');
+  } catch {
+    // Fallback to ancestor checks
+  }
+
+  activeFormats.value = {
+    bold: bold || Boolean(findAncestor((el) => ['b', 'strong'].includes(el.tagName.toLowerCase()))),
+    italic: italic || Boolean(findAncestor((el) => ['i', 'em'].includes(el.tagName.toLowerCase()))),
+    underline: underline || Boolean(findAncestor((el) => ['u', 'ins'].includes(el.tagName.toLowerCase()))),
+    strike:
+      strike ||
+      Boolean(findAncestor((el) => ['s', 'del', 'strike'].includes(el.tagName.toLowerCase()))),
+    spoiler: Boolean(
+      findAncestor(
+        (el) =>
+          el.dataset.tgSpoiler === 'true' ||
+          el.tagName.toLowerCase() === 'tg-spoiler'
+      )
+    ),
+    quote: Boolean(quoteEl) && !isExpandable,
+    quoteExpandable: isExpandable,
+    code: Boolean(findAncestor((el) => el.tagName.toLowerCase() === 'code')),
+    pre: Boolean(findAncestor((el) => el.tagName.toLowerCase() === 'pre')),
+    link: Boolean(findAncestor((el) => el.tagName.toLowerCase() === 'a')),
+  };
+}
+
+function unwrapElement(el: HTMLElement) {
+  const parent = el.parentNode;
+  if (!parent) return;
+  const firstChild = el.firstChild;
+  const lastChild = el.lastChild;
+  while (el.firstChild) {
+    parent.insertBefore(el.firstChild, el);
+  }
+  parent.removeChild(el);
+
+  // Keep selection over the unwrapped content
+  if (firstChild && lastChild) {
+    const sel = window.getSelection();
+    if (sel) {
+      const range = document.createRange();
+      range.setStartBefore(firstChild);
+      range.setEndAfter(lastChild);
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
+  }
+}
+
+function ensureTrailingLineAfterBlock(blockEl: HTMLElement) {
+  const root = editorRef.value;
+  if (!root) return;
+  if (!blockEl.nextSibling) {
+    const line = document.createElement('div');
+    line.appendChild(document.createElement('br'));
+    root.appendChild(line);
+  }
+}
+
+function placeCaretInside(el: HTMLElement, selectAll = false) {
+  const sel = window.getSelection();
+  if (!sel) return;
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  if (!selectAll) range.collapse(false);
+  sel.removeAllRanges();
+  sel.addRange(range);
+}
+
+// --- Raw HTML fallback helpers (only when user switches to </> HTML mode) ---
+function wrapRawSelection(openTag: string, closeTag: string, placeholder = 'nội dung') {
+  const el = rawTextareaRef.value;
   const val = props.modelValue || '';
   if (!el) {
     emit('update:modelValue', `${val}${openTag}${placeholder}${closeTag}`);
@@ -61,55 +284,401 @@ function wrapSelection(openTag: string, closeTag: string, placeholder = 'nội d
   const start = el.selectionStart ?? val.length;
   const end = el.selectionEnd ?? val.length;
   const selected = val.slice(start, end) || placeholder;
-  const next = val.slice(0, start) + openTag + selected + closeTag + val.slice(end);
-  emit('update:modelValue', next);
+  emit('update:modelValue', val.slice(0, start) + openTag + selected + closeTag + val.slice(end));
   requestAnimationFrame(() => {
     el.focus();
-    const pos = start + openTag.length + selected.length;
-    el.setSelectionRange(start + openTag.length, pos);
+    el.setSelectionRange(start + openTag.length, start + openTag.length + selected.length);
   });
+}
+
+// --- WYSIWYG Formatting Commands ---
+function applyStandardFormat(cmd: 'bold' | 'italic' | 'underline' | 'strikeThrough') {
+  if (rawHtmlMode.value) {
+    const map = {
+      bold: ['<b>', '</b>', 'chữ đậm'],
+      italic: ['<i>', '</i>', 'chữ nghiêng'],
+      underline: ['<u>', '</u>', 'gạch chân'],
+      strikeThrough: ['<s>', '</s>', 'gạch ngang'],
+    } as const;
+    const [openTag, closeTag, placeholder] = map[cmd];
+    wrapRawSelection(openTag, closeTag, placeholder);
+    return;
+  }
+
+  const range = getEditorRange();
+  if (!range) return;
+  try {
+    document.execCommand('styleWithCSS', false, 'false');
+    document.execCommand(cmd, false);
+  } catch {
+    // Fallback ignored
+  }
+  syncFromEditor();
+}
+
+function toggleInlineElement(
+  kind: 'spoiler' | 'code',
+  placeholder: string
+) {
+  if (rawHtmlMode.value) {
+    if (kind === 'spoiler') {
+      wrapRawSelection('<tg-spoiler>', '</tg-spoiler>', placeholder);
+    } else {
+      wrapRawSelection('<code>', '</code>', placeholder);
+    }
+    return;
+  }
+
+  const existing = findAncestor((el) =>
+    kind === 'spoiler'
+      ? el.dataset.tgSpoiler === 'true' || el.tagName.toLowerCase() === 'tg-spoiler'
+      : el.tagName.toLowerCase() === 'code'
+  );
+  if (existing) {
+    unwrapElement(existing);
+    syncFromEditor();
+    return;
+  }
+
+  const range = getEditorRange();
+  if (!range) return;
+
+  const wrapper =
+    kind === 'spoiler' ? document.createElement('span') : document.createElement('code');
+  if (kind === 'spoiler') {
+    wrapper.className = 'editor-spoiler';
+    wrapper.dataset.tgSpoiler = 'true';
+    wrapper.title = 'Spoiler (Ẩn chữ trên Telegram)';
+  } else {
+    wrapper.className = 'editor-code';
+  }
+
+  const wasCollapsed = range.collapsed;
+  if (wasCollapsed) {
+    wrapper.textContent = placeholder;
+  } else {
+    const frag = range.extractContents();
+    wrapper.appendChild(frag);
+  }
+
+  range.insertNode(wrapper);
+
+  // Add zero-width space after inline badge so caret can easily escape outside
+  if (!wrapper.nextSibling) {
+    wrapper.after(document.createTextNode('\u200B'));
+  }
+
+  placeCaretInside(wrapper, wasCollapsed);
+  syncFromEditor();
+}
+
+function toggleBlockquote(expandable: boolean) {
+  if (rawHtmlMode.value) {
+    wrapRawSelection(
+      expandable ? '<blockquote expandable>' : '<blockquote>',
+      '</blockquote>',
+      expandable ? 'Nội dung chi tiết có thể thu gọn...' : 'Trích dẫn nổi bật'
+    );
+    return;
+  }
+
+  const existingQuote = findAncestor((el) => el.tagName.toLowerCase() === 'blockquote');
+  if (existingQuote) {
+    const currentlyExpandable = existingQuote.dataset.expandable === 'true';
+    if (expandable && !currentlyExpandable) {
+      existingQuote.dataset.expandable = 'true';
+      existingQuote.classList.add('editor-quote-expandable');
+    } else if (!expandable && currentlyExpandable) {
+      delete existingQuote.dataset.expandable;
+      existingQuote.classList.remove('editor-quote-expandable');
+    } else {
+      unwrapElement(existingQuote);
+    }
+    syncFromEditor();
+    return;
+  }
+
+  const range = getEditorRange();
+  if (!range) return;
+
+  const bq = document.createElement('blockquote');
+  bq.className = expandable ? 'editor-quote editor-quote-expandable' : 'editor-quote';
+  if (expandable) bq.dataset.expandable = 'true';
+
+  const wasCollapsed = range.collapsed;
+  if (wasCollapsed) {
+    bq.textContent = expandable
+      ? 'Nội dung chi tiết có thể thu gọn...'
+      : 'Trích dẫn nổi bật';
+  } else {
+    bq.appendChild(range.extractContents());
+  }
+
+  range.insertNode(bq);
+  ensureTrailingLineAfterBlock(bq);
+  placeCaretInside(bq, wasCollapsed);
+  syncFromEditor();
+}
+
+function togglePreBlock() {
+  if (rawHtmlMode.value) {
+    wrapRawSelection('<pre>', '</pre>', 'Khối nội dung cố định');
+    return;
+  }
+
+  const existingPre = findAncestor((el) => el.tagName.toLowerCase() === 'pre');
+  if (existingPre) {
+    unwrapElement(existingPre);
+    syncFromEditor();
+    return;
+  }
+
+  const range = getEditorRange();
+  if (!range) return;
+
+  const pre = document.createElement('pre');
+  pre.className = 'editor-pre';
+
+  const wasCollapsed = range.collapsed;
+  if (wasCollapsed) {
+    pre.textContent = 'Khối nội dung cố định';
+  } else {
+    pre.textContent = range.toString() || 'Khối nội dung cố định';
+    range.deleteContents();
+  }
+
+  range.insertNode(pre);
+  ensureTrailingLineAfterBlock(pre);
+  placeCaretInside(pre, wasCollapsed);
+  syncFromEditor();
+}
+
+function clearFormatting() {
+  if (rawHtmlMode.value) return;
+  const range = getEditorRange();
+  if (!range) return;
+
+  // Unwrap any custom ancestor formatting first
+  const custom = findAncestor((el) => {
+    const tag = el.tagName.toLowerCase();
+    return (
+      el.dataset.tgSpoiler === 'true' ||
+      ['code', 'pre', 'blockquote', 'a'].includes(tag)
+    );
+  });
+  if (custom) {
+    unwrapElement(custom);
+  }
+  try {
+    document.execCommand('removeFormat', false);
+  } catch {
+    // Ignore
+  }
+  syncFromEditor();
 }
 
 function insertToken(token: string) {
-  const el = textareaRef.value;
-  const val = props.modelValue || '';
-  if (!el) {
-    emit('update:modelValue', val + token);
+  if (rawHtmlMode.value) {
+    const el = rawTextareaRef.value;
+    const val = props.modelValue || '';
+    if (!el) {
+      emit('update:modelValue', val + token);
+      return;
+    }
+    const start = el.selectionStart ?? val.length;
+    const end = el.selectionEnd ?? val.length;
+    emit('update:modelValue', val.slice(0, start) + token + val.slice(end));
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(start + token.length, start + token.length);
+    });
     return;
   }
-  const start = el.selectionStart ?? val.length;
-  const end = el.selectionEnd ?? val.length;
-  emit('update:modelValue', val.slice(0, start) + token + val.slice(end));
-  requestAnimationFrame(() => {
-    el.focus();
-    el.setSelectionRange(start + token.length, start + token.length);
-  });
+
+  const range = getEditorRange();
+  if (!range) return;
+  range.deleteContents();
+  const textNode = document.createTextNode(token);
+  range.insertNode(textNode);
+  range.setStartAfter(textNode);
+  range.collapse(true);
+  const sel = window.getSelection();
+  sel?.removeAllRanges();
+  sel?.addRange(range);
+  syncFromEditor();
 }
 
 function openLinkPrompt() {
-  const el = textareaRef.value;
-  const val = props.modelValue || '';
-  if (el && el.selectionEnd > el.selectionStart) {
-    linkText.value = val.slice(el.selectionStart, el.selectionEnd);
-  } else {
-    linkText.value = '';
+  if (rawHtmlMode.value) {
+    const el = rawTextareaRef.value;
+    const val = props.modelValue || '';
+    linkText.value =
+      el && el.selectionEnd > el.selectionStart
+        ? val.slice(el.selectionStart, el.selectionEnd)
+        : '';
+    linkUrl.value = 'https://';
+    showLinkInput.value = true;
+    nextTick(() => linkUrlInputRef.value?.focus());
+    return;
   }
-  linkUrl.value = 'https://';
+
+  const range = getEditorRange();
+  savedRange = range ? range.cloneRange() : null;
+
+  const existingLink = findAncestor((el) => el.tagName.toLowerCase() === 'a') as
+    | HTMLAnchorElement
+    | null;
+  if (existingLink) {
+    linkText.value = existingLink.textContent || '';
+    linkUrl.value = existingLink.getAttribute('href') || 'https://';
+  } else {
+    linkText.value = range ? range.toString() : '';
+    linkUrl.value = 'https://';
+  }
   showLinkInput.value = true;
+  nextTick(() => linkUrlInputRef.value?.focus());
 }
 
 function confirmInsertLink() {
   const url = linkUrl.value.trim();
   if (!url) return;
   const text = linkText.value.trim() || url;
-  wrapSelection(`<a href="${url}">`, '</a>', text);
+
+  if (rawHtmlMode.value) {
+    wrapRawSelection(`<a href="${url}">`, '</a>', text);
+    showLinkInput.value = false;
+    return;
+  }
+
+  const el = editorRef.value;
+  if (!el) return;
+  el.focus();
+
+  const sel = window.getSelection();
+  if (savedRange && sel) {
+    sel.removeAllRanges();
+    sel.addRange(savedRange);
+  }
+
+  const existingLink = findAncestor((node) => node.tagName.toLowerCase() === 'a') as
+    | HTMLAnchorElement
+    | null;
+  if (existingLink) {
+    existingLink.setAttribute('href', url);
+    existingLink.title = url;
+    existingLink.textContent = text;
+    placeCaretInside(existingLink, false);
+  } else {
+    const range = getEditorRange();
+    if (range) {
+      range.deleteContents();
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.title = url;
+      anchor.className = 'editor-link';
+      anchor.textContent = text;
+      range.insertNode(anchor);
+      if (!anchor.nextSibling) {
+        anchor.after(document.createTextNode('\u200B'));
+      }
+      const nextRange = document.createRange();
+      nextRange.setStartAfter(anchor);
+      nextRange.collapse(true);
+      sel?.removeAllRanges();
+      sel?.addRange(nextRange);
+    }
+  }
+
+  savedRange = null;
   showLinkInput.value = false;
+  syncFromEditor();
 }
 
-async function handleFileSelect(ev: Event) {
-  const input = ev.target as HTMLInputElement;
-  const files = Array.from(input.files || []);
-  input.value = '';
+function handleEditorKeydown(ev: KeyboardEvent) {
+  // Ctrl/Cmd formatting shortcuts
+  if (ev.ctrlKey || ev.metaKey) {
+    const key = ev.key.toLowerCase();
+    if (key === 'b') {
+      ev.preventDefault();
+      applyStandardFormat('bold');
+      return;
+    }
+    if (key === 'i') {
+      ev.preventDefault();
+      applyStandardFormat('italic');
+      return;
+    }
+    if (key === 'u') {
+      ev.preventDefault();
+      applyStandardFormat('underline');
+      return;
+    }
+    if (key === 'k') {
+      ev.preventDefault();
+      openLinkPrompt();
+      return;
+    }
+    if (ev.shiftKey && key === 'x') {
+      ev.preventDefault();
+      applyStandardFormat('strikeThrough');
+      return;
+    }
+    if (ev.shiftKey && key === 'p') {
+      ev.preventDefault();
+      toggleInlineElement('spoiler', 'nội dung ẩn');
+      return;
+    }
+    if (key === 'e') {
+      ev.preventDefault();
+      toggleInlineElement('code', 'MÃ-CODE');
+      return;
+    }
+  }
+
+  // Easy exit from <blockquote> or <pre> with Enter on trailing empty line (or Ctrl+Enter)
+  if (!rawHtmlMode.value && ev.key === 'Enter') {
+    const block = findAncestor((el) =>
+      ['blockquote', 'pre'].includes(el.tagName.toLowerCase())
+    );
+    if (block) {
+      const sel = window.getSelection();
+      const range = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
+      const shouldExit =
+        ev.ctrlKey ||
+        ev.metaKey ||
+        (range &&
+          range.collapsed &&
+          (block.textContent || '').endsWith('\n') &&
+          isCaretAtEndOf(block, range));
+
+      if (shouldExit) {
+        ev.preventDefault();
+        // Trim trailing extra newline inside block
+        if (block.lastChild && block.lastChild.nodeName === 'BR') {
+          block.removeChild(block.lastChild);
+        }
+        const nextLine = document.createElement('div');
+        nextLine.appendChild(document.createElement('br'));
+        block.after(nextLine);
+        const r = document.createRange();
+        r.setStart(nextLine, 0);
+        r.collapse(true);
+        sel?.removeAllRanges();
+        sel?.addRange(r);
+        syncFromEditor();
+      }
+    }
+  }
+}
+
+function isCaretAtEndOf(el: HTMLElement, range: Range): boolean {
+  const testRange = document.createRange();
+  testRange.selectNodeContents(el);
+  testRange.setStart(range.endContainer, range.endOffset);
+  return testRange.toString().replace(/\u200B/g, '').length === 0;
+}
+
+async function uploadList(files: File[]) {
   if (files.length === 0) return;
 
   const remaining = 10 - props.attachments.length;
@@ -130,13 +699,103 @@ async function handleFileSelect(ev: Event) {
   }
 }
 
+async function handleFileSelect(ev: Event) {
+  const input = ev.target as HTMLInputElement;
+  const files = Array.from(input.files || []);
+  input.value = '';
+  await uploadList(files);
+}
+
+async function handlePaste(ev: ClipboardEvent) {
+  const items = Array.from(ev.clipboardData?.items || []);
+  const files: File[] = [];
+  for (const item of items) {
+    if (item.kind === 'file') {
+      const f = item.getAsFile();
+      if (f) files.push(f);
+    }
+  }
+  if (files.length > 0) {
+    ev.preventDefault();
+    await uploadList(files);
+    return;
+  }
+
+  if (rawHtmlMode.value) return;
+
+  // Clean rich paste into WYSIWYG editor (strips external fonts/colors/backgrounds)
+  ev.preventDefault();
+  const pastedHtml = ev.clipboardData?.getData('text/html') || '';
+  const pastedPlain = ev.clipboardData?.getData('text/plain') || '';
+
+  let cleanEditorHtml = '';
+  if (pastedHtml) {
+    const cleanTelegramHtml = sanitizePastedHtmlToTelegramHtml(pastedHtml);
+    cleanEditorHtml = telegramHtmlToEditorHtml(cleanTelegramHtml);
+  } else if (pastedPlain) {
+    cleanEditorHtml = pastedPlain
+      .replace(/\r\n/g, '\n')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/\n/g, '<br>');
+  }
+
+  if (!cleanEditorHtml) return;
+  const range = getEditorRange();
+  if (!range) return;
+  range.deleteContents();
+  const temp = document.createElement('div');
+  temp.innerHTML = cleanEditorHtml;
+  const frag = document.createDocumentFragment();
+  let lastInserted: Node | null = null;
+  while (temp.firstChild) {
+    lastInserted = temp.firstChild;
+    frag.appendChild(temp.firstChild);
+  }
+  range.insertNode(frag);
+  if (lastInserted) {
+    const nextRange = document.createRange();
+    nextRange.setStartAfter(lastInserted);
+    nextRange.collapse(true);
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(nextRange);
+  }
+  syncFromEditor();
+}
+
+function handleDragOver(ev: DragEvent) {
+  if (ev.dataTransfer?.types?.includes('Files')) {
+    ev.preventDefault();
+    draggingFiles.value = true;
+  }
+}
+
+function handleDragLeave(ev: DragEvent) {
+  const currentTarget = ev.currentTarget as HTMLElement | null;
+  if (currentTarget && ev.relatedTarget && currentTarget.contains(ev.relatedTarget as Node)) {
+    return;
+  }
+  draggingFiles.value = false;
+}
+
+async function handleDrop(ev: DragEvent) {
+  ev.preventDefault();
+  draggingFiles.value = false;
+  const files = Array.from(ev.dataTransfer?.files || []);
+  if (files.length > 0) {
+    await uploadList(files);
+  }
+}
+
 function removeAttachment(idx: number) {
   const next = [...props.attachments];
   next.splice(idx, 1);
   emit('update:attachments', next);
 }
 
-function toggleSpoiler(idx: number) {
+function toggleSpoilerAttachment(idx: number) {
   const next = props.attachments.map((att, i) =>
     i === idx ? { ...att, spoiler: !att.spoiler } : att
   );
@@ -146,118 +805,194 @@ function toggleSpoiler(idx: number) {
 function getPreviewUrl(att: MediaAttachment): string {
   return buildUploadedMediaUrl(att.filename, authStore.idToken);
 }
+
+onMounted(() => {
+  loadHtmlIntoEditor(props.modelValue || '');
+  document.addEventListener('selectionchange', updateActiveFormats);
+});
+
+onBeforeUnmount(() => {
+  document.removeEventListener('selectionchange', updateActiveFormats);
+});
 </script>
 
 <template>
-  <div class="rounded-2xl border border-slate-800 bg-slate-900/80">
+  <div
+    class="relative overflow-hidden rounded-2xl border bg-slate-900/80 transition"
+    :class="
+      draggingFiles
+        ? 'border-sky-400 ring-2 ring-sky-500/30'
+        : 'border-slate-800'
+    "
+    @dragover="handleDragOver"
+    @dragleave="handleDragLeave"
+    @drop="handleDrop"
+  >
+    <!-- Drag-drop overlay -->
+    <div
+      v-if="draggingFiles"
+      class="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-slate-950/85 backdrop-blur-xs"
+    >
+      <UploadCloud class="h-9 w-9 text-sky-400" />
+      <p class="text-sm font-semibold text-sky-200">Thả ảnh / video vào đây để đính kèm Album</p>
+      <p class="text-xs text-slate-400">Tối đa 10 tệp (50MB/tệp)</p>
+    </div>
+
     <!-- Formatting Toolbar -->
-    <div class="flex flex-wrap items-center gap-1 border-b border-slate-800 px-3 py-2">
+    <div class="flex flex-wrap items-center gap-1 border-b border-slate-800 bg-slate-900/95 px-3 py-2">
       <button
         type="button"
         class="toolbar-btn"
-        title="In đậm <b>"
-        @click="wrapSelection('<b>', '</b>', 'chữ đậm')"
+        :class="activeFormats.bold ? 'toolbar-btn-active' : ''"
+        title="In đậm (Ctrl+B)"
+        @mousedown.prevent
+        @click="applyStandardFormat('bold')"
       >
         <Bold class="h-4 w-4" />
       </button>
       <button
         type="button"
         class="toolbar-btn"
-        title="In nghiêng <i>"
-        @click="wrapSelection('<i>', '</i>', 'chữ nghiêng')"
+        :class="activeFormats.italic ? 'toolbar-btn-active' : ''"
+        title="In nghiêng (Ctrl+I)"
+        @mousedown.prevent
+        @click="applyStandardFormat('italic')"
       >
         <Italic class="h-4 w-4" />
       </button>
       <button
         type="button"
         class="toolbar-btn"
-        title="Gạch chân <u>"
-        @click="wrapSelection('<u>', '</u>', 'gạch chân')"
+        :class="activeFormats.underline ? 'toolbar-btn-active' : ''"
+        title="Gạch chân (Ctrl+U)"
+        @mousedown.prevent
+        @click="applyStandardFormat('underline')"
       >
         <Underline class="h-4 w-4" />
       </button>
       <button
         type="button"
         class="toolbar-btn"
-        title="Gạch ngang <s>"
-        @click="wrapSelection('<s>', '</s>', 'gạch ngang')"
+        :class="activeFormats.strike ? 'toolbar-btn-active' : ''"
+        title="Gạch ngang (Ctrl+Shift+X)"
+        @mousedown.prevent
+        @click="applyStandardFormat('strikeThrough')"
       >
         <Strikethrough class="h-4 w-4" />
       </button>
       <button
         type="button"
         class="toolbar-btn"
-        title="Spoiler (Ẩn chữ) <tg-spoiler>"
-        @click="wrapSelection('<tg-spoiler>', '</tg-spoiler>', 'nội dung ẩn')"
+        :class="activeFormats.spoiler ? 'toolbar-btn-active' : ''"
+        title="Spoiler — Ẩn chữ trên Telegram (Ctrl+Shift+P)"
+        @mousedown.prevent
+        @click="toggleInlineElement('spoiler', 'nội dung ẩn')"
       >
         <EyeOff class="h-4 w-4" />
       </button>
 
-      <div class="mx-1 h-5 w-px bg-slate-700/80" />
+      <div class="mx-1 h-5 w-px bg-slate-800" />
 
       <button
         type="button"
         class="toolbar-btn"
-        title="Trích dẫn <blockquote>"
-        @click="wrapSelection('<blockquote>', '</blockquote>', 'Trích dẫn nổi bật')"
+        :class="activeFormats.quote ? 'toolbar-btn-active' : ''"
+        title="Trích dẫn (Quote)"
+        @mousedown.prevent
+        @click="toggleBlockquote(false)"
       >
         <Quote class="h-4 w-4" />
       </button>
       <button
         type="button"
-        class="toolbar-btn px-2 text-xs"
-        title="Trích dẫn mở rộng <blockquote expandable>"
-        @click="wrapSelection('<blockquote expandable>', '</blockquote>', 'Nội dung chi tiết có thể thu gọn...')"
+        class="toolbar-btn px-2 text-[11px] font-medium"
+        :class="activeFormats.quoteExpandable ? 'toolbar-btn-active' : ''"
+        title="Trích dẫn thu gọn (Expandable Quote)"
+        @mousedown.prevent
+        @click="toggleBlockquote(true)"
       >
-        <Sparkles class="h-3.5 w-3.5" />
+        <Sparkles class="h-3.5 w-3.5 text-sky-400" />
         <span>Quote+</span>
       </button>
       <button
         type="button"
         class="toolbar-btn"
-        title="Code inline <code>"
-        @click="wrapSelection('<code>', '</code>', 'MÃ-GIẢM-GIÁ')"
+        :class="activeFormats.code ? 'toolbar-btn-active' : ''"
+        title="Chữ kiểu mã / dễ copy 1 chạm (Ctrl+E)"
+        @mousedown.prevent
+        @click="toggleInlineElement('code', 'MÃ-GIẢM-GIÁ')"
       >
         <Code class="h-4 w-4" />
       </button>
       <button
         type="button"
         class="toolbar-btn"
-        title="Khối code <pre>"
-        @click="wrapSelection('<pre>', '</pre>', 'Khối nội dung cố định')"
+        :class="activeFormats.pre ? 'toolbar-btn-active' : ''"
+        title="Khối mã (Pre)"
+        @mousedown.prevent
+        @click="togglePreBlock"
       >
         <FileCode2 class="h-4 w-4" />
       </button>
       <button
         type="button"
         class="toolbar-btn"
-        title="Chèn liên kết ẩn <a href>"
+        :class="activeFormats.link ? 'toolbar-btn-active' : ''"
+        title="Chèn liên kết (Ctrl+K)"
+        @mousedown.prevent
         @click="openLinkPrompt"
       >
         <Link2 class="h-4 w-4" />
       </button>
+      <button
+        v-if="!rawHtmlMode"
+        type="button"
+        class="toolbar-btn"
+        title="Xoá định dạng vùng đang chọn"
+        @mousedown.prevent
+        @click="clearFormatting"
+      >
+        <RemoveFormatting class="h-4 w-4" />
+      </button>
 
-      <div class="mx-1 h-5 w-px bg-slate-700/80" />
+      <div class="mx-1 h-5 w-px bg-slate-800" />
 
       <!-- Quick variables -->
       <button
         type="button"
-        class="rounded-lg bg-slate-800/80 px-2 py-1 text-[11px] text-sky-300 hover:bg-slate-700"
+        class="rounded-lg border border-slate-800 bg-slate-950/70 px-2 py-1 text-[11px] font-medium text-sky-300 transition hover:border-sky-500/40 hover:bg-sky-500/10"
         title="Tự điền tên nhóm khi gửi"
+        @mousedown.prevent
         @click="insertToken('{group_name}')"
       >
         + {group_name}
       </button>
       <button
         type="button"
-        class="rounded-lg bg-slate-800/80 px-2 py-1 text-[11px] text-sky-300 hover:bg-slate-700"
+        class="rounded-lg border border-slate-800 bg-slate-950/70 px-2 py-1 text-[11px] font-medium text-sky-300 transition hover:border-sky-500/40 hover:bg-sky-500/10"
         title="Tự điền ngày hiện tại"
+        @mousedown.prevent
         @click="insertToken('{date}')"
       >
         + {date}
       </button>
 
-      <div class="ml-auto flex items-center gap-2">
+      <div class="ml-auto flex items-center gap-1.5">
+        <button
+          type="button"
+          class="flex items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-medium transition"
+          :class="
+            rawHtmlMode
+              ? 'border-sky-500/50 bg-sky-500/15 text-sky-300'
+              : 'border-slate-800 bg-slate-950/60 text-slate-400 hover:text-slate-200'
+          "
+          :title="rawHtmlMode ? 'Quay lại chế độ soạn trực quan (WYSIWYG)' : 'Xem / sửa mã HTML thô'"
+          @click="rawHtmlMode = !rawHtmlMode"
+        >
+          <Code2 class="h-3.5 w-3.5" />
+          <span>HTML</span>
+        </button>
+
         <input
           ref="fileInputRef"
           type="file"
@@ -268,7 +1003,7 @@ function getPreviewUrl(att: MediaAttachment): string {
         />
         <button
           type="button"
-          class="flex items-center gap-1.5 rounded-lg bg-sky-500/15 px-2.5 py-1.5 text-xs font-medium text-sky-300 ring-1 ring-sky-500/30 hover:bg-sky-500/25 disabled:opacity-50"
+          class="flex items-center gap-1.5 rounded-lg bg-sky-500/15 px-2.5 py-1.5 text-xs font-medium text-sky-300 ring-1 ring-sky-500/30 transition hover:bg-sky-500/25 disabled:opacity-50"
           :disabled="uploading || attachments.length >= 10"
           @click="fileInputRef?.click()"
         >
@@ -282,59 +1017,87 @@ function getPreviewUrl(att: MediaAttachment): string {
     <!-- Inline Link Bar -->
     <div
       v-if="showLinkInput"
-      class="flex flex-wrap items-center gap-2 border-b border-slate-800 bg-slate-950/60 px-3 py-2 text-xs"
+      class="flex flex-wrap items-center gap-2 border-b border-slate-800 bg-slate-950/75 px-3 py-2 text-xs"
     >
       <input
         v-model="linkText"
         type="text"
         placeholder="Chữ hiển thị (VD: Đặt hàng ngay)"
-        class="w-48 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-100 outline-none focus:border-sky-500"
+        class="w-48 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-100 outline-none focus:border-sky-500"
+        @keydown.enter.prevent="confirmInsertLink"
       />
       <input
+        ref="linkUrlInputRef"
         v-model="linkUrl"
         type="url"
         placeholder="https://..."
-        class="min-w-52 flex-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-100 outline-none focus:border-sky-500"
+        class="min-w-52 flex-1 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-100 outline-none focus:border-sky-500"
         @keydown.enter.prevent="confirmInsertLink"
+        @keydown.esc="showLinkInput = false"
       />
       <button
         type="button"
-        class="rounded-lg bg-sky-500 px-3 py-1.5 font-medium text-white hover:bg-sky-400"
+        class="rounded-xl bg-sky-500 px-3 py-1.5 font-semibold text-white hover:bg-sky-400"
         @click="confirmInsertLink"
       >
         Chèn link
       </button>
       <button
         type="button"
-        class="rounded-lg px-2 py-1.5 text-slate-400 hover:text-white"
+        class="rounded-xl px-2 py-1.5 text-slate-400 hover:text-white"
         @click="showLinkInput = false"
       >
         Huỷ
       </button>
     </div>
 
-    <!-- Main Editor Textarea -->
+    <!-- Mode 1 (Default): Rich WYSIWYG Telegram Editor -->
+    <div v-if="!rawHtmlMode" class="relative bg-slate-950/40">
+      <div
+        v-if="isEmpty"
+        class="pointer-events-none absolute inset-x-0 top-0 p-4 text-sm leading-relaxed text-slate-500 select-none"
+      >
+        <p class="font-medium text-slate-400">Soạn nội dung bài viết tại đây...</p>
+        <p class="mt-1.5 text-xs text-slate-500">
+          Bôi đen chữ rồi bấm thanh công cụ (hoặc <b class="text-slate-400">Ctrl+B / I / U / K</b>) để xem định dạng trực tiếp — dán ảnh <b class="text-slate-400">Ctrl+V</b> hoặc kéo thả ảnh/video vào khung.
+        </p>
+      </div>
+      <div
+        ref="editorRef"
+        contenteditable="true"
+        spellcheck="false"
+        class="tg-editor min-h-[220px] max-h-[460px] w-full overflow-y-auto p-4 text-sm text-slate-100 outline-none"
+        @input="syncFromEditor"
+        @keyup="updateActiveFormats"
+        @mouseup="updateActiveFormats"
+        @keydown="handleEditorKeydown"
+        @paste="handlePaste"
+      />
+    </div>
+
+    <!-- Mode 2 (Optional): Raw Telegram HTML Textarea -->
     <textarea
-      ref="textareaRef"
+      v-else
+      ref="rawTextareaRef"
       :value="modelValue"
       rows="10"
-      placeholder="Soạn nội dung chuẩn Telegram HTML...
-Ví dụ:
-<b>🔥 MENU HÔM NAY ({date})</b>
-<blockquote>• Rau sạch VietGAP tươi mới hái sáng nay
-• Freeship đơn từ 200k khu vực nội thành</blockquote>
-👉 Nhấn <a href='https://t.me/yourshop'>đặt hàng ngay</a> hoặc nhắn tin trực tiếp!"
-      class="w-full resize-y bg-transparent p-4 text-sm leading-relaxed text-slate-100 placeholder-slate-500 outline-none"
+      placeholder="Nhập mã HTML chuẩn Telegram..."
+      class="w-full resize-y bg-slate-950/60 p-4 font-mono text-xs leading-relaxed text-sky-100 placeholder-slate-500 outline-none"
       @input="emit('update:modelValue', ($event.target as HTMLTextAreaElement).value)"
+      @keydown="handleEditorKeydown"
+      @paste="handlePaste"
     />
 
     <!-- Attachments Strip -->
     <div
       v-if="attachments.length > 0"
-      class="border-t border-slate-800 bg-slate-950/40 px-3.5 py-3"
+      class="border-t border-slate-800 bg-slate-950/60 px-3.5 py-3"
     >
       <div class="mb-2 flex items-center justify-between text-xs text-slate-400">
-        <span>Đính kèm ({{ attachments.length }} tệp — gửi dạng Album khi có từ 2 ảnh/video)</span>
+        <span>
+          Đính kèm <b class="text-slate-200">{{ attachments.length }}/10</b> tệp
+          <span class="text-slate-500">(tự gom thành Album khi có từ 2 ảnh/video)</span>
+        </span>
         <button
           type="button"
           class="text-rose-400 hover:text-rose-300"
@@ -343,13 +1106,13 @@ Ví dụ:
           Xoá tất cả
         </button>
       </div>
-      <div class="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-5">
+      <div class="grid grid-cols-2 gap-2.5 sm:grid-cols-4 md:grid-cols-5">
         <div
           v-for="(att, idx) in attachments"
           :key="att.id"
-          class="group relative overflow-hidden rounded-xl border border-slate-700/80 bg-slate-900"
+          class="group relative overflow-hidden rounded-xl border border-slate-800 bg-slate-900"
         >
-          <div class="flex h-24 items-center justify-center overflow-hidden bg-slate-950">
+          <div class="flex h-22 items-center justify-center overflow-hidden bg-slate-950">
             <img
               v-if="att.kind === 'photo'"
               :src="getPreviewUrl(att)"
@@ -357,11 +1120,11 @@ Ví dụ:
               class="h-full w-full object-cover"
               :class="att.spoiler ? 'blur-md scale-110' : ''"
             />
-            <Film v-else-if="att.kind === 'video'" class="h-8 w-8 text-sky-400" />
-            <FileText v-else class="h-8 w-8 text-slate-400" />
+            <Film v-else-if="att.kind === 'video'" class="h-7 w-7 text-sky-400" />
+            <FileText v-else class="h-7 w-7 text-slate-400" />
           </div>
-          <div class="px-2 py-1.5">
-            <p class="truncate text-[11px] font-medium text-slate-200">{{ att.originalName }}</p>
+          <div class="px-2 py-1">
+            <p class="truncate text-[10px] font-medium text-slate-200">{{ att.originalName }}</p>
             <p class="text-[10px] text-slate-500">{{ formatFileSize(att.size) }}</p>
           </div>
           <div class="absolute top-1.5 right-1.5 flex gap-1">
@@ -375,7 +1138,7 @@ Ví dụ:
                   : 'bg-slate-900/80 text-slate-300 hover:bg-slate-800'
               "
               title="Làm mờ spoiler trên Telegram"
-              @click="toggleSpoiler(idx)"
+              @click="toggleSpoilerAttachment(idx)"
             >
               Spoiler
             </button>
@@ -392,15 +1155,59 @@ Ví dụ:
       </div>
     </div>
 
-    <!-- Footer Character Limit Status -->
+    <!-- Integrated Options & Character Counter Footer -->
     <div
-      class="flex items-center justify-between border-t border-slate-800 px-3.5 py-2 text-xs"
+      class="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 bg-slate-900/90 px-3.5 py-2 text-[11px]"
     >
-      <span class="text-slate-400">
-        Hỗ trợ đầy đủ MTProto Entities: Bold, Italic, Spoiler, Blockquote, Link, Album
-      </span>
+      <div class="flex flex-wrap items-center gap-1.5">
+        <button
+          type="button"
+          class="inline-flex items-center gap-1 rounded-lg border px-2 py-1 font-medium transition"
+          :class="
+            linkPreview
+              ? 'border-sky-500/40 bg-sky-500/12 text-sky-300'
+              : 'border-slate-800 bg-slate-950/60 text-slate-400 hover:text-slate-200'
+          "
+          title="Hiển thị thẻ xem trước liên kết (Link Preview)"
+          @click="emit('update:linkPreview', !linkPreview)"
+        >
+          <Globe class="h-3 w-3" />
+          <span>Link Preview</span>
+        </button>
+
+        <button
+          type="button"
+          class="inline-flex items-center gap-1 rounded-lg border px-2 py-1 font-medium transition"
+          :class="
+            silent
+              ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+              : 'border-slate-800 bg-slate-950/60 text-slate-400 hover:text-slate-200'
+          "
+          title="Gửi im lặng không phát tiếng chuông thông báo"
+          @click="emit('update:silent', !silent)"
+        >
+          <BellOff class="h-3 w-3" />
+          <span>Gửi im lặng</span>
+        </button>
+
+        <button
+          type="button"
+          class="inline-flex items-center gap-1 rounded-lg border px-2 py-1 font-medium transition"
+          :class="
+            invertMedia
+              ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+              : 'border-slate-800 bg-slate-950/60 text-slate-400 hover:text-slate-200'
+          "
+          title="Đảo vị trí ảnh/media xuống phía dưới nội dung chữ (Invert Media)"
+          @click="emit('update:invertMedia', !invertMedia)"
+        >
+          <ArrowDownUp class="h-3 w-3" />
+          <span>Ảnh dưới chữ</span>
+        </button>
+      </div>
+
       <span
-        class="font-mono font-semibold"
+        class="font-mono text-xs font-semibold"
         :class="
           isOverLimit
             ? 'text-rose-400'
@@ -409,9 +1216,9 @@ Ví dụ:
               : 'text-slate-400'
         "
       >
-        {{ plainLength }} / {{ charLimit }} ký tự
-        <span v-if="attachments.length > 0" class="text-[10px] font-normal text-slate-500">
-          (caption)
+        {{ plainLength }} / {{ charLimit }}
+        <span class="text-[10px] font-normal text-slate-500">
+          {{ attachments.length > 0 ? 'ký tự caption' : 'ký tự' }}
         </span>
       </span>
     </div>
@@ -423,5 +1230,9 @@ Ví dụ:
 
 .toolbar-btn {
   @apply flex items-center gap-1 rounded-lg p-1.5 text-slate-300 transition hover:bg-slate-800 hover:text-white;
+}
+
+.toolbar-btn-active {
+  @apply bg-sky-500/20 text-sky-300 ring-1 ring-inset ring-sky-500/40;
 }
 </style>
