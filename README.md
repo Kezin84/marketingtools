@@ -49,7 +49,14 @@ Mở [Firebase Console](https://console.firebase.google.com/) → chọn project
 
 11 tài khoản của bạn đã được mã hoá AES-256-GCM sẵn vào `worker/data/vault.enc` (và cấu hình Web Firebase đã điền sẵn trong `web/.env.local`).
 
-Mở **2 cửa sổ PowerShell**:
+Chạy **1 lệnh duy nhất** tại thư mục gốc để bật cả **Node.js Worker (cổng 3847)** lẫn **Web Vue 3 (cổng 5173)**:
+
+```powershell
+cd C:\marketingtool
+yarn dev
+```
+
+*(Hoặc chạy riêng từng phần trong 2 cửa sổ PowerShell nếu muốn:)*
 
 - **Terminal 1 — Chạy Node.js Worker (giữ kết nối 11 acc Telegram + Media Server cổng 3847):**
   ```powershell

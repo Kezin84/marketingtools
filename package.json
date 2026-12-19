@@ -4,9 +4,10 @@
   "private": true,
   "packageManager": "yarn@1.22.22",
   "scripts": {
-    "build": "yarn --cwd web install --production=false && yarn --cwd web build",
+    "dev": "node scripts/dev.mjs",
     "dev:web": "yarn --cwd web dev",
     "dev:worker": "yarn --cwd worker dev",
-    "start:worker": "yarn --cwd worker start"
+    "start:worker": "yarn --cwd worker start",
+    "build": "yarn --cwd web install --production=false && yarn --cwd web build"
   }
 }
