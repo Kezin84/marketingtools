@@ -6,9 +6,11 @@ import type { PostPayload } from '../types';
 import { accountManager } from './accountManager';
 import {
   applyVariables,
+  entitiesToTelegramHtml,
   parseTelegramHtml,
   validateTelegramLength,
 } from './formatHelper';
+import { recordOutgoingMessagesToFirestore } from './inboxHandler';
 
 export interface SendPostResult {
   ok: true;
@@ -80,9 +82,24 @@ export async function sendTelegramPost(
         scheduleRepeatPeriod: repeatSec,
       });
 
+      const msgIds = sent?.id ? [sent.id] : [];
+      if (!scheduleUnix && msgIds.length > 0) {
+        const syncedHtml = entitiesToTelegramHtml(parsed.text, parsed.entities);
+        await recordOutgoingMessagesToFirestore({
+          accountId,
+          chatId,
+          messageIds: msgIds,
+          text: parsed.text,
+          html: syncedHtml,
+          replyToMsgId: payload.replyToMsgId ?? null,
+          replyPreview: payload.replyPreview ?? null,
+          createdAtMs: sent?.date ? sent.date * 1000 : Date.now(),
+        }).catch(() => undefined);
+      }
+
       return {
         ok: true,
-        messageIds: sent?.id ? [sent.id] : [],
+        messageIds: msgIds,
         scheduled: Boolean(scheduleUnix),
         scheduleDate: scheduleUnix ?? null,
       };
@@ -124,12 +141,32 @@ export async function sendTelegramPost(
     });
 
     const ids: number[] = [];
+    let sentDateMs = Date.now();
     if (Array.isArray(result)) {
       for (const m of result) {
-        if (m && 'id' in m && typeof m.id === 'number') ids.push(m.id);
+        if (m && 'id' in m && typeof m.id === 'number') {
+          ids.push(m.id);
+          if ('date' in m && typeof m.date === 'number') sentDateMs = m.date * 1000;
+        }
       }
     } else if (result && 'id' in result && typeof result.id === 'number') {
       ids.push(result.id);
+      if ('date' in result && typeof result.date === 'number') sentDateMs = result.date * 1000;
+    }
+
+    if (!scheduleUnix && ids.length > 0) {
+      const syncedHtml = entitiesToTelegramHtml(parsed.text, parsed.entities);
+      await recordOutgoingMessagesToFirestore({
+        accountId,
+        chatId,
+        messageIds: ids,
+        text: parsed.text,
+        html: syncedHtml,
+        mediaKinds: attachments.slice(0, ids.length).map((a) => a.kind),
+        replyToMsgId: payload.replyToMsgId ?? null,
+        replyPreview: payload.replyPreview ?? null,
+        createdAtMs: sentDateMs,
+      }).catch(() => undefined);
     }
 
     return {

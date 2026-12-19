@@ -64,7 +64,7 @@ async function handleSignOut() {
 
 <template>
   <aside
-    class="flex h-screen w-64 shrink-0 flex-col border-r border-slate-800/80 bg-slate-900/95 text-slate-200"
+    class="flex h-screen w-56 shrink-0 flex-col border-r border-slate-800/80 bg-slate-900/95 text-slate-200"
   >
     <!-- Brand -->
     <div class="flex items-center gap-3 border-b border-slate-800/80 px-5 py-4">

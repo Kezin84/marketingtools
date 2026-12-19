@@ -95,7 +95,7 @@ watch(
 );
 
 watch(
-  () => inboxStore.messages.length,
+  () => [inboxStore.messages.length, inboxStore.messages[inboxStore.messages.length - 1]?.id],
   async () => {
     await nextTick();
     if (scrollContainerRef.value) {
@@ -172,6 +172,9 @@ async function sendReply() {
         html: draft.value,
         attachments: attachments.value,
         replyToMsgId: replyingTo.value?.telegramMsgId || null,
+        replyPreview: replyingTo.value
+          ? replyingTo.value.text || `[${replyingTo.value.mediaKind || 'Media'}]`
+          : null,
       },
       conv.value.accountId
     );

@@ -21,6 +21,15 @@ import { useToastStore } from '@/stores/toast';
 import { dispatchWorkerCommand } from '@/utils/commands';
 import { formatShortTime } from '@/utils/time';
 
+const props = withDefaults(
+  defineProps<{
+    selectedAccountId?: string;
+  }>(),
+  {
+    selectedAccountId: 'all',
+  }
+);
+
 const inboxStore = useInboxStore();
 const accountsStore = useAccountsStore();
 const toast = useToastStore();
@@ -28,7 +37,6 @@ const toast = useToastStore();
 const search = ref('');
 const folderView = ref<'main' | 'archived' | 'all'>('main');
 const activeTab = ref<'all' | 'unread' | 'dm' | 'mention_reply' | 'group'>('all');
-const selectedAccountId = ref<string>('all');
 
 // On-demand open any dialog from synced dialogs
 const showOpenDialogModal = ref(false);
@@ -36,20 +44,30 @@ const pickerAccountId = ref('');
 const pickerSearch = ref('');
 const openingDialogId = ref<string | null>(null);
 
-watch(selectedAccountId, (accId) => {
-  if (accId && accId !== 'all') {
-    inboxStore.watchAccountConversations(accId);
-  }
-});
+watch(
+  () => props.selectedAccountId,
+  (accId) => {
+    if (accId && accId !== 'all') {
+      inboxStore.watchAccountConversations(accId);
+    }
+  },
+  { immediate: true }
+);
+
+const activeAccountMeta = computed(() =>
+  props.selectedAccountId !== 'all'
+    ? accountsStore.getAccountById(props.selectedAccountId) || null
+    : null
+);
 
 // Conversations scoped by selected account (uses full per-account listener so zero chats are ever truncated)
 const accountScopedConvs = computed(() => {
-  if (selectedAccountId.value === 'all') {
+  if (props.selectedAccountId === 'all') {
     return inboxStore.conversations;
   }
   return (
-    inboxStore.conversationsByAccount[selectedAccountId.value] ||
-    inboxStore.conversations.filter((c) => c.accountId === selectedAccountId.value)
+    inboxStore.conversationsByAccount[props.selectedAccountId] ||
+    inboxStore.conversations.filter((c) => c.accountId === props.selectedAccountId)
   );
 });
 
@@ -115,8 +133,11 @@ const pickerDialogs = computed(() => {
 });
 
 function openDialogPicker() {
-  const firstOnline = accountsStore.onlineAccounts[0] || accountsStore.accounts[0];
-  pickerAccountId.value = firstOnline?.id || '';
+  const preferred =
+    props.selectedAccountId !== 'all'
+      ? accountsStore.getAccountById(props.selectedAccountId)
+      : accountsStore.onlineAccounts[0] || accountsStore.accounts[0];
+  pickerAccountId.value = preferred?.id || '';
   if (pickerAccountId.value) {
     accountsStore.watchDialogs(pickerAccountId.value);
   }
@@ -163,11 +184,11 @@ async function openDialogInInbox(chatId: string) {
 </script>
 
 <template>
-  <div class="flex h-full w-92 shrink-0 flex-col border-r border-slate-800 bg-slate-900/70">
+  <div class="flex h-full w-84 shrink-0 flex-col border-r border-slate-800 bg-slate-900/70">
     <!-- Top Header + Search -->
     <div class="space-y-2.5 border-b border-slate-800 p-3.5">
       <div class="flex items-center justify-between">
-        <div class="flex items-center gap-2">
+        <div class="flex min-w-0 items-center gap-2">
           <button
             v-if="folderView === 'archived'"
             type="button"
@@ -177,8 +198,14 @@ async function openDialogInInbox(chatId: string) {
           >
             <ArrowLeft class="h-4 w-4" />
           </button>
-          <h2 class="text-sm font-bold text-white">
-            {{ folderView === 'archived' ? 'Archived Chats' : 'Hộp thư Telegram' }}
+          <h2 class="truncate text-sm font-bold text-white">
+            {{
+              folderView === 'archived'
+                ? 'Archived Chats'
+                : activeAccountMeta
+                  ? activeAccountMeta.nick
+                  : 'Tất cả 11 nick'
+            }}
           </h2>
         </div>
 
@@ -271,50 +298,6 @@ async function openDialogInInbox(chatId: string) {
           @click="activeTab = t.id as typeof activeTab"
         >
           {{ t.label }}
-        </button>
-      </div>
-
-      <!-- Account Filter Pills with Real Mini Avatars -->
-      <div class="flex gap-1.5 overflow-x-auto pb-1">
-        <button
-          type="button"
-          class="shrink-0 rounded-full border px-2.5 py-1 text-[11px] transition"
-          :class="
-            selectedAccountId === 'all'
-              ? 'border-sky-500 bg-sky-500/15 text-sky-300'
-              : 'border-slate-700/80 text-slate-400 hover:border-slate-600'
-          "
-          @click="selectedAccountId = 'all'"
-        >
-          Tất cả 11 acc
-        </button>
-        <button
-          v-for="acc in accountsStore.accounts"
-          :key="acc.id"
-          type="button"
-          class="flex shrink-0 items-center gap-1.5 rounded-full border py-0.5 pr-2.5 pl-1 text-[11px] transition"
-          :class="
-            selectedAccountId === acc.id
-              ? 'border-sky-500 bg-sky-500/15 text-white'
-              : 'border-slate-800 bg-slate-950/60 text-slate-400 hover:border-slate-700 hover:text-slate-200'
-          "
-          @click="selectedAccountId = acc.id"
-        >
-          <TelegramAvatar
-            :account-id="acc.id"
-            entity-id="me"
-            :has-photo="acc.hasPhoto"
-            :name="acc.nick"
-            :fallback-color="acc.color"
-            size="xs"
-          />
-          <span class="max-w-24 truncate">{{ acc.nick }}</span>
-          <span
-            v-if="inboxStore.unreadByAccount[acc.id]"
-            class="rounded-full bg-sky-500 px-1.5 text-[10px] font-bold text-white"
-          >
-            {{ inboxStore.unreadByAccount[acc.id] }}
-          </span>
         </button>
       </div>
     </div>

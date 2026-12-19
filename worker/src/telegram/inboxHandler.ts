@@ -381,6 +381,85 @@ export async function fetchChatHistoryToFirestore(
   return { count: messages.length, conversationId: convId };
 }
 
+export async function recordOutgoingMessagesToFirestore(params: {
+  accountId: string;
+  chatId: string;
+  messageIds: number[];
+  text: string;
+  html: string;
+  mediaKinds?: Array<string | null>;
+  replyToMsgId?: number | null;
+  replyPreview?: string | null;
+  createdAtMs?: number;
+}): Promise<void> {
+  const { accountId, chatId, messageIds, text, html } = params;
+  if (!messageIds || messageIds.length === 0) return;
+
+  const db = getDb();
+  const vaultAcc = localVault.getById(accountId);
+  const accountNick = vaultAcc?.nick || accountId;
+  const accountColor = vaultAcc?.color || '#0ea5e9';
+  const runtime = accountManager.getRuntime(accountId);
+  const convId = `${accountId}__${chatId}`;
+  const createdAt = params.createdAtMs || Date.now();
+  const mediaKinds = params.mediaKinds || [];
+
+  const convRef = db.collection('conversations').doc(convId);
+  const batch = db.batch();
+
+  messageIds.forEach((msgId, idx) => {
+    const isPrimary = idx === 0;
+    const itemText = isPrimary ? text : '';
+    const itemHtml = isPrimary ? html : '';
+    const itemMediaKind = mediaKinds[idx] ?? null;
+
+    batch.set(
+      convRef.collection('messages').doc(String(msgId)),
+      {
+        id: String(msgId),
+        telegramMsgId: msgId,
+        accountId,
+        chatId,
+        senderId: runtime.telegramUserId || null,
+        senderName: accountNick,
+        senderHasPhoto: Boolean(runtime.hasPhoto),
+        isOutgoing: true,
+        text: itemText,
+        html: itemHtml,
+        mediaKind: itemMediaKind,
+        hasMedia: Boolean(itemMediaKind),
+        replyToMsgId: isPrimary ? params.replyToMsgId ?? null : null,
+        replyPreview: isPrimary ? params.replyPreview ?? null : null,
+        triggerReason: 'outgoing',
+        createdAt: createdAt + idx,
+      },
+      { merge: true }
+    );
+  });
+
+  const primaryMediaKind = mediaKinds[0] ?? null;
+  const snippet = buildSnippet(text, primaryMediaKind);
+  batch.set(
+    convRef,
+    {
+      id: convId,
+      accountId,
+      accountNick,
+      accountColor,
+      chatId,
+      lastMessageText: snippet,
+      lastMessageSender: accountNick,
+      lastMessageOut: true,
+      lastMessageAt: createdAt,
+      unreadCount: 0,
+      updatedAt: Date.now(),
+    },
+    { merge: true }
+  );
+
+  await batch.commit();
+}
+
 export async function markConversationRead(accountId: string, chatId: string): Promise<void> {
   const db = getDb();
   const convId = `${accountId}__${chatId}`;

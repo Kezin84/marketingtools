@@ -192,6 +192,7 @@ async function dispatchCommand(cmd: CommandDoc): Promise<Record<string, unknown>
         attachments: (payload.attachments as MediaAttachment[]) || [],
         linkPreview: payload.linkPreview !== false,
         replyToMsgId: payload.replyToMsgId ? Number(payload.replyToMsgId) : null,
+        replyPreview: payload.replyPreview ? String(payload.replyPreview) : null,
         quoteText: payload.quoteText ? String(payload.quoteText) : null,
       };
       const res = await sendTelegramPost(accountId, chatId, postPayload);

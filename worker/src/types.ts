@@ -115,6 +115,7 @@ export interface PostPayload {
   invertMedia?: boolean;
   topMsgId?: number | null;
   replyToMsgId?: number | null;
+  replyPreview?: string | null;
   quoteText?: string | null;
   /** Unix timestamp in seconds for Telegram Native Schedule */
   scheduleDate?: number | null;
