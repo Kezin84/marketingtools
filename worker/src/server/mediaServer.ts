@@ -58,6 +58,8 @@ async function requireFirebaseAuth(
   }
 }
 
+const inflightAvatars = new Map<string, Promise<Buffer | null>>();
+
 export function startMediaServer(): void {
   const app = express();
 
@@ -131,6 +133,83 @@ export function startMediaServer(): void {
     }
     res.sendFile(fullPath);
   });
+
+  // Cached real Telegram profile avatar / group photo proxy (entityId can be "me", chatId, or userId)
+  app.get(
+    '/api/media/avatar/:accountId/:entityId',
+    requireFirebaseAuth,
+    async (req, res) => {
+      try {
+        const accountId = path.basename(String(req.params.accountId || ''));
+        const entityId = String(req.params.entityId || '').trim();
+        if (!accountId || !entityId) {
+          res.status(400).json({ error: 'Thiếu tham số avatar' });
+          return;
+        }
+
+        const safeEntity = entityId.replace(/[^a-zA-Z0-9_-]/g, '');
+        const cacheKey = `avatar_${accountId}_${safeEntity}`;
+        const jpgPath = path.join(env.cacheDir, `${cacheKey}.jpg`);
+        const nonePath = path.join(env.cacheDir, `${cacheKey}.none`);
+        const forceRefresh = req.query.refresh === '1';
+
+        if (!forceRefresh) {
+          // Serve cached JPEG (24h TTL)
+          if (fs.existsSync(jpgPath)) {
+            const stat = fs.statSync(jpgPath);
+            if (Date.now() - stat.mtimeMs < 24 * 60 * 60 * 1000) {
+              res.setHeader('Content-Type', 'image/jpeg');
+              res.setHeader('Cache-Control', 'private, max-age=86400');
+              fs.createReadStream(jpgPath).pipe(res);
+              return;
+            }
+          }
+          // Respect negative cache for users/groups without avatar (12h TTL)
+          if (fs.existsSync(nonePath)) {
+            const stat = fs.statSync(nonePath);
+            if (Date.now() - stat.mtimeMs < 12 * 60 * 60 * 1000) {
+              res.status(404).end();
+              return;
+            }
+          }
+        }
+
+        let job = inflightAvatars.get(cacheKey);
+        if (!job) {
+          job = (async () => {
+            const client = accountManager.requireOnlineClient(accountId);
+            const target =
+              entityId === 'me'
+                ? 'me'
+                : await accountManager.resolveInputPeer(client, entityId);
+            const result = await client.downloadProfilePhoto(target, { isBig: false });
+            if (result && Buffer.isBuffer(result) && result.length > 0) {
+              fs.writeFileSync(jpgPath, result);
+              if (fs.existsSync(nonePath)) fs.unlinkSync(nonePath);
+              return result;
+            }
+            fs.writeFileSync(nonePath, '1');
+            return null;
+          })().finally(() => {
+            inflightAvatars.delete(cacheKey);
+          });
+          inflightAvatars.set(cacheKey, job);
+        }
+
+        const buf = await job;
+        if (!buf) {
+          res.status(404).end();
+          return;
+        }
+
+        res.setHeader('Content-Type', 'image/jpeg');
+        res.setHeader('Cache-Control', 'private, max-age=86400');
+        res.send(buf);
+      } catch {
+        res.status(404).end();
+      }
+    }
+  );
 
   // On-demand cached Telegram media proxy for Inbox (Zero Firebase Storage cost!)
   app.get(

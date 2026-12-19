@@ -8,10 +8,26 @@ import {
 } from '../db/firebase';
 import { localVault } from '../db/localStore';
 import { accountManager } from './accountManager';
-import { detectMediaKind } from './dialogSync';
+import {
+  detectMediaKind,
+  entityHasPhoto,
+  getCachedDialogMeta,
+  setCachedDialogMeta,
+} from './dialogSync';
 import { buildSnippet, entitiesToTelegramHtml } from './formatHelper';
 
 const attachedClients = new WeakSet<TelegramClient>();
+/** Tracks conversations recently opened on Web UI so live replies appear even in unwatchlisted groups */
+const recentlyOpenedChats = new Map<string, number>();
+
+export function markChatActiveInUi(accountId: string, chatId: string): void {
+  recentlyOpenedChats.set(`${accountId}__${chatId}`, Date.now());
+}
+
+function isChatRecentlyOpened(accountId: string, chatId: string): boolean {
+  const ts = recentlyOpenedChats.get(`${accountId}__${chatId}`);
+  return Boolean(ts && Date.now() - ts < 15 * 60 * 1000);
+}
 
 export function attachInboxListener(accountId: string, client: TelegramClient): void {
   if (attachedClients.has(client)) return;
@@ -31,7 +47,7 @@ export function attachInboxListener(accountId: string, client: TelegramClient): 
 
 async function handleIncomingMessage(
   accountId: string,
-  client: TelegramClient,
+  _client: TelegramClient,
   event: NewMessageEvent
 ): Promise<void> {
   const msg = event.message;
@@ -47,8 +63,37 @@ async function handleIncomingMessage(
   const db = getDb();
   const convId = `${accountId}__${chatId}`;
 
-  // Determine whether this message should be saved to Firestore (protects Firestore free quota!)
-  let triggerReason: 'dm' | 'reply' | 'mention' | 'keyword' | 'watchlist' | 'tracked' | null = null;
+  // Look up cached archived / watchInbox metadata (falls back to Firestore dialog doc once)
+  let meta = getCachedDialogMeta(accountId, chatId);
+  if (!meta) {
+    const dialogSnap = await db
+      .collection('accounts')
+      .doc(accountId)
+      .collection('dialogs')
+      .doc(chatId)
+      .get();
+    if (dialogSnap.exists) {
+      const d = dialogSnap.data() || {};
+      meta = {
+        archived: Boolean(d.archived),
+        pinned: Boolean(d.pinned),
+        watchInbox: Boolean(d.watchInbox),
+        hasPhoto: Boolean(d.hasPhoto),
+      };
+      setCachedDialogMeta(accountId, chatId, meta);
+    }
+  }
+  const isArchived = Boolean(meta?.archived);
+
+  let triggerReason:
+    | 'dm'
+    | 'reply'
+    | 'mention'
+    | 'keyword'
+    | 'watchlist'
+    | 'active_chat'
+    | 'outgoing'
+    | null = null;
   let replyPreview: string | null = null;
   let replyToMsgId: number | null = null;
 
@@ -62,13 +107,15 @@ async function handleIncomingMessage(
   if (isPrivate) {
     triggerReason = 'dm';
   } else {
-    // Check if reply to one of our own messages
     if (replyToMsgId) {
       try {
         const replied = await msg.getReplyMessage();
         if (replied) {
           replyPreview = buildSnippet(replied.message || '', detectMediaKind(replied.media));
-          if (replied.out || (runtime.telegramUserId && replied.senderId?.toString() === runtime.telegramUserId)) {
+          if (
+            replied.out ||
+            (runtime.telegramUserId && replied.senderId?.toString() === runtime.telegramUserId)
+          ) {
             triggerReason = 'reply';
           }
         }
@@ -77,12 +124,10 @@ async function handleIncomingMessage(
       }
     }
 
-    // Check mention
     if (!triggerReason && msg.mentioned) {
       triggerReason = 'mention';
     }
 
-    // Check configured notification keywords
     if (!triggerReason && !isOutgoing && settings.keywords.length > 0 && text) {
       const lower = text.toLowerCase();
       if (settings.keywords.some((kw) => kw && lower.includes(kw))) {
@@ -90,33 +135,28 @@ async function handleIncomingMessage(
       }
     }
 
-    // Check if dialog is explicitly watchlisted for Inbox
-    if (!triggerReason) {
-      const dialogSnap = await db
-        .collection('accounts')
-        .doc(accountId)
-        .collection('dialogs')
-        .doc(chatId)
-        .get();
-      if (dialogSnap.exists && dialogSnap.data()?.watchInbox === true) {
-        triggerReason = 'watchlist';
-      } else if (isOutgoing) {
-        // Sync outgoing replies from phone only if conversation already exists in Inbox
-        const convSnap = await db.collection('conversations').doc(convId).get();
-        if (convSnap.exists) {
-          triggerReason = 'tracked';
-        }
-      }
+    if (!triggerReason && meta?.watchInbox) {
+      triggerReason = 'watchlist';
+    }
+
+    if (!triggerReason && isOutgoing) {
+      triggerReason = 'outgoing';
+    }
+
+    if (!triggerReason && isChatRecentlyOpened(accountId, chatId)) {
+      triggerReason = 'active_chat';
     }
   }
 
-  // Skip untargeted noisy group chatter to keep Inbox clean & Firestore free!
+  // Skip untargeted noisy chatter in unwatched groups to protect Firestore free quota
   if (!triggerReason) return;
 
   const chat = await msg.getChat().catch(() => undefined);
   const sender = await msg.getSender().catch(() => undefined);
   const chatTitle = extractChatTitle(chat, chatId);
   const senderName = extractSenderName(sender, isOutgoing ? accountNick : chatTitle);
+  const chatHasPhoto = entityHasPhoto(chat) || Boolean(meta?.hasPhoto);
+  const senderHasPhoto = entityHasPhoto(sender);
   const mediaKind = detectMediaKind(msg.media);
   const html = entitiesToTelegramHtml(text, msg.entities);
   const snippet = buildSnippet(text, mediaKind);
@@ -147,6 +187,7 @@ async function handleIncomingMessage(
         chatId,
         senderId: msg.senderId?.toString() || null,
         senderName,
+        senderHasPhoto,
         isOutgoing,
         text,
         html,
@@ -173,6 +214,10 @@ async function handleIncomingMessage(
             : null,
         chatType,
         category,
+        archived: isArchived,
+        pinned: Boolean(meta?.pinned),
+        folderId: isArchived ? 1 : 0,
+        hasPhoto: chatHasPhoto,
         lastMessageText: snippet,
         lastMessageSender: senderName,
         lastMessageOut: isOutgoing,
@@ -185,19 +230,27 @@ async function handleIncomingMessage(
     ),
   ]);
 
-  // Decide whether to push notification for incoming messages
   if (!isOutgoing) {
-    const shouldNotify =
-      (triggerReason === 'dm' && settings.notifyDm) ||
-      (triggerReason === 'reply' && settings.notifyGroupReply) ||
-      (triggerReason === 'mention' && settings.notifyGroupMention) ||
-      triggerReason === 'keyword' ||
-      (triggerReason === 'watchlist' && settings.notifyWatchlistGroups);
+    let shouldNotify = false;
+    if (triggerReason === 'dm') {
+      shouldNotify = isArchived ? settings.notifyArchivedDm : settings.notifyDm;
+    } else if (triggerReason === 'reply') {
+      shouldNotify = settings.notifyGroupReply;
+    } else if (triggerReason === 'mention') {
+      shouldNotify = settings.notifyGroupMention;
+    } else if (triggerReason === 'keyword') {
+      shouldNotify = true;
+    } else if (triggerReason === 'watchlist') {
+      shouldNotify = isArchived
+        ? settings.notifyArchivedGroups
+        : settings.notifyWatchlistGroups;
+    }
 
     if (shouldNotify) {
+      const archiveTag = isArchived ? ' [Archive]' : '';
       const prefix = isPrivate
-        ? `[${accountNick}] ${senderName}`
-        : `[${accountNick}] ${senderName} @ ${chatTitle}`;
+        ? `[${accountNick}]${archiveTag} ${senderName}`
+        : `[${accountNick}]${archiveTag} ${senderName} @ ${chatTitle}`;
       await dispatchPushNotification({
         title: prefix,
         body: snippet,
@@ -223,8 +276,11 @@ export async function fetchChatHistoryToFirestore(
   const convId = `${accountId}__${chatId}`;
   const db = getDb();
 
+  markChatActiveInUi(accountId, chatId);
+
   const messages = await client.getMessages(peer, { limit });
   const chatTitle = extractChatTitle(entity, chatId);
+  const chatHasPhoto = entityHasPhoto(entity);
   const chatType =
     entity instanceof Api.User
       ? 'private'
@@ -234,14 +290,17 @@ export async function fetchChatHistoryToFirestore(
           : 'channel'
         : 'group';
 
+  const meta = getCachedDialogMeta(accountId, chatId);
   const convRef = db.collection('conversations').doc(convId);
   const batch = db.batch();
-  let newest: { snippet: string; senderName: string; out: boolean; createdAt: number } | null = null;
+  let newest: { snippet: string; senderName: string; out: boolean; createdAt: number } | null =
+    null;
 
   for (const m of messages) {
     if (!(m instanceof Api.Message)) continue;
     const sender = await m.getSender().catch(() => undefined);
     const senderName = extractSenderName(sender, m.out ? accountNick : chatTitle);
+    const senderHasPhoto = entityHasPhoto(sender);
     const mediaKind = detectMediaKind(m.media);
     const text = m.message || '';
     const html = entitiesToTelegramHtml(text, m.entities);
@@ -267,6 +326,7 @@ export async function fetchChatHistoryToFirestore(
         chatId,
         senderId: m.senderId?.toString() || null,
         senderName,
+        senderHasPhoto,
         isOutgoing: Boolean(m.out),
         text,
         html,
@@ -295,6 +355,8 @@ export async function fetchChatHistoryToFirestore(
           : null,
       chatType,
       category: chatType === 'private' ? 'dm' : 'group',
+      hasPhoto: chatHasPhoto || Boolean(meta?.hasPhoto),
+      ...(meta ? { archived: meta.archived, pinned: meta.pinned, folderId: meta.archived ? 1 : 0 } : {}),
       lastMessageText: newest?.snippet || '',
       lastMessageSender: newest?.senderName || '',
       lastMessageOut: newest?.out ?? false,
@@ -311,10 +373,18 @@ export async function fetchChatHistoryToFirestore(
 export async function markConversationRead(accountId: string, chatId: string): Promise<void> {
   const db = getDb();
   const convId = `${accountId}__${chatId}`;
-  await db
-    .collection('conversations')
-    .doc(convId)
-    .set({ unreadCount: 0, updatedAt: Date.now() }, { merge: true });
+  await Promise.all([
+    db
+      .collection('conversations')
+      .doc(convId)
+      .set({ unreadCount: 0, unreadMentionsCount: 0, updatedAt: Date.now() }, { merge: true }),
+    db
+      .collection('accounts')
+      .doc(accountId)
+      .collection('dialogs')
+      .doc(chatId)
+      .set({ unreadCount: 0, unreadMentionsCount: 0, updatedAt: Date.now() }, { merge: true }),
+  ]);
 
   const client = accountManager.getClient(accountId);
   if (client && client.connected) {
@@ -339,7 +409,11 @@ function extractChatTitle(chat: unknown, fallback: string): string {
 
 function extractSenderName(sender: unknown, fallback: string): string {
   if (sender instanceof Api.User) {
-    return [sender.firstName, sender.lastName].filter(Boolean).join(' ') || sender.username || fallback;
+    return (
+      [sender.firstName, sender.lastName].filter(Boolean).join(' ') ||
+      sender.username ||
+      fallback
+    );
   }
   if (sender instanceof Api.Channel || sender instanceof Api.Chat) {
     return sender.title || fallback;

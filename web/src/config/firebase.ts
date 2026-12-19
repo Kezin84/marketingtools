@@ -89,3 +89,11 @@ export function buildTelegramMediaUrl(
 ): string {
   return `${getWorkerBaseUrl()}/api/media/telegram/${encodeURIComponent(accountId)}/${encodeURIComponent(chatId)}/${msgId}?token=${encodeURIComponent(idToken)}`;
 }
+
+export function buildTelegramAvatarUrl(
+  accountId: string,
+  entityId: string,
+  idToken: string
+): string {
+  return `${getWorkerBaseUrl()}/api/media/avatar/${encodeURIComponent(accountId)}/${encodeURIComponent(entityId)}?token=${encodeURIComponent(idToken)}`;
+}

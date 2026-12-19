@@ -1,14 +1,69 @@
 import bigInt from 'big-integer';
 import { Api } from 'teleproto';
+import type { Dialog } from 'teleproto/tl/custom/dialog';
 import { getDb } from '../db/firebase';
+import { localVault } from '../db/localStore';
 import type { DialogDoc, ForumTopicInfo } from '../types';
 import { accountManager } from './accountManager';
 import { buildSnippet, entitiesToTelegramHtml } from './formatHelper';
 
-export async function syncAccountDialogs(accountId: string, limit = 150): Promise<number> {
+export interface CachedDialogMeta {
+  archived: boolean;
+  pinned: boolean;
+  watchInbox: boolean;
+  hasPhoto: boolean;
+}
+
+const dialogMetaCache = new Map<string, CachedDialogMeta>();
+
+export function getCachedDialogMeta(
+  accountId: string,
+  chatId: string
+): CachedDialogMeta | undefined {
+  return dialogMetaCache.get(`${accountId}__${chatId}`);
+}
+
+export function setCachedDialogMeta(
+  accountId: string,
+  chatId: string,
+  patch: Partial<CachedDialogMeta>
+): void {
+  const key = `${accountId}__${chatId}`;
+  const prev = dialogMetaCache.get(key) || {
+    archived: false,
+    pinned: false,
+    watchInbox: false,
+    hasPhoto: false,
+  };
+  dialogMetaCache.set(key, { ...prev, ...patch });
+}
+
+export function entityHasPhoto(entity: unknown): boolean {
+  if (!entity || typeof entity !== 'object') return false;
+  if (entity instanceof Api.User) {
+    return Boolean(entity.photo && !(entity.photo instanceof Api.UserProfilePhotoEmpty));
+  }
+  if (entity instanceof Api.Channel || entity instanceof Api.Chat) {
+    return Boolean(entity.photo && !(entity.photo instanceof Api.ChatPhotoEmpty));
+  }
+  return false;
+}
+
+/**
+ * Syncs BOTH Main (folder 0) and Archived Chats (folder 1) like the real Telegram app,
+ * populating both `accounts/{id}/dialogs` AND `conversations` (Unified Inbox)
+ * with exact pinned order, unread counters, last message snippets, and real avatar flags.
+ */
+export async function syncAccountDialogs(
+  accountId: string,
+  limitPerFolder = 200
+): Promise<{ total: number; mainCount: number; archivedCount: number }> {
   const client = accountManager.requireOnlineClient(accountId);
   const db = getDb();
   const dialogsRef = db.collection('accounts').doc(accountId).collection('dialogs');
+  const vaultAcc = localVault.getById(accountId);
+  const accountNick = vaultAcc?.nick || accountId;
+  const accountColor = vaultAcc?.color || '#0ea5e9';
 
   // Preserve user-configured watchInbox & tags on existing dialogs
   const existingSnap = await dialogsRef.get();
@@ -21,13 +76,35 @@ export async function syncAccountDialogs(accountId: string, limit = 150): Promis
     });
   }
 
-  const dialogs = await client.getDialogs({ limit });
-  const batchSize = 350;
+  // Fetch Main (bên ngoài) and Archive (lưu trữ) separately so neither truncates the other!
+  const [mainDialogs, archivedDialogs] = await Promise.all([
+    client.getDialogs({ archived: false, limit: limitPerFolder }),
+    client.getDialogs({ archived: true, limit: limitPerFolder }),
+  ]);
+
+  const combined: Array<{ dialog: Dialog; archived: boolean }> = [];
+  const seenIds = new Set<string>();
+
+  for (const d of mainDialogs) {
+    const id = d.id?.toString();
+    if (!id || seenIds.has(id)) continue;
+    seenIds.add(id);
+    combined.push({ dialog: d, archived: Boolean(d.archived) });
+  }
+  for (const d of archivedDialogs) {
+    const id = d.id?.toString();
+    if (!id || seenIds.has(id)) continue;
+    seenIds.add(id);
+    combined.push({ dialog: d, archived: true });
+  }
+
+  const batchSize = 180; // 2 writes per dialog (dialogs + conversations) => <= 360 ops/batch (< 500 limit)
   let batch = db.batch();
   let ops = 0;
-  let syncedCount = 0;
+  let mainCount = 0;
+  let archivedCount = 0;
 
-  for (const dialog of dialogs) {
+  for (const { dialog, archived } of combined) {
     if (!dialog.id) continue;
     const chatId = dialog.id.toString();
     const entity = dialog.entity;
@@ -38,6 +115,7 @@ export async function syncAccountDialogs(accountId: string, limit = 150): Promis
     let participantsCount: number | null = null;
     let slowModeSeconds: number | null = null;
     const topics: ForumTopicInfo[] = [];
+    const hasPhoto = entityHasPhoto(entity);
 
     if (entity instanceof Api.Channel) {
       type = entity.megagroup ? 'supergroup' : 'channel';
@@ -63,7 +141,7 @@ export async function syncAccountDialogs(accountId: string, limit = 150): Promis
             }
           }
         } catch {
-          // Topic fetch optional
+          // Optional topic fetch
         }
       }
     } else if (entity instanceof Api.Chat) {
@@ -78,11 +156,40 @@ export async function syncAccountDialogs(accountId: string, limit = 150): Promis
       if (entity.deleted) canSendMessages = false;
     }
 
+    const pinned = Boolean(dialog.pinned);
+    const folderId = archived ? 1 : 0;
+    const title = dialog.title || dialog.name || chatId;
+    const unreadCount = dialog.unreadCount || 0;
+    const unreadMentionsCount = dialog.unreadMentionsCount || 0;
+
+    // Extract latest message snippet & timestamp directly from Telegram Dialog object
+    const lastMsg = dialog.message instanceof Api.Message ? dialog.message : undefined;
+    const lastMediaKind = detectMediaKind(lastMsg?.media);
+    const lastMessageText = lastMsg
+      ? buildSnippet(lastMsg.message || '', lastMediaKind)
+      : '';
+    const lastMessageAt = lastMsg?.date
+      ? lastMsg.date * 1000
+      : dialog.date
+        ? dialog.date * 1000
+        : Date.now();
+    const lastMessageOut = Boolean(lastMsg?.out);
+    const lastMessageSender = lastMessageOut ? accountNick : title;
+
     const oldMeta = preserved.get(chatId);
+    const watchInbox = oldMeta?.watchInbox ?? false;
+
+    setCachedDialogMeta(accountId, chatId, {
+      archived,
+      pinned,
+      watchInbox,
+      hasPhoto,
+    });
+
     const docData: DialogDoc = {
       id: chatId,
       accountId,
-      title: dialog.title || dialog.name || chatId,
+      title,
       username,
       type,
       isForum,
@@ -90,15 +197,53 @@ export async function syncAccountDialogs(accountId: string, limit = 150): Promis
       participantsCount,
       canSendMessages,
       slowModeSeconds,
-      unreadCount: dialog.unreadCount || 0,
-      watchInbox: oldMeta?.watchInbox ?? false,
+      unreadCount,
+      unreadMentionsCount,
+      archived,
+      pinned,
+      folderId,
+      hasPhoto,
+      lastMessageAt,
+      lastMessageText,
+      watchInbox,
       tags: oldMeta?.tags ?? [],
       updatedAt: Date.now(),
     };
 
+    const convId = `${accountId}__${chatId}`;
+    const convRef = db.collection('conversations').doc(convId);
+
     batch.set(dialogsRef.doc(chatId), docData, { merge: true });
+    batch.set(
+      convRef,
+      {
+        id: convId,
+        accountId,
+        accountNick,
+        accountColor,
+        chatId,
+        chatTitle: title,
+        chatUsername: username,
+        chatType: type,
+        category: type === 'private' ? 'dm' : unreadMentionsCount > 0 ? 'mention_reply' : 'group',
+        archived,
+        pinned,
+        folderId,
+        hasPhoto,
+        unreadCount,
+        unreadMentionsCount,
+        lastMessageText,
+        lastMessageSender,
+        lastMessageOut,
+        lastMessageAt,
+        updatedAt: Date.now(),
+      },
+      { merge: true }
+    );
+
     ops++;
-    syncedCount++;
+    if (archived) archivedCount++;
+    else mainCount++;
 
     if (ops >= batchSize) {
       await batch.commit();
@@ -111,12 +256,91 @@ export async function syncAccountDialogs(accountId: string, limit = 150): Promis
     await batch.commit();
   }
 
+  const total = mainCount + archivedCount;
   await accountManager.pushPublicDoc(accountId, {
-    dialogsCount: syncedCount,
+    dialogsCount: total,
     lastSyncedAt: Date.now(),
   });
 
-  return syncedCount;
+  console.log(
+    `[Sync][${accountNick}] ✅ Đồng bộ ${total} hội thoại/nhóm (${mainCount} bên ngoài, ${archivedCount} trong Archive)`
+  );
+  return { total, mainCount, archivedCount };
+}
+
+/**
+ * Archives or Unarchives a chat directly on Telegram (2-way sync with real Telegram app!)
+ */
+export async function setChatArchived(
+  accountId: string,
+  chatId: string,
+  archived: boolean
+): Promise<void> {
+  const client = accountManager.requireOnlineClient(accountId);
+  const peer = await accountManager.resolveInputPeer(client, chatId);
+  const folderId = archived ? 1 : 0;
+
+  await client.invoke(
+    new Api.folders.EditPeerFolders({
+      folderPeers: [
+        new Api.InputFolderPeer({
+          peer,
+          folderId,
+        }),
+      ],
+    })
+  );
+
+  setCachedDialogMeta(accountId, chatId, { archived });
+  const db = getDb();
+  const convId = `${accountId}__${chatId}`;
+  await Promise.all([
+    db
+      .collection('accounts')
+      .doc(accountId)
+      .collection('dialogs')
+      .doc(chatId)
+      .set({ archived, folderId, updatedAt: Date.now() }, { merge: true }),
+    db
+      .collection('conversations')
+      .doc(convId)
+      .set({ archived, folderId, updatedAt: Date.now() }, { merge: true }),
+  ]);
+}
+
+/**
+ * Pins or Unpins a chat directly on Telegram (2-way sync with real Telegram app!)
+ */
+export async function setChatPinned(
+  accountId: string,
+  chatId: string,
+  pinned: boolean
+): Promise<void> {
+  const client = accountManager.requireOnlineClient(accountId);
+  const peer = await accountManager.resolveInputPeer(client, chatId);
+
+  await client.invoke(
+    new Api.messages.ToggleDialogPin({
+      peer,
+      pinned,
+    })
+  );
+
+  setCachedDialogMeta(accountId, chatId, { pinned });
+  const db = getDb();
+  const convId = `${accountId}__${chatId}`;
+  await Promise.all([
+    db
+      .collection('accounts')
+      .doc(accountId)
+      .collection('dialogs')
+      .doc(chatId)
+      .set({ pinned, updatedAt: Date.now() }, { merge: true }),
+    db
+      .collection('conversations')
+      .doc(convId)
+      .set({ pinned, updatedAt: Date.now() }, { merge: true }),
+  ]);
 }
 
 export interface NativeScheduledItem {
@@ -158,7 +382,6 @@ export async function fetchNativeScheduledMessages(
     .doc(accountId)
     .collection('native_scheduled');
 
-  // Remove stale cached scheduled messages for this specific chatId
   const prevSnap = await colRef.where('chatId', '==', chatId).get();
   const batch = db.batch();
   for (const d of prevSnap.docs) {
@@ -172,7 +395,9 @@ export async function fetchNativeScheduledMessages(
     const html = entitiesToTelegramHtml(text, m.entities);
     const mediaKind = detectMediaKind(m.media);
     const replyHeader = m.replyTo instanceof Api.MessageReplyHeader ? m.replyTo : null;
-    const topMsgId = replyHeader?.forumTopic ? replyHeader.replyToTopId ?? replyHeader.replyToMsgId ?? null : null;
+    const topMsgId = replyHeader?.forumTopic
+      ? replyHeader.replyToTopId ?? replyHeader.replyToMsgId ?? null
+      : null;
 
     const item: NativeScheduledItem = {
       id: `${chatId}__${m.id}`,

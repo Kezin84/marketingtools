@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import {
+  Archive,
   Bell,
   BellOff,
   CheckCircle2,
@@ -9,6 +10,7 @@ import {
   KeyRound,
   Loader2,
   LogOut,
+  Pin,
   Plus,
   Power,
   ShieldAlert,
@@ -18,6 +20,7 @@ import {
 } from 'lucide-vue-next';
 import AccountLoginModal from '@/components/accounts/AccountLoginModal.vue';
 import AddAccountModal from '@/components/accounts/AddAccountModal.vue';
+import TelegramAvatar from '@/components/common/TelegramAvatar.vue';
 import { useAccountsStore } from '@/stores/accounts';
 import { useToastStore } from '@/stores/toast';
 import type { AccountDoc } from '@/types';
@@ -33,6 +36,7 @@ const showAddModal = ref(false);
 const busyMap = ref<Record<string, string>>({});
 const expandedDialogsAccId = ref<string | null>(null);
 const dialogFilter = ref('');
+const dialogFolderFilter = ref<'all' | 'main' | 'archived'>('all');
 
 const modalAccount = computed<AccountDoc | null>(() =>
   loginModalAccountId.value
@@ -44,7 +48,18 @@ const expandedDialogs = computed(() => {
   if (!expandedDialogsAccId.value) return [];
   const list = accountsStore.dialogsByAccount[expandedDialogsAccId.value] || [];
   const q = dialogFilter.value.trim().toLowerCase();
-  return q ? list.filter((d) => d.title.toLowerCase().includes(q)) : list;
+  return list
+    .filter((d) => {
+      if (dialogFolderFilter.value === 'main' && d.archived) return false;
+      if (dialogFolderFilter.value === 'archived' && !d.archived) return false;
+      if (q && !d.title.toLowerCase().includes(q)) return false;
+      return true;
+    })
+    .sort((a, b) => {
+      const pinDiff = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
+      if (pinDiff !== 0) return pinDiff;
+      return (b.lastMessageAt || 0) - (a.lastMessageAt || 0);
+    });
 });
 
 function openLoginModal(acc: AccountDoc, tab: 'auth' | 'proxy' = 'auth') {
@@ -67,7 +82,9 @@ async function runAction(accId: string, actionName: string, cmdType: string, pay
   try {
     const res = await dispatchWorkerCommand<Record<string, unknown>>(cmdType, payload, accId);
     if (cmdType === 'sync_dialogs') {
-      toast.success(`Đã đồng bộ ${res.count ?? 0} nhóm/hội thoại từ Telegram.`);
+      const mainC = res.mainCount ?? 0;
+      const archC = res.archivedCount ?? 0;
+      toast.success(`Đã đồng bộ ${res.count ?? 0} nhóm/hội thoại (${mainC} bên ngoài, ${archC} trong Archive).`);
     } else if (cmdType === 'check_spambot') {
       toast.info(`@SpamBot: ${String(res.status || '')}`);
     } else {
@@ -131,12 +148,15 @@ async function handleDeleteAccount(acc: AccountDoc) {
             <!-- Top Row -->
             <div class="flex items-start justify-between gap-2">
               <div class="flex min-w-0 items-center gap-3">
-                <div
-                  class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-sm font-bold text-white shadow"
-                  :style="{ backgroundColor: acc.color || '#0ea5e9' }"
-                >
-                  {{ acc.nick.slice(0, 2).toUpperCase() }}
-                </div>
+                <TelegramAvatar
+                  :account-id="acc.id"
+                  entity-id="me"
+                  :has-photo="acc.hasPhoto"
+                  :name="acc.nick"
+                  :fallback-color="acc.color"
+                  size="md"
+                  rounded="xl"
+                />
                 <div class="min-w-0">
                   <div class="flex items-center gap-1.5">
                     <h3 class="truncate text-sm font-bold text-white">{{ acc.nick }}</h3>
@@ -329,7 +349,27 @@ async function handleDeleteAccount(acc: AccountDoc) {
               Bật chuông <b>Theo dõi Inbox</b> cho những nhóm quan trọng bạn muốn mọi tin nhắn đổ trực tiếp vào Hộp thư (mặc định chỉ DM & Reply/Tag mới đổ để tiết kiệm Firestore).
             </p>
           </div>
-          <div class="flex items-center gap-2">
+          <div class="flex flex-wrap items-center gap-2">
+            <div class="flex rounded-xl bg-slate-950 p-0.5 text-[11px] font-semibold">
+              <button
+                v-for="f in [
+                  { id: 'all', label: 'Tất cả' },
+                  { id: 'main', label: 'Bên ngoài' },
+                  { id: 'archived', label: 'Archive' },
+                ]"
+                :key="f.id"
+                type="button"
+                class="rounded-lg px-2.5 py-1 transition"
+                :class="
+                  dialogFolderFilter === f.id
+                    ? 'bg-sky-500 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                "
+                @click="dialogFolderFilter = f.id as typeof dialogFolderFilter"
+              >
+                {{ f.label }}
+              </button>
+            </div>
             <input
               v-model="dialogFilter"
               type="text"
@@ -356,16 +396,35 @@ async function handleDeleteAccount(acc: AccountDoc) {
             :key="dlg.id"
             class="flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/60 px-3.5 py-2.5 text-xs"
           >
-            <div class="min-w-0">
-              <p class="truncate font-semibold text-slate-100">{{ dlg.title }}</p>
-              <p class="text-[11px] text-slate-500">
-                {{ dlg.type }}
-                <span v-if="dlg.isForum"> · Forum ({{ dlg.topics.length }} topics)</span>
-                <span v-if="!dlg.canSendMessages" class="ml-1 text-rose-400">· Chỉ đọc</span>
-                <span v-else class="ml-1 text-emerald-400">
-                  <CheckCircle2 class="inline h-3 w-3" /> Có thể đăng
-                </span>
-              </p>
+            <div class="flex min-w-0 items-center gap-2.5">
+              <TelegramAvatar
+                :account-id="expandedDialogsAccId!"
+                :entity-id="dlg.id"
+                :has-photo="dlg.hasPhoto !== false"
+                :name="dlg.title"
+                size="sm"
+              />
+              <div class="min-w-0">
+                <p class="flex items-center gap-1 truncate font-semibold text-slate-100">
+                  <Pin v-if="dlg.pinned" class="h-3 w-3 shrink-0 text-sky-400" />
+                  <span class="truncate">{{ dlg.title }}</span>
+                  <span
+                    v-if="dlg.archived"
+                    class="inline-flex shrink-0 items-center gap-0.5 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-slate-300"
+                  >
+                    <Archive class="h-2.5 w-2.5" />
+                    Archive
+                  </span>
+                </p>
+                <p class="text-[11px] text-slate-500">
+                  {{ dlg.type }}
+                  <span v-if="dlg.isForum"> · Forum ({{ dlg.topics.length }} topics)</span>
+                  <span v-if="!dlg.canSendMessages" class="ml-1 text-rose-400">· Chỉ đọc</span>
+                  <span v-else class="ml-1 text-emerald-400">
+                    <CheckCircle2 class="inline h-3 w-3" /> Có thể đăng
+                  </span>
+                </p>
+              </div>
             </div>
             <button
               v-if="dlg.type !== 'private'"

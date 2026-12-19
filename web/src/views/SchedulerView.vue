@@ -259,7 +259,7 @@ function formatModeLabel(c: ScheduledCampaignDoc): string {
             >
               <option value="">-- Tất cả bài đã đồng bộ của acc này --</option>
               <option v-for="dlg in nativeDialogs" :key="dlg.id" :value="dlg.id">
-                {{ dlg.title }} ({{ dlg.type }})
+                {{ dlg.pinned ? '📌 ' : '' }}{{ dlg.archived ? '[Archive] ' : '' }}{{ dlg.title }} ({{ dlg.type }})
               </option>
             </select>
           </div>

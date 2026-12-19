@@ -54,6 +54,7 @@ export interface AccountPublicDoc {
   username?: string;
   firstName?: string;
   isPremium?: boolean;
+  hasPhoto?: boolean;
   proxyEnabled: boolean;
   proxySummary?: string;
   dialogsCount?: number;
@@ -82,6 +83,13 @@ export interface DialogDoc {
   canSendMessages: boolean;
   slowModeSeconds?: number | null;
   unreadCount: number;
+  unreadMentionsCount?: number;
+  archived: boolean;
+  pinned: boolean;
+  folderId: number;
+  hasPhoto: boolean;
+  lastMessageAt?: number;
+  lastMessageText?: string;
   watchInbox: boolean;
   tags: string[];
   updatedAt: number;
@@ -152,9 +160,11 @@ export interface ScheduledCampaignDoc {
 
 export interface NotificationSettings {
   notifyDm: boolean;
+  notifyArchivedDm: boolean;
   notifyGroupReply: boolean;
   notifyGroupMention: boolean;
   notifyWatchlistGroups: boolean;
+  notifyArchivedGroups: boolean;
   keywords: string[];
   alertBotEnabled: boolean;
   alertBotToken?: string;
@@ -179,6 +189,8 @@ export interface CommandDoc {
     | 'send_reply'
     | 'mark_read'
     | 'fetch_history'
+    | 'archive_chat'
+    | 'pin_chat'
     | 'fetch_native_scheduled'
     | 'delete_native_scheduled'
     | 'send_native_now'

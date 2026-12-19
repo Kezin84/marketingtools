@@ -28,9 +28,11 @@ const healthMessage = ref('');
 
 // Notification settings form
 const notifyDm = ref(true);
+const notifyArchivedDm = ref(true);
 const notifyGroupReply = ref(true);
 const notifyGroupMention = ref(true);
 const notifyWatchlistGroups = ref(true);
+const notifyArchivedGroups = ref(false);
 const soundEnabled = ref(true);
 const browserNotifEnabled = ref(true);
 const keywordsText = ref('');
@@ -49,9 +51,11 @@ const qrContent = ref('');
 onMounted(() => {
   const s = inboxStore.notifSettings;
   notifyDm.value = s.notifyDm;
+  notifyArchivedDm.value = s.notifyArchivedDm ?? true;
   notifyGroupReply.value = s.notifyGroupReply;
   notifyGroupMention.value = s.notifyGroupMention;
   notifyWatchlistGroups.value = s.notifyWatchlistGroups;
+  notifyArchivedGroups.value = s.notifyArchivedGroups ?? false;
   soundEnabled.value = s.soundEnabled;
   browserNotifEnabled.value = s.browserNotifEnabled;
   keywordsText.value = (s.keywords || []).join(', ');
@@ -93,9 +97,11 @@ async function saveNotificationRules() {
       .filter(Boolean);
     await inboxStore.saveNotificationSettings({
       notifyDm: notifyDm.value,
+      notifyArchivedDm: notifyArchivedDm.value,
       notifyGroupReply: notifyGroupReply.value,
       notifyGroupMention: notifyGroupMention.value,
       notifyWatchlistGroups: notifyWatchlistGroups.value,
+      notifyArchivedGroups: notifyArchivedGroups.value,
       soundEnabled: soundEnabled.value,
       browserNotifEnabled: browserNotifEnabled.value,
       keywords,
@@ -220,8 +226,12 @@ async function addQuickReply() {
 
         <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           <label class="flex cursor-pointer items-center justify-between rounded-xl border border-slate-800 bg-slate-950/60 px-3.5 py-2.5">
-            <span>Báo khi có tin nhắn riêng (DM)</span>
+            <span>Báo khi có tin nhắn riêng (DM bên ngoài)</span>
             <input v-model="notifyDm" type="checkbox" class="h-4 w-4 accent-sky-500" />
+          </label>
+          <label class="flex cursor-pointer items-center justify-between rounded-xl border border-slate-800 bg-slate-950/60 px-3.5 py-2.5">
+            <span>Báo khi có tin nhắn riêng (DM trong Archive)</span>
+            <input v-model="notifyArchivedDm" type="checkbox" class="h-4 w-4 accent-sky-500" />
           </label>
           <label class="flex cursor-pointer items-center justify-between rounded-xl border border-slate-800 bg-slate-950/60 px-3.5 py-2.5">
             <span>Báo khi có người Reply bài mình trong nhóm</span>
@@ -232,8 +242,12 @@ async function addQuickReply() {
             <input v-model="notifyGroupMention" type="checkbox" class="h-4 w-4 accent-sky-500" />
           </label>
           <label class="flex cursor-pointer items-center justify-between rounded-xl border border-slate-800 bg-slate-950/60 px-3.5 py-2.5">
-            <span>Báo tin từ nhóm bật "Theo dõi Inbox"</span>
+            <span>Báo tin từ nhóm bên ngoài bật "Theo dõi Inbox"</span>
             <input v-model="notifyWatchlistGroups" type="checkbox" class="h-4 w-4 accent-sky-500" />
+          </label>
+          <label class="flex cursor-pointer items-center justify-between rounded-xl border border-slate-800 bg-slate-950/60 px-3.5 py-2.5">
+            <span>Báo tin từ nhóm trong Archive bật "Theo dõi Inbox"</span>
+            <input v-model="notifyArchivedGroups" type="checkbox" class="h-4 w-4 accent-sky-500" />
           </label>
           <label class="flex cursor-pointer items-center justify-between rounded-xl border border-slate-800 bg-slate-950/60 px-3.5 py-2.5">
             <span>Âm thanh chuông trên trình duyệt</span>

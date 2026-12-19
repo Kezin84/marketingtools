@@ -39,6 +39,7 @@ export interface RuntimeAccountState {
   username?: string;
   firstName?: string;
   isPremium?: boolean;
+  hasPhoto?: boolean;
   floodWaitUntil?: number | null;
   spamStatus?: string | null;
   lastError?: string | null;
@@ -164,6 +165,7 @@ class AccountManager {
       username: current.username,
       firstName: current.firstName,
       isPremium: Boolean(current.isPremium),
+      hasPhoto: Boolean(current.hasPhoto),
       proxyEnabled: Boolean(acc.proxy?.enabled),
       proxySummary: acc.proxy?.enabled
         ? `${acc.proxy.type.toUpperCase()}://${acc.proxy.host}:${acc.proxy.port}`
@@ -241,6 +243,7 @@ class AccountManager {
         username: me?.username || undefined,
         firstName: [me?.firstName, me?.lastName].filter(Boolean).join(' ') || acc.nick,
         isPremium: Boolean(me?.premium),
+        hasPhoto: Boolean(me?.photo && !(me.photo instanceof Api.UserProfilePhotoEmpty)),
         lastError: null,
       });
 
@@ -385,6 +388,7 @@ class AccountManager {
           username: me?.username || undefined,
           firstName: [me?.firstName, me?.lastName].filter(Boolean).join(' ') || acc.nick,
           isPremium: Boolean(me?.premium),
+          hasPhoto: Boolean(me?.photo && !(me.photo instanceof Api.UserProfilePhotoEmpty)),
           lastError: null,
         });
 

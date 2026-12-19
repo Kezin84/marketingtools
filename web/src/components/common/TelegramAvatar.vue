@@ -1,0 +1,84 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue';
+import { buildTelegramAvatarUrl } from '@/config/firebase';
+import { useAuthStore } from '@/stores/auth';
+
+const props = withDefaults(
+  defineProps<{
+    accountId: string;
+    entityId: string; // "me", chatId, or senderId
+    hasPhoto?: boolean;
+    name: string;
+    fallbackColor?: string;
+    size?: 'xs' | 'sm' | 'md' | 'lg';
+    rounded?: 'full' | 'xl';
+  }>(),
+  {
+    hasPhoto: true,
+    fallbackColor: '#0ea5e9',
+    size: 'md',
+    rounded: 'full',
+  }
+);
+
+const authStore = useAuthStore();
+const loadFailed = ref(false);
+
+watch(
+  () => `${props.accountId}::${props.entityId}::${props.hasPhoto}`,
+  () => {
+    loadFailed.value = false;
+  }
+);
+
+const imgSrc = computed(() => {
+  if (!props.hasPhoto || !props.accountId || !props.entityId || !authStore.idToken) {
+    return '';
+  }
+  return buildTelegramAvatarUrl(props.accountId, props.entityId, authStore.idToken);
+});
+
+const initials = computed(() => {
+  const clean = (props.name || '?').trim();
+  const words = clean.split(/\s+/).filter(Boolean);
+  if (words.length >= 2) {
+    return `${words[0][0]}${words[1][0]}`.toUpperCase();
+  }
+  return clean.slice(0, 2).toUpperCase();
+});
+
+const sizeClass = computed(() => {
+  switch (props.size) {
+    case 'xs':
+      return 'h-5 w-5 text-[9px]';
+    case 'sm':
+      return 'h-8 w-8 text-xs';
+    case 'lg':
+      return 'h-12 w-12 text-base';
+    default:
+      return 'h-10 w-10 text-sm';
+  }
+});
+
+const radiusClass = computed(() =>
+  props.rounded === 'xl' ? 'rounded-xl' : 'rounded-full'
+);
+</script>
+
+<template>
+  <div
+    class="relative flex shrink-0 items-center justify-center overflow-hidden font-bold text-white select-none"
+    :class="[sizeClass, radiusClass]"
+    :style="{ backgroundColor: fallbackColor || '#0ea5e9' }"
+  >
+    <img
+      v-if="imgSrc && !loadFailed"
+      :src="imgSrc"
+      :alt="name"
+      loading="lazy"
+      class="h-full w-full object-cover"
+      @error="loadFailed = true"
+    />
+    <span v-else>{{ initials }}</span>
+  </div>
+</template>

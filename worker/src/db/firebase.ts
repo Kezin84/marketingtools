@@ -56,9 +56,11 @@ export function getMessaging(): admin.messaging.Messaging {
 
 let cachedNotifSettings: NotificationSettings = {
   notifyDm: true,
+  notifyArchivedDm: true,
   notifyGroupReply: true,
   notifyGroupMention: true,
   notifyWatchlistGroups: true,
+  notifyArchivedGroups: false,
   keywords: [],
   alertBotEnabled: Boolean(env.alertBotToken && env.alertBotChatId),
   alertBotToken: env.alertBotToken,
@@ -80,9 +82,11 @@ export function watchNotificationSettings(): () => void {
         const data = snap.data() || {};
         cachedNotifSettings = {
           notifyDm: data.notifyDm ?? true,
+          notifyArchivedDm: data.notifyArchivedDm ?? true,
           notifyGroupReply: data.notifyGroupReply ?? true,
           notifyGroupMention: data.notifyGroupMention ?? true,
           notifyWatchlistGroups: data.notifyWatchlistGroups ?? true,
+          notifyArchivedGroups: data.notifyArchivedGroups ?? false,
           keywords: Array.isArray(data.keywords)
             ? data.keywords.map((k: unknown) => String(k).trim().toLowerCase()).filter(Boolean)
             : [],

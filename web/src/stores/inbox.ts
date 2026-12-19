@@ -30,9 +30,11 @@ export const useInboxStore = defineStore('inbox', () => {
   const quickReplies = ref<QuickReplyDoc[]>([]);
   const notifSettings = ref<NotificationSettingsDoc>({
     notifyDm: true,
+    notifyArchivedDm: true,
     notifyGroupReply: true,
     notifyGroupMention: true,
     notifyWatchlistGroups: true,
+    notifyArchivedGroups: false,
     keywords: [],
     soundEnabled: true,
     browserNotifEnabled: true,
@@ -68,7 +70,7 @@ export const useInboxStore = defineStore('inbox', () => {
   function start(): void {
     if (!unsubConvs) {
       unsubConvs = onSnapshot(
-        query(collection(db, 'conversations'), orderBy('lastMessageAt', 'desc'), limit(200)),
+        query(collection(db, 'conversations'), orderBy('lastMessageAt', 'desc'), limit(500)),
         (snap) => {
           const next = snap.docs.map((d) => ({
             id: d.id,

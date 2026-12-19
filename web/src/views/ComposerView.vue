@@ -13,6 +13,7 @@ import {
   Trash2,
   X,
 } from 'lucide-vue-next';
+import TelegramAvatar from '@/components/common/TelegramAvatar.vue';
 import TelegramEditor from '@/components/composer/TelegramEditor.vue';
 import TelegramPreview from '@/components/composer/TelegramPreview.vue';
 import { useAccountsStore } from '@/stores/accounts';
@@ -38,6 +39,7 @@ const pickerAccountId = ref('');
 const pickerDialogId = ref('');
 const pickerTopicId = ref<number | null>(null);
 const dialogSearch = ref('');
+const dialogFolderFilter = ref<'all' | 'main' | 'archived'>('all');
 const targets = ref<CampaignTarget[]>([]);
 
 // Dispatch mode: now | native_schedule | recurring_campaign
@@ -95,10 +97,19 @@ const selectedAccount = computed(() => accountsStore.getAccountById(pickerAccoun
 const accountDialogs = computed(() => {
   const list = accountsStore.dialogsByAccount[pickerAccountId.value] || [];
   const q = dialogSearch.value.trim().toLowerCase();
-  const filtered = q
-    ? list.filter((d) => d.title.toLowerCase().includes(q))
-    : list;
-  return filtered.filter((d) => d.canSendMessages !== false);
+  return list
+    .filter((d) => {
+      if (d.canSendMessages === false) return false;
+      if (dialogFolderFilter.value === 'main' && d.archived) return false;
+      if (dialogFolderFilter.value === 'archived' && !d.archived) return false;
+      if (q && !d.title.toLowerCase().includes(q)) return false;
+      return true;
+    })
+    .sort((a, b) => {
+      const pinDiff = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
+      if (pinDiff !== 0) return pinDiff;
+      return (b.lastMessageAt || 0) - (a.lastMessageAt || 0);
+    });
 });
 
 const selectedDialog = computed(() =>
@@ -381,9 +392,31 @@ function loadTemplate(tpl: PostTemplateDoc) {
 
           <!-- Target Picker -->
           <div class="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
-            <h3 class="text-xs font-bold tracking-wide text-slate-200 uppercase">
-              1. Chọn Tài khoản & Nhóm nhận bài
-            </h3>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h3 class="text-xs font-bold tracking-wide text-slate-200 uppercase">
+                1. Chọn Tài khoản & Nhóm nhận bài
+              </h3>
+              <div class="flex rounded-lg bg-slate-950 p-0.5 text-[11px] font-semibold">
+                <button
+                  v-for="f in [
+                    { id: 'all', label: 'Tất cả' },
+                    { id: 'main', label: 'Bên ngoài' },
+                    { id: 'archived', label: 'Archive' },
+                  ]"
+                  :key="f.id"
+                  type="button"
+                  class="rounded-md px-2.5 py-0.5 transition"
+                  :class="
+                    dialogFolderFilter === f.id
+                      ? 'bg-sky-500 text-white'
+                      : 'text-slate-400 hover:text-slate-200'
+                  "
+                  @click="dialogFolderFilter = f.id as typeof dialogFolderFilter"
+                >
+                  {{ f.label }}
+                </button>
+              </div>
+            </div>
             <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
               <div>
                 <label class="mb-1 block text-[11px] text-slate-400">Tài khoản đăng</label>
@@ -418,7 +451,7 @@ function loadTemplate(tpl: PostTemplateDoc) {
                 >
                   <option value="">-- Chọn nhóm / kênh --</option>
                   <option v-for="dlg in accountDialogs" :key="dlg.id" :value="dlg.id">
-                    {{ dlg.title }} ({{ dlg.type }}{{ dlg.isForum ? ' · Forum' : '' }})
+                    {{ dlg.pinned ? '📌 ' : '' }}{{ dlg.archived ? '[Archive] ' : '' }}{{ dlg.title }} ({{ dlg.type }}{{ dlg.isForum ? ' · Forum' : '' }})
                   </option>
                 </select>
               </div>
@@ -451,11 +484,14 @@ function loadTemplate(tpl: PostTemplateDoc) {
               <div
                 v-for="(t, idx) in targets"
                 :key="`${t.accountId}-${t.chatId}-${t.topMsgId}`"
-                class="flex items-center gap-1.5 rounded-full border border-sky-500/30 bg-sky-500/10 py-1 pr-2 pl-2.5 text-xs text-sky-200"
+                class="flex items-center gap-1.5 rounded-full border border-sky-500/30 bg-sky-500/10 py-1 pr-2 pl-1.5 text-xs text-sky-200"
               >
-                <span
-                  class="h-2 w-2 rounded-full"
-                  :style="{ backgroundColor: accountsStore.getAccountById(t.accountId)?.color || '#38bdf8' }"
+                <TelegramAvatar
+                  :account-id="t.accountId"
+                  :entity-id="t.chatId"
+                  :name="t.chatTitle"
+                  :fallback-color="accountsStore.getAccountById(t.accountId)?.color"
+                  size="xs"
                 />
                 <span class="font-semibold">{{ accountsStore.getAccountById(t.accountId)?.nick }}</span>
                 <span class="text-slate-400">→</span>

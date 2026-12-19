@@ -28,6 +28,7 @@ export interface AccountDoc {
   username?: string;
   firstName?: string;
   isPremium?: boolean;
+  hasPhoto?: boolean;
   proxyEnabled: boolean;
   proxySummary?: string;
   dialogsCount?: number;
@@ -56,6 +57,13 @@ export interface DialogDoc {
   canSendMessages: boolean;
   slowModeSeconds?: number | null;
   unreadCount: number;
+  unreadMentionsCount?: number;
+  archived?: boolean;
+  pinned?: boolean;
+  folderId?: number;
+  hasPhoto?: boolean;
+  lastMessageAt?: number;
+  lastMessageText?: string;
   watchInbox: boolean;
   tags: string[];
   updatedAt: number;
@@ -71,12 +79,17 @@ export interface ConversationDoc {
   chatUsername?: string | null;
   chatType: 'private' | 'group' | 'supergroup' | 'channel';
   category: 'dm' | 'mention_reply' | 'group';
+  archived?: boolean;
+  pinned?: boolean;
+  folderId?: number;
+  hasPhoto?: boolean;
   lastMessageText: string;
   lastMessageSender: string;
   lastMessageOut: boolean;
   lastMessageAt: number;
   lastTriggerReason?: string;
   unreadCount: number;
+  unreadMentionsCount?: number;
   note?: string;
   updatedAt: number;
 }
@@ -88,6 +101,7 @@ export interface MessageDoc {
   chatId: string;
   senderId?: string | null;
   senderName: string;
+  senderHasPhoto?: boolean;
   isOutgoing: boolean;
   text: string;
   html: string;
@@ -205,9 +219,11 @@ export interface WorkerHeartbeatDoc {
 
 export interface NotificationSettingsDoc {
   notifyDm: boolean;
+  notifyArchivedDm: boolean;
   notifyGroupReply: boolean;
   notifyGroupMention: boolean;
   notifyWatchlistGroups: boolean;
+  notifyArchivedGroups: boolean;
   keywords: string[];
   soundEnabled: boolean;
   browserNotifEnabled: boolean;

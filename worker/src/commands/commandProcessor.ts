@@ -5,6 +5,8 @@ import {
   deleteNativeScheduledMessages,
   fetchNativeScheduledMessages,
   sendNativeScheduledNow,
+  setChatArchived,
+  setChatPinned,
   syncAccountDialogs,
 } from '../telegram/dialogSync';
 import {
@@ -143,9 +145,9 @@ async function dispatchCommand(cmd: CommandDoc): Promise<Record<string, unknown>
     }
 
     case 'sync_dialogs': {
-      const limit = Number(payload.limit || 150);
-      const count = await syncAccountDialogs(accountId, limit);
-      return { ok: true, count };
+      const limit = Number(payload.limit || 200);
+      const res = await syncAccountDialogs(accountId, limit);
+      return { ok: true, count: res.total, ...res };
     }
 
     case 'check_spambot': {
@@ -206,6 +208,20 @@ async function dispatchCommand(cmd: CommandDoc): Promise<Record<string, unknown>
       const limit = Number(payload.limit || 40);
       const res = await fetchChatHistoryToFirestore(accountId, chatId, limit);
       return { ok: true, ...res };
+    }
+
+    case 'archive_chat': {
+      const chatId = String(payload.chatId || '');
+      const archived = Boolean(payload.archived);
+      await setChatArchived(accountId, chatId, archived);
+      return { ok: true, archived };
+    }
+
+    case 'pin_chat': {
+      const chatId = String(payload.chatId || '');
+      const pinned = Boolean(payload.pinned);
+      await setChatPinned(accountId, chatId, pinned);
+      return { ok: true, pinned };
     }
 
     case 'fetch_native_scheduled': {

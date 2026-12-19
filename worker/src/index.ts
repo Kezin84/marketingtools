@@ -14,6 +14,7 @@ import {
 } from './scheduler/recurringEngine';
 import { startMediaServer } from './server/mediaServer';
 import { accountManager } from './telegram/accountManager';
+import { syncAccountDialogs } from './telegram/dialogSync';
 import { attachInboxListener } from './telegram/inboxHandler';
 
 async function main(): Promise<void> {
@@ -41,9 +42,18 @@ async function main(): Promise<void> {
   initFirebaseAdmin();
   const db = getDb();
 
-  // 3. Attach realtime Inbox listener whenever any Telegram account connects
+  // 3. Attach realtime Inbox listener & auto-sync Main + Archive dialogs when any account connects
   accountManager.onClientConnected((accountId, client) => {
     attachInboxListener(accountId, client);
+    const runtime = accountManager.getRuntime(accountId);
+    const stale = !runtime.lastSyncedAt || Date.now() - runtime.lastSyncedAt > 5 * 60 * 1000;
+    if (stale) {
+      setTimeout(() => {
+        syncAccountDialogs(accountId, 200).catch((err) => {
+          console.warn(`[AutoSync][${accountId}] Lỗi đồng bộ hội thoại:`, (err as Error).message);
+        });
+      }, 1200);
+    }
   });
 
   // 4. Sync safe public metadata of all accounts to Firestore

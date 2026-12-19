@@ -1,10 +1,14 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
 import {
+  Archive,
+  ArchiveRestore,
   CheckCheck,
   ImagePlus,
   Loader2,
   Paperclip,
+  Pin,
+  PinOff,
   RefreshCw,
   Reply,
   Send,
@@ -12,6 +16,7 @@ import {
   X,
   Zap,
 } from 'lucide-vue-next';
+import TelegramAvatar from '@/components/common/TelegramAvatar.vue';
 import {
   buildTelegramMediaUrl,
   buildUploadedMediaUrl,
@@ -38,8 +43,10 @@ const replyingTo = ref<MessageDoc | null>(null);
 const sending = ref(false);
 const uploading = ref(false);
 const loadingHistory = ref(false);
+const togglingMeta = ref(false);
 const showNoteBox = ref(false);
 const noteDraft = ref('');
+const autoFetchedChats = new Set<string>();
 
 const conv = computed(() => inboxStore.activeConversation);
 
@@ -64,14 +71,25 @@ watch(
     attachments.value = [];
     noteDraft.value = conv.value?.note || '';
     showNoteBox.value = false;
-    if (newId && conv.value && conv.value.unreadCount > 0) {
+
+    if (!newId || !conv.value) return;
+
+    // Auto-mark read when opening an unread conversation
+    if (conv.value.unreadCount > 0) {
       dispatchWorkerCommand(
         'mark_read',
         { chatId: conv.value.chatId },
         conv.value.accountId
       ).catch(() => undefined);
     }
-  }
+
+    // Auto-load latest 40 messages from Telegram on first click (like real Telegram app!)
+    if (!autoFetchedChats.has(newId)) {
+      autoFetchedChats.add(newId);
+      void silentLoadHistory(conv.value.accountId, conv.value.chatId);
+    }
+  },
+  { immediate: true }
 );
 
 watch(
@@ -83,6 +101,18 @@ watch(
     }
   }
 );
+
+async function silentLoadHistory(accountId: string, chatId: string) {
+  loadingHistory.value = true;
+  try {
+    await dispatchWorkerCommand('fetch_history', { chatId, limit: 40 }, accountId, 30_000);
+  } catch {
+    // Allow retry if account was briefly offline
+    autoFetchedChats.delete(`${accountId}__${chatId}`);
+  } finally {
+    loadingHistory.value = false;
+  }
+}
 
 function telegramMediaSrc(m: MessageDoc): string {
   return buildTelegramMediaUrl(m.accountId, m.chatId, m.telegramMsgId, authStore.idToken);
@@ -170,6 +200,42 @@ async function refreshHistory() {
   }
 }
 
+async function toggleArchive() {
+  if (!conv.value) return;
+  togglingMeta.value = true;
+  const next = !conv.value.archived;
+  try {
+    await dispatchWorkerCommand(
+      'archive_chat',
+      { chatId: conv.value.chatId, archived: next },
+      conv.value.accountId
+    );
+    toast.success(next ? 'Đã đưa vào Archive trên Telegram.' : 'Đã đưa ra ngoài Hộp thư chính.');
+  } catch (err) {
+    toast.error((err as Error).message);
+  } finally {
+    togglingMeta.value = false;
+  }
+}
+
+async function togglePin() {
+  if (!conv.value) return;
+  togglingMeta.value = true;
+  const next = !conv.value.pinned;
+  try {
+    await dispatchWorkerCommand(
+      'pin_chat',
+      { chatId: conv.value.chatId, pinned: next },
+      conv.value.accountId
+    );
+    toast.success(next ? 'Đã ghim cuộc trò chuyện trên Telegram.' : 'Đã bỏ ghim.');
+  } catch (err) {
+    toast.error((err as Error).message);
+  } finally {
+    togglingMeta.value = false;
+  }
+}
+
 async function markReadNow() {
   if (!conv.value) return;
   try {
@@ -205,9 +271,9 @@ function handleKeydown(ev: KeyboardEvent) {
       <div class="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-slate-900 ring-1 ring-slate-800">
         <Send class="h-7 w-7 text-sky-400" />
       </div>
-      <h3 class="text-base font-semibold text-slate-200">Chọn một hội thoại để trả lời</h3>
+      <h3 class="text-base font-semibold text-slate-200">Chọn một hội thoại để xem & trả lời</h3>
       <p class="mt-1.5 max-w-sm text-xs leading-relaxed">
-        Mọi tin nhắn khách hàng gửi về 11 tài khoản Telegram đều gom tại đây. Bạn có thể Quote Reply, dán ảnh trực tiếp (<kbd class="rounded bg-slate-800 px-1.5 py-0.5 text-slate-300">Ctrl+V</kbd>) hoặc gõ <kbd class="rounded bg-slate-800 px-1.5 py-0.5 text-slate-300">/</kbd> để chèn mẫu trả lời nhanh.
+        Toàn bộ chat bên ngoài, thư mục <b>Archived Chats</b>, ảnh đại diện & ảnh nhóm thật của cả 11 nick Telegram đều đồng bộ trực tiếp tại đây.
       </p>
     </div>
 
@@ -216,12 +282,14 @@ function handleKeydown(ev: KeyboardEvent) {
       <!-- Header -->
       <header class="flex items-center justify-between border-b border-slate-800 bg-slate-900/90 px-5 py-3">
         <div class="flex min-w-0 items-center gap-3">
-          <div
-            class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-bold text-white"
-            :style="{ backgroundColor: conv.accountColor || '#0ea5e9' }"
-          >
-            {{ (conv.chatTitle || '?').slice(0, 1).toUpperCase() }}
-          </div>
+          <TelegramAvatar
+            :account-id="conv.accountId"
+            :entity-id="conv.chatId"
+            :has-photo="conv.hasPhoto !== false"
+            :name="conv.chatTitle"
+            :fallback-color="conv.accountColor"
+            size="md"
+          />
           <div class="min-w-0">
             <div class="flex items-center gap-2">
               <h3 class="truncate text-sm font-bold text-white">{{ conv.chatTitle }}</h3>
@@ -232,7 +300,13 @@ function handleKeydown(ev: KeyboardEvent) {
                   color: conv.accountColor || '#38bdf8',
                 }"
               >
-                Acc: {{ conv.accountNick }}
+                {{ conv.accountNick }}
+              </span>
+              <span
+                v-if="conv.archived"
+                class="shrink-0 rounded-full bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300"
+              >
+                Archive
               </span>
             </div>
             <p class="truncate text-[11px] text-slate-400">
@@ -244,6 +318,26 @@ function handleKeydown(ev: KeyboardEvent) {
         </div>
 
         <div class="flex items-center gap-1.5">
+          <button
+            type="button"
+            class="rounded-lg border border-slate-700/80 p-1.5 text-slate-300 hover:bg-slate-800 hover:text-sky-300 disabled:opacity-50"
+            :title="conv.pinned ? 'Bỏ ghim trên Telegram' : 'Ghim lên đầu trên Telegram'"
+            :disabled="togglingMeta"
+            @click="togglePin"
+          >
+            <PinOff v-if="conv.pinned" class="h-4 w-4 text-sky-400" />
+            <Pin v-else class="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            class="rounded-lg border border-slate-700/80 p-1.5 text-slate-300 hover:bg-slate-800 hover:text-amber-300 disabled:opacity-50"
+            :title="conv.archived ? 'Đưa ra ngoài (Unarchive)' : 'Chuyển vào Archive trên Telegram'"
+            :disabled="togglingMeta"
+            @click="toggleArchive"
+          >
+            <ArchiveRestore v-if="conv.archived" class="h-4 w-4 text-amber-300" />
+            <Archive v-else class="h-4 w-4" />
+          </button>
           <button
             type="button"
             class="flex items-center gap-1.5 rounded-lg border border-slate-700/80 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
@@ -259,7 +353,7 @@ function handleKeydown(ev: KeyboardEvent) {
             @click="refreshHistory"
           >
             <RefreshCw class="h-3.5 w-3.5" :class="loadingHistory ? 'animate-spin' : ''" />
-            <span>Tải lịch sử</span>
+            <span>Làm mới</span>
           </button>
           <button
             type="button"
@@ -299,10 +393,18 @@ function handleKeydown(ev: KeyboardEvent) {
         class="flex-1 space-y-3 overflow-y-auto bg-[#0b121c] px-5 py-4"
       >
         <div
-          v-if="inboxStore.messages.length === 0"
+          v-if="loadingHistory && inboxStore.messages.length === 0"
+          class="flex items-center justify-center gap-2 py-12 text-xs text-slate-400"
+        >
+          <Loader2 class="h-4 w-4 animate-spin text-sky-400" />
+          <span>Đang tải tin nhắn trực tiếp từ Telegram...</span>
+        </div>
+
+        <div
+          v-else-if="inboxStore.messages.length === 0"
           class="py-12 text-center text-xs text-slate-500"
         >
-          Chưa có tin nhắn nào được đồng bộ. Bấm <b>Tải lịch sử</b> ở góc trên để kéo tin gần nhất từ Telegram.
+          Chưa có tin nhắn nào. Bấm <b>Làm mới</b> ở góc trên để tải từ Telegram.
         </div>
 
         <div
@@ -311,6 +413,17 @@ function handleKeydown(ev: KeyboardEvent) {
           class="group flex items-end gap-2"
           :class="msg.isOutgoing ? 'justify-end' : 'justify-start'"
         >
+          <!-- Incoming group sender real avatar -->
+          <TelegramAvatar
+            v-if="!msg.isOutgoing && conv.chatType !== 'private' && msg.senderId"
+            :account-id="msg.accountId"
+            :entity-id="msg.senderId"
+            :has-photo="msg.senderHasPhoto !== false"
+            :name="msg.senderName"
+            fallback-color="#334155"
+            size="sm"
+          />
+
           <!-- Reply button (outgoing left) -->
           <button
             v-if="msg.isOutgoing"
@@ -500,7 +613,7 @@ function handleKeydown(ev: KeyboardEvent) {
           <textarea
             v-model="draft"
             rows="1"
-            placeholder="Nhập tin nhắn trả lời dưới tên acc này... (Enter gửi · Shift+Enter xuống dòng · Gõ / cho mẫu nhanh · Ctrl+V dán ảnh)"
+            placeholder="Nhập tin nhắn trả lời... (Enter gửi · Shift+Enter xuống dòng · Gõ / cho mẫu nhanh · Ctrl+V dán ảnh)"
             class="max-h-36 min-h-10 flex-1 resize-y rounded-xl border border-slate-700/80 bg-slate-950 px-3.5 py-2.5 text-sm text-slate-100 placeholder-slate-500 outline-none focus:border-sky-500"
             @keydown="handleKeydown"
             @paste="handlePaste"
