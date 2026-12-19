@@ -4,18 +4,36 @@ import { accountManager, delay } from '../telegram/accountManager';
 import { sendTelegramPost, type TelegramSendError } from '../telegram/messageSender';
 
 const runningCampaignIds = new Set<string>();
+const cachedEnabledCampaigns = new Map<string, ScheduledCampaignDoc>();
 let tickTimer: NodeJS.Timeout | null = null;
+let unsubCampaigns: (() => void) | null = null;
 
 export function startRecurringScheduler(): void {
   if (tickTimer) return;
-  console.log('[Scheduler] Khởi động bộ lập lịch định kỳ (kiểm tra mỗi 15 giây)...');
+  console.log('[Scheduler] Khởi động bộ lập lịch định kỳ (dùng onSnapshot RAM — 0 lượt đọc poll)...');
+
+  const db = getDb();
+  unsubCampaigns = db
+    .collection('scheduled_campaigns')
+    .where('enabled', '==', true)
+    .onSnapshot(
+      (snap) => {
+        cachedEnabledCampaigns.clear();
+        for (const doc of snap.docs) {
+          cachedEnabledCampaigns.set(doc.id, {
+            id: doc.id,
+            ...(doc.data() as Omit<ScheduledCampaignDoc, 'id'>),
+          });
+        }
+      },
+      (err) => {
+        console.warn('[Scheduler] Lỗi lắng nghe lịch định kỳ:', err.message);
+      }
+    );
+
   tickTimer = setInterval(() => {
-    void pollDueCampaigns();
+    void checkDueCampaignsInMemory();
   }, 15_000);
-  // Run first check after 5s
-  setTimeout(() => {
-    void pollDueCampaigns();
-  }, 5_000);
 }
 
 export function stopRecurringScheduler(): void {
@@ -23,29 +41,16 @@ export function stopRecurringScheduler(): void {
     clearInterval(tickTimer);
     tickTimer = null;
   }
+  unsubCampaigns?.();
+  unsubCampaigns = null;
 }
 
-async function pollDueCampaigns(): Promise<void> {
-  try {
-    const db = getDb();
-    const now = Date.now();
-    const snap = await db
-      .collection('scheduled_campaigns')
-      .where('enabled', '==', true)
-      .get();
-
-    for (const doc of snap.docs) {
-      if (runningCampaignIds.has(doc.id)) continue;
-      const data = doc.data() as Omit<ScheduledCampaignDoc, 'id'>;
-      if (!data.nextRunAt || data.nextRunAt > now) continue;
-      const campaign = {
-        id: doc.id,
-        ...data,
-      };
-      void executeCampaign(campaign, false);
-    }
-  } catch (err) {
-    console.warn('[Scheduler] Lỗi poll lịch định kỳ:', (err as Error).message);
+async function checkDueCampaignsInMemory(): Promise<void> {
+  const now = Date.now();
+  for (const campaign of cachedEnabledCampaigns.values()) {
+    if (runningCampaignIds.has(campaign.id)) continue;
+    if (!campaign.enabled || !campaign.nextRunAt || campaign.nextRunAt > now) continue;
+    void executeCampaign(campaign, false);
   }
 }
 

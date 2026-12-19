@@ -59,7 +59,7 @@ export const useAccountsStore = defineStore('accounts', () => {
   const isWorkerOnline = computed(() => {
     const hb = workerHeartbeat.value;
     if (!hb.online || !hb.lastHeartbeatAt) return false;
-    return Date.now() - hb.lastHeartbeatAt < 80_000;
+    return Date.now() - hb.lastHeartbeatAt < 260_000;
   });
 
   const onlineAccounts = computed(() =>

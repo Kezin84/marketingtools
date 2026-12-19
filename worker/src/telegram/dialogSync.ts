@@ -1,6 +1,9 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import bigInt from 'big-integer';
 import { Api } from 'teleproto';
 import type { Dialog } from 'teleproto/tl/custom/dialog';
+import { env } from '../config/env';
 import { getDb } from '../db/firebase';
 import { localVault } from '../db/localStore';
 import type { DialogDoc, ForumTopicInfo } from '../types';
@@ -17,6 +20,49 @@ export interface CachedDialogMeta {
 }
 
 const dialogMetaCache = new Map<string, CachedDialogMeta>();
+const accountLastSyncCache = new Map<string, number>();
+const dialogMetaFile = path.join(env.dataDir, 'dialog-meta.json');
+
+export function loadDialogMetaCacheFromDisk(): void {
+  try {
+    if (!fs.existsSync(dialogMetaFile)) return;
+    const raw = JSON.parse(fs.readFileSync(dialogMetaFile, 'utf8')) as {
+      dialogs?: Record<string, CachedDialogMeta>;
+      lastSyncedAt?: Record<string, number>;
+    };
+    if (raw.dialogs) {
+      for (const [k, v] of Object.entries(raw.dialogs)) {
+        dialogMetaCache.set(k, v);
+      }
+    }
+    if (raw.lastSyncedAt) {
+      for (const [k, v] of Object.entries(raw.lastSyncedAt)) {
+        accountLastSyncCache.set(k, Number(v));
+      }
+    }
+    console.log(`[Cache] Đã nạp ${dialogMetaCache.size} trạng thái nhóm/mute/archive từ ổ cứng (0 lượt đọc Firestore).`);
+  } catch {
+    // Ignore corrupted cache file
+  }
+}
+
+export function saveDialogMetaCacheToDisk(): void {
+  try {
+    const payload = {
+      dialogs: Object.fromEntries(dialogMetaCache.entries()),
+      lastSyncedAt: Object.fromEntries(accountLastSyncCache.entries()),
+    };
+    const tmp = `${dialogMetaFile}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(payload), 'utf8');
+    fs.renameSync(tmp, dialogMetaFile);
+  } catch {
+    // Ignore disk cache errors
+  }
+}
+
+export function getAccountLastSyncedAtLocal(accountId: string): number {
+  return accountLastSyncCache.get(accountId) || 0;
+}
 
 export function getCachedDialogMeta(
   accountId: string,
@@ -28,7 +74,8 @@ export function getCachedDialogMeta(
 export function setCachedDialogMeta(
   accountId: string,
   chatId: string,
-  patch: Partial<CachedDialogMeta>
+  patch: Partial<CachedDialogMeta>,
+  persist = false
 ): void {
   const key = `${accountId}__${chatId}`;
   const prev = dialogMetaCache.get(key) || {
@@ -40,6 +87,9 @@ export function setCachedDialogMeta(
     hasPhoto: false,
   };
   dialogMetaCache.set(key, { ...prev, ...patch });
+  if (persist) {
+    saveDialogMetaCacheToDisk();
+  }
 }
 
 export function entityHasPhoto(entity: unknown): boolean {
@@ -279,9 +329,13 @@ export async function syncAccountDialogs(
   }
 
   const total = mainCount + archivedCount;
+  const now = Date.now();
+  accountLastSyncCache.set(accountId, now);
+  saveDialogMetaCacheToDisk();
+
   await accountManager.pushPublicDoc(accountId, {
     dialogsCount: total,
-    lastSyncedAt: Date.now(),
+    lastSyncedAt: now,
   });
 
   console.log(
@@ -313,7 +367,7 @@ export async function setChatArchived(
     })
   );
 
-  setCachedDialogMeta(accountId, chatId, { archived });
+  setCachedDialogMeta(accountId, chatId, { archived }, true);
   const db = getDb();
   const convId = `${accountId}__${chatId}`;
   await Promise.all([
@@ -348,7 +402,7 @@ export async function setChatPinned(
     })
   );
 
-  setCachedDialogMeta(accountId, chatId, { pinned });
+  setCachedDialogMeta(accountId, chatId, { pinned }, true);
   const db = getDb();
   const convId = `${accountId}__${chatId}`;
   await Promise.all([
@@ -393,7 +447,7 @@ export async function setChatMuted(
   );
 
   const normalizedUntil = muted ? muteUntil : null;
-  setCachedDialogMeta(accountId, chatId, { muted, muteUntil: normalizedUntil });
+  setCachedDialogMeta(accountId, chatId, { muted, muteUntil: normalizedUntil }, true);
 
   const db = getDb();
   const convId = `${accountId}__${chatId}`;

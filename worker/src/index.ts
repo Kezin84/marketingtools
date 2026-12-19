@@ -14,7 +14,11 @@ import {
 } from './scheduler/recurringEngine';
 import { startMediaServer } from './server/mediaServer';
 import { accountManager } from './telegram/accountManager';
-import { syncAccountDialogs } from './telegram/dialogSync';
+import {
+  getAccountLastSyncedAtLocal,
+  loadDialogMetaCacheFromDisk,
+  syncAccountDialogs,
+} from './telegram/dialogSync';
 import { attachInboxListener } from './telegram/inboxHandler';
 
 async function main(): Promise<void> {
@@ -22,8 +26,9 @@ async function main(): Promise<void> {
   console.log('  TeleHub Worker — MTProto 11-Account Manager');
   console.log('======================================================');
 
-  // 1. Load encrypted local vault; seed 11 accounts automatically on first boot
+  // 1. Load encrypted local vault & local dialog metadata cache (0 Firestore reads!)
   localVault.load();
+  loadDialogMetaCacheFromDisk();
   if (localVault.getAll().length === 0) {
     await runSeedIfAvailable(false);
   }
@@ -42,25 +47,23 @@ async function main(): Promise<void> {
   initFirebaseAdmin();
   const db = getDb();
 
-  // 3. Attach realtime Inbox listener & auto-sync Main + Archive dialogs when needed (skips if synced within 30 min)
+  // 3. Attach realtime Inbox listener & auto-sync only if local cache has never synced this account
   accountManager.onClientConnected((accountId, client) => {
     attachInboxListener(accountId, client);
-    setTimeout(async () => {
-      try {
-        const snap = await db.collection('accounts').doc(accountId).get();
-        const lastSyncedAt = Number(snap.data()?.lastSyncedAt || 0);
-        const dialogsCount = Number(snap.data()?.dialogsCount || 0);
-        if (dialogsCount === 0 || Date.now() - lastSyncedAt > 30 * 60 * 1000) {
-          await syncAccountDialogs(accountId, 200);
-        }
-      } catch (err) {
-        console.warn(`[AutoSync][${accountId}] Lỗi đồng bộ hội thoại:`, (err as Error).message);
-      }
-    }, 1500);
+    const lastSyncedLocal = getAccountLastSyncedAtLocal(accountId);
+    if (lastSyncedLocal === 0) {
+      setTimeout(() => {
+        syncAccountDialogs(accountId, 200).catch((err) => {
+          console.warn(`[AutoSync][${accountId}] Lỗi đồng bộ hội thoại:`, (err as Error).message);
+        });
+      }, 2000);
+    }
   });
 
   // 4. Sync safe public metadata of all accounts to Firestore
-  await accountManager.syncAllPublicDocs();
+  await accountManager.syncAllPublicDocs().catch((err) => {
+    console.warn('[Firestore] Tạm không đồng bộ được accounts metadata lúc khởi động:', (err as Error).message);
+  });
 
   // 5. Watch notification settings & start command queue listener
   const unsubSettings = watchNotificationSettings();
@@ -90,7 +93,7 @@ async function main(): Promise<void> {
   await updateHeartbeat(true);
   const heartbeatTimer = setInterval(() => {
     void updateHeartbeat(true);
-  }, 25_000);
+  }, 120_000);
 
   // 8. Connect saved Telegram accounts gently (staggered) & start recurring scheduler
   await accountManager.connectSavedAccountsStaggered();

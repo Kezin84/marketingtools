@@ -19,6 +19,7 @@ import { buildSnippet, entitiesToTelegramHtml } from './formatHelper';
 const attachedClients = new WeakSet<TelegramClient>();
 /** Tracks conversations recently opened on Web UI so live replies appear even in unwatchlisted groups */
 const recentlyOpenedChats = new Map<string, number>();
+let lastQuotaWarnAt = 0;
 
 export function markChatActiveInUi(accountId: string, chatId: string): void {
   recentlyOpenedChats.set(`${accountId}__${chatId}`, Date.now());
@@ -38,7 +39,15 @@ export function attachInboxListener(accountId: string, client: TelegramClient): 
       try {
         await handleIncomingMessage(accountId, client, event);
       } catch (err) {
-        console.warn(`[Inbox][${accountId}] Lỗi xử lý tin nhắn mới:`, (err as Error).message);
+        const msg = (err as Error).message || String(err);
+        if (msg.includes('RESOURCE_EXHAUSTED')) {
+          if (Date.now() - lastQuotaWarnAt > 60_000) {
+            lastQuotaWarnAt = Date.now();
+            console.warn('[Inbox] ⚠️ Firestore tạm hết hạn mức (RESOURCE_EXHAUSTED). Tạm bỏ qua ghi cho tới khi quota phục hồi.');
+          }
+          return;
+        }
+        console.warn(`[Inbox][${accountId}] Lỗi xử lý tin nhắn mới:`, msg);
       }
     },
     new NewMessage({})
@@ -63,28 +72,8 @@ async function handleIncomingMessage(
   const db = getDb();
   const convId = `${accountId}__${chatId}`;
 
-  // Look up cached archived / watchInbox metadata (falls back to Firestore dialog doc once)
-  let meta = getCachedDialogMeta(accountId, chatId);
-  if (!meta) {
-    const dialogSnap = await db
-      .collection('accounts')
-      .doc(accountId)
-      .collection('dialogs')
-      .doc(chatId)
-      .get();
-    if (dialogSnap.exists) {
-      const d = dialogSnap.data() || {};
-      meta = {
-        archived: Boolean(d.archived),
-        pinned: Boolean(d.pinned),
-        muted: Boolean(d.muted),
-        muteUntil: typeof d.muteUntil === 'number' ? d.muteUntil : null,
-        watchInbox: Boolean(d.watchInbox),
-        hasPhoto: Boolean(d.hasPhoto),
-      };
-      setCachedDialogMeta(accountId, chatId, meta);
-    }
-  }
+  // Use local RAM/disk cache ONLY — NEVER read Firestore on every incoming group message!
+  const meta = getCachedDialogMeta(accountId, chatId);
   const isArchived = Boolean(meta?.archived);
   const nowSec = Math.floor(Date.now() / 1000);
   const isMuted = Boolean(
