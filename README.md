@@ -79,7 +79,7 @@ Mở trình duyệt tại **http://localhost:5173**:
   - **Build command**: `npm run build`
   - **Build output directory**: `dist`
 - Thêm các biến môi trường `VITE_FIREBASE_*` (giống trong `web/.env.example`) + `VITE_WORKER_URL` (trỏ về URL Cloudflare Tunnel bên dưới).
-- File `web/public/_redirects` đã được tạo sẵn để SPA routing hoạt động chuẩn trên Cloudflare Pages.
+- SPA routing đã được cấu hình sẵn bằng `"not_found_handling": "single-page-application"` trong `wrangler.jsonc` (Cloudflare Pages cũng tự động fallback SPA khi không có `404.html`).
 
 ### 2. Mở đường hầm HTTPS miễn phí cho Worker (Cloudflare Tunnel)
 Để web trên Cloudflare Pages có thể tải ảnh/video trực tiếp từ Worker chạy trên máy Windows hoặc VPS mà **không cần mở port / không lộ IP**:
