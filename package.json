@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "build": "npm --prefix web install && npm --prefix web run build",
+    "build": "npm --prefix web install --include=dev --no-audit --no-fund && npm --prefix web run build",
     "dev:web": "npm --prefix web run dev",
     "dev:worker": "npm --prefix worker run dev"
   }
