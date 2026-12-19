@@ -28,7 +28,8 @@ const healthMessage = ref('');
 
 // Notification settings form
 const notifyDm = ref(true);
-const notifyArchivedDm = ref(true);
+const muteArchive = ref(true);
+const notifyArchivedDm = ref(false);
 const notifyGroupReply = ref(true);
 const notifyGroupMention = ref(true);
 const notifyWatchlistGroups = ref(true);
@@ -51,7 +52,8 @@ const qrContent = ref('');
 onMounted(() => {
   const s = inboxStore.notifSettings;
   notifyDm.value = s.notifyDm;
-  notifyArchivedDm.value = s.notifyArchivedDm ?? true;
+  muteArchive.value = s.muteArchive ?? true;
+  notifyArchivedDm.value = s.notifyArchivedDm ?? false;
   notifyGroupReply.value = s.notifyGroupReply;
   notifyGroupMention.value = s.notifyGroupMention;
   notifyWatchlistGroups.value = s.notifyWatchlistGroups;
@@ -97,11 +99,12 @@ async function saveNotificationRules() {
       .filter(Boolean);
     await inboxStore.saveNotificationSettings({
       notifyDm: notifyDm.value,
-      notifyArchivedDm: notifyArchivedDm.value,
+      muteArchive: muteArchive.value,
+      notifyArchivedDm: muteArchive.value ? false : notifyArchivedDm.value,
       notifyGroupReply: notifyGroupReply.value,
       notifyGroupMention: notifyGroupMention.value,
       notifyWatchlistGroups: notifyWatchlistGroups.value,
-      notifyArchivedGroups: notifyArchivedGroups.value,
+      notifyArchivedGroups: muteArchive.value ? false : notifyArchivedGroups.value,
       soundEnabled: soundEnabled.value,
       browserNotifEnabled: browserNotifEnabled.value,
       keywords,
@@ -224,14 +227,33 @@ async function addQuickReply() {
           </div>
         </div>
 
+        <!-- Master Archive Mute Banner -->
+        <label class="flex cursor-pointer items-center justify-between rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-rose-100">
+          <div>
+            <p class="font-bold">🔇 Tắt toàn bộ thông báo của mục Archive</p>
+            <p class="mt-0.5 text-[11px] text-rose-200/80">
+              Khi bật: mọi tin nhắn riêng, nhóm, reply hay mention nằm trong Archive sẽ không đổ chuông, không hiện popup và không cộng vào badge chưa đọc.
+            </p>
+          </div>
+          <input v-model="muteArchive" type="checkbox" class="h-4 w-4 shrink-0 accent-rose-500" />
+        </label>
+
         <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           <label class="flex cursor-pointer items-center justify-between rounded-xl border border-slate-800 bg-slate-950/60 px-3.5 py-2.5">
             <span>Báo khi có tin nhắn riêng (DM bên ngoài)</span>
             <input v-model="notifyDm" type="checkbox" class="h-4 w-4 accent-sky-500" />
           </label>
-          <label class="flex cursor-pointer items-center justify-between rounded-xl border border-slate-800 bg-slate-950/60 px-3.5 py-2.5">
+          <label
+            class="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950/60 px-3.5 py-2.5"
+            :class="muteArchive ? 'cursor-not-allowed opacity-45' : 'cursor-pointer'"
+          >
             <span>Báo khi có tin nhắn riêng (DM trong Archive)</span>
-            <input v-model="notifyArchivedDm" type="checkbox" class="h-4 w-4 accent-sky-500" />
+            <input
+              v-model="notifyArchivedDm"
+              type="checkbox"
+              :disabled="muteArchive"
+              class="h-4 w-4 accent-sky-500"
+            />
           </label>
           <label class="flex cursor-pointer items-center justify-between rounded-xl border border-slate-800 bg-slate-950/60 px-3.5 py-2.5">
             <span>Báo khi có người Reply bài mình trong nhóm</span>
@@ -245,9 +267,17 @@ async function addQuickReply() {
             <span>Báo tin từ nhóm bên ngoài bật "Theo dõi Inbox"</span>
             <input v-model="notifyWatchlistGroups" type="checkbox" class="h-4 w-4 accent-sky-500" />
           </label>
-          <label class="flex cursor-pointer items-center justify-between rounded-xl border border-slate-800 bg-slate-950/60 px-3.5 py-2.5">
+          <label
+            class="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950/60 px-3.5 py-2.5"
+            :class="muteArchive ? 'cursor-not-allowed opacity-45' : 'cursor-pointer'"
+          >
             <span>Báo tin từ nhóm trong Archive bật "Theo dõi Inbox"</span>
-            <input v-model="notifyArchivedGroups" type="checkbox" class="h-4 w-4 accent-sky-500" />
+            <input
+              v-model="notifyArchivedGroups"
+              type="checkbox"
+              :disabled="muteArchive"
+              class="h-4 w-4 accent-sky-500"
+            />
           </label>
           <label class="flex cursor-pointer items-center justify-between rounded-xl border border-slate-800 bg-slate-950/60 px-3.5 py-2.5">
             <span>Âm thanh chuông trên trình duyệt</span>

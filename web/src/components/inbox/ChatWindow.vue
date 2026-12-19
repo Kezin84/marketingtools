@@ -3,6 +3,8 @@ import { computed, nextTick, ref, watch } from 'vue';
 import {
   Archive,
   ArchiveRestore,
+  Bell,
+  BellOff,
   CheckCheck,
   ImagePlus,
   Loader2,
@@ -236,6 +238,28 @@ async function togglePin() {
   }
 }
 
+async function toggleMute() {
+  if (!conv.value) return;
+  togglingMeta.value = true;
+  const next = !conv.value.muted;
+  try {
+    await dispatchWorkerCommand(
+      'mute_chat',
+      { chatId: conv.value.chatId, muted: next },
+      conv.value.accountId
+    );
+    toast.success(
+      next
+        ? `Đã tắt thông báo cho "${conv.value.chatTitle}" (đồng bộ lên Telegram).`
+        : `Đã bật lại thông báo cho "${conv.value.chatTitle}".`
+    );
+  } catch (err) {
+    toast.error((err as Error).message);
+  } finally {
+    togglingMeta.value = false;
+  }
+}
+
 async function markReadNow() {
   if (!conv.value) return;
   try {
@@ -308,6 +332,13 @@ function handleKeydown(ev: KeyboardEvent) {
               >
                 Archive
               </span>
+              <span
+                v-if="conv.muted"
+                class="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] font-medium text-rose-300"
+              >
+                <BellOff class="h-2.5 w-2.5" />
+                Tắt TB
+              </span>
             </div>
             <p class="truncate text-[11px] text-slate-400">
               {{ conv.chatType === 'private' ? 'Tin nhắn riêng (DM)' : `Nhóm (${conv.chatType})` }}
@@ -318,6 +349,22 @@ function handleKeydown(ev: KeyboardEvent) {
         </div>
 
         <div class="flex items-center gap-1.5">
+          <button
+            type="button"
+            class="flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs transition disabled:opacity-50"
+            :class="
+              conv.muted
+                ? 'border-rose-500/40 bg-rose-500/15 text-rose-300 hover:bg-rose-500/25'
+                : 'border-slate-700/80 text-slate-300 hover:bg-slate-800 hover:text-amber-300'
+            "
+            :title="conv.muted ? 'Bật lại thông báo cho nhóm/người này' : 'Tắt thông báo cho nhóm/người này (đồng bộ Telegram)'"
+            :disabled="togglingMeta"
+            @click="toggleMute"
+          >
+            <BellOff v-if="conv.muted" class="h-3.5 w-3.5" />
+            <Bell v-else class="h-3.5 w-3.5" />
+            <span>{{ conv.muted ? 'Đã tắt TB' : 'Tắt TB' }}</span>
+          </button>
           <button
             type="button"
             class="rounded-lg border border-slate-700/80 p-1.5 text-slate-300 hover:bg-slate-800 hover:text-sky-300 disabled:opacity-50"

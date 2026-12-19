@@ -32,7 +32,8 @@ export const useInboxStore = defineStore('inbox', () => {
   const quickReplies = ref<QuickReplyDoc[]>([]);
   const notifSettings = ref<NotificationSettingsDoc>({
     notifyDm: true,
-    notifyArchivedDm: true,
+    muteArchive: true,
+    notifyArchivedDm: false,
     notifyGroupReply: true,
     notifyGroupMention: true,
     notifyWatchlistGroups: true,
@@ -54,13 +55,26 @@ export const useInboxStore = defineStore('inbox', () => {
   let initialConvsLoaded = false;
   const lastSeenTimestamps = new Map<string, number>();
 
+  function isConversationMuted(c: Pick<ConversationDoc, 'muted' | 'muteUntil' | 'archived'>): boolean {
+    if (c.archived && notifSettings.value.muteArchive) return true;
+    if (!c.muted) return false;
+    if (c.muteUntil && c.muteUntil > 0 && c.muteUntil < Math.floor(Date.now() / 1000)) {
+      return false;
+    }
+    return true;
+  }
+
   const totalUnread = computed(() =>
-    conversations.value.reduce((acc, c) => acc + (c.unreadCount || 0), 0)
+    conversations.value.reduce((acc, c) => {
+      if (isConversationMuted(c)) return acc;
+      return acc + (c.unreadCount || 0);
+    }, 0)
   );
 
   const unreadByAccount = computed(() => {
     const map: Record<string, number> = {};
     for (const c of conversations.value) {
+      if (isConversationMuted(c)) continue;
       map[c.accountId] = (map[c.accountId] || 0) + (c.unreadCount || 0);
     }
     return map;
@@ -191,6 +205,9 @@ export const useInboxStore = defineStore('inbox', () => {
   }
 
   function triggerLocalAlert(c: ConversationDoc): void {
+    // Respect per-chat/group mute AND master Archive mute
+    if (isConversationMuted(c)) return;
+
     if (notifSettings.value.soundEnabled) {
       playNotificationChime();
     }
@@ -305,6 +322,7 @@ export const useInboxStore = defineStore('inbox', () => {
     fcmStatus,
     totalUnread,
     unreadByAccount,
+    isConversationMuted,
     start,
     stop,
     watchAccountConversations,

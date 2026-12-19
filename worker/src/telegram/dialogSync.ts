@@ -10,6 +10,8 @@ import { buildSnippet, entitiesToTelegramHtml } from './formatHelper';
 export interface CachedDialogMeta {
   archived: boolean;
   pinned: boolean;
+  muted: boolean;
+  muteUntil: number | null;
   watchInbox: boolean;
   hasPhoto: boolean;
 }
@@ -32,6 +34,8 @@ export function setCachedDialogMeta(
   const prev = dialogMetaCache.get(key) || {
     archived: false,
     pinned: false,
+    muted: false,
+    muteUntil: null,
     watchInbox: false,
     hasPhoto: false,
   };
@@ -158,6 +162,18 @@ export async function syncAccountDialogs(
 
     const pinned = Boolean(dialog.pinned);
     const folderId = archived ? 1 : 0;
+    const notifySettings =
+      dialog.dialog instanceof Api.Dialog ? dialog.dialog.notifySettings : undefined;
+    const rawMuteUntil =
+      notifySettings instanceof Api.PeerNotifySettings && typeof notifySettings.muteUntil === 'number'
+        ? notifySettings.muteUntil
+        : null;
+    const nowSec = Math.floor(Date.now() / 1000);
+    const muted = Boolean(
+      (notifySettings instanceof Api.PeerNotifySettings && notifySettings.silent) ||
+        (rawMuteUntil !== null && rawMuteUntil > nowSec)
+    );
+    const muteUntil = muted ? rawMuteUntil ?? 2147483647 : null;
     const title = dialog.title || dialog.name || chatId;
     const unreadCount = dialog.unreadCount || 0;
     const unreadMentionsCount = dialog.unreadMentionsCount || 0;
@@ -182,6 +198,8 @@ export async function syncAccountDialogs(
     setCachedDialogMeta(accountId, chatId, {
       archived,
       pinned,
+      muted,
+      muteUntil,
       watchInbox,
       hasPhoto,
     });
@@ -201,6 +219,8 @@ export async function syncAccountDialogs(
       unreadMentionsCount,
       archived,
       pinned,
+      muted,
+      muteUntil,
       folderId,
       hasPhoto,
       lastMessageAt,
@@ -228,6 +248,8 @@ export async function syncAccountDialogs(
         category: type === 'private' ? 'dm' : unreadMentionsCount > 0 ? 'mention_reply' : 'group',
         archived,
         pinned,
+        muted,
+        muteUntil,
         folderId,
         hasPhoto,
         unreadCount,
@@ -341,6 +363,54 @@ export async function setChatPinned(
       .doc(convId)
       .set({ pinned, updatedAt: Date.now() }, { merge: true }),
   ]);
+}
+
+/**
+ * Mutes or Unmutes notifications for a specific group or user directly on Telegram (2-way sync!)
+ */
+export async function setChatMuted(
+  accountId: string,
+  chatId: string,
+  muted: boolean,
+  muteDurationSec?: number | null
+): Promise<{ muted: boolean; muteUntil: number | null }> {
+  const client = accountManager.requireOnlineClient(accountId);
+  const peer = await accountManager.resolveInputPeer(client, chatId);
+  const muteUntil = muted
+    ? muteDurationSec && muteDurationSec > 0
+      ? Math.floor(Date.now() / 1000) + Math.floor(muteDurationSec)
+      : 2147483647
+    : 0;
+
+  await client.invoke(
+    new Api.account.UpdateNotifySettings({
+      peer,
+      settings: new Api.InputPeerNotifySettings({
+        muteUntil,
+        silent: muted,
+      }),
+    })
+  );
+
+  const normalizedUntil = muted ? muteUntil : null;
+  setCachedDialogMeta(accountId, chatId, { muted, muteUntil: normalizedUntil });
+
+  const db = getDb();
+  const convId = `${accountId}__${chatId}`;
+  await Promise.all([
+    db
+      .collection('accounts')
+      .doc(accountId)
+      .collection('dialogs')
+      .doc(chatId)
+      .set({ muted, muteUntil: normalizedUntil, updatedAt: Date.now() }, { merge: true }),
+    db
+      .collection('conversations')
+      .doc(convId)
+      .set({ muted, muteUntil: normalizedUntil, updatedAt: Date.now() }, { merge: true }),
+  ]);
+
+  return { muted, muteUntil: normalizedUntil };
 }
 
 export interface NativeScheduledItem {

@@ -103,6 +103,15 @@ async function handleDeleteAccount(acc: AccountDoc) {
   if (!confirm(`Xoá tài khoản "${acc.nick}" khỏi hệ thống?`)) return;
   await runAction(acc.id, 'delete', 'delete_account');
 }
+
+async function toggleDialogMute(accountId: string, chatId: string, nextMuted: boolean) {
+  try {
+    await dispatchWorkerCommand('mute_chat', { chatId, muted: nextMuted }, accountId);
+    toast.success(nextMuted ? 'Đã tắt thông báo (đồng bộ Telegram).' : 'Đã bật lại thông báo.');
+  } catch (err) {
+    toast.error((err as Error).message);
+  }
+}
 </script>
 
 <template>
@@ -426,21 +435,37 @@ async function handleDeleteAccount(acc: AccountDoc) {
                 </p>
               </div>
             </div>
-            <button
-              v-if="dlg.type !== 'private'"
-              type="button"
-              class="flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition"
-              :class="
-                dlg.watchInbox
-                  ? 'bg-sky-500/20 text-sky-300 ring-1 ring-sky-500/40'
-                  : 'bg-slate-800 text-slate-400 hover:text-slate-200'
-              "
-              @click="accountsStore.toggleDialogWatchInbox(expandedDialogsAccId!, dlg.id, !dlg.watchInbox)"
-            >
-              <Bell v-if="dlg.watchInbox" class="h-3.5 w-3.5" />
-              <BellOff v-else class="h-3.5 w-3.5" />
-              <span>{{ dlg.watchInbox ? 'Đang theo dõi' : 'Theo dõi Inbox' }}</span>
-            </button>
+            <div class="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                class="flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition"
+                :class="
+                  dlg.muted
+                    ? 'bg-rose-500/15 text-rose-300 ring-1 ring-rose-500/30 hover:bg-rose-500/25'
+                    : 'bg-slate-800 text-slate-300 hover:text-white'
+                "
+                :title="dlg.muted ? 'Bật lại thông báo' : 'Tắt thông báo trên Telegram & Tool'"
+                @click="toggleDialogMute(expandedDialogsAccId!, dlg.id, !dlg.muted)"
+              >
+                <BellOff v-if="dlg.muted" class="h-3.5 w-3.5" />
+                <Bell v-else class="h-3.5 w-3.5" />
+                <span>{{ dlg.muted ? 'Đã tắt TB' : 'Tắt TB' }}</span>
+              </button>
+
+              <button
+                v-if="dlg.type !== 'private'"
+                type="button"
+                class="flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition"
+                :class="
+                  dlg.watchInbox
+                    ? 'bg-sky-500/20 text-sky-300 ring-1 ring-sky-500/40'
+                    : 'bg-slate-800 text-slate-400 hover:text-slate-200'
+                "
+                @click="accountsStore.toggleDialogWatchInbox(expandedDialogsAccId!, dlg.id, !dlg.watchInbox)"
+              >
+                <span>{{ dlg.watchInbox ? 'Đang theo dõi' : 'Theo dõi' }}</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>

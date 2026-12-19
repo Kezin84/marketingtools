@@ -60,6 +60,8 @@ export interface DialogDoc {
   unreadMentionsCount?: number;
   archived?: boolean;
   pinned?: boolean;
+  muted?: boolean;
+  muteUntil?: number | null;
   folderId?: number;
   hasPhoto?: boolean;
   lastMessageAt?: number;
@@ -81,6 +83,8 @@ export interface ConversationDoc {
   category: 'dm' | 'mention_reply' | 'group';
   archived?: boolean;
   pinned?: boolean;
+  muted?: boolean;
+  muteUntil?: number | null;
   folderId?: number;
   hasPhoto?: boolean;
   lastMessageText: string;
@@ -219,6 +223,7 @@ export interface WorkerHeartbeatDoc {
 
 export interface NotificationSettingsDoc {
   notifyDm: boolean;
+  muteArchive: boolean;
   notifyArchivedDm: boolean;
   notifyGroupReply: boolean;
   notifyGroupMention: boolean;

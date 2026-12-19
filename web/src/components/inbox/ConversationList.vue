@@ -4,6 +4,8 @@ import {
   Archive,
   ArrowLeft,
   AtSign,
+  Bell,
+  BellOff,
   Loader2,
   MessageCircle,
   Pin,
@@ -126,6 +128,19 @@ function handlePickerAccountChange() {
   if (pickerAccountId.value) {
     accountsStore.watchDialogs(pickerAccountId.value);
   }
+}
+
+async function toggleArchiveNotifications() {
+  const next = !inboxStore.notifSettings.muteArchive;
+  await inboxStore.saveNotificationSettings({
+    muteArchive: next,
+    ...(next ? { notifyArchivedDm: false, notifyArchivedGroups: false } : {}),
+  });
+  toast.info(
+    next
+      ? 'Đã tắt toàn bộ thông báo của mục Archive.'
+      : 'Đã bật lại thông báo cho mục Archive.'
+  );
 }
 
 async function openDialogInInbox(chatId: string) {
@@ -306,6 +321,28 @@ async function openDialogInInbox(chatId: string) {
 
     <!-- Conversation List -->
     <div class="flex-1 overflow-y-auto">
+      <!-- Archive Mute Quick Toggle Bar when inside Archived Chats -->
+      <div
+        v-if="folderView === 'archived'"
+        class="flex items-center justify-between gap-2 border-b border-slate-800 bg-slate-950/80 px-3.5 py-2 text-[11px]"
+      >
+        <span class="text-slate-400">Thông báo mục Archive:</span>
+        <button
+          type="button"
+          class="flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold transition"
+          :class="
+            inboxStore.notifSettings.muteArchive
+              ? 'bg-rose-500/15 text-rose-300 ring-1 ring-rose-500/30 hover:bg-rose-500/25'
+              : 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30 hover:bg-emerald-500/25'
+          "
+          @click="toggleArchiveNotifications"
+        >
+          <BellOff v-if="inboxStore.notifSettings.muteArchive" class="h-3 w-3" />
+          <Bell v-else class="h-3 w-3" />
+          <span>{{ inboxStore.notifSettings.muteArchive ? 'Đang tắt TB Archive' : 'Đang bật TB Archive' }}</span>
+        </button>
+      </div>
+
       <!-- Real Telegram-style Archived Chats row at top of Main list -->
       <button
         v-if="folderView === 'main' && !search && archivedSummary.count > 0"
@@ -318,7 +355,14 @@ async function openDialogInInbox(chatId: string) {
         </div>
         <div class="min-w-0 flex-1">
           <div class="flex items-center justify-between gap-2">
-            <span class="text-xs font-bold text-slate-100">Archived Chats</span>
+            <span class="flex items-center gap-1.5 text-xs font-bold text-slate-100">
+              <span>Archived Chats</span>
+              <BellOff
+                v-if="inboxStore.notifSettings.muteArchive"
+                class="h-3 w-3 text-slate-400"
+                title="Đã tắt thông báo mục Archive"
+              />
+            </span>
             <span
               v-if="archivedSummary.unread > 0"
               class="rounded-full bg-slate-600 px-2 py-0.5 text-[10px] font-bold text-white"
@@ -379,6 +423,11 @@ async function openDialogInInbox(chatId: string) {
             <p class="flex min-w-0 items-center gap-1 truncate text-xs font-semibold text-white">
               <Pin v-if="conv.pinned" class="h-3 w-3 shrink-0 text-sky-400" />
               <span class="truncate">{{ conv.chatTitle }}</span>
+              <BellOff
+                v-if="conv.muted"
+                class="h-3 w-3 shrink-0 text-slate-500"
+                title="Đã tắt thông báo"
+              />
             </p>
             <span class="shrink-0 text-[10px] text-slate-500">
               {{ formatShortTime(conv.lastMessageAt) }}
@@ -430,7 +479,7 @@ async function openDialogInInbox(chatId: string) {
               <span
                 v-if="conv.unreadCount > 0"
                 class="rounded-full px-1.5 py-0.5 text-[10px] font-bold text-white"
-                :class="conv.archived ? 'bg-slate-600' : 'bg-sky-500'"
+                :class="inboxStore.isConversationMuted(conv) ? 'bg-slate-600' : 'bg-sky-500'"
               >
                 {{ conv.unreadCount }}
               </span>

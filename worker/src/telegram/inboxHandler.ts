@@ -77,6 +77,8 @@ async function handleIncomingMessage(
       meta = {
         archived: Boolean(d.archived),
         pinned: Boolean(d.pinned),
+        muted: Boolean(d.muted),
+        muteUntil: typeof d.muteUntil === 'number' ? d.muteUntil : null,
         watchInbox: Boolean(d.watchInbox),
         hasPhoto: Boolean(d.hasPhoto),
       };
@@ -84,6 +86,10 @@ async function handleIncomingMessage(
     }
   }
   const isArchived = Boolean(meta?.archived);
+  const nowSec = Math.floor(Date.now() / 1000);
+  const isMuted = Boolean(
+    meta?.muted && (!meta.muteUntil || meta.muteUntil > nowSec)
+  );
 
   let triggerReason:
     | 'dm'
@@ -216,6 +222,8 @@ async function handleIncomingMessage(
         category,
         archived: isArchived,
         pinned: Boolean(meta?.pinned),
+        muted: isMuted,
+        muteUntil: isMuted ? meta?.muteUntil ?? 2147483647 : null,
         folderId: isArchived ? 1 : 0,
         hasPhoto: chatHasPhoto,
         lastMessageText: snippet,
@@ -231,19 +239,22 @@ async function handleIncomingMessage(
   ]);
 
   if (!isOutgoing) {
+    // Hard mute checks: per-chat mute OR master Archive mute suppresses all push/bot alerts
     let shouldNotify = false;
-    if (triggerReason === 'dm') {
-      shouldNotify = isArchived ? settings.notifyArchivedDm : settings.notifyDm;
-    } else if (triggerReason === 'reply') {
-      shouldNotify = settings.notifyGroupReply;
-    } else if (triggerReason === 'mention') {
-      shouldNotify = settings.notifyGroupMention;
-    } else if (triggerReason === 'keyword') {
-      shouldNotify = true;
-    } else if (triggerReason === 'watchlist') {
-      shouldNotify = isArchived
-        ? settings.notifyArchivedGroups
-        : settings.notifyWatchlistGroups;
+    if (!isMuted && !(isArchived && settings.muteArchive)) {
+      if (triggerReason === 'dm') {
+        shouldNotify = isArchived ? settings.notifyArchivedDm : settings.notifyDm;
+      } else if (triggerReason === 'reply') {
+        shouldNotify = settings.notifyGroupReply;
+      } else if (triggerReason === 'mention') {
+        shouldNotify = settings.notifyGroupMention;
+      } else if (triggerReason === 'keyword') {
+        shouldNotify = true;
+      } else if (triggerReason === 'watchlist') {
+        shouldNotify = isArchived
+          ? settings.notifyArchivedGroups
+          : settings.notifyWatchlistGroups;
+      }
     }
 
     if (shouldNotify) {

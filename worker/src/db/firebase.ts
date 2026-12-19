@@ -56,7 +56,8 @@ export function getMessaging(): admin.messaging.Messaging {
 
 let cachedNotifSettings: NotificationSettings = {
   notifyDm: true,
-  notifyArchivedDm: true,
+  muteArchive: true,
+  notifyArchivedDm: false,
   notifyGroupReply: true,
   notifyGroupMention: true,
   notifyWatchlistGroups: true,
@@ -82,7 +83,8 @@ export function watchNotificationSettings(): () => void {
         const data = snap.data() || {};
         cachedNotifSettings = {
           notifyDm: data.notifyDm ?? true,
-          notifyArchivedDm: data.notifyArchivedDm ?? true,
+          muteArchive: data.muteArchive ?? true,
+          notifyArchivedDm: data.notifyArchivedDm ?? false,
           notifyGroupReply: data.notifyGroupReply ?? true,
           notifyGroupMention: data.notifyGroupMention ?? true,
           notifyWatchlistGroups: data.notifyWatchlistGroups ?? true,

@@ -6,6 +6,7 @@ import {
   fetchNativeScheduledMessages,
   sendNativeScheduledNow,
   setChatArchived,
+  setChatMuted,
   setChatPinned,
   syncAccountDialogs,
 } from '../telegram/dialogSync';
@@ -222,6 +223,16 @@ async function dispatchCommand(cmd: CommandDoc): Promise<Record<string, unknown>
       const pinned = Boolean(payload.pinned);
       await setChatPinned(accountId, chatId, pinned);
       return { ok: true, pinned };
+    }
+
+    case 'mute_chat': {
+      const chatId = String(payload.chatId || '');
+      const muted = Boolean(payload.muted);
+      const muteDurationSec = payload.muteDurationSec
+        ? Number(payload.muteDurationSec)
+        : null;
+      const res = await setChatMuted(accountId, chatId, muted, muteDurationSec);
+      return { ok: true, ...res };
     }
 
     case 'fetch_native_scheduled': {

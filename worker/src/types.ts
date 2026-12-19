@@ -86,6 +86,8 @@ export interface DialogDoc {
   unreadMentionsCount?: number;
   archived: boolean;
   pinned: boolean;
+  muted: boolean;
+  muteUntil?: number | null;
   folderId: number;
   hasPhoto: boolean;
   lastMessageAt?: number;
@@ -160,6 +162,7 @@ export interface ScheduledCampaignDoc {
 
 export interface NotificationSettings {
   notifyDm: boolean;
+  muteArchive: boolean;
   notifyArchivedDm: boolean;
   notifyGroupReply: boolean;
   notifyGroupMention: boolean;
@@ -191,6 +194,7 @@ export interface CommandDoc {
     | 'fetch_history'
     | 'archive_chat'
     | 'pin_chat'
+    | 'mute_chat'
     | 'fetch_native_scheduled'
     | 'delete_native_scheduled'
     | 'send_native_now'
