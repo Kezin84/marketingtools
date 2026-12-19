@@ -1,0 +1,205 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import cors from 'cors';
+import multer from 'multer';
+import { Api } from 'teleproto';
+import { env } from '../config/env';
+import { getAuth } from '../db/firebase';
+import { accountManager } from '../telegram/accountManager';
+import type { MediaAttachment } from '../types';
+
+const storage = multer.diskStorage({
+  destination: (_req, _file, cb) => cb(null, env.uploadsDir),
+  filename: (_req, file, cb) => {
+    const ext = path.extname(file.originalname || '').slice(0, 12);
+    const id = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}`;
+    cb(null, `${id}${ext}`);
+  },
+});
+
+const upload = multer({
+  storage,
+  limits: {
+    fileSize: 50 * 1024 * 1024, // 50 MB per file
+    files: 10,
+  },
+});
+
+async function requireFirebaseAuth(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const authHeader = req.headers.authorization || '';
+    const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const queryToken = typeof req.query.token === 'string' ? req.query.token.trim() : '';
+    const idToken = bearer || queryToken;
+
+    if (!idToken) {
+      res.status(401).json({ error: 'Thiếu Firebase ID Token' });
+      return;
+    }
+
+    const decoded = await getAuth().verifyIdToken(idToken);
+    if (
+      env.allowedAdminEmail &&
+      (decoded.email || '').toLowerCase() !== env.allowedAdminEmail
+    ) {
+      res.status(403).json({ error: 'Tài khoản không có quyền truy cập Worker này' });
+      return;
+    }
+
+    next();
+  } catch (err) {
+    res.status(401).json({ error: `Xác thực thất bại: ${(err as Error).message}` });
+  }
+}
+
+export function startMediaServer(): void {
+  const app = express();
+
+  app.use(
+    cors({
+      origin: (origin, callback) => {
+        if (!origin) return callback(null, true);
+        if (env.corsOrigins.includes('*') || env.corsOrigins.includes(origin)) {
+          return callback(null, true);
+        }
+        // Allow *.pages.dev automatically for Cloudflare Pages deployments
+        if (/^https:\/\/[a-z0-9-]+\.pages\.dev$/i.test(origin)) {
+          return callback(null, true);
+        }
+        return callback(null, true);
+      },
+      credentials: true,
+    })
+  );
+
+  app.get('/api/health', (_req, res) => {
+    res.json({
+      ok: true,
+      workerOnline: true,
+      accountsConnected: accountManager.getConnectedCount(),
+      timestamp: Date.now(),
+    });
+  });
+
+  // Upload attachments for posts / schedules / chat replies
+  app.post(
+    '/api/media/upload',
+    requireFirebaseAuth,
+    upload.array('files', 10),
+    (req, res) => {
+      const files = (req.files as Express.Multer.File[]) || [];
+      if (files.length === 0) {
+        res.status(400).json({ error: 'Chưa chọn tệp tải lên' });
+        return;
+      }
+
+      const attachments: MediaAttachment[] = files.map((f) => {
+        const mime = f.mimetype || 'application/octet-stream';
+        const kind: MediaAttachment['kind'] = mime.startsWith('image/')
+          ? 'photo'
+          : mime.startsWith('video/')
+            ? 'video'
+            : 'document';
+        return {
+          id: path.parse(f.filename).name,
+          filename: f.filename,
+          originalName: f.originalname,
+          mimeType: mime,
+          size: f.size,
+          kind,
+          spoiler: false,
+        };
+      });
+
+      res.json({ ok: true, attachments });
+    }
+  );
+
+  // Serve uploaded files back to Composer / Scheduler preview
+  app.get('/api/media/uploads/:filename', requireFirebaseAuth, (req, res) => {
+    const safeName = path.basename(String(req.params.filename || ''));
+    const fullPath = path.join(env.uploadsDir, safeName);
+    if (!fs.existsSync(fullPath)) {
+      res.status(404).json({ error: 'Không tìm thấy file' });
+      return;
+    }
+    res.sendFile(fullPath);
+  });
+
+  // On-demand cached Telegram media proxy for Inbox (Zero Firebase Storage cost!)
+  app.get(
+    '/api/media/telegram/:accountId/:chatId/:msgId',
+    requireFirebaseAuth,
+    async (req, res) => {
+      try {
+        const accountId = path.basename(String(req.params.accountId || ''));
+        const chatId = String(req.params.chatId || '');
+        const msgId = Number(req.params.msgId || 0);
+        if (!accountId || !chatId || !msgId) {
+          res.status(400).json({ error: 'Thiếu tham số media' });
+          return;
+        }
+
+        const cacheKey = `${accountId}_${chatId.replace(/[^a-zA-Z0-9-]/g, '')}_${msgId}`;
+        const cachedMetaPath = path.join(env.cacheDir, `${cacheKey}.json`);
+        const cachedBinPath = path.join(env.cacheDir, `${cacheKey}.bin`);
+
+        if (fs.existsSync(cachedMetaPath) && fs.existsSync(cachedBinPath)) {
+          const meta = JSON.parse(fs.readFileSync(cachedMetaPath, 'utf8')) as {
+            mimeType: string;
+          };
+          res.setHeader('Content-Type', meta.mimeType || 'application/octet-stream');
+          res.setHeader('Cache-Control', 'private, max-age=86400');
+          fs.createReadStream(cachedBinPath).pipe(res);
+          return;
+        }
+
+        const client = accountManager.requireOnlineClient(accountId);
+        const peer = await accountManager.resolveInputPeer(client, chatId);
+        const msgs = await client.getMessages(peer, { ids: [msgId] });
+        const msg = msgs[0];
+        if (!msg || !msg.media) {
+          res.status(404).json({ error: 'Tin nhắn không có media' });
+          return;
+        }
+
+        let mimeType = 'application/octet-stream';
+        if (msg.media instanceof Api.MessageMediaPhoto) {
+          mimeType = 'image/jpeg';
+        } else if (
+          msg.media instanceof Api.MessageMediaDocument &&
+          msg.media.document instanceof Api.Document
+        ) {
+          mimeType = msg.media.document.mimeType || 'application/octet-stream';
+        }
+
+        const buffer = await client.downloadMedia(msg, {});
+        if (!buffer || !(buffer instanceof Buffer)) {
+          res.status(404).json({ error: 'Không tải được media từ Telegram' });
+          return;
+        }
+
+        fs.writeFileSync(cachedBinPath, buffer);
+        fs.writeFileSync(cachedMetaPath, JSON.stringify({ mimeType }));
+
+        res.setHeader('Content-Type', mimeType);
+        res.setHeader('Cache-Control', 'private, max-age=86400');
+        res.send(buffer);
+      } catch (err) {
+        res.status(500).json({ error: (err as Error).message });
+      }
+    }
+  );
+
+  app.listen(env.mediaServerPort, () => {
+    console.log(
+      `[MediaServer] Đang chạy tại http://localhost:${env.mediaServerPort} (sẵn sàng cho Local hoặc Cloudflare Tunnel)`
+    );
+  });
+}

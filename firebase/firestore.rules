@@ -1,0 +1,92 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Only authenticated users can access the tool.
+    // Tip: After creating your admin account in Firebase Auth, tighten this further to:
+    //   request.auth != null && request.auth.token.email == 'your-admin@email.com'
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // Worker-only secrets collection (if ever synced) - NEVER readable by browser clients
+    match /_worker_secrets/{doc=**} {
+      allow read, write: if false;
+    }
+
+    // Worker online status / heartbeat (written by Admin SDK, read by Web)
+    match /system/{doc} {
+      allow read: if isSignedIn();
+      allow write: if false;
+    }
+
+    // Safe account metadata (NO api_hash, NO session strings stored here)
+    match /accounts/{accountId} {
+      allow read: if isSignedIn();
+      allow update: if isSignedIn();
+      allow create, delete: if isSignedIn();
+
+      // Synced dialogs (groups, channels, forum topics)
+      match /dialogs/{dialogId} {
+        allow read, update: if isSignedIn();
+        allow create, delete: if false;
+      }
+
+      // Synced native scheduled messages snapshot from Telegram
+      match /native_scheduled/{msgId} {
+        allow read: if isSignedIn();
+        allow write: if false;
+      }
+    }
+
+    // Unified Inbox conversations & messages
+    match /conversations/{convId} {
+      allow read, update: if isSignedIn();
+      allow create, delete: if isSignedIn();
+
+      match /messages/{msgId} {
+        allow read: if isSignedIn();
+        allow write: if false;
+      }
+    }
+
+    // Command queue from Web UI -> Node.js Worker
+    match /commands/{cmdId} {
+      allow read, create: if isSignedIn();
+      allow update, delete: if isSignedIn();
+    }
+
+    // Recurring & multi-group scheduled campaigns
+    match /scheduled_campaigns/{campaignId} {
+      allow read, write: if isSignedIn();
+
+      match /logs/{logId} {
+        allow read: if isSignedIn();
+        allow write: if false;
+      }
+    }
+
+    // Reusable post templates (Telegram-formatted drafts)
+    match /post_templates/{tplId} {
+      allow read, write: if isSignedIn();
+    }
+
+    // Quick replies for Inbox (/menu, /stk, /ship...)
+    match /quick_replies/{replyId} {
+      allow read, write: if isSignedIn();
+    }
+
+    // Group tags / collections for faster targeting
+    match /group_tags/{tagId} {
+      allow read, write: if isSignedIn();
+    }
+
+    // User settings & FCM device tokens
+    match /settings/{docId} {
+      allow read, write: if isSignedIn();
+    }
+
+    match /fcm_tokens/{tokenId} {
+      allow read, write: if isSignedIn();
+    }
+  }
+}

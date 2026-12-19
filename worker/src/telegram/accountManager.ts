@@ -1,0 +1,591 @@
+import bigInt from 'big-integer';
+import {
+  Api,
+  HttpProxyTransport,
+  SocksTransport,
+  TelegramClient,
+  type Transport,
+} from 'teleproto';
+import { StringSession } from 'teleproto/sessions';
+import { LogLevel } from 'teleproto/extensions/Logger';
+import { getDb } from '../db/firebase';
+import {
+  detectPhoneCountry,
+  localVault,
+  maskPhone,
+} from '../db/localStore';
+import type {
+  AccountAuthState,
+  AccountConnectionStatus,
+  AccountPublicDoc,
+  ProxyConfig,
+  VaultAccount,
+} from '../types';
+
+interface PendingAuthFlow {
+  client: TelegramClient;
+  resolveCode?: (code: string) => void;
+  rejectCode?: (err: Error) => void;
+  resolvePassword?: (pw: string) => void;
+  rejectPassword?: (err: Error) => void;
+  timeoutHandle: NodeJS.Timeout;
+  cancelled: boolean;
+}
+
+export interface RuntimeAccountState {
+  status: AccountConnectionStatus;
+  authState: AccountAuthState;
+  telegramUserId?: string;
+  username?: string;
+  firstName?: string;
+  isPremium?: boolean;
+  floodWaitUntil?: number | null;
+  spamStatus?: string | null;
+  lastError?: string | null;
+  lastSyncedAt?: number | null;
+  dialogsCount?: number;
+}
+
+type OnClientConnectedHook = (accountId: string, client: TelegramClient) => void;
+
+class AccountManager {
+  private clients = new Map<string, TelegramClient>();
+  private runtime = new Map<string, RuntimeAccountState>();
+  private pendingAuth = new Map<string, PendingAuthFlow>();
+  private onConnectedHooks: OnClientConnectedHook[] = [];
+
+  onClientConnected(hook: OnClientConnectedHook): void {
+    this.onConnectedHooks.push(hook);
+  }
+
+  getClient(accountId: string): TelegramClient | undefined {
+    return this.clients.get(accountId);
+  }
+
+  getRuntime(accountId: string): RuntimeAccountState {
+    return (
+      this.runtime.get(accountId) || {
+        status: 'offline',
+        authState: 'unauthenticated',
+      }
+    );
+  }
+
+  getConnectedCount(): number {
+    let count = 0;
+    for (const [id, client] of this.clients.entries()) {
+      if (client.connected && this.runtime.get(id)?.status === 'online') {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  private buildTransport(proxy?: ProxyConfig): Transport | undefined {
+    if (!proxy || !proxy.enabled || !proxy.host || !proxy.port) {
+      return undefined;
+    }
+    if (proxy.type === 'http') {
+      return new HttpProxyTransport({
+        host: proxy.host,
+        port: Number(proxy.port),
+        username: proxy.username || undefined,
+        password: proxy.password || undefined,
+        timeout: 10,
+      });
+    }
+    return new SocksTransport({
+      host: proxy.host,
+      port: Number(proxy.port),
+      version: proxy.type === 'socks4' ? 4 : 5,
+      username: proxy.username || undefined,
+      password: proxy.password || undefined,
+      timeout: 10,
+    });
+  }
+
+  private createClient(account: VaultAccount): TelegramClient {
+    const session = new StringSession(account.sessionString || '');
+    const transport = this.buildTransport(account.proxy);
+    const client = new TelegramClient(session, account.apiId, account.apiHash, {
+      connectionRetries: 5,
+      reconnectRetries: 20,
+      timeout: 15,
+      deviceModel: account.deviceModel || 'Desktop',
+      systemVersion: account.systemVersion || 'Windows 11',
+      appVersion: account.appVersion || '5.9.0',
+      langCode: account.langCode || 'vi',
+      systemLangCode: account.langCode || 'vi',
+      ...(transport ? { transport } : {}),
+    });
+    client.setLogLevel(LogLevel.WARN);
+    return client;
+  }
+
+  async syncAllPublicDocs(): Promise<void> {
+    const accounts = localVault.getAll();
+    for (const acc of accounts) {
+      if (!this.runtime.has(acc.id)) {
+        this.runtime.set(acc.id, {
+          status: 'offline',
+          authState: acc.sessionString ? 'authenticated' : 'unauthenticated',
+        });
+      }
+      await this.pushPublicDoc(acc.id);
+    }
+  }
+
+  async pushPublicDoc(accountId: string, patch?: Partial<RuntimeAccountState>): Promise<void> {
+    const acc = localVault.getById(accountId);
+    if (!acc) return;
+
+    const current: RuntimeAccountState = {
+      status: 'offline',
+      authState: acc.sessionString ? 'authenticated' : 'unauthenticated',
+      ...(this.runtime.get(accountId) || {}),
+      ...(patch || {}),
+    };
+    this.runtime.set(accountId, current);
+
+    const doc: AccountPublicDoc = {
+      id: acc.id,
+      nick: acc.nick,
+      phoneMasked: maskPhone(acc.phone),
+      phoneCountry: detectPhoneCountry(acc.phone),
+      color: acc.color,
+      deviceModel: acc.deviceModel,
+      systemVersion: acc.systemVersion,
+      appVersion: acc.appVersion,
+      langCode: acc.langCode,
+      hasSession: Boolean(acc.sessionString),
+      status: current.status,
+      authState: current.authState,
+      telegramUserId: current.telegramUserId,
+      username: current.username,
+      firstName: current.firstName,
+      isPremium: Boolean(current.isPremium),
+      proxyEnabled: Boolean(acc.proxy?.enabled),
+      proxySummary: acc.proxy?.enabled
+        ? `${acc.proxy.type.toUpperCase()}://${acc.proxy.host}:${acc.proxy.port}`
+        : undefined,
+      dialogsCount: current.dialogsCount,
+      floodWaitUntil: current.floodWaitUntil ?? null,
+      spamStatus: current.spamStatus ?? null,
+      lastError: current.lastError ?? null,
+      lastSyncedAt: current.lastSyncedAt ?? null,
+      updatedAt: Date.now(),
+    };
+
+    const db = getDb();
+    await db
+      .collection('accounts')
+      .doc(acc.id)
+      .set(stripUndefined(doc), { merge: true });
+  }
+
+  async connectSavedAccountsStaggered(): Promise<void> {
+    const accounts = localVault.getAll().filter((a) => Boolean(a.sessionString));
+    if (accounts.length === 0) {
+      console.log('[Accounts] Chưa có tài khoản nào đăng nhập. Hãy mở Web UI -> Tài khoản để login OTP.');
+      return;
+    }
+
+    console.log(`[Accounts] Đang kết nối tuần tự ${accounts.length} tài khoản đã lưu session...`);
+    for (let i = 0; i < accounts.length; i++) {
+      const acc = accounts[i];
+      await this.connectAccount(acc.id).catch((err) => {
+        console.error(`[Accounts] Lỗi kết nối ${acc.nick}:`, (err as Error).message);
+      });
+      if (i < accounts.length - 1) {
+        await delay(1500);
+      }
+    }
+  }
+
+  async connectAccount(accountId: string): Promise<TelegramClient> {
+    const acc = localVault.getById(accountId);
+    if (!acc) throw new Error(`Không tìm thấy tài khoản ${accountId}`);
+    if (!acc.sessionString) {
+      throw new Error(`Tài khoản ${acc.nick} chưa có session. Vui lòng đăng nhập OTP.`);
+    }
+
+    await this.disconnectAccount(accountId, false);
+    await this.pushPublicDoc(accountId, {
+      status: 'connecting',
+      lastError: null,
+    });
+
+    const client = this.createClient(acc);
+    try {
+      await client.connect();
+      const authorized = await client.checkAuthorization();
+      if (!authorized) {
+        await client.disconnect().catch(() => undefined);
+        localVault.updateSession(accountId, '');
+        await this.pushPublicDoc(accountId, {
+          status: 'offline',
+          authState: 'unauthenticated',
+          lastError: 'Session đã hết hạn hoặc bị thu hồi. Vui lòng đăng nhập OTP lại.',
+        });
+        throw new Error('Session hết hạn');
+      }
+
+      const me = (await client.getMe()) as Api.User;
+      this.registerClientLifecycle(accountId, client);
+      this.clients.set(accountId, client);
+
+      await this.pushPublicDoc(accountId, {
+        status: 'online',
+        authState: 'authenticated',
+        telegramUserId: me?.id?.toString(),
+        username: me?.username || undefined,
+        firstName: [me?.firstName, me?.lastName].filter(Boolean).join(' ') || acc.nick,
+        isPremium: Boolean(me?.premium),
+        lastError: null,
+      });
+
+      console.log(`[Accounts] ✅ Online: ${acc.nick} (@${me?.username || me?.id?.toString()})`);
+      for (const hook of this.onConnectedHooks) {
+        hook(accountId, client);
+      }
+      return client;
+    } catch (err) {
+      await client.disconnect().catch(() => undefined);
+      await this.pushPublicDoc(accountId, {
+        status: 'error',
+        lastError: (err as Error).message,
+      });
+      throw err;
+    }
+  }
+
+  async disconnectAccount(accountId: string, updateDoc = true): Promise<void> {
+    const existing = this.clients.get(accountId);
+    if (existing) {
+      this.clients.delete(accountId);
+      await existing.disconnect().catch(() => undefined);
+    }
+    if (updateDoc) {
+      await this.pushPublicDoc(accountId, {
+        status: 'offline',
+      });
+    }
+  }
+
+  async logoutAccount(accountId: string): Promise<void> {
+    const existing = this.clients.get(accountId);
+    if (existing) {
+      try {
+        await existing.invoke(new Api.auth.LogOut());
+      } catch {
+        // Ignore if already disconnected
+      }
+      this.clients.delete(accountId);
+      await existing.disconnect().catch(() => undefined);
+    }
+    localVault.updateSession(accountId, '');
+    await this.pushPublicDoc(accountId, {
+      status: 'offline',
+      authState: 'unauthenticated',
+      telegramUserId: undefined,
+      username: undefined,
+      lastError: null,
+    });
+  }
+
+  async startAuth(accountId: string): Promise<void> {
+    const acc = localVault.getById(accountId);
+    if (!acc) throw new Error(`Không tìm thấy tài khoản ${accountId}`);
+
+    // Clean any previous auth attempt or active client
+    await this.cancelAuth(accountId);
+    await this.disconnectAccount(accountId, false);
+
+    const client = this.createClient({ ...acc, sessionString: '' });
+    const flow: PendingAuthFlow = {
+      client,
+      cancelled: false,
+      timeoutHandle: setTimeout(() => {
+        this.cancelAuth(accountId, 'Hết thời gian chờ nhập mã OTP (3 phút).').catch(() => undefined);
+      }, 3 * 60 * 1000),
+    };
+    this.pendingAuth.set(accountId, flow);
+
+    await this.pushPublicDoc(accountId, {
+      status: 'connecting',
+      authState: 'unauthenticated',
+      lastError: null,
+    });
+
+    // Launch client.start() in background; it resolves when login succeeds or errors
+    void (async () => {
+      try {
+        await client.start({
+          phoneNumber: async () => acc.phone,
+          phoneCode: async (_isCodeViaApp, info) => {
+            if (flow.cancelled) throw new Error('AUTH_USER_CANCEL');
+            const delivery = info?.type ? ` (${info.type})` : '';
+            console.log(`[Auth] Đã gửi mã OTP cho ${acc.nick}${delivery}`);
+            await this.pushPublicDoc(accountId, {
+              status: 'connecting',
+              authState: 'awaiting_code',
+              lastError: null,
+            });
+            return await new Promise<string>((resolve, reject) => {
+              flow.resolveCode = resolve;
+              flow.rejectCode = reject;
+            });
+          },
+          password: async (hint) => {
+            if (flow.cancelled) throw new Error('AUTH_USER_CANCEL');
+            console.log(`[Auth] Tài khoản ${acc.nick} yêu cầu mật khẩu 2FA (hint: ${hint || 'none'})`);
+            await this.pushPublicDoc(accountId, {
+              status: 'connecting',
+              authState: 'awaiting_password',
+              lastError: hint ? `Gợi ý 2FA: ${hint}` : null,
+            });
+            return await new Promise<string>((resolve, reject) => {
+              flow.resolvePassword = resolve;
+              flow.rejectPassword = reject;
+            });
+          },
+          onError: async (err) => {
+            console.warn(`[Auth] Lỗi trong quá trình login ${acc.nick}:`, err.message);
+            await this.pushPublicDoc(accountId, {
+              lastError: err.message,
+            });
+            // Stop auth loop on fatal / user cancel errors so UI shows clearly
+            if (
+              flow.cancelled ||
+              err.message.includes('AUTH_USER_CANCEL') ||
+              err.message.includes('PHONE_NUMBER_BANNED') ||
+              err.message.includes('API_ID_INVALID') ||
+              err.message.includes('FLOOD')
+            ) {
+              return true;
+            }
+            return false;
+          },
+        });
+
+        clearTimeout(flow.timeoutHandle);
+        this.pendingAuth.delete(accountId);
+
+        const sessionStr = String(client.session.save() || '');
+        localVault.updateSession(accountId, sessionStr);
+
+        const me = (await client.getMe()) as Api.User;
+        this.registerClientLifecycle(accountId, client);
+        this.clients.set(accountId, client);
+
+        await this.pushPublicDoc(accountId, {
+          status: 'online',
+          authState: 'authenticated',
+          telegramUserId: me?.id?.toString(),
+          username: me?.username || undefined,
+          firstName: [me?.firstName, me?.lastName].filter(Boolean).join(' ') || acc.nick,
+          isPremium: Boolean(me?.premium),
+          lastError: null,
+        });
+
+        console.log(`[Auth] 🎉 Đăng nhập thành công: ${acc.nick}`);
+        for (const hook of this.onConnectedHooks) {
+          hook(accountId, client);
+        }
+      } catch (err) {
+        clearTimeout(flow.timeoutHandle);
+        this.pendingAuth.delete(accountId);
+        await client.disconnect().catch(() => undefined);
+        const message = (err as Error).message;
+        if (!flow.cancelled) {
+          await this.pushPublicDoc(accountId, {
+            status: 'error',
+            authState: 'unauthenticated',
+            lastError: message,
+          });
+        }
+      }
+    })();
+  }
+
+  async submitAuthCode(accountId: string, code: string): Promise<void> {
+    const flow = this.pendingAuth.get(accountId);
+    if (!flow || !flow.resolveCode) {
+      throw new Error('Không có phiên chờ nhập OTP cho tài khoản này. Hãy bấm Đăng nhập lại.');
+    }
+    const resolver = flow.resolveCode;
+    flow.resolveCode = undefined;
+    resolver(code.trim());
+  }
+
+  async submitAuthPassword(accountId: string, password: string): Promise<void> {
+    const flow = this.pendingAuth.get(accountId);
+    if (!flow || !flow.resolvePassword) {
+      throw new Error('Không có phiên chờ nhập mật khẩu 2FA cho tài khoản này.');
+    }
+    const resolver = flow.resolvePassword;
+    flow.resolvePassword = undefined;
+    resolver(password);
+  }
+
+  async cancelAuth(accountId: string, reason?: string): Promise<void> {
+    const flow = this.pendingAuth.get(accountId);
+    if (!flow) return;
+    flow.cancelled = true;
+    clearTimeout(flow.timeoutHandle);
+    this.pendingAuth.delete(accountId);
+    flow.rejectCode?.(new Error('AUTH_USER_CANCEL'));
+    flow.rejectPassword?.(new Error('AUTH_USER_CANCEL'));
+    await flow.client.disconnect().catch(() => undefined);
+    await this.pushPublicDoc(accountId, {
+      status: 'offline',
+      authState: localVault.getById(accountId)?.sessionString ? 'authenticated' : 'unauthenticated',
+      lastError: reason || null,
+    });
+  }
+
+  async updateProxy(accountId: string, proxy: ProxyConfig | undefined): Promise<void> {
+    const updated = localVault.updateProxy(accountId, proxy);
+    if (!updated) throw new Error('Không tìm thấy tài khoản');
+    await this.pushPublicDoc(accountId);
+    if (this.clients.has(accountId) && updated.sessionString) {
+      await this.connectAccount(accountId);
+    }
+  }
+
+  async addAccount(input: {
+    nick: string;
+    phone: string;
+    apiId: number;
+    apiHash: string;
+    color?: string;
+    deviceModel?: string;
+    systemVersion?: string;
+    appVersion?: string;
+    langCode?: string;
+    proxy?: ProxyConfig;
+  }): Promise<VaultAccount> {
+    const slug = input.nick
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 28);
+    const id = `acc-${slug || 'user'}-${Date.now().toString(36).slice(-4)}`;
+    const now = Date.now();
+    const acc = localVault.upsert({
+      id,
+      nick: input.nick.trim(),
+      phone: input.phone.trim(),
+      apiId: Number(input.apiId),
+      apiHash: input.apiHash.trim(),
+      sessionString: '',
+      color: input.color || '#0ea5e9',
+      deviceModel: input.deviceModel || 'Desktop Windows 11',
+      systemVersion: input.systemVersion || 'Windows 11',
+      appVersion: input.appVersion || '5.9.0 x64',
+      langCode: input.langCode || 'vi',
+      proxy: input.proxy,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await this.pushPublicDoc(acc.id);
+    return acc;
+  }
+
+  async deleteAccount(accountId: string): Promise<void> {
+    await this.cancelAuth(accountId);
+    await this.disconnectAccount(accountId, false);
+    localVault.delete(accountId);
+    this.runtime.delete(accountId);
+    const db = getDb();
+    await db.collection('accounts').doc(accountId).delete();
+  }
+
+  async checkSpamBot(accountId: string): Promise<string> {
+    const client = this.requireOnlineClient(accountId);
+    await client.sendMessage('SpamBot', { message: '/start' });
+    await delay(2500);
+    const msgs = await client.getMessages('SpamBot', { limit: 2 });
+    const reply = msgs.find((m) => !m.out)?.message || 'Không nhận được phản hồi từ @SpamBot';
+    await this.pushPublicDoc(accountId, { spamStatus: reply });
+    return reply;
+  }
+
+  requireOnlineClient(accountId: string): TelegramClient {
+    const client = this.clients.get(accountId);
+    if (!client || !client.connected) {
+      const nick = localVault.getById(accountId)?.nick || accountId;
+      throw new Error(`Tài khoản "${nick}" hiện đang offline. Hãy kết nối trước.`);
+    }
+    return client;
+  }
+
+  async resolveInputPeer(client: TelegramClient, chatId: string): Promise<Api.TypeInputPeer> {
+    const idVal = /^-?\d+$/.test(chatId) ? bigInt(chatId) : chatId;
+    try {
+      return await client.getInputEntity(idVal);
+    } catch {
+      // Populate entity cache from dialogs once and retry
+      await client.getDialogs({ limit: 150 });
+      return await client.getInputEntity(idVal);
+    }
+  }
+
+  async recordFloodWait(accountId: string, seconds: number): Promise<void> {
+    const until = Date.now() + seconds * 1000;
+    await this.pushPublicDoc(accountId, {
+      status: 'flood_wait',
+      floodWaitUntil: until,
+      lastError: `Telegram FloodWait: chờ ${seconds} giây`,
+    });
+    setTimeout(() => {
+      const st = this.runtime.get(accountId);
+      if (st?.floodWaitUntil && Date.now() >= st.floodWaitUntil - 1000) {
+        const isConn = Boolean(this.clients.get(accountId)?.connected);
+        this.pushPublicDoc(accountId, {
+          status: isConn ? 'online' : 'offline',
+          floodWaitUntil: null,
+          lastError: null,
+        }).catch(() => undefined);
+      }
+    }, Math.min(seconds * 1000 + 2000, 2_000_000_000));
+  }
+
+  async shutdownAll(): Promise<void> {
+    for (const id of Array.from(this.pendingAuth.keys())) {
+      await this.cancelAuth(id);
+    }
+    for (const [id, client] of this.clients.entries()) {
+      await client.disconnect().catch(() => undefined);
+      await this.pushPublicDoc(id, { status: 'offline' }).catch(() => undefined);
+    }
+    this.clients.clear();
+  }
+
+  private registerClientLifecycle(accountId: string, client: TelegramClient): void {
+    client.onDisconnect(() => {
+      if (this.clients.get(accountId) === client) {
+        this.pushPublicDoc(accountId, { status: 'offline' }).catch(() => undefined);
+      }
+    });
+    client.onReconnect(() => {
+      if (this.clients.get(accountId) === client) {
+        this.pushPublicDoc(accountId, { status: 'online', lastError: null }).catch(() => undefined);
+      }
+    });
+  }
+}
+
+export const accountManager = new AccountManager();
+
+export function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function stripUndefined<T extends object>(obj: T): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined) out[k] = v;
+  }
+  return out;
+}

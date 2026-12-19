@@ -1,0 +1,282 @@
+import { defineStore } from 'pinia';
+import { computed, ref } from 'vue';
+import {
+  addDoc,
+  collection,
+  deleteDoc,
+  doc,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  setDoc,
+  updateDoc,
+  type Unsubscribe,
+} from 'firebase/firestore';
+import { getToken } from 'firebase/messaging';
+import { db, getFirebaseMessaging } from '@/config/firebase';
+import type {
+  ConversationDoc,
+  MessageDoc,
+  NotificationSettingsDoc,
+  QuickReplyDoc,
+} from '@/types';
+import { playNotificationChime } from '@/utils/sound';
+
+export const useInboxStore = defineStore('inbox', () => {
+  const conversations = ref<ConversationDoc[]>([]);
+  const activeConversationId = ref<string | null>(null);
+  const messages = ref<MessageDoc[]>([]);
+  const quickReplies = ref<QuickReplyDoc[]>([]);
+  const notifSettings = ref<NotificationSettingsDoc>({
+    notifyDm: true,
+    notifyGroupReply: true,
+    notifyGroupMention: true,
+    notifyWatchlistGroups: true,
+    keywords: [],
+    soundEnabled: true,
+    browserNotifEnabled: true,
+    alertBotEnabled: false,
+    alertBotToken: '',
+    alertBotChatId: '',
+  });
+  const fcmStatus = ref<'idle' | 'enabled' | 'unsupported' | 'denied'>('idle');
+
+  let unsubConvs: Unsubscribe | null = null;
+  let unsubMsgs: Unsubscribe | null = null;
+  let unsubQuickReplies: Unsubscribe | null = null;
+  let unsubSettings: Unsubscribe | null = null;
+  let initialConvsLoaded = false;
+  const lastSeenTimestamps = new Map<string, number>();
+
+  const totalUnread = computed(() =>
+    conversations.value.reduce((acc, c) => acc + (c.unreadCount || 0), 0)
+  );
+
+  const unreadByAccount = computed(() => {
+    const map: Record<string, number> = {};
+    for (const c of conversations.value) {
+      map[c.accountId] = (map[c.accountId] || 0) + (c.unreadCount || 0);
+    }
+    return map;
+  });
+
+  const activeConversation = computed(
+    () => conversations.value.find((c) => c.id === activeConversationId.value) || null
+  );
+
+  function start(): void {
+    if (!unsubConvs) {
+      unsubConvs = onSnapshot(
+        query(collection(db, 'conversations'), orderBy('lastMessageAt', 'desc'), limit(200)),
+        (snap) => {
+          const next = snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<ConversationDoc, 'id'>),
+          }));
+
+          // Trigger foreground chime + desktop notification on truly new incoming messages
+          if (initialConvsLoaded) {
+            for (const c of next) {
+              const prevTs = lastSeenTimestamps.get(c.id) || 0;
+              if (c.lastMessageAt > prevTs && !c.lastMessageOut && (c.unreadCount || 0) > 0) {
+                triggerLocalAlert(c);
+              }
+            }
+          }
+
+          for (const c of next) {
+            lastSeenTimestamps.set(c.id, c.lastMessageAt || 0);
+          }
+          initialConvsLoaded = true;
+          conversations.value = next;
+        }
+      );
+    }
+
+    if (!unsubQuickReplies) {
+      unsubQuickReplies = onSnapshot(
+        query(collection(db, 'quick_replies'), orderBy('shortcut', 'asc')),
+        (snap) => {
+          quickReplies.value = snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<QuickReplyDoc, 'id'>),
+          }));
+        }
+      );
+    }
+
+    if (!unsubSettings) {
+      unsubSettings = onSnapshot(doc(db, 'settings', 'notifications'), (snap) => {
+        if (snap.exists()) {
+          notifSettings.value = {
+            ...notifSettings.value,
+            ...(snap.data() as Partial<NotificationSettingsDoc>),
+          };
+        }
+      });
+    }
+  }
+
+  function stop(): void {
+    unsubConvs?.();
+    unsubConvs = null;
+    unsubMsgs?.();
+    unsubMsgs = null;
+    unsubQuickReplies?.();
+    unsubQuickReplies = null;
+    unsubSettings?.();
+    unsubSettings = null;
+    initialConvsLoaded = false;
+  }
+
+  function selectConversation(convId: string | null): void {
+    if (activeConversationId.value === convId) return;
+    activeConversationId.value = convId;
+    unsubMsgs?.();
+    unsubMsgs = null;
+    messages.value = [];
+
+    if (!convId) return;
+
+    unsubMsgs = onSnapshot(
+      query(
+        collection(db, 'conversations', convId, 'messages'),
+        orderBy('createdAt', 'desc'),
+        limit(100)
+      ),
+      (snap) => {
+        messages.value = snap.docs
+          .map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<MessageDoc, 'id'>),
+          }))
+          .reverse();
+      }
+    );
+  }
+
+  function triggerLocalAlert(c: ConversationDoc): void {
+    if (notifSettings.value.soundEnabled) {
+      playNotificationChime();
+    }
+    if (
+      notifSettings.value.browserNotifEnabled &&
+      'Notification' in window &&
+      Notification.permission === 'granted' &&
+      (document.hidden || activeConversationId.value !== c.id)
+    ) {
+      const title =
+        c.chatType === 'private'
+          ? `[${c.accountNick}] ${c.chatTitle}`
+          : `[${c.accountNick}] ${c.lastMessageSender} @ ${c.chatTitle}`;
+      const n = new Notification(title, {
+        body: c.lastMessageText || 'Tin nhắn mới',
+        icon: '/favicon.svg',
+        tag: c.id,
+      });
+      n.onclick = () => {
+        window.focus();
+        selectConversation(c.id);
+      };
+    }
+  }
+
+  async function saveNotificationSettings(patch: Partial<NotificationSettingsDoc>): Promise<void> {
+    const merged = { ...notifSettings.value, ...patch };
+    notifSettings.value = merged;
+    await setDoc(doc(db, 'settings', 'notifications'), merged, { merge: true });
+  }
+
+  async function enableBrowserAndFcmPush(): Promise<string> {
+    if (!('Notification' in window)) {
+      fcmStatus.value = 'unsupported';
+      throw new Error('Trình duyệt không hỗ trợ Web Notification');
+    }
+
+    const permission = await Notification.requestPermission();
+    if (permission !== 'granted') {
+      fcmStatus.value = 'denied';
+      throw new Error('Bạn đã từ chối quyền thông báo trên trình duyệt');
+    }
+
+    const vapidKey = (import.meta.env.VITE_FIREBASE_VAPID_KEY || '').trim();
+    if (!vapidKey) {
+      fcmStatus.value = 'enabled';
+      return 'Đã bật thông báo trình duyệt! (Thêm VITE_FIREBASE_VAPID_KEY nếu muốn nhận FCM Push ngay cả khi đóng tab)';
+    }
+
+    const messaging = await getFirebaseMessaging();
+    if (!messaging) {
+      fcmStatus.value = 'enabled';
+      return 'Đã bật thông báo trình duyệt (FCM không được hỗ trợ trên trình duyệt này).';
+    }
+
+    const swReg = await navigator.serviceWorker.register('/firebase-messaging-sw.js');
+    const token = await getToken(messaging, {
+      vapidKey,
+      serviceWorkerRegistration: swReg,
+    });
+    if (token) {
+      const docId = token.slice(0, 40).replace(/[^a-zA-Z0-9_-]/g, '_');
+      await setDoc(
+        doc(db, 'fcm_tokens', docId),
+        {
+          token,
+          userAgent: navigator.userAgent.slice(0, 120),
+          updatedAt: Date.now(),
+        },
+        { merge: true }
+      );
+      fcmStatus.value = 'enabled';
+      return 'Đã bật FCM Web Push thành công! Bạn sẽ nhận được thông báo kể cả khi đóng tab.';
+    }
+    return 'Đã bật thông báo trình duyệt.';
+  }
+
+  async function saveQuickReply(data: Omit<QuickReplyDoc, 'id' | 'updatedAt'>, id?: string): Promise<void> {
+    const payload = {
+      shortcut: data.shortcut.replace(/^\/+/, '').trim().toLowerCase(),
+      title: data.title.trim(),
+      accountId: data.accountId || 'all',
+      content: data.content,
+      updatedAt: Date.now(),
+    };
+    if (id) {
+      await updateDoc(doc(db, 'quick_replies', id), payload);
+    } else {
+      await addDoc(collection(db, 'quick_replies'), payload);
+    }
+  }
+
+  async function deleteQuickReply(id: string): Promise<void> {
+    await deleteDoc(doc(db, 'quick_replies', id));
+  }
+
+  async function saveConversationNote(convId: string, note: string): Promise<void> {
+    await updateDoc(doc(db, 'conversations', convId), {
+      note,
+      updatedAt: Date.now(),
+    });
+  }
+
+  return {
+    conversations,
+    activeConversationId,
+    activeConversation,
+    messages,
+    quickReplies,
+    notifSettings,
+    fcmStatus,
+    totalUnread,
+    unreadByAccount,
+    start,
+    stop,
+    selectConversation,
+    saveNotificationSettings,
+    enableBrowserAndFcmPush,
+    saveQuickReply,
+    deleteQuickReply,
+    saveConversationNote,
+  };
+});

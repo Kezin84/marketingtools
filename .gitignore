@@ -1,0 +1,31 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+yarn.lock
+
+# Build outputs
+web/dist/
+worker/dist/
+*.tsbuildinfo
+
+# Environment & Secrets (NEVER commit!)
+.env
+.env.local
+.env.*.local
+web/.env
+web/.env.local
+worker/.env
+worker/.env.local
+serviceAccountKey.json
+worker/serviceAccountKey.json
+**/*firebase-adminsdk*.json
+
+# Worker encrypted vault, Telegram sessions, account seeds & local media cache
+worker/data/
+
+# Logs & OS files
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+.vscode/

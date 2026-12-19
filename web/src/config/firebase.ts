@@ -1,0 +1,91 @@
+import { initializeApp } from 'firebase/app';
+import { getAuth } from 'firebase/auth';
+import { getFirestore } from 'firebase/firestore';
+import { getMessaging, isSupported, type Messaging } from 'firebase/messaging';
+import type { MediaAttachment } from '@/types';
+
+const firebaseConfig = {
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || 'AIzaSyDU-w0IT2C5ucG28EQGVWJffjlsm23agpo',
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'marketingtool-9b258.firebaseapp.com',
+  databaseURL:
+    import.meta.env.VITE_FIREBASE_DATABASE_URL ||
+    'https://marketingtool-9b258-default-rtdb.asia-southeast1.firebasedatabase.app',
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || 'marketingtool-9b258',
+  storageBucket:
+    import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || 'marketingtool-9b258.firebasestorage.app',
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '685301782628',
+  appId: import.meta.env.VITE_FIREBASE_APP_ID || '1:685301782628:web:e11ea3f6e7b2c63ccee771',
+  measurementId: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID || 'G-JP19QMBJ5V',
+};
+
+export const firebaseApp = initializeApp(firebaseConfig);
+export const auth = getAuth(firebaseApp);
+export const db = getFirestore(firebaseApp);
+
+let messagingPromise: Promise<Messaging | null> | null = null;
+export function getFirebaseMessaging(): Promise<Messaging | null> {
+  if (!messagingPromise) {
+    messagingPromise = isSupported()
+      .then((ok) => (ok ? getMessaging(firebaseApp) : null))
+      .catch(() => null);
+  }
+  return messagingPromise;
+}
+
+const WORKER_URL_KEY = 'telehub_worker_url';
+
+export function getWorkerBaseUrl(): string {
+  const custom = localStorage.getItem(WORKER_URL_KEY)?.trim();
+  const base = custom || import.meta.env.VITE_WORKER_URL || 'http://localhost:3847';
+  return base.replace(/\/+$/, '');
+}
+
+export function setWorkerBaseUrl(url: string): void {
+  const cleaned = url.trim().replace(/\/+$/, '');
+  if (!cleaned) {
+    localStorage.removeItem(WORKER_URL_KEY);
+  } else {
+    localStorage.setItem(WORKER_URL_KEY, cleaned);
+  }
+}
+
+export async function getAuthIdToken(): Promise<string> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Chưa đăng nhập');
+  return user.getIdToken();
+}
+
+export async function uploadMediaFiles(files: File[]): Promise<MediaAttachment[]> {
+  const token = await getAuthIdToken();
+  const form = new FormData();
+  for (const f of files.slice(0, 10)) {
+    form.append('files', f);
+  }
+
+  const res = await fetch(`${getWorkerBaseUrl()}/api/media/upload`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+    body: form,
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `Upload thất bại (HTTP ${res.status})`);
+  }
+  return (data.attachments || []) as MediaAttachment[];
+}
+
+export function buildUploadedMediaUrl(filename: string, idToken: string): string {
+  return `${getWorkerBaseUrl()}/api/media/uploads/${encodeURIComponent(filename)}?token=${encodeURIComponent(idToken)}`;
+}
+
+export function buildTelegramMediaUrl(
+  accountId: string,
+  chatId: string,
+  msgId: number,
+  idToken: string
+): string {
+  return `${getWorkerBaseUrl()}/api/media/telegram/${encodeURIComponent(accountId)}/${encodeURIComponent(chatId)}/${msgId}?token=${encodeURIComponent(idToken)}`;
+}

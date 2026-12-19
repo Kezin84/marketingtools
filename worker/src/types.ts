@@ -1,0 +1,194 @@
+export interface ProxyConfig {
+  enabled: boolean;
+  type: 'socks5' | 'socks4' | 'http';
+  host: string;
+  port: number;
+  username?: string;
+  password?: string;
+}
+
+export interface VaultAccount {
+  id: string;
+  nick: string;
+  phone: string;
+  apiId: number;
+  apiHash: string;
+  sessionString: string;
+  color: string;
+  deviceModel: string;
+  systemVersion: string;
+  appVersion: string;
+  langCode: string;
+  proxy?: ProxyConfig;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type AccountConnectionStatus =
+  | 'offline'
+  | 'connecting'
+  | 'online'
+  | 'flood_wait'
+  | 'error';
+
+export type AccountAuthState =
+  | 'unauthenticated'
+  | 'awaiting_code'
+  | 'awaiting_password'
+  | 'authenticated';
+
+export interface AccountPublicDoc {
+  id: string;
+  nick: string;
+  phoneMasked: string;
+  phoneCountry: string;
+  color: string;
+  deviceModel: string;
+  systemVersion: string;
+  appVersion: string;
+  langCode: string;
+  hasSession: boolean;
+  status: AccountConnectionStatus;
+  authState: AccountAuthState;
+  telegramUserId?: string;
+  username?: string;
+  firstName?: string;
+  isPremium?: boolean;
+  proxyEnabled: boolean;
+  proxySummary?: string;
+  dialogsCount?: number;
+  floodWaitUntil?: number | null;
+  spamStatus?: string | null;
+  lastError?: string | null;
+  lastSyncedAt?: number | null;
+  updatedAt: number;
+}
+
+export interface ForumTopicInfo {
+  id: number;
+  title: string;
+  closed?: boolean;
+}
+
+export interface DialogDoc {
+  id: string; // Telegram peer numeric string (e.g. "-1001234567890")
+  accountId: string;
+  title: string;
+  username?: string | null;
+  type: 'private' | 'group' | 'supergroup' | 'channel';
+  isForum: boolean;
+  topics: ForumTopicInfo[];
+  participantsCount?: number | null;
+  canSendMessages: boolean;
+  slowModeSeconds?: number | null;
+  unreadCount: number;
+  watchInbox: boolean;
+  tags: string[];
+  updatedAt: number;
+}
+
+export interface MediaAttachment {
+  id: string;
+  filename: string;
+  originalName: string;
+  mimeType: string;
+  size: number;
+  kind: 'photo' | 'video' | 'document';
+  spoiler?: boolean;
+}
+
+export interface PostPayload {
+  html: string;
+  attachments?: MediaAttachment[];
+  linkPreview?: boolean;
+  silent?: boolean;
+  invertMedia?: boolean;
+  topMsgId?: number | null;
+  replyToMsgId?: number | null;
+  quoteText?: string | null;
+  /** Unix timestamp in seconds for Telegram Native Schedule */
+  scheduleDate?: number | null;
+  /** Optional native Telegram repeat period in seconds (requires scheduleDate) */
+  scheduleRepeatPeriod?: number | null;
+}
+
+export interface CampaignTarget {
+  accountId: string;
+  chatId: string;
+  chatTitle: string;
+  topMsgId?: number | null;
+  topicTitle?: string | null;
+}
+
+export interface ScheduledCampaignDoc {
+  id: string;
+  name: string;
+  mode: 'once_multi' | 'daily' | 'weekly' | 'interval';
+  enabled: boolean;
+  html: string;
+  attachments: MediaAttachment[];
+  linkPreview: boolean;
+  silent: boolean;
+  invertMedia: boolean;
+  targets: CampaignTarget[];
+  /** HH:mm in timezone (default Asia/Ho_Chi_Minh) for daily/weekly */
+  timeOfDay?: string;
+  /** 0 (Sun) - 6 (Sat) for weekly */
+  daysOfWeek?: number[];
+  /** Interval minutes for interval mode */
+  intervalMinutes?: number;
+  /** Timezone IANA string, default Asia/Ho_Chi_Minh */
+  timezone: string;
+  /** Random natural delay range between multiple targets */
+  delayMinSec: number;
+  delayMaxSec: number;
+  /** Timestamp ms for next execution */
+  nextRunAt: number | null;
+  lastRunAt?: number | null;
+  lastRunSummary?: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface NotificationSettings {
+  notifyDm: boolean;
+  notifyGroupReply: boolean;
+  notifyGroupMention: boolean;
+  notifyWatchlistGroups: boolean;
+  keywords: string[];
+  alertBotEnabled: boolean;
+  alertBotToken?: string;
+  alertBotChatId?: string;
+}
+
+export interface CommandDoc {
+  id: string;
+  type:
+    | 'auth_start'
+    | 'auth_submit_code'
+    | 'auth_submit_password'
+    | 'auth_cancel'
+    | 'connect_account'
+    | 'disconnect_account'
+    | 'logout_account'
+    | 'update_proxy'
+    | 'add_account'
+    | 'delete_account'
+    | 'sync_dialogs'
+    | 'send_post'
+    | 'send_reply'
+    | 'mark_read'
+    | 'fetch_history'
+    | 'fetch_native_scheduled'
+    | 'delete_native_scheduled'
+    | 'send_native_now'
+    | 'run_campaign_now'
+    | 'check_spambot';
+  accountId?: string;
+  payload?: Record<string, unknown>;
+  status: 'pending' | 'processing' | 'done' | 'error';
+  result?: Record<string, unknown> | null;
+  error?: string | null;
+  createdAt: number;
+  updatedAt?: number;
+}

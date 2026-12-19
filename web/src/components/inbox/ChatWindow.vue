@@ -1,0 +1,523 @@
+<script setup lang="ts">
+import { computed, nextTick, ref, watch } from 'vue';
+import {
+  CheckCheck,
+  ImagePlus,
+  Loader2,
+  Paperclip,
+  RefreshCw,
+  Reply,
+  Send,
+  StickyNote,
+  X,
+  Zap,
+} from 'lucide-vue-next';
+import {
+  buildTelegramMediaUrl,
+  buildUploadedMediaUrl,
+  uploadMediaFiles,
+} from '@/config/firebase';
+import { useAuthStore } from '@/stores/auth';
+import { useInboxStore } from '@/stores/inbox';
+import { useToastStore } from '@/stores/toast';
+import type { MediaAttachment, MessageDoc } from '@/types';
+import { dispatchWorkerCommand } from '@/utils/commands';
+import { renderTelegramHtmlSafe } from '@/utils/telegramFormat';
+import { formatDateTimeVN } from '@/utils/time';
+
+const inboxStore = useInboxStore();
+const authStore = useAuthStore();
+const toast = useToastStore();
+
+const scrollContainerRef = ref<HTMLDivElement | null>(null);
+const fileInputRef = ref<HTMLInputElement | null>(null);
+
+const draft = ref('');
+const attachments = ref<MediaAttachment[]>([]);
+const replyingTo = ref<MessageDoc | null>(null);
+const sending = ref(false);
+const uploading = ref(false);
+const loadingHistory = ref(false);
+const showNoteBox = ref(false);
+const noteDraft = ref('');
+
+const conv = computed(() => inboxStore.activeConversation);
+
+const availableQuickReplies = computed(() => {
+  if (!conv.value) return [];
+  const all = inboxStore.quickReplies.filter(
+    (q) => q.accountId === 'all' || q.accountId === conv.value!.accountId
+  );
+  if (!draft.value.startsWith('/')) return [];
+  const needle = draft.value.slice(1).trim().toLowerCase();
+  return all.filter(
+    (q) =>
+      q.shortcut.toLowerCase().includes(needle) ||
+      q.title.toLowerCase().includes(needle)
+  );
+});
+
+watch(
+  () => conv.value?.id,
+  (newId) => {
+    replyingTo.value = null;
+    attachments.value = [];
+    noteDraft.value = conv.value?.note || '';
+    showNoteBox.value = false;
+    if (newId && conv.value && conv.value.unreadCount > 0) {
+      dispatchWorkerCommand(
+        'mark_read',
+        { chatId: conv.value.chatId },
+        conv.value.accountId
+      ).catch(() => undefined);
+    }
+  }
+);
+
+watch(
+  () => inboxStore.messages.length,
+  async () => {
+    await nextTick();
+    if (scrollContainerRef.value) {
+      scrollContainerRef.value.scrollTop = scrollContainerRef.value.scrollHeight;
+    }
+  }
+);
+
+function telegramMediaSrc(m: MessageDoc): string {
+  return buildTelegramMediaUrl(m.accountId, m.chatId, m.telegramMsgId, authStore.idToken);
+}
+
+function uploadPreviewSrc(att: MediaAttachment): string {
+  return buildUploadedMediaUrl(att.filename, authStore.idToken);
+}
+
+function applyQuickReply(content: string) {
+  draft.value = content;
+}
+
+async function handlePaste(ev: ClipboardEvent) {
+  const items = Array.from(ev.clipboardData?.items || []);
+  const imageFiles = items
+    .filter((i) => i.kind === 'file')
+    .map((i) => i.getAsFile())
+    .filter((f): f is File => Boolean(f));
+  if (imageFiles.length === 0) return;
+
+  ev.preventDefault();
+  await uploadFiles(imageFiles);
+}
+
+async function handleFileInput(ev: Event) {
+  const input = ev.target as HTMLInputElement;
+  const files = Array.from(input.files || []);
+  input.value = '';
+  if (files.length === 0) return;
+  await uploadFiles(files);
+}
+
+async function uploadFiles(files: File[]) {
+  uploading.value = true;
+  try {
+    const uploaded = await uploadMediaFiles(files);
+    attachments.value = [...attachments.value, ...uploaded].slice(0, 10);
+  } catch (err) {
+    toast.error((err as Error).message);
+  } finally {
+    uploading.value = false;
+  }
+}
+
+async function sendReply() {
+  if (!conv.value) return;
+  if (!draft.value.trim() && attachments.value.length === 0) return;
+  sending.value = true;
+  try {
+    await dispatchWorkerCommand(
+      'send_reply',
+      {
+        chatId: conv.value.chatId,
+        html: draft.value,
+        attachments: attachments.value,
+        replyToMsgId: replyingTo.value?.telegramMsgId || null,
+      },
+      conv.value.accountId
+    );
+    draft.value = '';
+    attachments.value = [];
+    replyingTo.value = null;
+  } catch (err) {
+    toast.error((err as Error).message);
+  } finally {
+    sending.value = false;
+  }
+}
+
+async function refreshHistory() {
+  if (!conv.value) return;
+  loadingHistory.value = true;
+  try {
+    const res = await dispatchWorkerCommand<{ count: number }>(
+      'fetch_history',
+      { chatId: conv.value.chatId, limit: 50 },
+      conv.value.accountId
+    );
+    toast.success(`Đã đồng bộ ${res.count || 0} tin nhắn mới nhất từ Telegram.`);
+  } catch (err) {
+    toast.error((err as Error).message);
+  } finally {
+    loadingHistory.value = false;
+  }
+}
+
+async function markReadNow() {
+  if (!conv.value) return;
+  try {
+    await dispatchWorkerCommand('mark_read', { chatId: conv.value.chatId }, conv.value.accountId);
+    toast.success('Đã đánh dấu đã đọc.');
+  } catch (err) {
+    toast.error((err as Error).message);
+  }
+}
+
+async function saveNote() {
+  if (!conv.value) return;
+  await inboxStore.saveConversationNote(conv.value.id, noteDraft.value);
+  toast.success('Đã lưu ghi chú khách hàng.');
+  showNoteBox.value = false;
+}
+
+function handleKeydown(ev: KeyboardEvent) {
+  if (ev.key === 'Enter' && !ev.shiftKey) {
+    ev.preventDefault();
+    void sendReply();
+  }
+}
+</script>
+
+<template>
+  <div class="flex h-full flex-1 flex-col bg-slate-950">
+    <!-- Empty State -->
+    <div
+      v-if="!conv"
+      class="flex flex-1 flex-col items-center justify-center p-8 text-center text-slate-500"
+    >
+      <div class="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-slate-900 ring-1 ring-slate-800">
+        <Send class="h-7 w-7 text-sky-400" />
+      </div>
+      <h3 class="text-base font-semibold text-slate-200">Chọn một hội thoại để trả lời</h3>
+      <p class="mt-1.5 max-w-sm text-xs leading-relaxed">
+        Mọi tin nhắn khách hàng gửi về 11 tài khoản Telegram đều gom tại đây. Bạn có thể Quote Reply, dán ảnh trực tiếp (<kbd class="rounded bg-slate-800 px-1.5 py-0.5 text-slate-300">Ctrl+V</kbd>) hoặc gõ <kbd class="rounded bg-slate-800 px-1.5 py-0.5 text-slate-300">/</kbd> để chèn mẫu trả lời nhanh.
+      </p>
+    </div>
+
+    <!-- Active Chat -->
+    <template v-else>
+      <!-- Header -->
+      <header class="flex items-center justify-between border-b border-slate-800 bg-slate-900/90 px-5 py-3">
+        <div class="flex min-w-0 items-center gap-3">
+          <div
+            class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-bold text-white"
+            :style="{ backgroundColor: conv.accountColor || '#0ea5e9' }"
+          >
+            {{ (conv.chatTitle || '?').slice(0, 1).toUpperCase() }}
+          </div>
+          <div class="min-w-0">
+            <div class="flex items-center gap-2">
+              <h3 class="truncate text-sm font-bold text-white">{{ conv.chatTitle }}</h3>
+              <span
+                class="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                :style="{
+                  backgroundColor: `${conv.accountColor || '#0ea5e9'}26`,
+                  color: conv.accountColor || '#38bdf8',
+                }"
+              >
+                Acc: {{ conv.accountNick }}
+              </span>
+            </div>
+            <p class="truncate text-[11px] text-slate-400">
+              {{ conv.chatType === 'private' ? 'Tin nhắn riêng (DM)' : `Nhóm (${conv.chatType})` }}
+              <span v-if="conv.chatUsername"> · @{{ conv.chatUsername }}</span>
+              <span v-if="conv.note" class="ml-2 text-amber-300">· 📝 {{ conv.note }}</span>
+            </p>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-1.5">
+          <button
+            type="button"
+            class="flex items-center gap-1.5 rounded-lg border border-slate-700/80 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
+            @click="showNoteBox = !showNoteBox"
+          >
+            <StickyNote class="h-3.5 w-3.5 text-amber-400" />
+            <span>Ghi chú</span>
+          </button>
+          <button
+            type="button"
+            class="flex items-center gap-1.5 rounded-lg border border-slate-700/80 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+            :disabled="loadingHistory"
+            @click="refreshHistory"
+          >
+            <RefreshCw class="h-3.5 w-3.5" :class="loadingHistory ? 'animate-spin' : ''" />
+            <span>Tải lịch sử</span>
+          </button>
+          <button
+            type="button"
+            class="rounded-lg border border-slate-700/80 p-1.5 text-slate-300 hover:bg-slate-800 hover:text-sky-400"
+            title="Đánh dấu đã đọc trên Telegram"
+            @click="markReadNow"
+          >
+            <CheckCheck class="h-4 w-4" />
+          </button>
+        </div>
+      </header>
+
+      <!-- Customer Note Bar -->
+      <div
+        v-if="showNoteBox"
+        class="flex items-center gap-2 border-b border-slate-800 bg-amber-500/5 px-5 py-2.5 text-xs"
+      >
+        <input
+          v-model="noteDraft"
+          type="text"
+          placeholder="VD: Khách sỉ Quận 7, thích giao trước 10h sáng..."
+          class="flex-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-slate-100 outline-none focus:border-amber-400"
+          @keydown.enter.prevent="saveNote"
+        />
+        <button
+          type="button"
+          class="rounded-lg bg-amber-500 px-3 py-1.5 font-semibold text-slate-950 hover:bg-amber-400"
+          @click="saveNote"
+        >
+          Lưu ghi chú
+        </button>
+      </div>
+
+      <!-- Messages Stream -->
+      <div
+        ref="scrollContainerRef"
+        class="flex-1 space-y-3 overflow-y-auto bg-[#0b121c] px-5 py-4"
+      >
+        <div
+          v-if="inboxStore.messages.length === 0"
+          class="py-12 text-center text-xs text-slate-500"
+        >
+          Chưa có tin nhắn nào được đồng bộ. Bấm <b>Tải lịch sử</b> ở góc trên để kéo tin gần nhất từ Telegram.
+        </div>
+
+        <div
+          v-for="msg in inboxStore.messages"
+          :key="msg.id"
+          class="group flex items-end gap-2"
+          :class="msg.isOutgoing ? 'justify-end' : 'justify-start'"
+        >
+          <!-- Reply button (outgoing left) -->
+          <button
+            v-if="msg.isOutgoing"
+            type="button"
+            class="mb-1 rounded-lg p-1.5 text-slate-500 opacity-0 transition group-hover:opacity-100 hover:bg-slate-800 hover:text-sky-400"
+            title="Quote Reply tin nhắn này"
+            @click="replyingTo = msg"
+          >
+            <Reply class="h-3.5 w-3.5" />
+          </button>
+
+          <div
+            class="max-w-[72%] rounded-2xl px-3.5 py-2.5 text-sm shadow"
+            :class="
+              msg.isOutgoing
+                ? 'rounded-br-sm bg-sky-600/90 text-white'
+                : 'rounded-bl-sm bg-[#182533] text-slate-100'
+            "
+          >
+            <!-- Sender name for groups -->
+            <p
+              v-if="!msg.isOutgoing && conv.chatType !== 'private'"
+              class="mb-1 text-[11px] font-semibold text-sky-400"
+            >
+              {{ msg.senderName }}
+            </p>
+
+            <!-- Reply Preview -->
+            <div
+              v-if="msg.replyToMsgId"
+              class="mb-1.5 rounded-lg border-l-2 px-2 py-1 text-[11px]"
+              :class="
+                msg.isOutgoing
+                  ? 'border-white/70 bg-black/15 text-sky-100'
+                  : 'border-sky-400 bg-sky-500/10 text-slate-300'
+              "
+            >
+              ↩ {{ msg.replyPreview || `Trả lời tin nhắn #${msg.replyToMsgId}` }}
+            </div>
+
+            <!-- Media -->
+            <div v-if="msg.hasMedia" class="mb-2">
+              <a
+                v-if="msg.mediaKind === 'photo'"
+                :href="telegramMediaSrc(msg)"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <img
+                  :src="telegramMediaSrc(msg)"
+                  alt="Telegram photo"
+                  loading="lazy"
+                  class="max-h-72 rounded-xl object-cover"
+                />
+              </a>
+              <video
+                v-else-if="msg.mediaKind === 'video'"
+                :src="telegramMediaSrc(msg)"
+                controls
+                class="max-h-72 rounded-xl"
+              />
+              <a
+                v-else
+                :href="telegramMediaSrc(msg)"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="inline-flex items-center gap-1.5 rounded-lg bg-black/25 px-3 py-1.5 text-xs underline"
+              >
+                <Paperclip class="h-3.5 w-3.5" />
+                <span>Mở tệp đính kèm ({{ msg.mediaKind || 'file' }})</span>
+              </a>
+            </div>
+
+            <!-- Text HTML -->
+            <div
+              v-if="msg.html || msg.text"
+              class="tg-html text-[13.5px]"
+              v-html="renderTelegramHtmlSafe(msg.html || msg.text)"
+            />
+
+            <div class="mt-1 flex items-center justify-end gap-1 text-[10px] opacity-70">
+              <span>{{ formatDateTimeVN(msg.createdAt) }}</span>
+              <CheckCheck v-if="msg.isOutgoing" class="h-3 w-3" />
+            </div>
+          </div>
+
+          <!-- Reply button (incoming right) -->
+          <button
+            v-if="!msg.isOutgoing"
+            type="button"
+            class="mb-1 rounded-lg p-1.5 text-slate-500 opacity-0 transition group-hover:opacity-100 hover:bg-slate-800 hover:text-sky-400"
+            title="Quote Reply tin nhắn này"
+            @click="replyingTo = msg"
+          >
+            <Reply class="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+
+      <!-- Reply Input Area -->
+      <div class="relative border-t border-slate-800 bg-slate-900/95 p-3">
+        <!-- Quick Replies Popover when typing / -->
+        <div
+          v-if="availableQuickReplies.length > 0"
+          class="absolute right-3 bottom-full left-3 mb-2 max-h-56 overflow-y-auto rounded-xl border border-slate-700 bg-slate-900 p-1.5 shadow-2xl"
+        >
+          <div class="flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold text-sky-400">
+            <Zap class="h-3 w-3" />
+            <span>Mẫu trả lời nhanh (click để chèn)</span>
+          </div>
+          <button
+            v-for="qr in availableQuickReplies"
+            :key="qr.id"
+            type="button"
+            class="flex w-full items-start justify-between gap-3 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-slate-800"
+            @click="applyQuickReply(qr.content)"
+          >
+            <div class="min-w-0">
+              <span class="font-mono font-bold text-sky-300">/{{ qr.shortcut }}</span>
+              <span class="ml-2 font-medium text-slate-200">{{ qr.title }}</span>
+              <p class="mt-0.5 truncate text-[11px] text-slate-400">{{ qr.content }}</p>
+            </div>
+          </button>
+        </div>
+
+        <!-- Replying To Banner -->
+        <div
+          v-if="replyingTo"
+          class="mb-2 flex items-center justify-between rounded-xl border-l-2 border-sky-400 bg-slate-800/80 px-3 py-1.5 text-xs"
+        >
+          <div class="min-w-0">
+            <p class="font-semibold text-sky-300">Đang trả lời {{ replyingTo.senderName }}</p>
+            <p class="truncate text-slate-400">{{ replyingTo.text || '[Media]' }}</p>
+          </div>
+          <button
+            type="button"
+            class="ml-2 text-slate-400 hover:text-white"
+            @click="replyingTo = null"
+          >
+            <X class="h-4 w-4" />
+          </button>
+        </div>
+
+        <!-- Pending Attachments Preview -->
+        <div v-if="attachments.length > 0" class="mb-2 flex flex-wrap gap-2">
+          <div
+            v-for="(att, idx) in attachments"
+            :key="att.id"
+            class="relative flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-950 p-1.5 pr-7 text-xs"
+          >
+            <img
+              v-if="att.kind === 'photo'"
+              :src="uploadPreviewSrc(att)"
+              class="h-10 w-10 rounded-lg object-cover"
+            />
+            <span class="max-w-32 truncate text-slate-300">{{ att.originalName }}</span>
+            <button
+              type="button"
+              class="absolute top-1 right-1 rounded p-0.5 text-slate-400 hover:bg-slate-800 hover:text-rose-400"
+              @click="attachments.splice(idx, 1)"
+            >
+              <X class="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+
+        <!-- Composer Row -->
+        <div class="flex items-end gap-2">
+          <input
+            ref="fileInputRef"
+            type="file"
+            multiple
+            class="hidden"
+            @change="handleFileInput"
+          />
+          <button
+            type="button"
+            class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-950 text-slate-300 hover:border-sky-500 hover:text-sky-400 disabled:opacity-50"
+            title="Đính kèm ảnh/tệp (hoặc Ctrl+V để dán ảnh)"
+            :disabled="uploading"
+            @click="fileInputRef?.click()"
+          >
+            <Loader2 v-if="uploading" class="h-4 w-4 animate-spin" />
+            <ImagePlus v-else class="h-4 w-4" />
+          </button>
+
+          <textarea
+            v-model="draft"
+            rows="1"
+            placeholder="Nhập tin nhắn trả lời dưới tên acc này... (Enter gửi · Shift+Enter xuống dòng · Gõ / cho mẫu nhanh · Ctrl+V dán ảnh)"
+            class="max-h-36 min-h-10 flex-1 resize-y rounded-xl border border-slate-700/80 bg-slate-950 px-3.5 py-2.5 text-sm text-slate-100 placeholder-slate-500 outline-none focus:border-sky-500"
+            @keydown="handleKeydown"
+            @paste="handlePaste"
+          />
+
+          <button
+            type="button"
+            :disabled="sending || (!draft.trim() && attachments.length === 0)"
+            class="flex h-10 items-center gap-1.5 rounded-xl bg-sky-500 px-4 text-sm font-semibold text-white transition hover:bg-sky-400 disabled:opacity-50"
+            @click="sendReply"
+          >
+            <Loader2 v-if="sending" class="h-4 w-4 animate-spin" />
+            <Send v-else class="h-4 w-4" />
+            <span>Gửi</span>
+          </button>
+        </div>
+      </div>
+    </template>
+  </div>
+</template>

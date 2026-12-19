@@ -1,0 +1,397 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue';
+import {
+  Bell,
+  BellOff,
+  CheckCircle2,
+  FolderSync,
+  Globe,
+  KeyRound,
+  Loader2,
+  LogOut,
+  Plus,
+  Power,
+  ShieldAlert,
+  Sparkles,
+  Trash2,
+  Users,
+} from 'lucide-vue-next';
+import AccountLoginModal from '@/components/accounts/AccountLoginModal.vue';
+import AddAccountModal from '@/components/accounts/AddAccountModal.vue';
+import { useAccountsStore } from '@/stores/accounts';
+import { useToastStore } from '@/stores/toast';
+import type { AccountDoc } from '@/types';
+import { dispatchWorkerCommand } from '@/utils/commands';
+import { formatRelativeTime } from '@/utils/time';
+
+const accountsStore = useAccountsStore();
+const toast = useToastStore();
+
+const loginModalAccountId = ref<string | null>(null);
+const loginModalTab = ref<'auth' | 'proxy'>('auth');
+const showAddModal = ref(false);
+const busyMap = ref<Record<string, string>>({});
+const expandedDialogsAccId = ref<string | null>(null);
+const dialogFilter = ref('');
+
+const modalAccount = computed<AccountDoc | null>(() =>
+  loginModalAccountId.value
+    ? accountsStore.getAccountById(loginModalAccountId.value) || null
+    : null
+);
+
+const expandedDialogs = computed(() => {
+  if (!expandedDialogsAccId.value) return [];
+  const list = accountsStore.dialogsByAccount[expandedDialogsAccId.value] || [];
+  const q = dialogFilter.value.trim().toLowerCase();
+  return q ? list.filter((d) => d.title.toLowerCase().includes(q)) : list;
+});
+
+function openLoginModal(acc: AccountDoc, tab: 'auth' | 'proxy' = 'auth') {
+  loginModalTab.value = tab;
+  loginModalAccountId.value = acc.id;
+}
+
+function toggleDialogsDrawer(accId: string) {
+  if (expandedDialogsAccId.value === accId) {
+    expandedDialogsAccId.value = null;
+    return;
+  }
+  expandedDialogsAccId.value = accId;
+  dialogFilter.value = '';
+  accountsStore.watchDialogs(accId);
+}
+
+async function runAction(accId: string, actionName: string, cmdType: string, payload: Record<string, unknown> = {}) {
+  busyMap.value = { ...busyMap.value, [accId]: actionName };
+  try {
+    const res = await dispatchWorkerCommand<Record<string, unknown>>(cmdType, payload, accId);
+    if (cmdType === 'sync_dialogs') {
+      toast.success(`Đã đồng bộ ${res.count ?? 0} nhóm/hội thoại từ Telegram.`);
+    } else if (cmdType === 'check_spambot') {
+      toast.info(`@SpamBot: ${String(res.status || '')}`);
+    } else {
+      toast.success('Thực hiện thành công!');
+    }
+  } catch (err) {
+    toast.error((err as Error).message);
+  } finally {
+    const next = { ...busyMap.value };
+    delete next[accId];
+    busyMap.value = next;
+  }
+}
+
+async function handleDeleteAccount(acc: AccountDoc) {
+  if (!confirm(`Xoá tài khoản "${acc.nick}" khỏi hệ thống?`)) return;
+  await runAction(acc.id, 'delete', 'delete_account');
+}
+</script>
+
+<template>
+  <div class="h-screen overflow-y-auto bg-slate-950 p-6">
+    <div class="mx-auto max-w-7xl space-y-6">
+      <!-- Header -->
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 class="text-xl font-bold text-white">Quản lý Tài khoản Telegram ({{ accountsStore.accounts.length }})</h1>
+          <p class="mt-0.5 text-xs text-slate-400">
+            Session & api_hash được mã hoá AES-256-GCM tại Worker local. Đăng nhập tuần tự từng tài khoản để an toàn tối đa.
+          </p>
+        </div>
+        <button
+          type="button"
+          class="flex items-center gap-1.5 rounded-xl bg-sky-500 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-400"
+          @click="showAddModal = true"
+        >
+          <Plus class="h-4 w-4" />
+          <span>Thêm tài khoản</span>
+        </button>
+      </div>
+
+      <!-- Worker Offline Banner -->
+      <div
+        v-if="!accountsStore.isWorkerOnline"
+        class="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 text-xs text-amber-200"
+      >
+        <p class="font-bold">⚠️ Node.js Worker hiện chưa chạy (hoặc mất kết nối Firebase).</p>
+        <p class="mt-1 text-amber-200/80">
+          Hãy đảm bảo bạn đã đặt file <code class="rounded bg-black/30 px-1.5 py-0.5">serviceAccountKey.json</code> vào thư mục <code class="rounded bg-black/30 px-1.5 py-0.5">worker/</code> và chạy lệnh <code class="rounded bg-black/30 px-1.5 py-0.5">npm run dev</code> trong <code class="rounded bg-black/30 px-1.5 py-0.5">C:\marketingtool\worker</code>.
+        </p>
+      </div>
+
+      <!-- Accounts Grid -->
+      <div class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <div
+          v-for="acc in accountsStore.accounts"
+          :key="acc.id"
+          class="flex flex-col justify-between rounded-2xl border border-slate-800 bg-slate-900/80 p-4 transition hover:border-slate-700"
+        >
+          <div>
+            <!-- Top Row -->
+            <div class="flex items-start justify-between gap-2">
+              <div class="flex min-w-0 items-center gap-3">
+                <div
+                  class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-sm font-bold text-white shadow"
+                  :style="{ backgroundColor: acc.color || '#0ea5e9' }"
+                >
+                  {{ acc.nick.slice(0, 2).toUpperCase() }}
+                </div>
+                <div class="min-w-0">
+                  <div class="flex items-center gap-1.5">
+                    <h3 class="truncate text-sm font-bold text-white">{{ acc.nick }}</h3>
+                    <Sparkles
+                      v-if="acc.isPremium"
+                      class="h-3.5 w-3.5 shrink-0 text-amber-400"
+                      title="Telegram Premium"
+                    />
+                  </div>
+                  <p class="truncate text-xs text-slate-400">
+                    {{ acc.phoneMasked }}
+                    <span class="ml-1 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold text-slate-300">
+                      {{ acc.phoneCountry }}
+                    </span>
+                    <span v-if="acc.username" class="ml-1 text-sky-400">@{{ acc.username }}</span>
+                  </p>
+                </div>
+              </div>
+
+              <!-- Connection Pill -->
+              <span
+                class="shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold"
+                :class="{
+                  'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30': acc.status === 'online',
+                  'bg-sky-500/15 text-sky-300 ring-1 ring-sky-500/30': acc.status === 'connecting',
+                  'bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30': acc.status === 'flood_wait',
+                  'bg-rose-500/15 text-rose-300 ring-1 ring-rose-500/30': acc.status === 'error',
+                  'bg-slate-800 text-slate-400': acc.status === 'offline',
+                }"
+              >
+                {{
+                  acc.status === 'online'
+                    ? 'Online'
+                    : acc.status === 'connecting'
+                      ? 'Đang kết nối...'
+                      : acc.status === 'flood_wait'
+                        ? 'FloodWait'
+                        : acc.status === 'error'
+                          ? 'Lỗi'
+                          : 'Offline'
+                }}
+              </span>
+            </div>
+
+            <!-- Metadata Info -->
+            <div class="mt-3 space-y-1.5 rounded-xl bg-slate-950/60 p-3 text-[11px] text-slate-400">
+              <div class="flex items-center justify-between">
+                <span>Thiết bị giả lập:</span>
+                <span class="font-medium text-slate-200">{{ acc.deviceModel }}</span>
+              </div>
+              <div class="flex items-center justify-between">
+                <span>Proxy:</span>
+                <span :class="acc.proxyEnabled ? 'text-emerald-300' : 'text-slate-500'">
+                  {{ acc.proxyEnabled ? acc.proxySummary : 'IP trực tiếp' }}
+                </span>
+              </div>
+              <div class="flex items-center justify-between">
+                <span>Nhóm đã đồng bộ:</span>
+                <span class="font-medium text-slate-200">
+                  {{ acc.dialogsCount ?? 0 }} · {{ formatRelativeTime(acc.lastSyncedAt) }}
+                </span>
+              </div>
+            </div>
+
+            <!-- Error / Spam Status -->
+            <p
+              v-if="acc.lastError"
+              class="mt-2.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-200"
+            >
+              {{ acc.lastError }}
+            </p>
+            <p
+              v-if="acc.spamStatus"
+              class="mt-2 rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2 text-[11px] text-slate-300"
+            >
+              <strong class="text-sky-400">@SpamBot:</strong> {{ acc.spamStatus }}
+            </p>
+          </div>
+
+          <!-- Action Buttons -->
+          <div class="mt-4 flex flex-wrap gap-1.5 border-t border-slate-800/80 pt-3 text-xs">
+            <button
+              v-if="!acc.hasSession"
+              type="button"
+              class="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-sky-500 px-3 py-2 font-semibold text-white hover:bg-sky-400"
+              @click="openLoginModal(acc, 'auth')"
+            >
+              <KeyRound class="h-3.5 w-3.5" />
+              <span>Đăng nhập OTP</span>
+            </button>
+
+            <template v-else>
+              <button
+                v-if="acc.status !== 'online'"
+                type="button"
+                class="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+                :disabled="Boolean(busyMap[acc.id])"
+                @click="runAction(acc.id, 'connect', 'connect_account')"
+              >
+                <Loader2 v-if="busyMap[acc.id] === 'connect'" class="h-3.5 w-3.5 animate-spin" />
+                <Power v-else class="h-3.5 w-3.5" />
+                <span>Kết nối</span>
+              </button>
+
+              <button
+                v-else
+                type="button"
+                class="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-sky-500/15 px-3 py-2 font-semibold text-sky-300 ring-1 ring-sky-500/30 hover:bg-sky-500/25 disabled:opacity-50"
+                :disabled="Boolean(busyMap[acc.id])"
+                @click="runAction(acc.id, 'sync', 'sync_dialogs')"
+              >
+                <Loader2 v-if="busyMap[acc.id] === 'sync'" class="h-3.5 w-3.5 animate-spin" />
+                <FolderSync v-else class="h-3.5 w-3.5" />
+                <span>Đồng bộ nhóm</span>
+              </button>
+            </template>
+
+            <button
+              type="button"
+              class="rounded-xl border border-slate-700/80 p-2 text-slate-300 hover:bg-slate-800 hover:text-sky-300"
+              title="Danh sách nhóm & bật theo dõi Inbox"
+              @click="toggleDialogsDrawer(acc.id)"
+            >
+              <Users class="h-4 w-4" />
+            </button>
+
+            <button
+              type="button"
+              class="rounded-xl border border-slate-700/80 p-2 text-slate-300 hover:bg-slate-800 hover:text-emerald-300"
+              title="Cấu hình Proxy riêng"
+              @click="openLoginModal(acc, 'proxy')"
+            >
+              <Globe class="h-4 w-4" />
+            </button>
+
+            <button
+              v-if="acc.status === 'online'"
+              type="button"
+              class="rounded-xl border border-slate-700/80 p-2 text-slate-300 hover:bg-slate-800 hover:text-amber-300"
+              title="Kiểm tra hạn chế qua @SpamBot"
+              :disabled="Boolean(busyMap[acc.id])"
+              @click="runAction(acc.id, 'spam', 'check_spambot')"
+            >
+              <ShieldAlert class="h-4 w-4" />
+            </button>
+
+            <button
+              v-if="acc.status === 'online'"
+              type="button"
+              class="rounded-xl border border-slate-700/80 p-2 text-slate-400 hover:bg-slate-800 hover:text-amber-300"
+              title="Ngắt kết nối tạm thời"
+              @click="runAction(acc.id, 'disconnect', 'disconnect_account')"
+            >
+              <Power class="h-4 w-4" />
+            </button>
+
+            <button
+              v-if="acc.hasSession"
+              type="button"
+              class="rounded-xl border border-slate-700/80 p-2 text-slate-400 hover:bg-slate-800 hover:text-rose-400"
+              title="Đăng xuất phiên Telegram (LogOut)"
+              @click="runAction(acc.id, 'logout', 'logout_account')"
+            >
+              <LogOut class="h-4 w-4" />
+            </button>
+
+            <button
+              type="button"
+              class="rounded-xl border border-slate-700/80 p-2 text-slate-500 hover:bg-slate-800 hover:text-rose-400"
+              title="Xoá tài khoản khỏi tool"
+              @click="handleDeleteAccount(acc)"
+            >
+              <Trash2 class="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Expanded Dialogs Panel for Watchlist Inbox toggle -->
+      <div
+        v-if="expandedDialogsAccId"
+        class="rounded-2xl border border-sky-500/30 bg-slate-900 p-5"
+      >
+        <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 class="text-sm font-bold text-white">
+              Danh sách nhóm/kênh của {{ accountsStore.getAccountById(expandedDialogsAccId)?.nick }}
+            </h3>
+            <p class="text-xs text-slate-400">
+              Bật chuông <b>Theo dõi Inbox</b> cho những nhóm quan trọng bạn muốn mọi tin nhắn đổ trực tiếp vào Hộp thư (mặc định chỉ DM & Reply/Tag mới đổ để tiết kiệm Firestore).
+            </p>
+          </div>
+          <div class="flex items-center gap-2">
+            <input
+              v-model="dialogFilter"
+              type="text"
+              placeholder="Tìm tên nhóm..."
+              class="rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-100 outline-none focus:border-sky-500"
+            />
+            <button
+              type="button"
+              class="rounded-xl border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
+              @click="expandedDialogsAccId = null"
+            >
+              Đóng
+            </button>
+          </div>
+        </div>
+
+        <div v-if="expandedDialogs.length === 0" class="py-8 text-center text-xs text-slate-500">
+          Chưa có nhóm nào. Hãy đăng nhập và bấm <b>Đồng bộ nhóm</b> trên thẻ tài khoản.
+        </div>
+
+        <div v-else class="grid max-h-96 grid-cols-1 gap-2 overflow-y-auto md:grid-cols-2">
+          <div
+            v-for="dlg in expandedDialogs"
+            :key="dlg.id"
+            class="flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/60 px-3.5 py-2.5 text-xs"
+          >
+            <div class="min-w-0">
+              <p class="truncate font-semibold text-slate-100">{{ dlg.title }}</p>
+              <p class="text-[11px] text-slate-500">
+                {{ dlg.type }}
+                <span v-if="dlg.isForum"> · Forum ({{ dlg.topics.length }} topics)</span>
+                <span v-if="!dlg.canSendMessages" class="ml-1 text-rose-400">· Chỉ đọc</span>
+                <span v-else class="ml-1 text-emerald-400">
+                  <CheckCircle2 class="inline h-3 w-3" /> Có thể đăng
+                </span>
+              </p>
+            </div>
+            <button
+              v-if="dlg.type !== 'private'"
+              type="button"
+              class="flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition"
+              :class="
+                dlg.watchInbox
+                  ? 'bg-sky-500/20 text-sky-300 ring-1 ring-sky-500/40'
+                  : 'bg-slate-800 text-slate-400 hover:text-slate-200'
+              "
+              @click="accountsStore.toggleDialogWatchInbox(expandedDialogsAccId!, dlg.id, !dlg.watchInbox)"
+            >
+              <Bell v-if="dlg.watchInbox" class="h-3.5 w-3.5" />
+              <BellOff v-else class="h-3.5 w-3.5" />
+              <span>{{ dlg.watchInbox ? 'Đang theo dõi' : 'Theo dõi Inbox' }}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <AccountLoginModal
+      :account="modalAccount"
+      :initial-tab="loginModalTab"
+      @close="loginModalAccountId = null"
+    />
+    <AddAccountModal :open="showAddModal" @close="showAddModal = false" />
+  </div>
+</template>
