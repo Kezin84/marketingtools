@@ -42,18 +42,21 @@ async function main(): Promise<void> {
   initFirebaseAdmin();
   const db = getDb();
 
-  // 3. Attach realtime Inbox listener & auto-sync Main + Archive dialogs when any account connects
+  // 3. Attach realtime Inbox listener & auto-sync Main + Archive dialogs when needed (skips if synced within 30 min)
   accountManager.onClientConnected((accountId, client) => {
     attachInboxListener(accountId, client);
-    const runtime = accountManager.getRuntime(accountId);
-    const stale = !runtime.lastSyncedAt || Date.now() - runtime.lastSyncedAt > 5 * 60 * 1000;
-    if (stale) {
-      setTimeout(() => {
-        syncAccountDialogs(accountId, 200).catch((err) => {
-          console.warn(`[AutoSync][${accountId}] Lỗi đồng bộ hội thoại:`, (err as Error).message);
-        });
-      }, 1200);
-    }
+    setTimeout(async () => {
+      try {
+        const snap = await db.collection('accounts').doc(accountId).get();
+        const lastSyncedAt = Number(snap.data()?.lastSyncedAt || 0);
+        const dialogsCount = Number(snap.data()?.dialogsCount || 0);
+        if (dialogsCount === 0 || Date.now() - lastSyncedAt > 30 * 60 * 1000) {
+          await syncAccountDialogs(accountId, 200);
+        }
+      } catch (err) {
+        console.warn(`[AutoSync][${accountId}] Lỗi đồng bộ hội thoại:`, (err as Error).message);
+      }
+    }, 1500);
   });
 
   // 4. Sync safe public metadata of all accounts to Firestore

@@ -32,14 +32,15 @@ async function pollDueCampaigns(): Promise<void> {
     const snap = await db
       .collection('scheduled_campaigns')
       .where('enabled', '==', true)
-      .where('nextRunAt', '<=', now)
       .get();
 
     for (const doc of snap.docs) {
       if (runningCampaignIds.has(doc.id)) continue;
+      const data = doc.data() as Omit<ScheduledCampaignDoc, 'id'>;
+      if (!data.nextRunAt || data.nextRunAt > now) continue;
       const campaign = {
         id: doc.id,
-        ...(doc.data() as Omit<ScheduledCampaignDoc, 'id'>),
+        ...data,
       };
       void executeCampaign(campaign, false);
     }
