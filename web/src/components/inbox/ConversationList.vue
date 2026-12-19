@@ -6,6 +6,7 @@ import {
   AtSign,
   Bell,
   BellOff,
+  CheckCheck,
   Loader2,
   MessageCircle,
   Pin,
@@ -43,6 +44,7 @@ const showOpenDialogModal = ref(false);
 const pickerAccountId = ref('');
 const pickerSearch = ref('');
 const openingDialogId = ref<string | null>(null);
+const markingAllRead = ref(false);
 
 watch(
   () => props.selectedAccountId,
@@ -164,6 +166,37 @@ async function toggleArchiveNotifications() {
   );
 }
 
+async function markAllVisibleRead() {
+  const accName = activeAccountMeta.value ? activeAccountMeta.value.nick : 'tất cả 11 nick';
+  const folderName =
+    folderView.value === 'main'
+      ? 'mục Bên ngoài'
+      : folderView.value === 'archived'
+        ? 'mục Archive'
+        : 'cả Bên ngoài & Archive';
+  if (!confirm(`Đánh dấu ĐÃ XEM TẤT CẢ tin nhắn chưa đọc của ${accName} (${folderName})?`)) {
+    return;
+  }
+
+  markingAllRead.value = true;
+  try {
+    const res = await dispatchWorkerCommand<{ cleared?: number }>(
+      'mark_all_read',
+      {
+        accountId: props.selectedAccountId,
+        folder: folderView.value,
+        syncTelegram: true,
+      },
+      props.selectedAccountId === 'all' ? undefined : props.selectedAccountId
+    );
+    toast.success(`Đã đánh dấu đã xem ${res.cleared ?? 0} hội thoại!`);
+  } catch (err) {
+    toast.error((err as Error).message);
+  } finally {
+    markingAllRead.value = false;
+  }
+}
+
 async function openDialogInInbox(chatId: string) {
   if (!pickerAccountId.value) return;
   openingDialogId.value = chatId;
@@ -209,15 +242,28 @@ async function openDialogInInbox(chatId: string) {
           </h2>
         </div>
 
-        <button
-          type="button"
-          class="flex items-center gap-1 rounded-lg bg-sky-500/15 px-2 py-1 text-[11px] font-medium text-sky-300 ring-1 ring-sky-500/30 hover:bg-sky-500/25"
-          title="Tìm mở nhóm/chat từ danh sách đã đồng bộ"
-          @click="openDialogPicker"
-        >
-          <Plus class="h-3.5 w-3.5" />
-          <span>Tìm chat</span>
-        </button>
+        <div class="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            :disabled="markingAllRead"
+            class="flex items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-900 px-2 py-1 text-[11px] font-medium text-slate-300 transition hover:border-emerald-500/40 hover:bg-emerald-500/10 hover:text-emerald-300 disabled:opacity-50"
+            title="Đánh dấu đã xem tất cả tin nhắn chưa đọc trong mục này"
+            @click="markAllVisibleRead"
+          >
+            <Loader2 v-if="markingAllRead" class="h-3.5 w-3.5 animate-spin text-sky-400" />
+            <CheckCheck v-else class="h-3.5 w-3.5" />
+            <span>Đã xem hết</span>
+          </button>
+          <button
+            type="button"
+            class="flex items-center gap-1 rounded-lg bg-sky-500/15 px-2 py-1 text-[11px] font-medium text-sky-300 ring-1 ring-sky-500/30 hover:bg-sky-500/25"
+            title="Tìm mở nhóm/chat từ danh sách đã đồng bộ"
+            @click="openDialogPicker"
+          >
+            <Plus class="h-3.5 w-3.5" />
+            <span>Tìm chat</span>
+          </button>
+        </div>
       </div>
 
       <div class="relative">
@@ -462,7 +508,7 @@ async function openDialogInInbox(chatId: string) {
               <span
                 v-if="conv.unreadCount > 0"
                 class="rounded-full px-1.5 py-0.5 text-[10px] font-bold text-white"
-                :class="inboxStore.isConversationMuted(conv) ? 'bg-slate-600' : 'bg-sky-500'"
+                :class="inboxStore.isConversationMuted(conv) ? 'bg-slate-600' : 'bg-red-500'"
               >
                 {{ conv.unreadCount }}
               </span>

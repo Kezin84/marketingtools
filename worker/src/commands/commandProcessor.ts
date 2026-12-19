@@ -12,6 +12,7 @@ import {
 } from '../telegram/dialogSync';
 import {
   fetchChatHistoryToFirestore,
+  markAllConversationsRead,
   markConversationRead,
 } from '../telegram/inboxHandler';
 import { sendTelegramPost } from '../telegram/messageSender';
@@ -203,6 +204,18 @@ async function dispatchCommand(cmd: CommandDoc): Promise<Record<string, unknown>
     case 'mark_read': {
       await markConversationRead(accountId, String(payload.chatId || ''));
       return { ok: true };
+    }
+
+    case 'mark_all_read': {
+      const targetAccount = accountId || String(payload.accountId || 'all');
+      const folder = (payload.folder as 'all' | 'main' | 'archived') || 'all';
+      const syncTelegram = payload.syncTelegram !== false;
+      const res = await markAllConversationsRead({
+        accountId: targetAccount,
+        folder,
+        syncTelegram,
+      });
+      return { ok: true, ...res };
     }
 
     case 'fetch_history': {

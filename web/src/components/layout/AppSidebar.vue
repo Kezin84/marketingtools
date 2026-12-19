@@ -125,7 +125,7 @@ async function handleSignOut() {
           :class="
             item.badgeMuted
               ? 'bg-slate-800 text-slate-300'
-              : 'bg-sky-500 text-white shadow-sm shadow-sky-500/30'
+              : 'bg-red-500 text-white shadow-sm shadow-red-500/30'
           "
         >
           {{ item.badge > 99 ? '99+' : item.badge }}

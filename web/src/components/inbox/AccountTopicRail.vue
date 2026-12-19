@@ -1,11 +1,20 @@
 <script setup lang="ts">
 import { ref } from 'vue';
-import { Layers, PanelLeftClose, PanelLeftOpen } from 'lucide-vue-next';
+import {
+  CheckCheck,
+  GripVertical,
+  Layers,
+  Loader2,
+  PanelLeftClose,
+  PanelLeftOpen,
+} from 'lucide-vue-next';
 import TelegramAvatar from '@/components/common/TelegramAvatar.vue';
 import { useAccountsStore } from '@/stores/accounts';
 import { useInboxStore } from '@/stores/inbox';
+import { useToastStore } from '@/stores/toast';
+import { dispatchWorkerCommand } from '@/utils/commands';
 
-defineProps<{
+const props = defineProps<{
   selectedAccountId: string;
 }>();
 
@@ -15,13 +24,100 @@ const emit = defineEmits<{
 
 const accountsStore = useAccountsStore();
 const inboxStore = useInboxStore();
+const toast = useToastStore();
+
 const compact = ref(false);
+const draggingId = ref<string | null>(null);
+const dragOverId = ref<string | null>(null);
+const markingAll = ref(false);
+
+function handleDragStart(ev: DragEvent, accountId: string) {
+  draggingId.value = accountId;
+  if (ev.dataTransfer) {
+    ev.dataTransfer.effectAllowed = 'move';
+    ev.dataTransfer.setData('text/plain', accountId);
+  }
+}
+
+function handleDragOver(ev: DragEvent, accountId: string) {
+  ev.preventDefault();
+  if (ev.dataTransfer) {
+    ev.dataTransfer.dropEffect = 'move';
+  }
+  if (draggingId.value && draggingId.value !== accountId) {
+    dragOverId.value = accountId;
+  }
+}
+
+function handleDragLeave(accountId: string) {
+  if (dragOverId.value === accountId) {
+    dragOverId.value = null;
+  }
+}
+
+async function handleDrop(ev: DragEvent, targetAccountId: string) {
+  ev.preventDefault();
+  const sourceId = draggingId.value || ev.dataTransfer?.getData('text/plain') || null;
+  draggingId.value = null;
+  dragOverId.value = null;
+
+  if (!sourceId || sourceId === targetAccountId) return;
+
+  const currentIds = accountsStore.orderedAccounts.map((a) => a.id);
+  const fromIdx = currentIds.indexOf(sourceId);
+  const toIdx = currentIds.indexOf(targetAccountId);
+  if (fromIdx === -1 || toIdx === -1) return;
+
+  const nextIds = [...currentIds];
+  const [moved] = nextIds.splice(fromIdx, 1);
+  nextIds.splice(toIdx, 0, moved);
+
+  try {
+    await accountsStore.saveAccountOrder(nextIds);
+  } catch (err) {
+    toast.error((err as Error).message);
+  }
+}
+
+function handleDragEnd() {
+  draggingId.value = null;
+  dragOverId.value = null;
+}
+
+async function handleMarkAllRead() {
+  const scopeLabel =
+    props.selectedAccountId === 'all'
+      ? 'TẤT CẢ 11 tài khoản'
+      : `tài khoản "${accountsStore.getAccountById(props.selectedAccountId)?.nick || props.selectedAccountId}"`;
+
+  if (!confirm(`Đánh dấu ĐÃ XEM TẤT CẢ tin nhắn chưa đọc của ${scopeLabel}?`)) {
+    return;
+  }
+
+  markingAll.value = true;
+  try {
+    const res = await dispatchWorkerCommand<{ cleared?: number }>(
+      'mark_all_read',
+      {
+        accountId: props.selectedAccountId,
+        folder: 'all',
+        syncTelegram: true,
+      },
+      props.selectedAccountId === 'all' ? undefined : props.selectedAccountId
+    );
+    toast.success(`Đã đánh dấu đã xem ${res.cleared ?? 0} cuộc trò chuyện!`);
+  } catch (err) {
+    toast.error((err as Error).message);
+  } finally {
+    markingAll.value = false;
+  }
+}
 </script>
 
 <template>
   <aside
     class="flex h-full shrink-0 flex-col border-r border-slate-800/90 bg-slate-950/90 transition-all duration-200"
-    :class="compact ? 'w-[76px]' : 'w-52'"
+    :class="compact ? 'w-[76px]' : 'w-56'"
   >
     <!-- Header -->
     <div
@@ -30,21 +126,38 @@ const compact = ref(false);
     >
       <div v-if="!compact" class="min-w-0">
         <p class="truncate text-xs font-bold tracking-wide text-slate-200 uppercase">
-          Tài khoản ({{ accountsStore.accounts.length }})
+          Tài khoản ({{ accountsStore.orderedAccounts.length }})
         </p>
         <p class="text-[10px] text-emerald-400">
-          {{ accountsStore.onlineAccounts.length }} đang online
+          {{ accountsStore.onlineAccounts.length }} đang online · kéo thả để xếp
         </p>
       </div>
-      <button
-        type="button"
-        class="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-white"
-        :title="compact ? 'Mở rộng cột tài khoản' : 'Thu gọn cột tài khoản'"
-        @click="compact = !compact"
-      >
-        <PanelLeftOpen v-if="compact" class="h-4 w-4" />
-        <PanelLeftClose v-else class="h-4 w-4" />
-      </button>
+      <div class="flex items-center gap-1">
+        <button
+          v-if="!compact"
+          type="button"
+          :disabled="markingAll"
+          class="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-emerald-400 disabled:opacity-50"
+          :title="
+            selectedAccountId === 'all'
+              ? 'Đánh dấu đã xem tất cả tin nhắn của cả 11 acc'
+              : 'Đánh dấu đã xem tất cả tin nhắn của acc đang chọn'
+          "
+          @click="handleMarkAllRead"
+        >
+          <Loader2 v-if="markingAll" class="h-4 w-4 animate-spin text-sky-400" />
+          <CheckCheck v-else class="h-4 w-4" />
+        </button>
+        <button
+          type="button"
+          class="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-white"
+          :title="compact ? 'Mở rộng cột tài khoản' : 'Thu gọn cột tài khoản'"
+          @click="compact = !compact"
+        >
+          <PanelLeftOpen v-if="compact" class="h-4 w-4" />
+          <PanelLeftClose v-else class="h-4 w-4" />
+        </button>
+      </div>
     </div>
 
     <!-- Vertical Topic-Style Accounts Stack -->
@@ -70,7 +183,7 @@ const compact = ref(false);
           <Layers class="h-4 w-4" />
           <span
             v-if="compact && inboxStore.totalUnread > 0"
-            class="absolute -top-1 -right-1 rounded-full bg-sky-500 px-1.5 text-[9px] font-bold text-white ring-2 ring-slate-950"
+            class="absolute -top-1 -right-1 rounded-full bg-red-500 px-1.5 text-[9px] font-bold text-white ring-2 ring-slate-950"
           >
             {{ inboxStore.totalUnread > 99 ? '99+' : inboxStore.totalUnread }}
           </span>
@@ -80,12 +193,12 @@ const compact = ref(false);
           <div class="min-w-0 flex-1">
             <p class="truncate text-xs font-bold">Tất cả nick</p>
             <p class="truncate text-[10px] text-slate-400">
-              {{ accountsStore.accounts.length }} tài khoản
+              {{ accountsStore.orderedAccounts.length }} tài khoản
             </p>
           </div>
           <span
             v-if="inboxStore.totalUnread > 0"
-            class="shrink-0 rounded-full bg-sky-500 px-1.5 py-0.5 text-[10px] font-bold text-white"
+            class="shrink-0 rounded-full bg-red-500 px-2 py-0.5 text-[10px] font-bold text-white"
           >
             {{ inboxStore.totalUnread > 99 ? '99+' : inboxStore.totalUnread }}
           </span>
@@ -94,26 +207,38 @@ const compact = ref(false);
 
       <div class="my-1.5 border-t border-slate-800/70" />
 
-      <!-- Individual Account Rows (Vertical Topic List) -->
-      <button
-        v-for="acc in accountsStore.accounts"
+      <!-- Draggable Individual Account Rows (Vertical Topic List) -->
+      <div
+        v-for="acc in accountsStore.orderedAccounts"
         :key="acc.id"
-        type="button"
-        class="group relative flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition"
+        draggable="true"
+        class="group relative flex w-full cursor-pointer items-center gap-2 rounded-xl px-2 py-2 text-left transition select-none"
         :class="[
           compact ? 'justify-center px-1.5' : '',
           selectedAccountId === acc.id
             ? 'bg-slate-800/90 text-white ring-1 ring-inset ring-slate-700'
             : 'text-slate-300 hover:bg-slate-800/50 hover:text-white',
+          draggingId === acc.id ? 'opacity-40 scale-[0.98]' : '',
+          dragOverId === acc.id ? 'ring-2 ring-sky-400 bg-sky-500/10' : '',
         ]"
-        :title="`${acc.nick}${acc.username ? ` (@${acc.username})` : ''}`"
+        :title="`${acc.nick}${acc.username ? ` (@${acc.username})` : ''} — Kéo thả để đổi vị trí`"
         @click="emit('select', acc.id)"
+        @dragstart="handleDragStart($event, acc.id)"
+        @dragover="handleDragOver($event, acc.id)"
+        @dragleave="handleDragLeave(acc.id)"
+        @drop="handleDrop($event, acc.id)"
+        @dragend="handleDragEnd"
       >
         <!-- Active colored vertical bar (Telegram Topic style) -->
         <span
           v-if="selectedAccountId === acc.id"
-          class="absolute top-2 bottom-2 left-0 w-1 rounded-r-full"
-          :style="{ backgroundColor: acc.color || '#38bdf8' }"
+          class="absolute top-2 bottom-2 left-0 w-1 rounded-r-full bg-sky-400"
+        />
+
+        <!-- Subtle drag handle on hover -->
+        <GripVertical
+          v-if="!compact"
+          class="h-3.5 w-3.5 shrink-0 cursor-grab text-slate-600 opacity-30 transition group-hover:opacity-100 active:cursor-grabbing"
         />
 
         <!-- Real Telegram Avatar + Live Online Dot -->
@@ -138,7 +263,7 @@ const compact = ref(false);
           />
           <span
             v-if="compact && inboxStore.unreadByAccount[acc.id]"
-            class="absolute -top-1 -right-1 rounded-full bg-sky-500 px-1.5 text-[9px] font-bold text-white ring-2 ring-slate-950"
+            class="absolute -top-1 -right-1 rounded-full bg-red-500 px-1.5 text-[9px] font-bold text-white ring-2 ring-slate-950"
           >
             {{ inboxStore.unreadByAccount[acc.id] > 99 ? '99+' : inboxStore.unreadByAccount[acc.id] }}
           </span>
@@ -157,13 +282,12 @@ const compact = ref(false);
 
           <span
             v-if="inboxStore.unreadByAccount[acc.id]"
-            class="shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold text-white"
-            :style="{ backgroundColor: acc.color || '#0ea5e9' }"
+            class="shrink-0 rounded-full bg-red-500 px-2 py-0.5 text-[10px] font-bold text-white"
           >
             {{ inboxStore.unreadByAccount[acc.id] > 99 ? '99+' : inboxStore.unreadByAccount[acc.id] }}
           </span>
         </template>
-      </button>
+      </div>
     </div>
   </aside>
 </template>

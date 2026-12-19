@@ -192,6 +192,7 @@ export interface CommandDoc {
     | 'send_post'
     | 'send_reply'
     | 'mark_read'
+    | 'mark_all_read'
     | 'fetch_history'
     | 'archive_chat'
     | 'pin_chat'

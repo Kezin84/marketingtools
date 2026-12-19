@@ -460,6 +460,93 @@ export async function recordOutgoingMessagesToFirestore(params: {
   await batch.commit();
 }
 
+export async function markAllConversationsRead(params: {
+  accountId?: string; // "all" or specific accountId
+  folder?: 'all' | 'main' | 'archived';
+  syncTelegram?: boolean;
+}): Promise<{ cleared: number }> {
+  const db = getDb();
+  const accountId = params.accountId && params.accountId !== 'all' ? params.accountId : null;
+  const folder = params.folder || 'all';
+
+  let snap;
+  if (accountId) {
+    snap = await db
+      .collection('conversations')
+      .where('accountId', '==', accountId)
+      .get();
+  } else {
+    snap = await db
+      .collection('conversations')
+      .where('unreadCount', '>', 0)
+      .get();
+  }
+
+  const targets: Array<{ accountId: string; chatId: string; convId: string }> = [];
+  for (const doc of snap.docs) {
+    const d = doc.data();
+    const unread = Number(d.unreadCount || 0);
+    const mentions = Number(d.unreadMentionsCount || 0);
+    if (unread <= 0 && mentions <= 0) continue;
+
+    const isArchived = Boolean(d.archived);
+    if (folder === 'main' && isArchived) continue;
+    if (folder === 'archived' && !isArchived) continue;
+
+    if (d.accountId && d.chatId) {
+      targets.push({
+        accountId: String(d.accountId),
+        chatId: String(d.chatId),
+        convId: doc.id,
+      });
+    }
+  }
+
+  if (targets.length === 0) {
+    return { cleared: 0 };
+  }
+
+  // 1. Immediately clear unread badges in Firestore in batches (<500 ops each)
+  const now = Date.now();
+  const batchLimit = 200; // 2 writes per target => 400 ops
+  for (let i = 0; i < targets.length; i += batchLimit) {
+    const chunk = targets.slice(i, i + batchLimit);
+    const batch = db.batch();
+    for (const t of chunk) {
+      batch.set(
+        db.collection('conversations').doc(t.convId),
+        { unreadCount: 0, unreadMentionsCount: 0, updatedAt: now },
+        { merge: true }
+      );
+      batch.set(
+        db.collection('accounts').doc(t.accountId).collection('dialogs').doc(t.chatId),
+        { unreadCount: 0, unreadMentionsCount: 0, updatedAt: now },
+        { merge: true }
+      );
+    }
+    await batch.commit();
+  }
+
+  // 2. Sync markAsRead to Telegram gently in background (paced to avoid FloodWait)
+  if (params.syncTelegram !== false) {
+    void (async () => {
+      for (const t of targets) {
+        const client = accountManager.getClient(t.accountId);
+        if (!client || !client.connected) continue;
+        try {
+          const peer = await accountManager.resolveInputPeer(client, t.chatId);
+          await client.markAsRead(peer);
+        } catch {
+          // Ignore individual read errors or transient flood waits
+        }
+        await new Promise((r) => setTimeout(r, 150));
+      }
+    })();
+  }
+
+  return { cleared: targets.length };
+}
+
 export async function markConversationRead(accountId: string, chatId: string): Promise<void> {
   const db = getDb();
   const convId = `${accountId}__${chatId}`;

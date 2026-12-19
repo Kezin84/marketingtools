@@ -6,6 +6,7 @@ import {
   onSnapshot,
   orderBy,
   query,
+  setDoc,
   updateDoc,
   type Unsubscribe,
 } from 'firebase/firestore';
@@ -17,16 +18,43 @@ import type {
   WorkerHeartbeatDoc,
 } from '@/types';
 
+const ACCOUNT_ORDER_KEY = 'telehub_account_order';
+
+function readCachedOrder(): string[] {
+  try {
+    const raw = localStorage.getItem(ACCOUNT_ORDER_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
 export const useAccountsStore = defineStore('accounts', () => {
   const accounts = ref<AccountDoc[]>([]);
+  const accountOrder = ref<string[]>(readCachedOrder());
   const workerHeartbeat = ref<WorkerHeartbeatDoc>({ online: false });
   const dialogsByAccount = ref<Record<string, DialogDoc[]>>({});
   const nativeScheduledByAccount = ref<Record<string, NativeScheduledItem[]>>({});
 
   let unsubAccounts: Unsubscribe | null = null;
   let unsubHeartbeat: Unsubscribe | null = null;
+  let unsubUiSettings: Unsubscribe | null = null;
   const dialogUnsubs = new Map<string, Unsubscribe>();
   const nativeUnsubs = new Map<string, Unsubscribe>();
+
+  const orderedAccounts = computed(() => {
+    if (accountOrder.value.length === 0) return accounts.value;
+    const rank = new Map<string, number>();
+    accountOrder.value.forEach((id, idx) => rank.set(id, idx));
+    return [...accounts.value].sort((a, b) => {
+      const ra = rank.has(a.id) ? rank.get(a.id)! : Number.MAX_SAFE_INTEGER;
+      const rb = rank.has(b.id) ? rank.get(b.id)! : Number.MAX_SAFE_INTEGER;
+      if (ra !== rb) return ra - rb;
+      return a.nick.localeCompare(b.nick);
+    });
+  });
 
   const isWorkerOnline = computed(() => {
     const hb = workerHeartbeat.value;
@@ -58,6 +86,18 @@ export const useAccountsStore = defineStore('accounts', () => {
         }
       });
     }
+
+    if (!unsubUiSettings) {
+      unsubUiSettings = onSnapshot(doc(db, 'settings', 'ui'), (snap) => {
+        if (snap.exists()) {
+          const data = snap.data();
+          if (Array.isArray(data.accountOrder)) {
+            accountOrder.value = data.accountOrder.map(String);
+            localStorage.setItem(ACCOUNT_ORDER_KEY, JSON.stringify(accountOrder.value));
+          }
+        }
+      });
+    }
   }
 
   function stop(): void {
@@ -65,6 +105,8 @@ export const useAccountsStore = defineStore('accounts', () => {
     unsubAccounts = null;
     unsubHeartbeat?.();
     unsubHeartbeat = null;
+    unsubUiSettings?.();
+    unsubUiSettings = null;
     for (const u of dialogUnsubs.values()) u();
     dialogUnsubs.clear();
     for (const u of nativeUnsubs.values()) u();
@@ -139,12 +181,24 @@ export const useAccountsStore = defineStore('accounts', () => {
     });
   }
 
+  async function saveAccountOrder(orderedIds: string[]): Promise<void> {
+    accountOrder.value = [...orderedIds];
+    localStorage.setItem(ACCOUNT_ORDER_KEY, JSON.stringify(accountOrder.value));
+    await setDoc(
+      doc(db, 'settings', 'ui'),
+      { accountOrder: accountOrder.value, updatedAt: Date.now() },
+      { merge: true }
+    );
+  }
+
   function getAccountById(accountId: string): AccountDoc | undefined {
     return accounts.value.find((a) => a.id === accountId);
   }
 
   return {
     accounts,
+    orderedAccounts,
+    accountOrder,
     onlineAccounts,
     workerHeartbeat,
     isWorkerOnline,
@@ -157,6 +211,7 @@ export const useAccountsStore = defineStore('accounts', () => {
     watchNativeScheduled,
     toggleDialogWatchInbox,
     updateDialogTags,
+    saveAccountOrder,
     getAccountById,
   };
 });
