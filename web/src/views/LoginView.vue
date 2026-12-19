@@ -12,15 +12,16 @@ const toast = useToastStore();
 const mode = ref<'login' | 'register'>('login');
 const email = ref('');
 const password = ref('');
+const rememberMe = ref(true);
 const errorMsg = ref('');
 
 async function submit() {
   errorMsg.value = '';
   try {
     if (mode.value === 'login') {
-      await authStore.loginEmail(email.value, password.value);
+      await authStore.loginEmail(email.value, password.value, rememberMe.value);
     } else {
-      await authStore.registerEmail(email.value, password.value);
+      await authStore.registerEmail(email.value, password.value, rememberMe.value);
       toast.success('Đã tạo tài khoản quản trị thành công!');
     }
     await router.push('/inbox');
@@ -32,7 +33,7 @@ async function submit() {
 async function signInWithGoogle() {
   errorMsg.value = '';
   try {
-    await authStore.loginGoogle();
+    await authStore.loginGoogle(rememberMe.value);
     await router.push('/inbox');
   } catch (err) {
     errorMsg.value = (err as Error).message;
@@ -70,6 +71,7 @@ async function signInWithGoogle() {
             <input
               v-model="email"
               type="email"
+              autocomplete="username"
               required
               placeholder="admin@yourdomain.com"
               class="w-full rounded-xl border border-slate-700 bg-slate-950 py-2.5 pr-3.5 pl-10 text-sm text-white outline-none focus:border-sky-500"
@@ -84,6 +86,7 @@ async function signInWithGoogle() {
             <input
               v-model="password"
               type="password"
+              :autocomplete="mode === 'login' ? 'current-password' : 'new-password'"
               required
               minlength="6"
               placeholder="••••••••"
@@ -91,6 +94,15 @@ async function signInWithGoogle() {
             />
           </div>
         </div>
+
+        <label class="flex cursor-pointer items-center gap-2 text-xs text-slate-300 select-none">
+          <input
+            v-model="rememberMe"
+            type="checkbox"
+            class="h-4 w-4 rounded accent-sky-500"
+          />
+          <span>Duy trì đăng nhập trên thiết bị này (tự gia hạn phiên)</span>
+        </label>
 
         <button
           type="submit"

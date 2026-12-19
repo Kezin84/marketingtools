@@ -1,5 +1,5 @@
 import { addDoc, collection, doc, onSnapshot } from 'firebase/firestore';
-import { db, getAuthIdToken, getWorkerBaseUrl } from '@/config/firebase';
+import { db, fetchWithAuth, getWorkerBaseUrl } from '@/config/firebase';
 
 export async function dispatchWorkerCommand<T = Record<string, unknown>>(
   type: string,
@@ -72,21 +72,13 @@ async function tryDirectHttpCommand<T>(
   const baseUrl = getWorkerBaseUrl();
   if (!baseUrl) return { handled: false };
 
-  let token = '';
-  try {
-    token = await getAuthIdToken();
-  } catch {
-    return { handled: false };
-  }
-
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(`${baseUrl}/api/commands`, {
+    const res = await fetchWithAuth(`${baseUrl}/api/commands`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({
         type,

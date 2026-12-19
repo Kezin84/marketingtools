@@ -32,7 +32,7 @@ const avatarVersion = computed(() => {
 });
 
 watch(
-  () => `${props.accountId}::${props.entityId}::${props.hasPhoto}::${avatarVersion.value}`,
+  () => `${props.accountId}::${props.entityId}::${props.hasPhoto}::${avatarVersion.value}::${authStore.idToken}`,
   () => {
     loadFailed.value = false;
   }

@@ -1,5 +1,12 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth } from 'firebase/auth';
+import {
+  browserLocalPersistence,
+  browserPopupRedirectResolver,
+  getAuth,
+  indexedDBLocalPersistence,
+  initializeAuth,
+  type Auth,
+} from 'firebase/auth';
 import {
   getFirestore,
   initializeFirestore,
@@ -30,7 +37,19 @@ const firebaseConfig = {
 };
 
 export const firebaseApp = initializeApp(firebaseConfig);
-export const auth = getAuth(firebaseApp);
+
+function createPersistentAuth(): Auth {
+  try {
+    return initializeAuth(firebaseApp, {
+      persistence: [indexedDBLocalPersistence, browserLocalPersistence],
+      popupRedirectResolver: browserPopupRedirectResolver,
+    });
+  } catch {
+    return getAuth(firebaseApp);
+  }
+}
+
+export const auth = createPersistentAuth();
 
 function createCachedFirestore(): Firestore {
   try {
@@ -73,24 +92,43 @@ export function setWorkerBaseUrl(url: string): void {
   }
 }
 
-export async function getAuthIdToken(): Promise<string> {
+export async function getAuthIdToken(forceRefresh = false): Promise<string> {
+  await auth.authStateReady();
   const user = auth.currentUser;
   if (!user) throw new Error('Chưa đăng nhập');
-  return user.getIdToken();
+  return user.getIdToken(forceRefresh);
+}
+
+/**
+ * Authenticated fetch wrapper for Worker API:
+ * automatically refreshes an expired 1-hour Firebase ID Token on HTTP 401 and retries once silently.
+ */
+export async function fetchWithAuth(
+  input: string,
+  init: RequestInit = {}
+): Promise<Response> {
+  let token = await getAuthIdToken(false);
+  const buildHeaders = (t: string) => {
+    const headers = new Headers(init.headers);
+    headers.set('Authorization', `Bearer ${t}`);
+    return headers;
+  };
+  let res = await fetch(input, { ...init, headers: buildHeaders(token) });
+  if (res.status === 401 && auth.currentUser) {
+    token = await getAuthIdToken(true);
+    res = await fetch(input, { ...init, headers: buildHeaders(token) });
+  }
+  return res;
 }
 
 export async function uploadMediaFiles(files: File[]): Promise<MediaAttachment[]> {
-  const token = await getAuthIdToken();
   const form = new FormData();
   for (const f of files.slice(0, 10)) {
     form.append('files', f);
   }
 
-  const res = await fetch(`${getWorkerBaseUrl()}/api/media/upload`, {
+  const res = await fetchWithAuth(`${getWorkerBaseUrl()}/api/media/upload`, {
     method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-    },
     body: form,
   });
 
@@ -131,15 +169,9 @@ export async function fetchGroupMembers(
   chatId: string,
   query = ''
 ): Promise<GroupMemberItem[]> {
-  const token = await getAuthIdToken();
   const qs = query ? `?q=${encodeURIComponent(query)}` : '';
-  const res = await fetch(
-    `${getWorkerBaseUrl()}/api/telegram/participants/${encodeURIComponent(accountId)}/${encodeURIComponent(chatId)}${qs}`,
-    {
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-    }
+  const res = await fetchWithAuth(
+    `${getWorkerBaseUrl()}/api/telegram/participants/${encodeURIComponent(accountId)}/${encodeURIComponent(chatId)}${qs}`
   );
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -153,15 +185,9 @@ export async function fetchTelegramEntityProfile(
   target: string,
   forceRefresh = false
 ): Promise<TelegramEntityProfile> {
-  const token = await getAuthIdToken();
   const qs = forceRefresh ? '?refresh=1' : '';
-  const res = await fetch(
-    `${getWorkerBaseUrl()}/api/telegram/entity/${encodeURIComponent(accountId)}/${encodeURIComponent(target)}${qs}`,
-    {
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-    }
+  const res = await fetchWithAuth(
+    `${getWorkerBaseUrl()}/api/telegram/entity/${encodeURIComponent(accountId)}/${encodeURIComponent(target)}${qs}`
   );
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.ok || !data.profile) {
@@ -177,18 +203,12 @@ export async function fetchChatReadReceipts(
   forceRefresh = false
 ): Promise<OutboxReadStatusItem | null> {
   try {
-    const token = await getAuthIdToken();
     const params = new URLSearchParams();
     if (msgId) params.set('msgId', String(msgId));
     if (forceRefresh) params.set('refresh', '1');
     const qs = params.toString() ? `?${params.toString()}` : '';
-    const res = await fetch(
-      `${getWorkerBaseUrl()}/api/telegram/read-receipts/${encodeURIComponent(accountId)}/${encodeURIComponent(chatId)}${qs}`,
-      {
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-      }
+    const res = await fetchWithAuth(
+      `${getWorkerBaseUrl()}/api/telegram/read-receipts/${encodeURIComponent(accountId)}/${encodeURIComponent(chatId)}${qs}`
     );
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.ok) return null;
@@ -215,12 +235,10 @@ export async function fetchBatchOutboxReadStatus(
 ): Promise<Record<string, OutboxReadStatusItem>> {
   if (items.length === 0) return {};
   try {
-    const token = await getAuthIdToken();
-    const res = await fetch(`${getWorkerBaseUrl()}/api/telegram/outbox-status`, {
+    const res = await fetchWithAuth(`${getWorkerBaseUrl()}/api/telegram/outbox-status`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({ items }),
     });
