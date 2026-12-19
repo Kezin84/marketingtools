@@ -11,6 +11,7 @@ import {
   query,
   setDoc,
   updateDoc,
+  where,
   type Unsubscribe,
 } from 'firebase/firestore';
 import { getToken } from 'firebase/messaging';
@@ -25,6 +26,7 @@ import { playNotificationChime } from '@/utils/sound';
 
 export const useInboxStore = defineStore('inbox', () => {
   const conversations = ref<ConversationDoc[]>([]);
+  const conversationsByAccount = ref<Record<string, ConversationDoc[]>>({});
   const activeConversationId = ref<string | null>(null);
   const messages = ref<MessageDoc[]>([]);
   const quickReplies = ref<QuickReplyDoc[]>([]);
@@ -48,6 +50,7 @@ export const useInboxStore = defineStore('inbox', () => {
   let unsubMsgs: Unsubscribe | null = null;
   let unsubQuickReplies: Unsubscribe | null = null;
   let unsubSettings: Unsubscribe | null = null;
+  const accountConvUnsubs = new Map<string, Unsubscribe>();
   let initialConvsLoaded = false;
   const lastSeenTimestamps = new Map<string, number>();
 
@@ -63,9 +66,16 @@ export const useInboxStore = defineStore('inbox', () => {
     return map;
   });
 
-  const activeConversation = computed(
-    () => conversations.value.find((c) => c.id === activeConversationId.value) || null
-  );
+  const activeConversation = computed(() => {
+    if (!activeConversationId.value) return null;
+    const inGlobal = conversations.value.find((c) => c.id === activeConversationId.value);
+    if (inGlobal) return inGlobal;
+    for (const list of Object.values(conversationsByAccount.value)) {
+      const found = list.find((c) => c.id === activeConversationId.value);
+      if (found) return found;
+    }
+    return null;
+  });
 
   function start(): void {
     if (!unsubConvs) {
@@ -120,6 +130,26 @@ export const useInboxStore = defineStore('inbox', () => {
     }
   }
 
+  function watchAccountConversations(accountId: string): void {
+    if (!accountId || accountId === 'all' || accountConvUnsubs.has(accountId)) return;
+    const unsub = onSnapshot(
+      query(collection(db, 'conversations'), where('accountId', '==', accountId)),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<ConversationDoc, 'id'>),
+          }))
+          .sort((a, b) => (b.lastMessageAt || 0) - (a.lastMessageAt || 0));
+        conversationsByAccount.value = {
+          ...conversationsByAccount.value,
+          [accountId]: list,
+        };
+      }
+    );
+    accountConvUnsubs.set(accountId, unsub);
+  }
+
   function stop(): void {
     unsubConvs?.();
     unsubConvs = null;
@@ -129,6 +159,8 @@ export const useInboxStore = defineStore('inbox', () => {
     unsubQuickReplies = null;
     unsubSettings?.();
     unsubSettings = null;
+    for (const u of accountConvUnsubs.values()) u();
+    accountConvUnsubs.clear();
     initialConvsLoaded = false;
   }
 
@@ -264,6 +296,7 @@ export const useInboxStore = defineStore('inbox', () => {
 
   return {
     conversations,
+    conversationsByAccount,
     activeConversationId,
     activeConversation,
     messages,
@@ -274,6 +307,7 @@ export const useInboxStore = defineStore('inbox', () => {
     unreadByAccount,
     start,
     stop,
+    watchAccountConversations,
     selectConversation,
     saveNotificationSettings,
     enableBrowserAndFcmPush,

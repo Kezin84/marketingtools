@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import {
   Archive,
   ArrowLeft,
@@ -34,12 +34,22 @@ const pickerAccountId = ref('');
 const pickerSearch = ref('');
 const openingDialogId = ref<string | null>(null);
 
-// Conversations scoped by selected account (used for Archived Chats banner summary)
-const accountScopedConvs = computed(() =>
-  selectedAccountId.value === 'all'
-    ? inboxStore.conversations
-    : inboxStore.conversations.filter((c) => c.accountId === selectedAccountId.value)
-);
+watch(selectedAccountId, (accId) => {
+  if (accId && accId !== 'all') {
+    inboxStore.watchAccountConversations(accId);
+  }
+});
+
+// Conversations scoped by selected account (uses full per-account listener so zero chats are ever truncated)
+const accountScopedConvs = computed(() => {
+  if (selectedAccountId.value === 'all') {
+    return inboxStore.conversations;
+  }
+  return (
+    inboxStore.conversationsByAccount[selectedAccountId.value] ||
+    inboxStore.conversations.filter((c) => c.accountId === selectedAccountId.value)
+  );
+});
 
 const archivedSummary = computed(() => {
   const archivedList = accountScopedConvs.value.filter((c) => Boolean(c.archived));
