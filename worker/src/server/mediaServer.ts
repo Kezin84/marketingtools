@@ -8,6 +8,7 @@ import { Api } from 'teleproto';
 import { env } from '../config/env';
 import { getAuth } from '../db/firebase';
 import { accountManager } from '../telegram/accountManager';
+import { entityHasPhoto } from '../telegram/dialogSync';
 import type { MediaAttachment } from '../types';
 
 const storage = multer.diskStorage({
@@ -59,6 +60,18 @@ async function requireFirebaseAuth(
 }
 
 const inflightAvatars = new Map<string, Promise<Buffer | null>>();
+
+interface CachedParticipantsEntry {
+  fetchedAt: number;
+  members: Array<{
+    id: string;
+    name: string;
+    username: string | null;
+    hasPhoto: boolean;
+    isBot: boolean;
+  }>;
+}
+const participantsCache = new Map<string, CachedParticipantsEntry>();
 
 export function startMediaServer(): void {
   const app = express();
@@ -133,6 +146,94 @@ export function startMediaServer(): void {
     }
     res.sendFile(fullPath);
   });
+
+  // Fetch group participants for @mention autocomplete (0 Firestore reads/writes, 3-min RAM cache, fallback for hidden-member groups)
+  app.get(
+    '/api/telegram/participants/:accountId/:chatId',
+    requireFirebaseAuth,
+    async (req, res) => {
+      try {
+        const accountId = path.basename(String(req.params.accountId || ''));
+        const chatId = String(req.params.chatId || '').trim();
+        const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+        if (!accountId || !chatId) {
+          res.status(400).json({ error: 'Thiếu accountId hoặc chatId' });
+          return;
+        }
+
+        const cacheKey = `${accountId}__${chatId}__${q.toLowerCase()}`;
+        const cached = participantsCache.get(cacheKey);
+        if (cached && Date.now() - cached.fetchedAt < 3 * 60 * 1000) {
+          res.json({ ok: true, members: cached.members });
+          return;
+        }
+
+        const client = accountManager.requireOnlineClient(accountId);
+        const peer = await accountManager.resolveInputPeer(client, chatId);
+        const membersMap = new Map<
+          string,
+          { id: string; name: string; username: string | null; hasPhoto: boolean; isBot: boolean }
+        >();
+
+        try {
+          const users = await client.getParticipants(peer, {
+            limit: 60,
+            search: q || undefined,
+          });
+          for (const u of users) {
+            if (!(u instanceof Api.User) || u.deleted) continue;
+            const id = u.id.toString();
+            const name =
+              [u.firstName, u.lastName].filter(Boolean).join(' ') ||
+              u.username ||
+              `User ${id}`;
+            membersMap.set(id, {
+              id,
+              name,
+              username: u.username || null,
+              hasPhoto: entityHasPhoto(u),
+              isBot: Boolean(u.bot),
+            });
+          }
+        } catch {
+          // Hidden-member supergroups throw CHAT_ADMIN_REQUIRED -> fallback to recent message senders!
+          const recent = await client.getMessages(peer, { limit: 60 });
+          const qLower = q.toLowerCase();
+          for (const m of recent) {
+            if (!(m instanceof Api.Message)) continue;
+            const sender = await m.getSender().catch(() => undefined);
+            if (!(sender instanceof Api.User) || sender.deleted) continue;
+            const id = sender.id.toString();
+            if (membersMap.has(id)) continue;
+            const name =
+              [sender.firstName, sender.lastName].filter(Boolean).join(' ') ||
+              sender.username ||
+              `User ${id}`;
+            if (
+              qLower &&
+              !name.toLowerCase().includes(qLower) &&
+              !(sender.username || '').toLowerCase().includes(qLower)
+            ) {
+              continue;
+            }
+            membersMap.set(id, {
+              id,
+              name,
+              username: sender.username || null,
+              hasPhoto: entityHasPhoto(sender),
+              isBot: Boolean(sender.bot),
+            });
+          }
+        }
+
+        const members = Array.from(membersMap.values()).slice(0, 40);
+        participantsCache.set(cacheKey, { fetchedAt: Date.now(), members });
+        res.json({ ok: true, members });
+      } catch (err) {
+        res.status(500).json({ error: (err as Error).message });
+      }
+    }
+  );
 
   // Cached real Telegram profile avatar / group photo proxy (entityId can be "me", chatId, or userId)
   app.get(

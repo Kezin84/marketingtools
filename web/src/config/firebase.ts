@@ -2,7 +2,7 @@ import { initializeApp } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
 import { getFirestore } from 'firebase/firestore';
 import { getMessaging, isSupported, type Messaging } from 'firebase/messaging';
-import type { MediaAttachment } from '@/types';
+import type { GroupMemberItem, MediaAttachment } from '@/types';
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY || 'AIzaSyDU-w0IT2C5ucG28EQGVWJffjlsm23agpo',
@@ -96,4 +96,26 @@ export function buildTelegramAvatarUrl(
   idToken: string
 ): string {
   return `${getWorkerBaseUrl()}/api/media/avatar/${encodeURIComponent(accountId)}/${encodeURIComponent(entityId)}?token=${encodeURIComponent(idToken)}`;
+}
+
+export async function fetchGroupMembers(
+  accountId: string,
+  chatId: string,
+  query = ''
+): Promise<GroupMemberItem[]> {
+  const token = await getAuthIdToken();
+  const qs = query ? `?q=${encodeURIComponent(query)}` : '';
+  const res = await fetch(
+    `${getWorkerBaseUrl()}/api/telegram/participants/${encodeURIComponent(accountId)}/${encodeURIComponent(chatId)}${qs}`,
+    {
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    }
+  );
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    return [];
+  }
+  return (data.members || []) as GroupMemberItem[];
 }

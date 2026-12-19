@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { Api, errors } from 'teleproto';
+import { Api, errors, utils } from 'teleproto';
 import { env } from '../config/env';
 import type { PostPayload } from '../types';
 import { accountManager } from './accountManager';
@@ -39,6 +39,7 @@ export async function sendTelegramPost(
     timezone: context?.timezone,
   });
   const parsed = parseTelegramHtml(renderedHtml);
+  const resolvedEntities = await resolveMentionEntities(client, parsed.entities);
   const attachments = payload.attachments || [];
   const hasMedia = attachments.length > 0;
 
@@ -71,7 +72,7 @@ export async function sendTelegramPost(
     if (!hasMedia) {
       const sent = await client.sendMessage(peer, {
         message: parsed.text,
-        formattingEntities: parsed.entities.length > 0 ? parsed.entities : undefined,
+        formattingEntities: resolvedEntities.length > 0 ? resolvedEntities : undefined,
         linkPreview: payload.linkPreview !== false,
         silent: Boolean(payload.silent),
         invertMedia: Boolean(payload.invertMedia),
@@ -126,7 +127,7 @@ export async function sendTelegramPost(
       caption: isAlbum
         ? [parsed.text, ...Array(filePaths.length - 1).fill('')]
         : parsed.text,
-      formattingEntities: parsed.entities.length > 0 ? parsed.entities : undefined,
+      formattingEntities: resolvedEntities.length > 0 ? resolvedEntities : undefined,
       silent: Boolean(payload.silent),
       invertMedia: Boolean(payload.invertMedia),
       spoiler: Boolean(attachments[0]?.spoiler),
@@ -224,4 +225,32 @@ function createSendError(
   const e = new Error(message) as Error & { telegramError: TelegramSendError };
   e.telegramError = { code, message, waitSeconds };
   return e;
+}
+
+async function resolveMentionEntities(
+  client: ReturnType<typeof accountManager.requireOnlineClient>,
+  entities: Api.TypeMessageEntity[]
+): Promise<Api.TypeMessageEntity[]> {
+  if (!entities.length) return [];
+  const out: Api.TypeMessageEntity[] = [];
+  for (const entity of entities) {
+    if (entity instanceof Api.MessageEntityMentionName) {
+      try {
+        const inputPeer = await client.getInputEntity(entity.userId);
+        const inputUser = utils.getInputUser(inputPeer);
+        out.push(
+          new Api.InputMessageEntityMentionName({
+            offset: entity.offset,
+            length: entity.length,
+            userId: inputUser,
+          })
+        );
+      } catch {
+        // Fallback: drop mention entity if user cannot be resolved in peer cache
+      }
+    } else {
+      out.push(entity);
+    }
+  }
+  return out;
 }

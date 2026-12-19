@@ -105,6 +105,7 @@ export interface MessageDoc {
   chatId: string;
   senderId?: string | null;
   senderName: string;
+  senderUsername?: string | null;
   senderHasPhoto?: boolean;
   isOutgoing: boolean;
   text: string;
@@ -115,6 +116,14 @@ export interface MessageDoc {
   replyPreview?: string | null;
   triggerReason?: string | null;
   createdAt: number;
+}
+
+export interface GroupMemberItem {
+  id: string;
+  name: string;
+  username: string | null;
+  hasPhoto: boolean;
+  isBot?: boolean;
 }
 
 export interface MediaAttachment {

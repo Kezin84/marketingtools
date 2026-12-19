@@ -64,8 +64,11 @@ function sanitizeNode(node: Node): string {
     return `<blockquote>${childrenHtml}</blockquote>`;
   }
   if (tag === 'a') {
-    const rawHref = el.getAttribute('href') || '';
-    const safeHref = /^(https?:|mailto:|tg:)/i.test(rawHref.trim()) ? rawHref.trim() : '#';
+    const rawHref = (el.getAttribute('href') || '').trim();
+    if (/^tg:\/\/user\?id=\d+/i.test(rawHref)) {
+      return `<span class="font-semibold text-sky-300">@${childrenHtml}</span>`;
+    }
+    const safeHref = /^(https?:|mailto:|tg:)/i.test(rawHref) ? rawHref : '#';
     return `<a href="${escapeAttr(safeHref)}" target="_blank" rel="noopener noreferrer">${childrenHtml}</a>`;
   }
   if (tag === 'pre') {

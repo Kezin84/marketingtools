@@ -160,6 +160,10 @@ async function handleIncomingMessage(
   const sender = await msg.getSender().catch(() => undefined);
   const chatTitle = extractChatTitle(chat, chatId);
   const senderName = extractSenderName(sender, isOutgoing ? accountNick : chatTitle);
+  const senderUsername =
+    sender && 'username' in sender && typeof sender.username === 'string'
+      ? sender.username
+      : null;
   const chatHasPhoto = entityHasPhoto(chat) || Boolean(meta?.hasPhoto);
   const senderHasPhoto = entityHasPhoto(sender);
   const mediaKind = detectMediaKind(msg.media);
@@ -192,6 +196,7 @@ async function handleIncomingMessage(
         chatId,
         senderId: msg.senderId?.toString() || null,
         senderName,
+        senderUsername,
         senderHasPhoto,
         isOutgoing,
         text,
@@ -310,6 +315,10 @@ export async function fetchChatHistoryToFirestore(
     if (!(m instanceof Api.Message)) continue;
     const sender = await m.getSender().catch(() => undefined);
     const senderName = extractSenderName(sender, m.out ? accountNick : chatTitle);
+    const senderUsername =
+      sender && 'username' in sender && typeof sender.username === 'string'
+        ? sender.username
+        : null;
     const senderHasPhoto = entityHasPhoto(sender);
     const mediaKind = detectMediaKind(m.media);
     const text = m.message || '';
@@ -336,6 +345,7 @@ export async function fetchChatHistoryToFirestore(
         chatId,
         senderId: m.senderId?.toString() || null,
         senderName,
+        senderUsername,
         senderHasPhoto,
         isOutgoing: Boolean(m.out),
         text,

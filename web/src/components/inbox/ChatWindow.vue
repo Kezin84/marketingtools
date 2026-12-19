@@ -3,6 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue';
 import {
   Archive,
   ArchiveRestore,
+  AtSign,
   Bell,
   BellOff,
   CheckCheck,
@@ -22,12 +23,13 @@ import TelegramAvatar from '@/components/common/TelegramAvatar.vue';
 import {
   buildTelegramMediaUrl,
   buildUploadedMediaUrl,
+  fetchGroupMembers,
   uploadMediaFiles,
 } from '@/config/firebase';
 import { useAuthStore } from '@/stores/auth';
 import { useInboxStore } from '@/stores/inbox';
 import { useToastStore } from '@/stores/toast';
-import type { MediaAttachment, MessageDoc } from '@/types';
+import type { GroupMemberItem, MediaAttachment, MessageDoc } from '@/types';
 import { dispatchWorkerCommand } from '@/utils/commands';
 import { renderTelegramHtmlSafe } from '@/utils/telegramFormat';
 import { formatDateTimeVN } from '@/utils/time';
@@ -38,6 +40,7 @@ const toast = useToastStore();
 
 const scrollContainerRef = ref<HTMLDivElement | null>(null);
 const fileInputRef = ref<HTMLInputElement | null>(null);
+const textareaRef = ref<HTMLTextAreaElement | null>(null);
 
 const draft = ref('');
 const attachments = ref<MediaAttachment[]>([]);
@@ -50,7 +53,58 @@ const showNoteBox = ref(false);
 const noteDraft = ref('');
 const autoFetchedChats = new Set<string>();
 
+// @mention autocomplete state for groups
+const mentionOpen = ref(false);
+const mentionQuery = ref('');
+const mentionStartIdx = ref(-1);
+const mentionActiveIdx = ref(0);
+const remoteMembers = ref<GroupMemberItem[]>([]);
+const loadingMembers = ref(false);
+let mentionDebounceTimer: number | null = null;
+
 const conv = computed(() => inboxStore.activeConversation);
+const isGroupChat = computed(() => Boolean(conv.value && conv.value.chatType !== 'private'));
+
+/** Merge remote Telegram group participants + recent message senders in this chat */
+const mentionCandidates = computed<GroupMemberItem[]>(() => {
+  if (!mentionOpen.value || !isGroupChat.value) return [];
+  const map = new Map<string, GroupMemberItem>();
+
+  // 1. Add recent message senders first (instant 0ms, always works even in hidden-member groups)
+  for (let i = inboxStore.messages.length - 1; i >= 0; i--) {
+    const m = inboxStore.messages[i];
+    if (m.isOutgoing || !m.senderId) continue;
+    if (!map.has(m.senderId)) {
+      map.set(m.senderId, {
+        id: m.senderId,
+        name: m.senderName || `User ${m.senderId}`,
+        username: m.senderUsername || null,
+        hasPhoto: m.senderHasPhoto !== false,
+      });
+    }
+  }
+
+  // 2. Merge fetched Telegram participants
+  for (const member of remoteMembers.value) {
+    const existing = map.get(member.id);
+    map.set(member.id, {
+      ...existing,
+      ...member,
+      username: member.username || existing?.username || null,
+    });
+  }
+
+  const q = mentionQuery.value.trim().toLowerCase();
+  const all = Array.from(map.values());
+  if (!q) return all.slice(0, 20);
+  return all
+    .filter(
+      (u) =>
+        u.name.toLowerCase().includes(q) ||
+        (u.username || '').toLowerCase().includes(q)
+    )
+    .slice(0, 20);
+});
 
 const availableQuickReplies = computed(() => {
   if (!conv.value) return [];
@@ -73,6 +127,8 @@ watch(
     attachments.value = [];
     noteDraft.value = conv.value?.note || '';
     showNoteBox.value = false;
+    mentionOpen.value = false;
+    remoteMembers.value = [];
 
     if (!newId || !conv.value) return;
 
@@ -126,6 +182,100 @@ function uploadPreviewSrc(att: MediaAttachment): string {
 
 function applyQuickReply(content: string) {
   draft.value = content;
+}
+
+function formatMentionToken(member: { id: string; name: string; username?: string | null }): string {
+  if (member.username) {
+    return `@${member.username.replace(/^@/, '')} `;
+  }
+  const safeName = member.name.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return `<a href="tg://user?id=${member.id}">${safeName}</a> `;
+}
+
+function updateMentionTrigger() {
+  if (!isGroupChat.value || !conv.value) {
+    mentionOpen.value = false;
+    return;
+  }
+  const el = textareaRef.value;
+  const cursor = el?.selectionStart ?? draft.value.length;
+  const beforeCursor = draft.value.slice(0, cursor);
+  const match = beforeCursor.match(/(?:^|\s)@([^\s@]*)$/);
+
+  if (!match) {
+    mentionOpen.value = false;
+    mentionStartIdx.value = -1;
+    return;
+  }
+
+  const query = match[1] || '';
+  const atPos = beforeCursor.lastIndexOf('@');
+  mentionStartIdx.value = atPos;
+  mentionQuery.value = query;
+  mentionActiveIdx.value = 0;
+  mentionOpen.value = true;
+
+  if (mentionDebounceTimer) window.clearTimeout(mentionDebounceTimer);
+  const targetAcc = conv.value.accountId;
+  const targetChat = conv.value.chatId;
+  mentionDebounceTimer = window.setTimeout(async () => {
+    loadingMembers.value = true;
+    try {
+      const list = await fetchGroupMembers(targetAcc, targetChat, query);
+      if (conv.value?.accountId === targetAcc && conv.value?.chatId === targetChat) {
+        remoteMembers.value = list;
+      }
+    } finally {
+      loadingMembers.value = false;
+    }
+  }, 180);
+}
+
+function insertMentionMember(member: GroupMemberItem) {
+  const token = formatMentionToken(member);
+  const el = textareaRef.value;
+  const cursor = el?.selectionStart ?? draft.value.length;
+
+  if (mentionOpen.value && mentionStartIdx.value >= 0) {
+    draft.value =
+      draft.value.slice(0, mentionStartIdx.value) + token + draft.value.slice(cursor);
+    const nextPos = mentionStartIdx.value + token.length;
+    mentionOpen.value = false;
+    mentionStartIdx.value = -1;
+    void nextTick(() => {
+      el?.focus();
+      el?.setSelectionRange(nextPos, nextPos);
+    });
+    return;
+  }
+
+  const sep = draft.value && !draft.value.endsWith(' ') && !draft.value.endsWith('\n') ? ' ' : '';
+  draft.value = `${draft.value}${sep}${token}`;
+  void nextTick(() => {
+    el?.focus();
+  });
+}
+
+function tagMessageSender(msg: MessageDoc) {
+  if (!msg.senderId) return;
+  insertMentionMember({
+    id: msg.senderId,
+    name: msg.senderName || `User ${msg.senderId}`,
+    username: msg.senderUsername || null,
+    hasPhoto: msg.senderHasPhoto !== false,
+  });
+}
+
+function triggerManualMention() {
+  if (!isGroupChat.value) return;
+  const el = textareaRef.value;
+  const sep = draft.value && !draft.value.endsWith(' ') && !draft.value.endsWith('\n') ? ' ' : '';
+  draft.value = `${draft.value}${sep}@`;
+  void nextTick(() => {
+    el?.focus();
+    el?.setSelectionRange(draft.value.length, draft.value.length);
+    updateMentionTrigger();
+  });
 }
 
 async function handlePaste(ev: ClipboardEvent) {
@@ -281,6 +431,31 @@ async function saveNote() {
 }
 
 function handleKeydown(ev: KeyboardEvent) {
+  if (mentionOpen.value && mentionCandidates.value.length > 0) {
+    if (ev.key === 'ArrowDown') {
+      ev.preventDefault();
+      mentionActiveIdx.value = (mentionActiveIdx.value + 1) % mentionCandidates.value.length;
+      return;
+    }
+    if (ev.key === 'ArrowUp') {
+      ev.preventDefault();
+      mentionActiveIdx.value =
+        (mentionActiveIdx.value - 1 + mentionCandidates.value.length) %
+        mentionCandidates.value.length;
+      return;
+    }
+    if (ev.key === 'Enter' || ev.key === 'Tab') {
+      ev.preventDefault();
+      insertMentionMember(mentionCandidates.value[mentionActiveIdx.value]);
+      return;
+    }
+    if (ev.key === 'Escape') {
+      ev.preventDefault();
+      mentionOpen.value = false;
+      return;
+    }
+  }
+
   if (ev.key === 'Enter' && !ev.shiftKey) {
     ev.preventDefault();
     void sendReply();
@@ -493,13 +668,19 @@ function handleKeydown(ev: KeyboardEvent) {
                 : 'rounded-bl-sm bg-[#182533] text-slate-100'
             "
           >
-            <!-- Sender name for groups -->
-            <p
+            <!-- Sender name for groups (click to @tag) -->
+            <button
               v-if="!msg.isOutgoing && conv.chatType !== 'private'"
-              class="mb-1 text-[11px] font-semibold text-sky-400"
+              type="button"
+              class="mb-1 block text-left text-[11px] font-semibold text-sky-400 hover:underline"
+              title="Nhấn để tag @ người dùng này"
+              @click="tagMessageSender(msg)"
             >
               {{ msg.senderName }}
-            </p>
+              <span v-if="msg.senderUsername" class="font-normal text-sky-300/70">
+                @{{ msg.senderUsername }}
+              </span>
+            </button>
 
             <!-- Reply Preview -->
             <div
@@ -560,21 +741,89 @@ function handleKeydown(ev: KeyboardEvent) {
             </div>
           </div>
 
-          <!-- Reply button (incoming right) -->
-          <button
-            v-if="!msg.isOutgoing"
-            type="button"
-            class="mb-1 rounded-lg p-1.5 text-slate-500 opacity-0 transition group-hover:opacity-100 hover:bg-slate-800 hover:text-sky-400"
-            title="Quote Reply tin nhắn này"
-            @click="replyingTo = msg"
-          >
-            <Reply class="h-3.5 w-3.5" />
-          </button>
+          <!-- Action buttons (incoming right): Reply + @Tag -->
+          <div v-if="!msg.isOutgoing" class="mb-1 flex items-center gap-0.5 opacity-0 transition group-hover:opacity-100">
+            <button
+              type="button"
+              class="rounded-lg p-1.5 text-slate-500 hover:bg-slate-800 hover:text-sky-400"
+              title="Quote Reply tin nhắn này"
+              @click="replyingTo = msg"
+            >
+              <Reply class="h-3.5 w-3.5" />
+            </button>
+            <button
+              v-if="isGroupChat && msg.senderId"
+              type="button"
+              class="rounded-lg p-1.5 text-slate-500 hover:bg-slate-800 hover:text-emerald-400"
+              title="Tag @ người dùng này vào ô chat"
+              @click="tagMessageSender(msg)"
+            >
+              <AtSign class="h-3.5 w-3.5" />
+            </button>
+          </div>
         </div>
       </div>
 
       <!-- Reply Input Area -->
       <div class="relative border-t border-slate-800 bg-slate-900/95 p-3">
+        <!-- @Mention Autocomplete Popup for Groups -->
+        <div
+          v-if="mentionOpen && isGroupChat"
+          class="absolute right-3 bottom-full left-3 z-20 mb-2 max-h-64 overflow-y-auto rounded-xl border border-slate-700 bg-slate-900 p-1.5 shadow-2xl"
+        >
+          <div class="flex items-center justify-between px-2.5 py-1 text-[11px] font-semibold text-sky-400">
+            <span class="flex items-center gap-1.5">
+              <AtSign class="h-3 w-3" />
+              <span>Tag thành viên trong nhóm (↑↓ chọn · Enter chèn)</span>
+            </span>
+            <Loader2 v-if="loadingMembers" class="h-3 w-3 animate-spin text-slate-400" />
+          </div>
+
+          <p
+            v-if="!loadingMembers && mentionCandidates.length === 0"
+            class="px-2.5 py-3 text-center text-xs text-slate-500"
+          >
+            Không tìm thấy thành viên khớp "{{ mentionQuery }}"
+          </p>
+
+          <button
+            v-for="(member, idx) in mentionCandidates"
+            :key="member.id"
+            type="button"
+            class="flex w-full items-center justify-between gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-xs transition"
+            :class="
+              idx === mentionActiveIdx
+                ? 'bg-sky-500/20 text-white'
+                : 'text-slate-200 hover:bg-slate-800'
+            "
+            @mousedown.prevent="insertMentionMember(member)"
+          >
+            <div class="flex min-w-0 items-center gap-2.5">
+              <TelegramAvatar
+                :account-id="conv.accountId"
+                :entity-id="member.id"
+                :has-photo="member.hasPhoto"
+                :name="member.name"
+                fallback-color="#334155"
+                size="sm"
+              />
+              <div class="min-w-0">
+                <p class="truncate font-semibold">{{ member.name }}</p>
+                <p class="truncate text-[11px] text-slate-400">
+                  <span v-if="member.username" class="text-sky-400">@{{ member.username }}</span>
+                  <span v-else class="text-slate-500">Không có @username (sẽ tag theo tên ID)</span>
+                </p>
+              </div>
+            </div>
+            <span
+              v-if="member.isBot"
+              class="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400"
+            >
+              BOT
+            </span>
+          </button>
+        </div>
+
         <!-- Quick Replies Popover when typing / -->
         <div
           v-if="availableQuickReplies.length > 0"
@@ -660,11 +909,28 @@ function handleKeydown(ev: KeyboardEvent) {
             <ImagePlus v-else class="h-4 w-4" />
           </button>
 
+          <button
+            v-if="isGroupChat"
+            type="button"
+            class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-950 text-slate-300 hover:border-sky-500 hover:text-sky-400"
+            title="Tag @ thành viên trong nhóm"
+            @click="triggerManualMention"
+          >
+            <AtSign class="h-4 w-4" />
+          </button>
+
           <textarea
+            ref="textareaRef"
             v-model="draft"
             rows="1"
-            placeholder="Nhập tin nhắn trả lời... (Enter gửi · Shift+Enter xuống dòng · Gõ / cho mẫu nhanh · Ctrl+V dán ảnh)"
+            :placeholder="
+              isGroupChat
+                ? 'Nhập tin nhắn... (Gõ @ để tag thành viên · Gõ / cho mẫu nhanh · Ctrl+V dán ảnh)'
+                : 'Nhập tin nhắn trả lời... (Enter gửi · Shift+Enter xuống dòng · Gõ / cho mẫu nhanh · Ctrl+V dán ảnh)'
+            "
             class="max-h-36 min-h-10 flex-1 resize-y rounded-xl border border-slate-700/80 bg-slate-950 px-3.5 py-2.5 text-sm text-slate-100 placeholder-slate-500 outline-none focus:border-sky-500"
+            @input="updateMentionTrigger"
+            @click="updateMentionTrigger"
             @keydown="handleKeydown"
             @paste="handlePaste"
           />
