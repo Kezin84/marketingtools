@@ -6,20 +6,25 @@ import {
   AtSign,
   Bell,
   BellOff,
+  Check,
   CheckCheck,
+  Forward,
   ImagePlus,
   Loader2,
   Paperclip,
+  Pencil,
   Pin,
   PinOff,
   RefreshCw,
   Reply,
   Send,
   StickyNote,
+  Trash2,
   X,
   Zap,
 } from 'lucide-vue-next';
 import TelegramAvatar from '@/components/common/TelegramAvatar.vue';
+import ForwardMessageModal from '@/components/inbox/ForwardMessageModal.vue';
 import {
   buildTelegramMediaUrl,
   buildUploadedMediaUrl,
@@ -45,6 +50,9 @@ const textareaRef = ref<HTMLTextAreaElement | null>(null);
 const draft = ref('');
 const attachments = ref<MediaAttachment[]>([]);
 const replyingTo = ref<MessageDoc | null>(null);
+const editingMessage = ref<MessageDoc | null>(null);
+const forwardingMessage = ref<MessageDoc | null>(null);
+const deletingMsgId = ref<number | null>(null);
 const sending = ref(false);
 const uploading = ref(false);
 const loadingHistory = ref(false);
@@ -124,6 +132,8 @@ watch(
   () => conv.value?.id,
   (newId) => {
     replyingTo.value = null;
+    editingMessage.value = null;
+    forwardingMessage.value = null;
     attachments.value = [];
     noteDraft.value = conv.value?.note || '';
     showNoteBox.value = false;
@@ -310,8 +320,81 @@ async function uploadFiles(files: File[]) {
   }
 }
 
+function startEditMessage(msg: MessageDoc) {
+  replyingTo.value = null;
+  attachments.value = [];
+  editingMessage.value = msg;
+  draft.value = msg.html || msg.text || '';
+  void nextTick(() => {
+    textareaRef.value?.focus();
+  });
+}
+
+function cancelEditMessage() {
+  editingMessage.value = null;
+  draft.value = '';
+}
+
+async function deleteMessageItem(msg: MessageDoc) {
+  if (!conv.value) return;
+  const label = msg.isOutgoing
+    ? 'Xóa tin nhắn này cho cả hai bên / mọi người trong nhóm?'
+    : 'Xóa tin nhắn này khỏi cuộc trò chuyện trên Telegram?';
+  if (!confirm(label)) return;
+
+  deletingMsgId.value = msg.telegramMsgId;
+  try {
+    await dispatchWorkerCommand(
+      'delete_message',
+      {
+        chatId: conv.value.chatId,
+        messageIds: [msg.telegramMsgId],
+        revoke: true,
+      },
+      conv.value.accountId
+    );
+    if (editingMessage.value?.telegramMsgId === msg.telegramMsgId) {
+      cancelEditMessage();
+    }
+    toast.success('Đã xóa tin nhắn trên Telegram.');
+  } catch (err) {
+    toast.error((err as Error).message);
+  } finally {
+    deletingMsgId.value = null;
+  }
+}
+
 async function sendReply() {
   if (!conv.value) return;
+
+  // Edit mode
+  if (editingMessage.value) {
+    if (!draft.value.trim()) {
+      toast.error('Nội dung tin nhắn sau khi sửa không được để trống.');
+      return;
+    }
+    sending.value = true;
+    try {
+      await dispatchWorkerCommand(
+        'edit_message',
+        {
+          chatId: conv.value.chatId,
+          messageId: editingMessage.value.telegramMsgId,
+          html: draft.value,
+        },
+        conv.value.accountId
+      );
+      editingMessage.value = null;
+      draft.value = '';
+      toast.success('Đã cập nhật nội dung tin nhắn trên Telegram.');
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      sending.value = false;
+    }
+    return;
+  }
+
   if (!draft.value.trim() && attachments.value.length === 0) return;
   sending.value = true;
   try {
@@ -454,6 +537,12 @@ function handleKeydown(ev: KeyboardEvent) {
       mentionOpen.value = false;
       return;
     }
+  }
+
+  if (ev.key === 'Escape' && editingMessage.value) {
+    ev.preventDefault();
+    cancelEditMessage();
+    return;
   }
 
   if (ev.key === 'Enter' && !ev.shiftKey) {
@@ -649,16 +738,46 @@ function handleKeydown(ev: KeyboardEvent) {
             size="sm"
           />
 
-          <!-- Reply button (outgoing left) -->
-          <button
+          <!-- Action buttons (outgoing left): Reply, Edit, Forward, Delete -->
+          <div
             v-if="msg.isOutgoing"
-            type="button"
-            class="mb-1 rounded-lg p-1.5 text-slate-500 opacity-0 transition group-hover:opacity-100 hover:bg-slate-800 hover:text-sky-400"
-            title="Quote Reply tin nhắn này"
-            @click="replyingTo = msg"
+            class="mb-1 flex items-center gap-0.5 opacity-0 transition group-hover:opacity-100"
           >
-            <Reply class="h-3.5 w-3.5" />
-          </button>
+            <button
+              type="button"
+              class="rounded-lg p-1.5 text-slate-500 hover:bg-slate-800 hover:text-sky-400"
+              title="Quote Reply"
+              @click="editingMessage = null; replyingTo = msg"
+            >
+              <Reply class="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              class="rounded-lg p-1.5 text-slate-500 hover:bg-slate-800 hover:text-amber-400"
+              title="Chỉnh sửa tin nhắn (Edit)"
+              @click="startEditMessage(msg)"
+            >
+              <Pencil class="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              class="rounded-lg p-1.5 text-slate-500 hover:bg-slate-800 hover:text-emerald-400"
+              title="Chuyển tiếp (Forward)"
+              @click="forwardingMessage = msg"
+            >
+              <Forward class="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              :disabled="deletingMsgId === msg.telegramMsgId"
+              class="rounded-lg p-1.5 text-slate-500 hover:bg-slate-800 hover:text-rose-400 disabled:opacity-50"
+              title="Xóa tin nhắn"
+              @click="deleteMessageItem(msg)"
+            >
+              <Loader2 v-if="deletingMsgId === msg.telegramMsgId" class="h-3.5 w-3.5 animate-spin" />
+              <Trash2 v-else class="h-3.5 w-3.5" />
+            </button>
+          </div>
 
           <div
             class="max-w-[72%] rounded-2xl px-3.5 py-2.5 text-sm shadow"
@@ -736,18 +855,19 @@ function handleKeydown(ev: KeyboardEvent) {
             />
 
             <div class="mt-1 flex items-center justify-end gap-1 text-[10px] opacity-70">
+              <span v-if="msg.editedAt" class="italic">đã sửa ·</span>
               <span>{{ formatDateTimeVN(msg.createdAt) }}</span>
               <CheckCheck v-if="msg.isOutgoing" class="h-3 w-3" />
             </div>
           </div>
 
-          <!-- Action buttons (incoming right): Reply + @Tag -->
+          <!-- Action buttons (incoming right): Reply, @Tag, Forward, Delete -->
           <div v-if="!msg.isOutgoing" class="mb-1 flex items-center gap-0.5 opacity-0 transition group-hover:opacity-100">
             <button
               type="button"
               class="rounded-lg p-1.5 text-slate-500 hover:bg-slate-800 hover:text-sky-400"
               title="Quote Reply tin nhắn này"
-              @click="replyingTo = msg"
+              @click="editingMessage = null; replyingTo = msg"
             >
               <Reply class="h-3.5 w-3.5" />
             </button>
@@ -759,6 +879,24 @@ function handleKeydown(ev: KeyboardEvent) {
               @click="tagMessageSender(msg)"
             >
               <AtSign class="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              class="rounded-lg p-1.5 text-slate-500 hover:bg-slate-800 hover:text-sky-300"
+              title="Chuyển tiếp (Forward)"
+              @click="forwardingMessage = msg"
+            >
+              <Forward class="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              :disabled="deletingMsgId === msg.telegramMsgId"
+              class="rounded-lg p-1.5 text-slate-500 hover:bg-slate-800 hover:text-rose-400 disabled:opacity-50"
+              title="Xóa tin nhắn"
+              @click="deleteMessageItem(msg)"
+            >
+              <Loader2 v-if="deletingMsgId === msg.telegramMsgId" class="h-3.5 w-3.5 animate-spin" />
+              <Trash2 v-else class="h-3.5 w-3.5" />
             </button>
           </div>
         </div>
@@ -845,6 +983,25 @@ function handleKeydown(ev: KeyboardEvent) {
               <span class="ml-2 font-medium text-slate-200">{{ qr.title }}</span>
               <p class="mt-0.5 truncate text-[11px] text-slate-400">{{ qr.content }}</p>
             </div>
+          </button>
+        </div>
+
+        <!-- Editing Message Banner -->
+        <div
+          v-if="editingMessage"
+          class="mb-2 flex items-center justify-between rounded-xl border-l-2 border-amber-400 bg-amber-500/10 px-3 py-1.5 text-xs"
+        >
+          <div class="min-w-0">
+            <p class="font-semibold text-amber-300">✏️ Đang chỉnh sửa tin nhắn #{{ editingMessage.telegramMsgId }}</p>
+            <p class="truncate text-slate-400">{{ editingMessage.text || '[Media caption]' }}</p>
+          </div>
+          <button
+            type="button"
+            class="ml-2 text-slate-400 hover:text-white"
+            title="Hủy chỉnh sửa (Esc)"
+            @click="cancelEditMessage"
+          >
+            <X class="h-4 w-4" />
           </button>
         </div>
 
@@ -938,15 +1095,26 @@ function handleKeydown(ev: KeyboardEvent) {
           <button
             type="button"
             :disabled="sending || (!draft.trim() && attachments.length === 0)"
-            class="flex h-10 items-center gap-1.5 rounded-xl bg-sky-500 px-4 text-sm font-semibold text-white transition hover:bg-sky-400 disabled:opacity-50"
+            class="flex h-10 items-center gap-1.5 rounded-xl px-4 text-sm font-semibold text-white transition disabled:opacity-50"
+            :class="
+              editingMessage
+                ? 'bg-amber-500 text-slate-950 hover:bg-amber-400'
+                : 'bg-sky-500 hover:bg-sky-400'
+            "
             @click="sendReply"
           >
             <Loader2 v-if="sending" class="h-4 w-4 animate-spin" />
+            <Check v-else-if="editingMessage" class="h-4 w-4" />
             <Send v-else class="h-4 w-4" />
-            <span>Gửi</span>
+            <span>{{ editingMessage ? 'Lưu sửa' : 'Gửi' }}</span>
           </button>
         </div>
       </div>
     </template>
+
+    <ForwardMessageModal
+      :message="forwardingMessage"
+      @close="forwardingMessage = null"
+    />
   </div>
 </template>

@@ -2,10 +2,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Api, errors, utils } from 'teleproto';
 import { env } from '../config/env';
+import { getDb } from '../db/firebase';
 import type { PostPayload } from '../types';
 import { accountManager } from './accountManager';
+import { detectMediaKind } from './dialogSync';
 import {
   applyVariables,
+  buildSnippet,
   entitiesToTelegramHtml,
   parseTelegramHtml,
   validateTelegramLength,
@@ -253,4 +256,135 @@ async function resolveMentionEntities(
     }
   }
   return out;
+}
+
+export async function editTelegramMessage(
+  accountId: string,
+  chatId: string,
+  messageId: number,
+  html: string
+): Promise<{ ok: true; messageId: number; text: string; html: string }> {
+  const client = accountManager.requireOnlineClient(accountId);
+  const parsed = parseTelegramHtml(html || '');
+  if (!parsed.text.trim()) {
+    throw createSendError('VALIDATION', 'Nội dung tin nhắn sau khi sửa không được để trống.');
+  }
+
+  const peer = await accountManager.resolveInputPeer(client, chatId);
+  const resolvedEntities = await resolveMentionEntities(client, parsed.entities);
+
+  try {
+    await client.editMessage(peer, {
+      message: messageId,
+      text: parsed.text,
+      formattingEntities: resolvedEntities.length > 0 ? resolvedEntities : undefined,
+    });
+
+    const syncedHtml = entitiesToTelegramHtml(parsed.text, parsed.entities);
+    const db = getDb();
+    const convId = `${accountId}__${chatId}`;
+    const now = Date.now();
+    await db
+      .collection('conversations')
+      .doc(convId)
+      .collection('messages')
+      .doc(String(messageId))
+      .set(
+        {
+          text: parsed.text,
+          html: syncedHtml,
+          editedAt: now,
+        },
+        { merge: true }
+      );
+
+    return { ok: true, messageId, text: parsed.text, html: syncedHtml };
+  } catch (err) {
+    throw normalizeTelegramError(accountId, err);
+  }
+}
+
+export async function deleteTelegramMessages(
+  accountId: string,
+  chatId: string,
+  messageIds: number[],
+  revoke = true
+): Promise<{ ok: true; deleted: number }> {
+  const client = accountManager.requireOnlineClient(accountId);
+  const peer = await accountManager.resolveInputPeer(client, chatId);
+
+  try {
+    await client.deleteMessages(peer, messageIds, { revoke });
+
+    const db = getDb();
+    const convRef = db.collection('conversations').doc(`${accountId}__${chatId}`);
+    const batch = db.batch();
+    for (const id of messageIds) {
+      batch.delete(convRef.collection('messages').doc(String(id)));
+    }
+    await batch.commit();
+
+    return { ok: true, deleted: messageIds.length };
+  } catch (err) {
+    throw normalizeTelegramError(accountId, err);
+  }
+}
+
+export async function forwardTelegramMessages(params: {
+  accountId: string;
+  fromChatId: string;
+  messageIds: number[];
+  targets: Array<{ chatId: string; topMsgId?: number | null }>;
+  dropAuthor?: boolean;
+}): Promise<{ ok: true; forwarded: number; failed: number; errors: string[] }> {
+  const { accountId, fromChatId, messageIds, targets, dropAuthor } = params;
+  const client = accountManager.requireOnlineClient(accountId);
+  const fromPeer = await accountManager.resolveInputPeer(client, fromChatId);
+
+  let forwarded = 0;
+  let failed = 0;
+  const errorList: string[] = [];
+
+  for (const target of targets) {
+    try {
+      const toPeer = await accountManager.resolveInputPeer(client, target.chatId);
+      const sentList = await client.forwardMessages(toPeer, {
+        messages: messageIds,
+        fromPeer,
+        dropAuthor: Boolean(dropAuthor),
+        topMsgId: target.topMsgId || undefined,
+      });
+
+      // Immediately sync forwarded messages into target conversation in Firestore
+      const validSent = (sentList || []).filter((m): m is Api.Message => m instanceof Api.Message);
+      if (validSent.length > 0) {
+        const first = validSent[0];
+        const text = first.message || '';
+        const html = entitiesToTelegramHtml(text, first.entities);
+        const mediaKinds = validSent.map((m) => detectMediaKind(m.media));
+        await recordOutgoingMessagesToFirestore({
+          accountId,
+          chatId: target.chatId,
+          messageIds: validSent.map((m) => m.id),
+          text,
+          html,
+          mediaKinds,
+          createdAtMs: first.date ? first.date * 1000 : Date.now(),
+        }).catch(() => undefined);
+      }
+
+      forwarded++;
+    } catch (err) {
+      failed++;
+      const normalized = normalizeTelegramError(accountId, err);
+      errorList.push(`${target.chatId}: ${normalized.message}`);
+    }
+  }
+
+  return {
+    ok: true,
+    forwarded,
+    failed,
+    errors: errorList,
+  };
 }

@@ -115,6 +115,7 @@ export interface MessageDoc {
   replyToMsgId?: number | null;
   replyPreview?: string | null;
   triggerReason?: string | null;
+  editedAt?: number | null;
   createdAt: number;
 }
 

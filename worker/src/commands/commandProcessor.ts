@@ -15,7 +15,12 @@ import {
   markAllConversationsRead,
   markConversationRead,
 } from '../telegram/inboxHandler';
-import { sendTelegramPost } from '../telegram/messageSender';
+import {
+  deleteTelegramMessages,
+  editTelegramMessage,
+  forwardTelegramMessages,
+  sendTelegramPost,
+} from '../telegram/messageSender';
 import type { CommandDoc, MediaAttachment, PostPayload, ProxyConfig } from '../types';
 
 const activeCommandIds = new Set<string>();
@@ -199,6 +204,40 @@ async function dispatchCommand(cmd: CommandDoc): Promise<Record<string, unknown>
       const res = await sendTelegramPost(accountId, chatId, postPayload);
       await markConversationRead(accountId, chatId);
       return { ...res };
+    }
+
+    case 'edit_message': {
+      const chatId = String(payload.chatId || '');
+      const messageId = Number(payload.messageId || 0);
+      const html = String(payload.html || '');
+      return await editTelegramMessage(accountId, chatId, messageId, html);
+    }
+
+    case 'delete_message': {
+      const chatId = String(payload.chatId || '');
+      const messageIds = Array.isArray(payload.messageIds)
+        ? payload.messageIds.map(Number).filter(Boolean)
+        : [];
+      const revoke = payload.revoke !== false;
+      return await deleteTelegramMessages(accountId, chatId, messageIds, revoke);
+    }
+
+    case 'forward_messages': {
+      const fromChatId = String(payload.fromChatId || '');
+      const messageIds = Array.isArray(payload.messageIds)
+        ? payload.messageIds.map(Number).filter(Boolean)
+        : [];
+      const targets = Array.isArray(payload.targets)
+        ? (payload.targets as Array<{ chatId: string; topMsgId?: number | null }>)
+        : [];
+      const dropAuthor = Boolean(payload.dropAuthor);
+      return await forwardTelegramMessages({
+        accountId,
+        fromChatId,
+        messageIds,
+        targets,
+        dropAuthor,
+      });
     }
 
     case 'mark_read': {
