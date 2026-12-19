@@ -1,4 +1,4 @@
-import { getDb } from '../db/firebase';
+import { getDb, isQuotaError, markFirestoreQuotaExceeded } from '../db/firebase';
 import { executeCampaignById } from '../scheduler/recurringEngine';
 import { accountManager } from '../telegram/accountManager';
 import {
@@ -70,15 +70,25 @@ async function processCommand(cmd: CommandDoc): Promise<void> {
     );
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    console.warn(`[Commands] Lỗi thực thi ${cmd.type}:`, message);
-    await ref.set(
-      {
-        status: 'error',
-        error: message,
-        updatedAt: Date.now(),
-      },
-      { merge: true }
-    );
+    if (isQuotaError(err)) {
+      markFirestoreQuotaExceeded();
+    } else {
+      console.warn(`[Commands] Lỗi thực thi ${cmd.type}:`, message);
+    }
+    try {
+      await ref.set(
+        {
+          status: 'error',
+          error: message,
+          updatedAt: Date.now(),
+        },
+        { merge: true }
+      );
+    } catch (writeErr) {
+      if (isQuotaError(writeErr)) {
+        markFirestoreQuotaExceeded();
+      }
+    }
   } finally {
     activeCommandIds.delete(cmd.id);
   }

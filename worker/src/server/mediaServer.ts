@@ -6,7 +6,7 @@ import cors from 'cors';
 import multer from 'multer';
 import { Api } from 'teleproto';
 import { env } from '../config/env';
-import { getAuth } from '../db/firebase';
+import { getAuth, isFirestoreQuotaExceeded } from '../db/firebase';
 import { accountManager } from '../telegram/accountManager';
 import { entityHasPhoto } from '../telegram/dialogSync';
 import type { MediaAttachment } from '../types';
@@ -98,6 +98,7 @@ export function startMediaServer(): void {
       ok: true,
       workerOnline: true,
       accountsConnected: accountManager.getConnectedCount(),
+      firestoreQuotaExceeded: isFirestoreQuotaExceeded(),
       timestamp: Date.now(),
     });
   });

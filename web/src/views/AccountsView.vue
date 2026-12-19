@@ -135,9 +135,20 @@ async function toggleDialogMute(accountId: string, chatId: string, nextMuted: bo
         </button>
       </div>
 
+      <!-- Firestore Quota Exceeded Banner -->
+      <div
+        v-if="accountsStore.firestoreQuotaExceeded"
+        class="rounded-2xl border border-rose-500/40 bg-rose-500/10 p-4 text-xs text-rose-200"
+      >
+        <p class="font-bold">⚠️ Firebase Firestore đã chạm hạn mức miễn phí trong ngày (RESOURCE_EXHAUSTED).</p>
+        <p class="mt-1 leading-relaxed text-rose-200/85">
+          {{ accountsStore.workerHealthOnline ? 'Node.js Worker vẫn đang chạy cục bộ, nhưng ' : '' }}Firebase Spark (miễn phí) chỉ cho 50.000 lượt đọc & 20.000 lượt ghi/ngày. Bạn có thể nâng cấp lên gói <b>Blaze (Pay as you go)</b> trên Firebase Console để mở khóa ngay (vẫn miễn phí 50k đọc + 20k ghi/ngày), hoặc đợi tới <b>15:00 giờ VN</b> để Google tự reset hạn mức.
+        </p>
+      </div>
+
       <!-- Worker Offline Banner -->
       <div
-        v-if="!accountsStore.isWorkerOnline"
+        v-else-if="!accountsStore.isWorkerOnline"
         class="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 text-xs text-amber-200"
       >
         <p class="font-bold">⚠️ Node.js Worker hiện chưa chạy (hoặc mất kết nối Firebase).</p>

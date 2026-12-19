@@ -10,7 +10,7 @@ import {
   updateDoc,
   type Unsubscribe,
 } from 'firebase/firestore';
-import { db } from '@/config/firebase';
+import { db, getWorkerBaseUrl } from '@/config/firebase';
 import type {
   AccountDoc,
   DialogDoc,
@@ -35,14 +35,60 @@ export const useAccountsStore = defineStore('accounts', () => {
   const accounts = ref<AccountDoc[]>([]);
   const accountOrder = ref<string[]>(readCachedOrder());
   const workerHeartbeat = ref<WorkerHeartbeatDoc>({ online: false });
+  const workerHealthOnline = ref(false);
+  const firestoreQuotaExceeded = ref(false);
+  const nowTick = ref(Date.now());
   const dialogsByAccount = ref<Record<string, DialogDoc[]>>({});
   const nativeScheduledByAccount = ref<Record<string, NativeScheduledItem[]>>({});
 
   let unsubAccounts: Unsubscribe | null = null;
   let unsubHeartbeat: Unsubscribe | null = null;
   let unsubUiSettings: Unsubscribe | null = null;
+  let healthPollTimer: number | null = null;
   const dialogUnsubs = new Map<string, Unsubscribe>();
   const nativeUnsubs = new Map<string, Unsubscribe>();
+
+  function handleFirestoreError(err: unknown) {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code)
+        : '';
+    const msg = err instanceof Error ? err.message : String(err || '');
+    if (
+      code === 'resource-exhausted' ||
+      msg.includes('RESOURCE_EXHAUSTED') ||
+      msg.includes('Quota exceeded')
+    ) {
+      firestoreQuotaExceeded.value = true;
+    }
+  }
+
+  async function probeWorkerHealth() {
+    nowTick.value = Date.now();
+    try {
+      const controller = new AbortController();
+      const t = window.setTimeout(() => controller.abort(), 3000);
+      const res = await fetch(`${getWorkerBaseUrl()}/api/health`, {
+        signal: controller.signal,
+      });
+      window.clearTimeout(t);
+      if (!res.ok) {
+        workerHealthOnline.value = false;
+        return;
+      }
+      const data = (await res.json()) as {
+        ok?: boolean;
+        workerOnline?: boolean;
+        firestoreQuotaExceeded?: boolean;
+      };
+      workerHealthOnline.value = Boolean(data.ok && data.workerOnline !== false);
+      if (data.firestoreQuotaExceeded) {
+        firestoreQuotaExceeded.value = true;
+      }
+    } catch {
+      workerHealthOnline.value = false;
+    }
+  }
 
   const orderedAccounts = computed(() => {
     if (accountOrder.value.length === 0) return accounts.value;
@@ -58,8 +104,10 @@ export const useAccountsStore = defineStore('accounts', () => {
 
   const isWorkerOnline = computed(() => {
     const hb = workerHeartbeat.value;
-    if (!hb.online || !hb.lastHeartbeatAt) return false;
-    return Date.now() - hb.lastHeartbeatAt < 260_000;
+    const heartbeatFresh = Boolean(
+      hb.online && hb.lastHeartbeatAt && nowTick.value - hb.lastHeartbeatAt < 260_000
+    );
+    return heartbeatFresh || workerHealthOnline.value;
   });
 
   const onlineAccounts = computed(() =>
@@ -71,20 +119,36 @@ export const useAccountsStore = defineStore('accounts', () => {
       unsubAccounts = onSnapshot(
         query(collection(db, 'accounts'), orderBy('nick', 'asc')),
         (snap) => {
+          if (!snap.metadata.fromCache) {
+            firestoreQuotaExceeded.value = false;
+          }
           accounts.value = snap.docs.map((d) => ({
             id: d.id,
             ...(d.data() as Omit<AccountDoc, 'id'>),
           }));
-        }
+        },
+        handleFirestoreError
       );
     }
 
     if (!unsubHeartbeat) {
-      unsubHeartbeat = onSnapshot(doc(db, 'system', 'worker'), (snap) => {
-        if (snap.exists()) {
-          workerHeartbeat.value = snap.data() as WorkerHeartbeatDoc;
-        }
-      });
+      unsubHeartbeat = onSnapshot(
+        doc(db, 'system', 'worker'),
+        (snap) => {
+          if (snap.exists()) {
+            workerHeartbeat.value = snap.data() as WorkerHeartbeatDoc;
+            nowTick.value = Date.now();
+          }
+        },
+        handleFirestoreError
+      );
+    }
+
+    if (!healthPollTimer) {
+      void probeWorkerHealth();
+      healthPollTimer = window.setInterval(() => {
+        void probeWorkerHealth();
+      }, 30_000);
     }
 
     if (!unsubUiSettings) {
@@ -107,6 +171,10 @@ export const useAccountsStore = defineStore('accounts', () => {
     unsubHeartbeat = null;
     unsubUiSettings?.();
     unsubUiSettings = null;
+    if (healthPollTimer) {
+      window.clearInterval(healthPollTimer);
+      healthPollTimer = null;
+    }
     for (const u of dialogUnsubs.values()) u();
     dialogUnsubs.clear();
     for (const u of nativeUnsubs.values()) u();
@@ -201,7 +269,10 @@ export const useAccountsStore = defineStore('accounts', () => {
     accountOrder,
     onlineAccounts,
     workerHeartbeat,
+    workerHealthOnline,
+    firestoreQuotaExceeded,
     isWorkerOnline,
+    handleFirestoreError,
     dialogsByAccount,
     nativeScheduledByAccount,
     start,

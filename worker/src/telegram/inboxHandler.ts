@@ -5,6 +5,9 @@ import {
   dispatchPushNotification,
   getDb,
   getNotificationSettings,
+  isFirestoreQuotaExceeded,
+  isQuotaError,
+  markFirestoreQuotaExceeded,
 } from '../db/firebase';
 import { localVault } from '../db/localStore';
 import { accountManager } from './accountManager';
@@ -40,7 +43,8 @@ export function attachInboxListener(accountId: string, client: TelegramClient): 
         await handleIncomingMessage(accountId, client, event);
       } catch (err) {
         const msg = (err as Error).message || String(err);
-        if (msg.includes('RESOURCE_EXHAUSTED')) {
+        if (isQuotaError(err)) {
+          markFirestoreQuotaExceeded();
           if (Date.now() - lastQuotaWarnAt > 60_000) {
             lastQuotaWarnAt = Date.now();
             console.warn('[Inbox] ⚠️ Firestore tạm hết hạn mức (RESOURCE_EXHAUSTED). Tạm bỏ qua ghi cho tới khi quota phục hồi.');
@@ -155,6 +159,9 @@ async function handleIncomingMessage(
 
   // Skip untargeted noisy chatter in unwatched groups to protect Firestore free quota
   if (!triggerReason) return;
+
+  // Avoid piling up 600s Firestore retries while quota cooldown is active
+  if (isFirestoreQuotaExceeded()) return;
 
   const chat = await msg.getChat().catch(() => undefined);
   const sender = await msg.getSender().catch(() => undefined);

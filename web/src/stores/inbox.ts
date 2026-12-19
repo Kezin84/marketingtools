@@ -16,6 +16,7 @@ import {
 } from 'firebase/firestore';
 import { getToken } from 'firebase/messaging';
 import { db, getFirebaseMessaging } from '@/config/firebase';
+import { useAccountsStore } from '@/stores/accounts';
 import type {
   ConversationDoc,
   MessageDoc,
@@ -105,9 +106,11 @@ export const useInboxStore = defineStore('inbox', () => {
   });
 
   function start(): void {
+    const accountsStore = useAccountsStore();
+
     if (!unsubConvs) {
       unsubConvs = onSnapshot(
-        query(collection(db, 'conversations'), orderBy('lastMessageAt', 'desc'), limit(500)),
+        query(collection(db, 'conversations'), orderBy('lastMessageAt', 'desc'), limit(150)),
         (snap) => {
           const next = snap.docs.map((d) => ({
             id: d.id,
@@ -129,19 +132,21 @@ export const useInboxStore = defineStore('inbox', () => {
           }
           initialConvsLoaded = true;
           conversations.value = next;
-        }
+        },
+        (err) => accountsStore.handleFirestoreError(err)
       );
     }
 
     if (!unsubUnread) {
       unsubUnread = onSnapshot(
-        query(collection(db, 'conversations'), where('unreadCount', '>', 0)),
+        query(collection(db, 'conversations'), where('unreadCount', '>', 0), limit(200)),
         (snap) => {
           unreadConversations.value = snap.docs.map((d) => ({
             id: d.id,
             ...(d.data() as Omit<ConversationDoc, 'id'>),
           }));
-        }
+        },
+        (err) => accountsStore.handleFirestoreError(err)
       );
     }
 

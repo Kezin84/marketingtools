@@ -84,19 +84,35 @@ async function handleSignOut() {
       <div
         class="flex items-center justify-between rounded-xl border px-3 py-2.5 text-xs"
         :class="
-          accountsStore.isWorkerOnline
-            ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-            : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+          accountsStore.firestoreQuotaExceeded
+            ? 'border-rose-500/40 bg-rose-500/10 text-rose-300'
+            : accountsStore.isWorkerOnline
+              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+              : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+        "
+        :title="
+          accountsStore.firestoreQuotaExceeded
+            ? 'Firebase Firestore đã hết hạn mức miễn phí ngày (RESOURCE_EXHAUSTED). Nâng cấp Blaze hoặc đợi 15:00 giờ VN để reset.'
+            : ''
         "
       >
-        <div class="flex items-center gap-2">
-          <Wifi v-if="accountsStore.isWorkerOnline" class="h-4 w-4 shrink-0" />
+        <div class="flex min-w-0 items-center gap-2">
+          <Wifi
+            v-if="accountsStore.isWorkerOnline && !accountsStore.firestoreQuotaExceeded"
+            class="h-4 w-4 shrink-0"
+          />
           <WifiOff v-else class="h-4 w-4 shrink-0" />
-          <span class="font-medium">
-            {{ accountsStore.isWorkerOnline ? 'Worker Online' : 'Worker Offline' }}
+          <span class="truncate font-medium">
+            {{
+              accountsStore.firestoreQuotaExceeded
+                ? 'Hết Quota Firebase'
+                : accountsStore.isWorkerOnline
+                  ? 'Worker Online'
+                  : 'Worker Offline'
+            }}
           </span>
         </div>
-        <span class="rounded-md bg-slate-950/50 px-2 py-0.5 font-semibold">
+        <span class="shrink-0 rounded-md bg-slate-950/50 px-2 py-0.5 font-semibold">
           {{ accountsStore.onlineAccounts.length }}/{{ accountsStore.accounts.length }} acc
         </span>
       </div>

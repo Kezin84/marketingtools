@@ -1,8 +1,13 @@
 import os from 'node:os';
 import {
+  clearFirestoreQuotaExceeded,
   getDb,
   hasServiceAccountFile,
   initFirebaseAdmin,
+  isFirestoreQuotaExceeded,
+  isQuotaError,
+  markFirestoreQuotaExceeded,
+  watchFcmTokens,
   watchNotificationSettings,
 } from './db/firebase';
 import { localVault } from './db/localStore';
@@ -47,57 +52,88 @@ async function main(): Promise<void> {
   initFirebaseAdmin();
   const db = getDb();
 
-  // 3. Attach realtime Inbox listener & auto-sync only if local cache has never synced this account
+  const withTimeout = <T>(promise: Promise<T>, ms: number, label: string): Promise<T> =>
+    Promise.race([
+      promise,
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error(`${label} timeout (${ms}ms)`)), ms)
+      ),
+    ]);
+
+  // Prevent background Firestore retry timeouts from crashing the 11-account MTProto Worker
+  process.on('unhandledRejection', (reason) => {
+    if (isQuotaError(reason)) {
+      markFirestoreQuotaExceeded();
+      return;
+    }
+    console.warn('[Worker] Unhandled promise rejection (kept alive):', (reason as Error)?.message || reason);
+  });
+
+  // 3. Start local/Cloudflare Tunnel Media Proxy & Health Server FIRST (never blocked by Firestore quota!)
+  startMediaServer();
+
+  // 4. Attach realtime Inbox listener & auto-sync only if local cache has never synced this account
   accountManager.onClientConnected((accountId, client) => {
     attachInboxListener(accountId, client);
     const lastSyncedLocal = getAccountLastSyncedAtLocal(accountId);
     if (lastSyncedLocal === 0) {
       setTimeout(() => {
         syncAccountDialogs(accountId, 200).catch((err) => {
-          console.warn(`[AutoSync][${accountId}] Lỗi đồng bộ hội thoại:`, (err as Error).message);
+          if (isQuotaError(err)) markFirestoreQuotaExceeded();
+          else console.warn(`[AutoSync][${accountId}] Lỗi đồng bộ hội thoại:`, (err as Error).message);
         });
       }, 2000);
     }
   });
 
-  // 4. Sync safe public metadata of all accounts to Firestore
-  await accountManager.syncAllPublicDocs().catch((err) => {
-    console.warn('[Firestore] Tạm không đồng bộ được accounts metadata lúc khởi động:', (err as Error).message);
-  });
-
-  // 5. Watch notification settings & start command queue listener
+  // 5. Watch notification settings, RAM-cached FCM tokens & command queue listener
   const unsubSettings = watchNotificationSettings();
+  const unsubFcmTokens = watchFcmTokens();
   const unsubCommands = startCommandListener();
 
-  // 6. Start local/Cloudflare Tunnel Media Proxy & Upload Server
-  startMediaServer();
+  // 6. Sync safe public metadata of all accounts to Firestore (non-blocking if Firestore quota exceeded)
+  withTimeout(accountManager.syncAllPublicDocs(), 10_000, 'syncAllPublicDocs').catch((err) => {
+    if (isQuotaError(err)) {
+      markFirestoreQuotaExceeded();
+    } else {
+      console.warn('[Firestore] Tạm không đồng bộ được accounts metadata lúc khởi động:', (err as Error).message);
+    }
+  });
 
   // 7. Start Worker heartbeat to Firestore so Web UI knows Worker is online
   const updateHeartbeat = async (online: boolean) => {
+    if (online && isFirestoreQuotaExceeded()) return;
     try {
-      await db.collection('system').doc('worker').set(
-        {
-          online,
-          hostname: os.hostname(),
-          accountsTotal: localVault.getAll().length,
-          accountsConnected: accountManager.getConnectedCount(),
-          lastHeartbeatAt: Date.now(),
-        },
-        { merge: true }
+      await withTimeout(
+        db.collection('system').doc('worker').set(
+          {
+            online,
+            hostname: os.hostname(),
+            accountsTotal: localVault.getAll().length,
+            accountsConnected: accountManager.getConnectedCount(),
+            lastHeartbeatAt: Date.now(),
+          },
+          { merge: true }
+        ),
+        10_000,
+        'updateHeartbeat'
       );
-    } catch {
-      // Ignore transient network errors
+      clearFirestoreQuotaExceeded();
+    } catch (err) {
+      if (isQuotaError(err)) {
+        markFirestoreQuotaExceeded();
+      }
     }
   };
 
-  await updateHeartbeat(true);
+  void updateHeartbeat(true);
   const heartbeatTimer = setInterval(() => {
     void updateHeartbeat(true);
   }, 120_000);
 
   // 8. Connect saved Telegram accounts gently (staggered) & start recurring scheduler
   await accountManager.connectSavedAccountsStaggered();
-  await updateHeartbeat(true);
+  void updateHeartbeat(true);
   startRecurringScheduler();
 
   // Graceful shutdown
@@ -106,6 +142,7 @@ async function main(): Promise<void> {
     clearInterval(heartbeatTimer);
     stopRecurringScheduler();
     unsubSettings();
+    unsubFcmTokens();
     unsubCommands();
     await updateHeartbeat(false);
     await accountManager.shutdownAll();

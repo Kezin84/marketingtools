@@ -68,6 +68,57 @@ let cachedNotifSettings: NotificationSettings = {
   alertBotChatId: env.alertBotChatId,
 };
 
+let cachedFcmTokens: Array<{ id: string; token: string }> = [];
+let firestoreQuotaExceededUntil = 0;
+
+export function isQuotaError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err || '');
+  const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code?: unknown }).code) : '';
+  return (
+    msg.includes('RESOURCE_EXHAUSTED') ||
+    msg.includes('Quota exceeded') ||
+    code === '8' ||
+    code === 'resource-exhausted'
+  );
+}
+
+export function markFirestoreQuotaExceeded(cooldownMs = 120_000): void {
+  const wasActive = Date.now() < firestoreQuotaExceededUntil;
+  firestoreQuotaExceededUntil = Math.max(firestoreQuotaExceededUntil, Date.now() + cooldownMs);
+  if (!wasActive) {
+    console.warn(
+      '[Firestore] ⚠️ Đã chạm hạn mức miễn phí ngày (RESOURCE_EXHAUSTED). Tạm giảm ghi Firestore trong 2 phút và giữ Worker hoạt động bình thường.'
+    );
+  }
+}
+
+export function clearFirestoreQuotaExceeded(): void {
+  firestoreQuotaExceededUntil = 0;
+}
+
+export function isFirestoreQuotaExceeded(): boolean {
+  return Date.now() < firestoreQuotaExceededUntil;
+}
+
+export function watchFcmTokens(): () => void {
+  const db = getDb();
+  return db.collection('fcm_tokens').onSnapshot(
+    (snap) => {
+      clearFirestoreQuotaExceeded();
+      cachedFcmTokens = snap.docs
+        .map((d) => ({ id: d.id, token: String(d.data().token || '') }))
+        .filter((t) => t.token.length > 10);
+    },
+    (err) => {
+      if (isQuotaError(err)) {
+        markFirestoreQuotaExceeded();
+      } else {
+        console.warn('[FCM] Failed to watch fcm_tokens:', err.message);
+      }
+    }
+  );
+}
+
 export function getNotificationSettings(): NotificationSettings {
   return cachedNotifSettings;
 }
@@ -98,7 +149,11 @@ export function watchNotificationSettings(): () => void {
         };
       },
       (err) => {
-        console.warn('[Settings] Failed to watch notifications doc:', err.message);
+        if (isQuotaError(err)) {
+          markFirestoreQuotaExceeded();
+        } else {
+          console.warn('[Settings] Failed to watch notifications doc:', err.message);
+        }
       }
     );
 }
@@ -112,12 +167,9 @@ export async function dispatchPushNotification(params: {
 }): Promise<void> {
   const db = getDb();
 
-  // 1. Send FCM Web Push to all registered browser tokens
+  // 1. Send FCM Web Push using RAM-cached tokens (0 Firestore reads per incoming message!)
   try {
-    const tokensSnap = await db.collection('fcm_tokens').get();
-    const tokens = tokensSnap.docs
-      .map((d) => ({ id: d.id, token: String(d.data().token || '') }))
-      .filter((t) => t.token.length > 10);
+    const tokens = cachedFcmTokens;
 
     if (tokens.length > 0) {
       const response = await getMessaging().sendEachForMulticast({
@@ -149,7 +201,11 @@ export async function dispatchPushNotification(params: {
       });
     }
   } catch (err) {
-    console.warn('[FCM] Push skipped/failed:', (err as Error).message);
+    if (isQuotaError(err)) {
+      markFirestoreQuotaExceeded();
+    } else {
+      console.warn('[FCM] Push skipped/failed:', (err as Error).message);
+    }
   }
 
   // 2. Optional personal Telegram Bot alert forwarding
