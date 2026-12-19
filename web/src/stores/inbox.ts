@@ -26,6 +26,7 @@ import { playNotificationChime } from '@/utils/sound';
 
 export const useInboxStore = defineStore('inbox', () => {
   const conversations = ref<ConversationDoc[]>([]);
+  const unreadConversations = ref<ConversationDoc[]>([]);
   const conversationsByAccount = ref<Record<string, ConversationDoc[]>>({});
   const activeConversationId = ref<string | null>(null);
   const messages = ref<MessageDoc[]>([]);
@@ -48,6 +49,7 @@ export const useInboxStore = defineStore('inbox', () => {
   const fcmStatus = ref<'idle' | 'enabled' | 'unsupported' | 'denied'>('idle');
 
   let unsubConvs: Unsubscribe | null = null;
+  let unsubUnread: Unsubscribe | null = null;
   let unsubMsgs: Unsubscribe | null = null;
   let unsubQuickReplies: Unsubscribe | null = null;
   let unsubSettings: Unsubscribe | null = null;
@@ -55,8 +57,7 @@ export const useInboxStore = defineStore('inbox', () => {
   let initialConvsLoaded = false;
   const lastSeenTimestamps = new Map<string, number>();
 
-  function isConversationMuted(c: Pick<ConversationDoc, 'muted' | 'muteUntil' | 'archived'>): boolean {
-    if (c.archived && notifSettings.value.muteArchive) return true;
+  function isChatMutedOnly(c: Pick<ConversationDoc, 'muted' | 'muteUntil'>): boolean {
     if (!c.muted) return false;
     if (c.muteUntil && c.muteUntil > 0 && c.muteUntil < Math.floor(Date.now() / 1000)) {
       return false;
@@ -64,17 +65,29 @@ export const useInboxStore = defineStore('inbox', () => {
     return true;
   }
 
+  function isConversationMuted(c: Pick<ConversationDoc, 'muted' | 'muteUntil' | 'archived'>): boolean {
+    if (c.archived && notifSettings.value.muteArchive) return true;
+    return isChatMutedOnly(c);
+  }
+
+  /** Only unmuted conversations outside Archive (Main) count toward unread numbers & red badges */
+  function shouldCountUnread(c: Pick<ConversationDoc, 'muted' | 'muteUntil' | 'archived'>): boolean {
+    if (c.archived) return false;
+    if (isChatMutedOnly(c)) return false;
+    return true;
+  }
+
   const totalUnread = computed(() =>
-    conversations.value.reduce((acc, c) => {
-      if (isConversationMuted(c)) return acc;
+    unreadConversations.value.reduce((acc, c) => {
+      if (!shouldCountUnread(c)) return acc;
       return acc + (c.unreadCount || 0);
     }, 0)
   );
 
   const unreadByAccount = computed(() => {
     const map: Record<string, number> = {};
-    for (const c of conversations.value) {
-      if (isConversationMuted(c)) continue;
+    for (const c of unreadConversations.value) {
+      if (!shouldCountUnread(c)) continue;
       map[c.accountId] = (map[c.accountId] || 0) + (c.unreadCount || 0);
     }
     return map;
@@ -116,6 +129,18 @@ export const useInboxStore = defineStore('inbox', () => {
           }
           initialConvsLoaded = true;
           conversations.value = next;
+        }
+      );
+    }
+
+    if (!unsubUnread) {
+      unsubUnread = onSnapshot(
+        query(collection(db, 'conversations'), where('unreadCount', '>', 0)),
+        (snap) => {
+          unreadConversations.value = snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<ConversationDoc, 'id'>),
+          }));
         }
       );
     }
@@ -167,6 +192,8 @@ export const useInboxStore = defineStore('inbox', () => {
   function stop(): void {
     unsubConvs?.();
     unsubConvs = null;
+    unsubUnread?.();
+    unsubUnread = null;
     unsubMsgs?.();
     unsubMsgs = null;
     unsubQuickReplies?.();
@@ -323,6 +350,7 @@ export const useInboxStore = defineStore('inbox', () => {
     totalUnread,
     unreadByAccount,
     isConversationMuted,
+    shouldCountUnread,
     start,
     stop,
     watchAccountConversations,

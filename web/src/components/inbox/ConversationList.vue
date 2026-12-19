@@ -75,14 +75,12 @@ const accountScopedConvs = computed(() => {
 
 const archivedSummary = computed(() => {
   const archivedList = accountScopedConvs.value.filter((c) => Boolean(c.archived));
-  const unread = archivedList.reduce((acc, c) => acc + (c.unreadCount || 0), 0);
   const previewNames = archivedList
     .slice(0, 3)
     .map((c) => c.chatTitle)
     .join(', ');
   return {
     count: archivedList.length,
-    unread,
     previewNames,
   };
 });
@@ -95,7 +93,9 @@ const filteredConversations = computed(() => {
       if (folderView.value === 'main' && isArchived) return false;
       if (folderView.value === 'archived' && !isArchived) return false;
     }
-    if (activeTab.value === 'unread' && !(c.unreadCount > 0)) return false;
+    if (activeTab.value === 'unread' && !(c.unreadCount > 0 && inboxStore.shouldCountUnread(c))) {
+      return false;
+    }
     if (activeTab.value === 'dm' && c.chatType !== 'private') return false;
     if (activeTab.value === 'mention_reply' && c.category !== 'mention_reply' && !(c.unreadMentionsCount && c.unreadMentionsCount > 0)) {
       return false;
@@ -392,12 +392,6 @@ async function openDialogInInbox(chatId: string) {
                 title="Đã tắt thông báo mục Archive"
               />
             </span>
-            <span
-              v-if="archivedSummary.unread > 0"
-              class="rounded-full bg-slate-600 px-2 py-0.5 text-[10px] font-bold text-white"
-            >
-              {{ archivedSummary.unread }}
-            </span>
           </div>
           <p class="mt-0.5 truncate text-[11px] text-slate-400">
             {{ archivedSummary.count }} cuộc trò chuyện · {{ archivedSummary.previewNames }}
@@ -497,7 +491,10 @@ async function openDialogInInbox(chatId: string) {
               </span>
               {{ conv.lastMessageText || '...' }}
             </p>
-            <div class="flex shrink-0 items-center gap-1">
+            <div
+              v-if="inboxStore.shouldCountUnread(conv)"
+              class="flex shrink-0 items-center gap-1"
+            >
               <span
                 v-if="conv.unreadMentionsCount && conv.unreadMentionsCount > 0"
                 class="flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[10px] font-bold text-slate-950"
@@ -507,8 +504,7 @@ async function openDialogInInbox(chatId: string) {
               </span>
               <span
                 v-if="conv.unreadCount > 0"
-                class="rounded-full px-1.5 py-0.5 text-[10px] font-bold text-white"
-                :class="inboxStore.isConversationMuted(conv) ? 'bg-slate-600' : 'bg-red-500'"
+                class="rounded-full bg-red-500 px-1.5 py-0.5 text-[10px] font-bold text-white"
               >
                 {{ conv.unreadCount }}
               </span>
