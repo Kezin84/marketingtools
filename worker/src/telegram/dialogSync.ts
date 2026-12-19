@@ -119,15 +119,13 @@ export async function syncAccountDialogs(
   const accountNick = vaultAcc?.nick || accountId;
   const accountColor = vaultAcc?.color || '#0ea5e9';
 
-  // Preserve user-configured watchInbox & tags on existing dialogs
-  const existingSnap = await dialogsRef.get();
-  const preserved = new Map<string, { watchInbox: boolean; tags: string[] }>();
-  for (const doc of existingSnap.docs) {
-    const d = doc.data();
-    preserved.set(doc.id, {
-      watchInbox: Boolean(d.watchInbox),
-      tags: Array.isArray(d.tags) ? d.tags.map(String) : [],
-    });
+  // Preserve watchInbox from local RAM/disk cache (0 Firestore reads on sync!)
+  const preservedWatch = new Map<string, boolean>();
+  for (const [key, val] of dialogMetaCache.entries()) {
+    if (key.startsWith(`${accountId}__`)) {
+      const cid = key.slice(accountId.length + 2);
+      preservedWatch.set(cid, Boolean(val.watchInbox));
+    }
   }
 
   // Fetch Main (bên ngoài) and Archive (lưu trữ) separately so neither truncates the other!
@@ -225,8 +223,8 @@ export async function syncAccountDialogs(
     );
     const muteUntil = muted ? rawMuteUntil ?? 2147483647 : null;
     const title = dialog.title || dialog.name || chatId;
-    const unreadCount = dialog.unreadCount || 0;
-    const unreadMentionsCount = dialog.unreadMentionsCount || 0;
+    const unreadCount = archived || muted ? 0 : dialog.unreadCount || 0;
+    const unreadMentionsCount = archived || muted ? 0 : dialog.unreadMentionsCount || 0;
 
     // Extract latest message snippet & timestamp directly from Telegram Dialog object
     const lastMsg = dialog.message instanceof Api.Message ? dialog.message : undefined;
@@ -242,8 +240,7 @@ export async function syncAccountDialogs(
     const lastMessageOut = Boolean(lastMsg?.out);
     const lastMessageSender = lastMessageOut ? accountNick : title;
 
-    const oldMeta = preserved.get(chatId);
-    const watchInbox = oldMeta?.watchInbox ?? false;
+    const watchInbox = preservedWatch.get(chatId) ?? false;
 
     setCachedDialogMeta(accountId, chatId, {
       archived,
@@ -276,7 +273,7 @@ export async function syncAccountDialogs(
       lastMessageAt,
       lastMessageText,
       watchInbox,
-      tags: oldMeta?.tags ?? [],
+      tags: [],
       updatedAt: Date.now(),
     };
 

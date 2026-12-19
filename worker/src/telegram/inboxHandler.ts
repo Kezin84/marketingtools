@@ -80,6 +80,16 @@ async function handleIncomingMessage(
     meta?.muted && (!meta.muteUntil || meta.muteUntil > nowSec)
   );
 
+  // Immediately skip all incoming junk in Archive (0 RPC calls, 0 Firestore reads/writes)
+  if (isArchived && !isOutgoing && !meta?.watchInbox && !isChatRecentlyOpened(accountId, chatId)) {
+    return;
+  }
+
+  // Also skip noisy incoming group messages from muted groups (unless explicitly watchlisted or currently open)
+  if (!isPrivate && isMuted && !isOutgoing && !meta?.watchInbox && !isChatRecentlyOpened(accountId, chatId)) {
+    return;
+  }
+
   let triggerReason:
     | 'dm'
     | 'reply'
