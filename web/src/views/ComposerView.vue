@@ -10,13 +10,16 @@ import {
   FileText,
   Hash,
   Info,
+  Layers,
   Loader2,
   PanelRightClose,
   PanelRightOpen,
+  Plus,
   Repeat,
   RotateCcw,
   Search,
   Send,
+  StopCircle,
   Trash2,
   X,
 } from 'lucide-vue-next';
@@ -50,10 +53,46 @@ const invertMedia = ref(false);
 // Multi-account selected targets
 const targets = ref<CampaignTarget[]>([]);
 
+function todayLocalDateInput(): string {
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
 // Dispatch mode: now | native_schedule | recurring_campaign
 const dispatchMode = ref<'now' | 'native_schedule' | 'recurring_campaign'>('native_schedule');
+const nativeSubMode = ref<'single' | 'batch'>('single');
 const nativeDateTime = ref(toLocalDateTimeInput(new Date(Date.now() + 30 * 60_000)));
 const nativeRepeatSec = ref<number>(0);
+
+// Batch Multi-Slot Native Schedule state (pushes multiple slots directly to Telegram Scheduled Messages!)
+const batchPresetTimes = [
+  '07:30',
+  '08:30',
+  '10:00',
+  '11:30',
+  '12:00',
+  '14:00',
+  '16:00',
+  '18:00',
+  '20:00',
+  '21:30',
+] as const;
+const batchDayPresets = [
+  { days: 1, label: 'Hôm nay (1 ngày)' },
+  { days: 3, label: '3 ngày' },
+  { days: 5, label: '5 ngày' },
+  { days: 7, label: '7 ngày' },
+  { days: 14, label: '14 ngày' },
+] as const;
+const batchTimes = ref<string[]>(['08:30', '12:00', '18:00', '20:00']);
+const customBatchTime = ref('09:00');
+const batchStartDate = ref(todayLocalDateInput());
+const batchDaysCount = ref<number>(3);
+const batchJitterMin = ref<number>(0);
+const excludedSlotKeys = ref<string[]>([]);
+const batchProgress = ref<{ done: number; total: number; ok: number; failed: number } | null>(null);
+const batchCancelRequested = ref(false);
 
 // Recurring campaign fields
 const campaignName = ref('');
@@ -178,15 +217,93 @@ const charLimit = computed(() =>
 );
 const isOverLimit = computed(() => plainLength.value > charLimit.value);
 
+interface NativeBatchSlot {
+  key: string;
+  dateMs: number;
+  label: string;
+}
+
+const generatedBatchSlots = computed<NativeBatchSlot[]>(() => {
+  if (!batchStartDate.value || batchTimes.value.length === 0) return [];
+  const [yr, mo, dy] = batchStartDate.value.split('-').map(Number);
+  if (!yr || !mo || !dy) return [];
+  const days = Math.min(30, Math.max(1, Number(batchDaysCount.value || 1)));
+  const minFutureMs = Date.now() + 2 * 60_000;
+  const sortedTimes = [...new Set(batchTimes.value)].sort();
+  const excluded = new Set(excludedSlotKeys.value);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const slots: NativeBatchSlot[] = [];
+
+  for (let offset = 0; offset < days; offset++) {
+    for (const timeStr of sortedTimes) {
+      const [hh, mm] = timeStr.split(':').map(Number);
+      if (!Number.isFinite(hh) || !Number.isFinite(mm)) continue;
+      const d = new Date(yr, mo - 1, dy + offset, hh, mm, 0, 0);
+      const ms = d.getTime();
+      if (ms < minFutureMs) continue;
+      const key = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(hh)}:${pad(mm)}`;
+      if (excluded.has(key)) continue;
+      slots.push({
+        key,
+        dateMs: ms,
+        label: `${pad(d.getDate())}/${pad(d.getMonth() + 1)} ${pad(hh)}:${pad(mm)}`,
+      });
+    }
+  }
+  return slots;
+});
+
+const totalBatchNativeJobs = computed(
+  () => generatedBatchSlots.value.length * targets.value.length
+);
+
+function toggleBatchTime(t: string) {
+  if (batchTimes.value.includes(t)) {
+    batchTimes.value = batchTimes.value.filter((x) => x !== t);
+  } else {
+    batchTimes.value = [...batchTimes.value, t].sort();
+  }
+}
+
+function addCustomBatchTime() {
+  const clean = customBatchTime.value.trim();
+  if (!/^\d{2}:\d{2}$/.test(clean)) return;
+  if (!batchTimes.value.includes(clean)) {
+    batchTimes.value = [...batchTimes.value, clean].sort();
+  }
+}
+
+function excludeBatchSlot(key: string) {
+  if (!excludedSlotKeys.value.includes(key)) {
+    excludedSlotKeys.value = [...excludedSlotKeys.value, key];
+  }
+}
+
+function restoreExcludedSlots() {
+  excludedSlotKeys.value = [];
+}
+
 const previewScheduleLabel = computed(() => {
-  if (dispatchMode.value === 'native_schedule' && nativeDateTime.value) {
-    const repeatText =
-      nativeRepeatSec.value === 86400
-        ? ' · lặp 24h'
-        : nativeRepeatSec.value === 604800
-          ? ' · lặp 7 ngày'
-          : '';
-    return `${nativeDateTime.value.replace('T', ' ')} (Telegram Native${repeatText})`;
+  if (dispatchMode.value === 'native_schedule') {
+    if (nativeSubMode.value === 'batch') {
+      const count = generatedBatchSlots.value.length;
+      if (count === 0) return 'Chưa có khung giờ hợp lệ trong tương lai';
+      const first = generatedBatchSlots.value[0].label;
+      const last = generatedBatchSlots.value[count - 1].label;
+      const jitterText = batchJitterMin.value > 0 ? ` · ±${batchJitterMin.value}p` : '';
+      return count === 1
+        ? `${first} (Telegram Native${jitterText})`
+        : `${count} khung giờ (${first} → ${last}${jitterText})`;
+    }
+    if (nativeDateTime.value) {
+      const repeatText =
+        nativeRepeatSec.value === 86400
+          ? ' · lặp 24h'
+          : nativeRepeatSec.value === 604800
+            ? ' · lặp 7 ngày'
+            : '';
+      return `${nativeDateTime.value.replace('T', ' ')} (Telegram Native${repeatText})`;
+    }
   }
   if (dispatchMode.value === 'recurring_campaign') {
     if (recurringType.value === 'daily') return `Hàng ngày lúc ${timeOfDay.value}`;
@@ -310,7 +427,106 @@ async function handleSubmit() {
       return;
     }
 
-    // Immediate send OR Native Telegram Schedule (1-time / native repeat)
+    // Batch Multi-Slot Native Schedule (pushes multiple slots directly to Telegram Scheduled Messages!)
+    if (dispatchMode.value === 'native_schedule' && nativeSubMode.value === 'batch') {
+      const slots = [...generatedBatchSlots.value];
+      if (slots.length === 0) {
+        toast.error('Chưa có khung giờ hợp lệ trong tương lai. Hãy chọn thêm khung giờ hoặc ngày.');
+        return;
+      }
+      if (slots.length > 100) {
+        toast.error('Telegram giới hạn tối đa 100 bài hẹn giờ trên mỗi nhóm. Hãy giảm số ngày hoặc số khung giờ.');
+        return;
+      }
+
+      const jobs: Array<{ target: CampaignTarget; slot: NativeBatchSlot }> = [];
+      for (const slot of slots) {
+        for (const target of effectiveTargets) {
+          jobs.push({ target, slot });
+        }
+      }
+
+      batchCancelRequested.value = false;
+      batchProgress.value = { done: 0, total: jobs.length, ok: 0, failed: 0 };
+      const errors: string[] = [];
+      const jitterRangeMs = Math.max(0, Number(batchJitterMin.value || 0)) * 60_000;
+      const minAllowedUnix = Math.floor((Date.now() + 60_000) / 1000);
+
+      for (let i = 0; i < jobs.length; i++) {
+        if (batchCancelRequested.value) break;
+        const { target, slot } = jobs[i];
+        const jitterOffset =
+          jitterRangeMs > 0
+            ? Math.round((Math.random() * 2 - 1) * jitterRangeMs)
+            : 0;
+        const scheduleUnix = Math.max(
+          minAllowedUnix,
+          Math.floor((slot.dateMs + jitterOffset) / 1000)
+        );
+
+        try {
+          await dispatchWorkerCommand(
+            'send_post',
+            {
+              chatId: target.chatId,
+              chatTitle: target.chatTitle,
+              html: html.value,
+              attachments: attachments.value,
+              linkPreview: linkPreview.value,
+              silent: silent.value,
+              invertMedia: invertMedia.value,
+              topMsgId: target.topMsgId ?? null,
+              scheduleDate: scheduleUnix,
+              scheduleRepeatPeriod: null,
+              skipNativeRefresh: true,
+            },
+            target.accountId
+          );
+          batchProgress.value.ok += 1;
+        } catch (err) {
+          batchProgress.value.failed += 1;
+          if (errors.length < 5) {
+            errors.push(`${target.chatTitle} (${slot.label}): ${(err as Error).message}`);
+          }
+        }
+        batchProgress.value.done = i + 1;
+
+        // Gentle pacing between Telegram RPCs to avoid FloodWait
+        if (i < jobs.length - 1 && !batchCancelRequested.value) {
+          await new Promise((r) => setTimeout(r, 850));
+        }
+      }
+
+      // Single refresh per unique target chat at the end
+      const uniquePairs = new Map<string, CampaignTarget>();
+      for (const t of effectiveTargets) {
+        uniquePairs.set(`${t.accountId}__${t.chatId}`, t);
+      }
+      for (const t of uniquePairs.values()) {
+        dispatchWorkerCommand(
+          'fetch_native_scheduled',
+          { chatId: t.chatId, chatTitle: t.chatTitle },
+          t.accountId
+        ).catch(() => undefined);
+      }
+
+      const { ok, total, failed } = batchProgress.value;
+      if (ok > 0) {
+        toast.success(
+          batchCancelRequested.value
+            ? `Đã dừng giữa chừng — đã đẩy ${ok}/${total} lịch hẹn vào Scheduled Messages của Telegram.`
+            : `Đã đẩy thành công ${ok}/${total} lịch hẹn trực tiếp vào Scheduled Messages của Telegram! Tắt máy bài vẫn tự đăng.`
+        );
+      }
+      if (failed > 0 && errors.length > 0) {
+        toast.error(
+          `${failed} lịch lỗi: ${errors.join(' | ')}${failed > errors.length ? ' ...' : ''}`
+        );
+      }
+      return;
+    }
+
+    // Immediate send OR Single Native Telegram Schedule
     let scheduleUnix: number | null = null;
     if (dispatchMode.value === 'native_schedule') {
       const ms = new Date(nativeDateTime.value).getTime();
@@ -360,6 +576,8 @@ async function handleSubmit() {
     }
   } finally {
     submitting.value = false;
+    batchProgress.value = null;
+    batchCancelRequested.value = false;
   }
 }
 
@@ -711,44 +929,279 @@ function loadTemplate(tpl: PostTemplateDoc) {
                 </button>
               </div>
 
-              <!-- Sub-form: Native Schedule -->
+              <!-- Sub-form: Native Schedule (Single OR Batch Multi-Slot) -->
               <div v-if="dispatchMode === 'native_schedule'" class="space-y-3 text-xs">
-                <div class="flex flex-wrap items-center gap-1.5">
-                  <span class="mr-1 text-[11px] text-slate-400">Chọn nhanh:</span>
-                  <button
-                    v-for="p in quickNativePresets"
-                    :key="p.id"
-                    type="button"
-                    class="rounded-lg border border-slate-800 bg-slate-950/80 px-2.5 py-1 text-[11px] font-medium text-slate-300 transition hover:border-sky-500/50 hover:bg-sky-500/10 hover:text-sky-300"
-                    @click="applyQuickNativeTime(p.id)"
+                <!-- Sub-mode toggle -->
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="inline-flex rounded-xl bg-slate-950/90 p-1 text-[11px] font-semibold">
+                    <button
+                      type="button"
+                      class="flex items-center gap-1.5 rounded-lg px-3 py-1 transition"
+                      :class="
+                        nativeSubMode === 'single'
+                          ? 'bg-slate-800 text-white shadow'
+                          : 'text-slate-400 hover:text-slate-200'
+                      "
+                      @click="nativeSubMode = 'single'"
+                    >
+                      <Clock class="h-3.5 w-3.5 text-sky-400" />
+                      <span>1 khung giờ</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="flex items-center gap-1.5 rounded-lg px-3 py-1 transition"
+                      :class="
+                        nativeSubMode === 'batch'
+                          ? 'bg-sky-500/20 text-sky-200 ring-1 ring-inset ring-sky-500/40'
+                          : 'text-slate-400 hover:text-slate-200'
+                      "
+                      @click="nativeSubMode = 'batch'"
+                    >
+                      <Layers class="h-3.5 w-3.5 text-sky-400" />
+                      <span>Nhiều khung giờ (Nhiều ngày)</span>
+                    </button>
+                  </div>
+
+                  <span
+                    v-if="nativeSubMode === 'batch'"
+                    class="rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[10px] font-medium text-emerald-300 ring-1 ring-emerald-500/25"
                   >
-                    {{ p.label }}
-                  </button>
+                    Không cần Premium · Tắt máy bài vẫn tự đăng
+                  </span>
                 </div>
 
-                <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div>
-                    <label class="mb-1 block text-[11px] text-slate-400">
-                      Ngày & Giờ đăng (giờ máy tính của bạn)
-                    </label>
-                    <input
-                      v-model="nativeDateTime"
-                      type="datetime-local"
-                      class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-sky-500"
-                    />
-                  </div>
-                  <div>
-                    <label class="mb-1 block text-[11px] text-slate-400">
-                      Lặp lại Native Telegram (tuỳ chọn)
-                    </label>
-                    <select
-                      v-model.number="nativeRepeatSec"
-                      class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-sky-500"
+                <!-- Native Mode A: Single Slot -->
+                <template v-if="nativeSubMode === 'single'">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <span class="mr-1 text-[11px] text-slate-400">Chọn nhanh:</span>
+                    <button
+                      v-for="p in quickNativePresets"
+                      :key="p.id"
+                      type="button"
+                      class="rounded-lg border border-slate-800 bg-slate-950/80 px-2.5 py-1 text-[11px] font-medium text-slate-300 transition hover:border-sky-500/50 hover:bg-sky-500/10 hover:text-sky-300"
+                      @click="applyQuickNativeTime(p.id)"
                     >
-                      <option :value="0">Không lặp (chỉ đăng 1 lần)</option>
-                      <option :value="86400">Mỗi 24 giờ (Native)</option>
-                      <option :value="604800">Mỗi 7 ngày (Native)</option>
-                    </select>
+                      {{ p.label }}
+                    </button>
+                  </div>
+
+                  <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label class="mb-1 block text-[11px] text-slate-400">
+                        Ngày & Giờ đăng (giờ máy tính của bạn)
+                      </label>
+                      <input
+                        v-model="nativeDateTime"
+                        type="datetime-local"
+                        class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-sky-500"
+                      />
+                    </div>
+                    <div>
+                      <label class="mb-1 block text-[11px] text-slate-400">
+                        Lặp lại Native Telegram (chỉ nick Premium)
+                      </label>
+                      <select
+                        v-model.number="nativeRepeatSec"
+                        class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-sky-500"
+                      >
+                        <option :value="0">Không lặp (chỉ đăng 1 lần)</option>
+                        <option :value="86400">Mỗi 24 giờ (Native Premium)</option>
+                        <option :value="604800">Mỗi 7 ngày (Native Premium)</option>
+                      </select>
+                    </div>
+                  </div>
+                </template>
+
+                <!-- Native Mode B: Batch Multi-Slot / Multi-Day -->
+                <div v-else class="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-3.5">
+                  <!-- Step 1: Daily Time Slots -->
+                  <div class="space-y-2">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                      <label class="text-[11px] font-semibold text-slate-300">
+                        1. Chọn các khung giờ trong ngày ({{ batchTimes.length }} giờ/ngày)
+                      </label>
+                      <div class="flex items-center gap-1.5">
+                        <input
+                          v-model="customBatchTime"
+                          type="time"
+                          class="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-100 outline-none focus:border-sky-500"
+                        />
+                        <button
+                          type="button"
+                          class="inline-flex items-center gap-1 rounded-lg bg-sky-500/15 px-2.5 py-1 text-[11px] font-semibold text-sky-300 ring-1 ring-sky-500/30 transition hover:bg-sky-500/25"
+                          @click="addCustomBatchTime"
+                        >
+                          <Plus class="h-3 w-3" />
+                          <span>Thêm giờ</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div class="flex flex-wrap gap-1.5">
+                      <button
+                        v-for="t in batchPresetTimes"
+                        :key="t"
+                        type="button"
+                        class="rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition"
+                        :class="
+                          batchTimes.includes(t)
+                            ? 'border-sky-400/70 bg-sky-500/20 text-sky-200'
+                            : 'border-slate-800 bg-slate-900 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                        "
+                        @click="toggleBatchTime(t)"
+                      >
+                        {{ t }}
+                      </button>
+
+                      <!-- Extra custom times not in preset list -->
+                      <button
+                        v-for="ct in batchTimes.filter((x) => !(batchPresetTimes as readonly string[]).includes(x))"
+                        :key="ct"
+                        type="button"
+                        class="inline-flex items-center gap-1 rounded-lg border border-indigo-400/60 bg-indigo-500/20 px-2.5 py-1 text-[11px] font-semibold text-indigo-200"
+                        title="Bấm để bỏ khung giờ tuỳ chỉnh này"
+                        @click="toggleBatchTime(ct)"
+                      >
+                        <span>{{ ct }}</span>
+                        <X class="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <!-- Step 2: Date Range & Jitter -->
+                  <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <div>
+                      <label class="mb-1 block text-[11px] text-slate-400">Từ ngày</label>
+                      <input
+                        v-model="batchStartDate"
+                        type="date"
+                        class="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-slate-100 outline-none focus:border-sky-500"
+                      />
+                    </div>
+
+                    <div>
+                      <label class="mb-1 block text-[11px] text-slate-400">Số ngày đẩy trước</label>
+                      <input
+                        v-model.number="batchDaysCount"
+                        type="number"
+                        min="1"
+                        max="30"
+                        class="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-slate-100 outline-none focus:border-sky-500"
+                      />
+                    </div>
+
+                    <div>
+                      <label class="mb-1 block text-[11px] text-slate-400">Lệch giờ tự nhiên</label>
+                      <select
+                        v-model.number="batchJitterMin"
+                        class="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-slate-100 outline-none focus:border-sky-500"
+                      >
+                        <option :value="0">Đúng giờ chính xác (0 phút)</option>
+                        <option :value="2">Ngẫu nhiên ± 2 phút</option>
+                        <option :value="5">Ngẫu nhiên ± 5 phút</option>
+                        <option :value="10">Ngẫu nhiên ± 10 phút</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <!-- Quick Day Count Presets -->
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <span class="mr-1 text-[11px] text-slate-400">Nhanh:</span>
+                    <button
+                      v-for="dp in batchDayPresets"
+                      :key="dp.days"
+                      type="button"
+                      class="rounded-lg border px-2.5 py-1 text-[11px] font-medium transition"
+                      :class="
+                        batchDaysCount === dp.days
+                          ? 'border-sky-500/60 bg-sky-500/15 text-sky-300'
+                          : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200'
+                      "
+                      @click="batchDaysCount = dp.days"
+                    >
+                      {{ dp.label }}
+                    </button>
+                  </div>
+
+                  <!-- Step 3: Live Generated Slots Preview -->
+                  <div class="space-y-2 border-t border-slate-800/80 pt-2.5">
+                    <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <span class="text-slate-300">
+                        Sẽ đẩy <b class="text-sky-300">{{ generatedBatchSlots.length }} khung giờ</b>
+                        <template v-if="targets.length > 0">
+                          × <b class="text-white">{{ targets.length }} nhóm</b> =
+                          <b class="text-emerald-300">{{ totalBatchNativeJobs }} bài</b> lên Scheduled Messages
+                        </template>
+                      </span>
+                      <button
+                        v-if="excludedSlotKeys.length > 0"
+                        type="button"
+                        class="text-sky-400 hover:underline"
+                        @click="restoreExcludedSlots"
+                      >
+                        Khôi phục {{ excludedSlotKeys.length }} khung giờ đã ẩn
+                      </button>
+                    </div>
+
+                    <p
+                      v-if="generatedBatchSlots.length > 90"
+                      class="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-300"
+                    >
+                      ⚠️ Telegram giới hạn tối đa <b>100 bài hẹn giờ</b> trên mỗi nhóm. Bạn đang chọn {{ generatedBatchSlots.length }} khung giờ/nhóm.
+                    </p>
+
+                    <div
+                      v-if="generatedBatchSlots.length === 0"
+                      class="rounded-lg border border-dashed border-slate-800 py-3 text-center text-[11px] text-slate-500"
+                    >
+                      Chưa có khung giờ nào trong tương lai (các giờ đã qua hôm nay tự động được bỏ qua).
+                    </div>
+
+                    <div v-else class="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto pr-1">
+                      <span
+                        v-for="slot in generatedBatchSlots"
+                        :key="slot.key"
+                        class="inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-900/90 px-2 py-0.5 font-mono text-[10.5px] text-slate-200"
+                      >
+                        <span>{{ slot.label }}</span>
+                        <button
+                          type="button"
+                          class="text-slate-500 hover:text-rose-400"
+                          title="Bỏ khung giờ này"
+                          @click="excludeBatchSlot(slot.key)"
+                        >
+                          <X class="h-3 w-3" />
+                        </button>
+                      </span>
+                    </div>
+                  </div>
+
+                  <!-- Live Batch Dispatch Progress -->
+                  <div
+                    v-if="batchProgress"
+                    class="space-y-1.5 rounded-xl border border-sky-500/30 bg-sky-500/10 p-3"
+                  >
+                    <div class="flex items-center justify-between gap-2 text-[11px]">
+                      <span class="flex items-center gap-1.5 font-semibold text-sky-200">
+                        <Loader2 class="h-3.5 w-3.5 animate-spin text-sky-400" />
+                        Đang đẩy {{ batchProgress.done }} / {{ batchProgress.total }} lịch hẹn lên Telegram
+                        ({{ batchProgress.ok }} thành công{{ batchProgress.failed ? `, ${batchProgress.failed} lỗi` : '' }})
+                      </span>
+                      <button
+                        type="button"
+                        class="inline-flex items-center gap-1 rounded-lg bg-rose-500/20 px-2 py-0.5 text-[10px] font-semibold text-rose-300 hover:bg-rose-500/30"
+                        @click="batchCancelRequested = true"
+                      >
+                        <StopCircle class="h-3 w-3" />
+                        <span>Dừng</span>
+                      </button>
+                    </div>
+                    <div class="h-1.5 w-full overflow-hidden rounded-full bg-slate-900">
+                      <div
+                        class="h-full rounded-full bg-sky-400 transition-all duration-300"
+                        :style="{ width: `${Math.round((batchProgress.done / Math.max(1, batchProgress.total)) * 100)}%` }"
+                      />
+                    </div>
                   </div>
                 </div>
               </div>
@@ -1158,6 +1611,13 @@ function loadTemplate(tpl: PostTemplateDoc) {
           <Send v-else class="h-4 w-4" />
           <span v-if="dispatchMode === 'now'">
             Đăng ngay{{ targets.length > 0 ? ` (${targets.length})` : '' }}
+          </span>
+          <span v-else-if="dispatchMode === 'native_schedule' && nativeSubMode === 'batch'">
+            {{
+              batchProgress
+                ? `Đang đẩy ${batchProgress.done}/${batchProgress.total}...`
+                : `Đẩy ${totalBatchNativeJobs || generatedBatchSlots.length} lịch lên Telegram`
+            }}
           </span>
           <span v-else-if="dispatchMode === 'native_schedule'">
             Đẩy lịch lên Telegram{{ targets.length > 0 ? ` (${targets.length})` : '' }}

@@ -101,6 +101,13 @@ export interface ConversationDoc {
   updatedAt: number;
 }
 
+export interface MessageReactionItem {
+  emoji: string;
+  count: number;
+  chosen: boolean;
+  recentPeerIds?: string[];
+}
+
 export interface MessageDoc {
   id: string;
   telegramMsgId: number;
@@ -117,6 +124,7 @@ export interface MessageDoc {
   hasMedia?: boolean;
   replyToMsgId?: number | null;
   replyPreview?: string | null;
+  reactions?: MessageReactionItem[];
   triggerReason?: string | null;
   editedAt?: number | null;
   createdAt: number;

@@ -2,7 +2,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Api, errors, utils } from 'teleproto';
 import { env } from '../config/env';
-import { getDb } from '../db/firebase';
+import {
+  getDb,
+  isFirestoreQuotaExceeded,
+  isQuotaError,
+  markFirestoreQuotaExceeded,
+} from '../db/firebase';
+import { localVault } from '../db/localStore';
 import type { PostPayload } from '../types';
 import { accountManager } from './accountManager';
 import { detectMediaKind } from './dialogSync';
@@ -20,6 +26,7 @@ export interface SendPostResult {
   messageIds: number[];
   scheduled: boolean;
   scheduleDate: number | null;
+  sentMessages?: Array<Record<string, unknown>>;
 }
 
 export interface TelegramSendError {
@@ -87,8 +94,31 @@ export async function sendTelegramPost(
       });
 
       const msgIds = sent?.id ? [sent.id] : [];
+      const createdAtMs = sent?.date ? sent.date * 1000 : Date.now();
+      let sentMessages: Array<Record<string, unknown>> | undefined;
       if (!scheduleUnix && msgIds.length > 0) {
         const syncedHtml = entitiesToTelegramHtml(parsed.text, parsed.entities);
+        const accountNick = localVault.getById(accountId)?.nick || accountId;
+        sentMessages = [
+          {
+            id: String(msgIds[0]),
+            telegramMsgId: msgIds[0],
+            accountId,
+            chatId,
+            senderId: runtime.telegramUserId || null,
+            senderName: accountNick,
+            senderHasPhoto: Boolean(runtime.hasPhoto),
+            isOutgoing: true,
+            text: parsed.text,
+            html: syncedHtml,
+            mediaKind: null,
+            hasMedia: false,
+            replyToMsgId: payload.replyToMsgId ?? null,
+            replyPreview: payload.replyPreview ?? null,
+            triggerReason: 'outgoing',
+            createdAt: createdAtMs,
+          },
+        ];
         await recordOutgoingMessagesToFirestore({
           accountId,
           chatId,
@@ -97,7 +127,7 @@ export async function sendTelegramPost(
           html: syncedHtml,
           replyToMsgId: payload.replyToMsgId ?? null,
           replyPreview: payload.replyPreview ?? null,
-          createdAtMs: sent?.date ? sent.date * 1000 : Date.now(),
+          createdAtMs,
         }).catch(() => undefined);
       }
 
@@ -106,6 +136,7 @@ export async function sendTelegramPost(
         messageIds: msgIds,
         scheduled: Boolean(scheduleUnix),
         scheduleDate: scheduleUnix ?? null,
+        sentMessages,
       };
     }
 
@@ -158,15 +189,36 @@ export async function sendTelegramPost(
       if ('date' in result && typeof result.date === 'number') sentDateMs = result.date * 1000;
     }
 
+    let sentMessages: Array<Record<string, unknown>> | undefined;
     if (!scheduleUnix && ids.length > 0) {
       const syncedHtml = entitiesToTelegramHtml(parsed.text, parsed.entities);
+      const accountNick = localVault.getById(accountId)?.nick || accountId;
+      const mediaKinds = attachments.slice(0, ids.length).map((a) => a.kind);
+      sentMessages = ids.map((id, idx) => ({
+        id: String(id),
+        telegramMsgId: id,
+        accountId,
+        chatId,
+        senderId: runtime.telegramUserId || null,
+        senderName: accountNick,
+        senderHasPhoto: Boolean(runtime.hasPhoto),
+        isOutgoing: true,
+        text: idx === 0 ? parsed.text : '',
+        html: idx === 0 ? syncedHtml : '',
+        mediaKind: mediaKinds[idx] ?? null,
+        hasMedia: Boolean(mediaKinds[idx]),
+        replyToMsgId: idx === 0 ? payload.replyToMsgId ?? null : null,
+        replyPreview: idx === 0 ? payload.replyPreview ?? null : null,
+        triggerReason: 'outgoing',
+        createdAt: sentDateMs + idx,
+      }));
       await recordOutgoingMessagesToFirestore({
         accountId,
         chatId,
         messageIds: ids,
         text: parsed.text,
         html: syncedHtml,
-        mediaKinds: attachments.slice(0, ids.length).map((a) => a.kind),
+        mediaKinds,
         replyToMsgId: payload.replyToMsgId ?? null,
         replyPreview: payload.replyPreview ?? null,
         createdAtMs: sentDateMs,
@@ -178,6 +230,7 @@ export async function sendTelegramPost(
       messageIds: ids,
       scheduled: Boolean(scheduleUnix),
       scheduleDate: scheduleUnix ?? null,
+      sentMessages,
     };
   } catch (err) {
     throw normalizeTelegramError(accountId, err);
@@ -281,22 +334,33 @@ export async function editTelegramMessage(
     });
 
     const syncedHtml = entitiesToTelegramHtml(parsed.text, parsed.entities);
-    const db = getDb();
-    const convId = `${accountId}__${chatId}`;
-    const now = Date.now();
-    await db
-      .collection('conversations')
-      .doc(convId)
-      .collection('messages')
-      .doc(String(messageId))
-      .set(
-        {
-          text: parsed.text,
-          html: syncedHtml,
-          editedAt: now,
-        },
-        { merge: true }
-      );
+    if (!isFirestoreQuotaExceeded()) {
+      try {
+        const db = getDb();
+        const convId = `${accountId}__${chatId}`;
+        const now = Date.now();
+        await Promise.race([
+          db
+            .collection('conversations')
+            .doc(convId)
+            .collection('messages')
+            .doc(String(messageId))
+            .set(
+              {
+                text: parsed.text,
+                html: syncedHtml,
+                editedAt: now,
+              },
+              { merge: true }
+            ),
+          new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error('editMessage Firestore timeout')), 5_000)
+          ),
+        ]);
+      } catch (fsErr) {
+        if (isQuotaError(fsErr)) markFirestoreQuotaExceeded();
+      }
+    }
 
     return { ok: true, messageId, text: parsed.text, html: syncedHtml };
   } catch (err) {
@@ -316,15 +380,141 @@ export async function deleteTelegramMessages(
   try {
     await client.deleteMessages(peer, messageIds, { revoke });
 
-    const db = getDb();
-    const convRef = db.collection('conversations').doc(`${accountId}__${chatId}`);
-    const batch = db.batch();
-    for (const id of messageIds) {
-      batch.delete(convRef.collection('messages').doc(String(id)));
+    if (!isFirestoreQuotaExceeded()) {
+      try {
+        const db = getDb();
+        const convRef = db.collection('conversations').doc(`${accountId}__${chatId}`);
+        const batch = db.batch();
+        for (const id of messageIds) {
+          batch.delete(convRef.collection('messages').doc(String(id)));
+        }
+        await Promise.race([
+          batch.commit(),
+          new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error('deleteMessage Firestore timeout')), 5_000)
+          ),
+        ]);
+      } catch (fsErr) {
+        if (isQuotaError(fsErr)) markFirestoreQuotaExceeded();
+      }
     }
-    await batch.commit();
 
     return { ok: true, deleted: messageIds.length };
+  } catch (err) {
+    throw normalizeTelegramError(accountId, err);
+  }
+}
+
+export interface MessageReactionItem {
+  emoji: string;
+  count: number;
+  chosen: boolean;
+  recentPeerIds: string[];
+}
+
+export function extractMessageReactions(
+  raw?: Api.TypeMessageReactions | null
+): MessageReactionItem[] {
+  if (!raw || !(raw instanceof Api.MessageReactions)) return [];
+  const recentByEmoji = new Map<string, string[]>();
+
+  for (const r of raw.recentReactions || []) {
+    if (
+      r instanceof Api.MessagePeerReaction &&
+      r.reaction instanceof Api.ReactionEmoji &&
+      r.peerId
+    ) {
+      const em = r.reaction.emoticon;
+      const pid = utils.getPeerId(r.peerId).toString();
+      const list = recentByEmoji.get(em) || [];
+      if (pid && !list.includes(pid)) list.push(pid);
+      recentByEmoji.set(em, list);
+    }
+  }
+
+  const out: MessageReactionItem[] = [];
+  for (const rc of raw.results || []) {
+    if (rc instanceof Api.ReactionCount && rc.reaction instanceof Api.ReactionEmoji) {
+      const emoji = rc.reaction.emoticon;
+      if (!emoji) continue;
+      out.push({
+        emoji,
+        count: Number(rc.count || 0),
+        chosen: rc.chosenOrder !== undefined && rc.chosenOrder !== null,
+        recentPeerIds: (recentByEmoji.get(emoji) || []).slice(0, 5),
+      });
+    }
+  }
+  return out;
+}
+
+export async function sendTelegramReaction(
+  accountId: string,
+  chatId: string,
+  messageId: number,
+  emoji: string | null
+): Promise<{ ok: true; messageId: number; reactions: MessageReactionItem[] }> {
+  const client = accountManager.requireOnlineClient(accountId);
+  const peer = await accountManager.resolveInputPeer(client, chatId);
+  const cleanEmoji = (emoji || '').trim();
+
+  try {
+    const updates = await client.invoke(
+      new Api.messages.SendReaction({
+        peer,
+        msgId: messageId,
+        reaction: cleanEmoji ? [new Api.ReactionEmoji({ emoticon: cleanEmoji })] : [],
+        addToRecent: Boolean(cleanEmoji),
+      })
+    );
+
+    // Extract fresh reactions directly from returned Updates (or fetch single message fallback)
+    let reactions: MessageReactionItem[] | null = null;
+    if (
+      (updates instanceof Api.Updates || updates instanceof Api.UpdatesCombined) &&
+      Array.isArray(updates.updates)
+    ) {
+      for (const u of updates.updates) {
+        if (u instanceof Api.UpdateMessageReactions && u.msgId === messageId) {
+          reactions = extractMessageReactions(u.reactions);
+          break;
+        }
+      }
+    }
+
+    if (reactions === null) {
+      const fetched = await client.getMessages(peer, { ids: [messageId] }).catch(() => []);
+      const targetMsg = fetched[0];
+      if (targetMsg instanceof Api.Message) {
+        reactions = extractMessageReactions(targetMsg.reactions);
+      } else {
+        reactions = cleanEmoji
+          ? [{ emoji: cleanEmoji, count: 1, chosen: true, recentPeerIds: [] }]
+          : [];
+      }
+    }
+
+    if (!isFirestoreQuotaExceeded()) {
+      try {
+        const db = getDb();
+        const convId = `${accountId}__${chatId}`;
+        await Promise.race([
+          db
+            .collection('conversations')
+            .doc(convId)
+            .collection('messages')
+            .doc(String(messageId))
+            .set({ reactions }, { merge: true }),
+          new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error('sendReaction Firestore timeout')), 5_000)
+          ),
+        ]);
+      } catch (fsErr) {
+        if (isQuotaError(fsErr)) markFirestoreQuotaExceeded();
+      }
+    }
+
+    return { ok: true, messageId, reactions };
   } catch (err) {
     throw normalizeTelegramError(accountId, err);
   }

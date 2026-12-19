@@ -20,6 +20,7 @@ import {
   editTelegramMessage,
   forwardTelegramMessages,
   sendTelegramPost,
+  sendTelegramReaction,
 } from '../telegram/messageSender';
 import type { CommandDoc, MediaAttachment, PostPayload, ProxyConfig } from '../types';
 
@@ -92,6 +93,23 @@ async function processCommand(cmd: CommandDoc): Promise<void> {
   } finally {
     activeCommandIds.delete(cmd.id);
   }
+}
+
+export async function executeCommandDirect(
+  type: string,
+  payload: Record<string, unknown> = {},
+  accountId?: string
+): Promise<Record<string, unknown>> {
+  const cmd: CommandDoc = {
+    id: `http_${Date.now()}`,
+    type: type as CommandDoc['type'],
+    accountId: accountId || (typeof payload.accountId === 'string' ? payload.accountId : undefined),
+    payload,
+    status: 'processing',
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  };
+  return dispatchCommand(cmd);
 }
 
 async function dispatchCommand(cmd: CommandDoc): Promise<Record<string, unknown>> {
@@ -193,8 +211,8 @@ async function dispatchCommand(cmd: CommandDoc): Promise<Record<string, unknown>
         groupName: chatTitle,
       });
 
-      // Refresh native scheduled list automatically if this was a native scheduled message
-      if (res.scheduled) {
+      // Refresh native scheduled list automatically unless batch caller handles a single refresh at the end
+      if (res.scheduled && !payload.skipNativeRefresh) {
         fetchNativeScheduledMessages(accountId, chatId, chatTitle).catch(() => undefined);
       }
 
@@ -250,6 +268,16 @@ async function dispatchCommand(cmd: CommandDoc): Promise<Record<string, unknown>
       });
     }
 
+    case 'send_reaction': {
+      const chatId = String(payload.chatId || '');
+      const messageId = Number(payload.messageId || 0);
+      const emoji =
+        typeof payload.emoji === 'string' && payload.emoji.trim()
+          ? payload.emoji.trim()
+          : null;
+      return await sendTelegramReaction(accountId, chatId, messageId, emoji);
+    }
+
     case 'mark_read': {
       await markConversationRead(accountId, String(payload.chatId || ''));
       return { ok: true };
@@ -302,7 +330,7 @@ async function dispatchCommand(cmd: CommandDoc): Promise<Record<string, unknown>
       const chatId = String(payload.chatId || '');
       const chatTitle = String(payload.chatTitle || '');
       const items = await fetchNativeScheduledMessages(accountId, chatId, chatTitle);
-      return { ok: true, count: items.length };
+      return { ok: true, count: items.length, items };
     }
 
     case 'delete_native_scheduled': {

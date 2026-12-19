@@ -194,6 +194,7 @@ export interface CommandDoc {
     | 'edit_message'
     | 'delete_message'
     | 'forward_messages'
+    | 'send_reaction'
     | 'mark_read'
     | 'mark_all_read'
     | 'fetch_history'

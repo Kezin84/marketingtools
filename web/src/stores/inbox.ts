@@ -226,14 +226,49 @@ export const useInboxStore = defineStore('inbox', () => {
         limit(100)
       ),
       (snap) => {
-        messages.value = snap.docs
+        const fromDb = snap.docs
           .map((d) => ({
             id: d.id,
             ...(d.data() as Omit<MessageDoc, 'id'>),
           }))
           .reverse();
+        if (fromDb.length > 0 || messages.value.length === 0) {
+          mergeLocalMessages(convId, fromDb);
+        }
       }
     );
+  }
+
+  function mergeLocalMessages(convId: string, incoming: MessageDoc[]): void {
+    if (activeConversationId.value !== convId || incoming.length === 0) return;
+    const byId = new Map<string, MessageDoc>();
+    for (const m of messages.value) {
+      byId.set(m.id, m);
+    }
+    for (const m of incoming) {
+      if (m && m.id) {
+        byId.set(String(m.id), m);
+      }
+    }
+    messages.value = Array.from(byId.values()).sort(
+      (a, b) => (a.createdAt || 0) - (b.createdAt || 0)
+    );
+  }
+
+  function patchLocalMessage(
+    convId: string,
+    telegramMsgId: number,
+    patch: Partial<MessageDoc>
+  ): void {
+    if (activeConversationId.value !== convId) return;
+    messages.value = messages.value.map((m) =>
+      m.telegramMsgId === telegramMsgId ? { ...m, ...patch } : m
+    );
+  }
+
+  function removeLocalMessage(convId: string, telegramMsgId: number): void {
+    if (activeConversationId.value !== convId) return;
+    messages.value = messages.value.filter((m) => m.telegramMsgId !== telegramMsgId);
   }
 
   function triggerLocalAlert(c: ConversationDoc): void {
@@ -360,6 +395,9 @@ export const useInboxStore = defineStore('inbox', () => {
     stop,
     watchAccountConversations,
     selectConversation,
+    mergeLocalMessages,
+    patchLocalMessage,
+    removeLocalMessage,
     saveNotificationSettings,
     enableBrowserAndFcmPush,
     saveQuickReply,

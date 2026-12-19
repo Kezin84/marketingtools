@@ -7,6 +7,7 @@ import multer from 'multer';
 import { Api } from 'teleproto';
 import { env } from '../config/env';
 import { getAuth, isFirestoreQuotaExceeded } from '../db/firebase';
+import { executeCommandDirect } from '../commands/commandProcessor';
 import { accountManager } from '../telegram/accountManager';
 import { entityHasPhoto } from '../telegram/dialogSync';
 import {
@@ -319,6 +320,32 @@ export function startMediaServer(): void {
       }
     }
   );
+
+  // Direct authenticated HTTP command execution (0 Firestore reads/writes, instant latency, works even if Firestore quota exceeded!)
+  app.post('/api/commands', requireFirebaseAuth, async (req, res) => {
+    try {
+      const type = String(req.body?.type || '').trim();
+      const payload =
+        req.body?.payload && typeof req.body.payload === 'object'
+          ? (req.body.payload as Record<string, unknown>)
+          : {};
+      const accountId =
+        typeof req.body?.accountId === 'string' && req.body.accountId.trim()
+          ? req.body.accountId.trim()
+          : undefined;
+
+      if (!type) {
+        res.status(400).json({ ok: false, error: 'Thiếu command type' });
+        return;
+      }
+
+      const result = await executeCommandDirect(type, payload, accountId);
+      res.json({ ok: true, result });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      res.status(500).json({ ok: false, error: message });
+    }
+  });
 
   // Live Telegram read-receipts + list of readers (avatars/names/times) for Main chats (0 Firestore reads!)
   app.get(

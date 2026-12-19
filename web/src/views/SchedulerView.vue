@@ -83,11 +83,24 @@ async function refreshNativeScheduled() {
   const dlg = nativeDialogs.value.find((d) => d.id === nativeChatId.value);
   loadingNative.value = true;
   try {
-    const res = await dispatchWorkerCommand<{ count: number }>(
+    const res = await dispatchWorkerCommand<{
+      count: number;
+      items?: NativeScheduledItem[];
+    }>(
       'fetch_native_scheduled',
       { chatId: nativeChatId.value, chatTitle: dlg?.title || nativeChatId.value },
       nativeAccId.value
     );
+    if (Array.isArray(res.items)) {
+      const existing = accountsStore.nativeScheduledByAccount[nativeAccId.value] || [];
+      const others = existing.filter((i) => i.chatId !== nativeChatId.value);
+      accountsStore.nativeScheduledByAccount = {
+        ...accountsStore.nativeScheduledByAccount,
+        [nativeAccId.value]: [...others, ...res.items].sort(
+          (a, b) => a.scheduleDate - b.scheduleDate
+        ),
+      };
+    }
     toast.success(`Tìm thấy ${res.count ?? 0} bài đang hẹn giờ trên Telegram cho nhóm này.`);
   } catch (err) {
     toast.error((err as Error).message);
@@ -104,6 +117,12 @@ async function sendNativeNow(item: NativeScheduledItem) {
       { chatId: item.chatId, messageIds: [item.telegramMsgId] },
       item.accountId
     );
+    accountsStore.nativeScheduledByAccount = {
+      ...accountsStore.nativeScheduledByAccount,
+      [item.accountId]: (accountsStore.nativeScheduledByAccount[item.accountId] || []).filter(
+        (x) => x.id !== item.id
+      ),
+    };
     toast.success('Đã gửi bài hẹn giờ ngay lập tức!');
   } catch (err) {
     toast.error((err as Error).message);
@@ -121,6 +140,12 @@ async function deleteNativeItem(item: NativeScheduledItem) {
       { chatId: item.chatId, messageIds: [item.telegramMsgId] },
       item.accountId
     );
+    accountsStore.nativeScheduledByAccount = {
+      ...accountsStore.nativeScheduledByAccount,
+      [item.accountId]: (accountsStore.nativeScheduledByAccount[item.accountId] || []).filter(
+        (x) => x.id !== item.id
+      ),
+    };
     toast.success('Đã xoá bài hẹn giờ trên Telegram.');
   } catch (err) {
     toast.error((err as Error).message);

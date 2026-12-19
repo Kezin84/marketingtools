@@ -16,9 +16,11 @@ import {
   Pencil,
   Pin,
   PinOff,
+  Plus,
   RefreshCw,
   Reply,
   Send,
+  SmilePlus,
   StickyNote,
   Trash2,
   X,
@@ -40,6 +42,7 @@ import type {
   GroupMemberItem,
   MediaAttachment,
   MessageDoc,
+  MessageReactionItem,
   MessageReaderItem,
   OutboxReadStatusItem,
 } from '@/types';
@@ -77,6 +80,13 @@ const readersModalMsgId = ref<number | null>(null);
 const readersModalList = ref<MessageReaderItem[]>([]);
 const loadingModalReaders = ref(false);
 let readPollTimer: number | null = null;
+
+// Telegram Reaction picker state
+const QUICK_REACTIONS = ['👍', '❤️', '🔥', '🥰', '👏', '😁', '🎉', '🙏'];
+const MORE_REACTIONS = ['👌', '😍', '🤝', '💯', '🤔', '🤯', '😢', '👎', '🫡', '⚡', '👀', '❤️‍🔥'];
+const reactionPickerMsgId = ref<number | null>(null);
+const reactionPickerExpanded = ref(false);
+const reactingMsgId = ref<number | null>(null);
 
 // @mention autocomplete state for groups
 const mentionOpen = ref(false);
@@ -287,6 +297,8 @@ watch(
     remoteMembers.value = [];
     liveReadStatus.value = null;
     readersModalOpen.value = false;
+    reactionPickerMsgId.value = null;
+    reactionPickerExpanded.value = false;
 
     if (!newId || !conv.value) return;
 
@@ -339,7 +351,17 @@ onBeforeUnmount(() => {
 async function silentLoadHistory(accountId: string, chatId: string) {
   loadingHistory.value = true;
   try {
-    await dispatchWorkerCommand('fetch_history', { chatId, limit: 40 }, accountId, 30_000);
+    const res = await dispatchWorkerCommand<{
+      count?: number;
+      conversationId?: string;
+      messages?: MessageDoc[];
+    }>('fetch_history', { chatId, limit: 40 }, accountId, 30_000);
+    if (res.messages && res.messages.length > 0) {
+      inboxStore.mergeLocalMessages(
+        res.conversationId || `${accountId}__${chatId}`,
+        res.messages
+      );
+    }
   } catch {
     // Allow retry if account was briefly offline
     autoFetchedChats.delete(`${accountId}__${chatId}`);
@@ -501,6 +523,89 @@ function cancelEditMessage() {
   draft.value = '';
 }
 
+function toggleReactionPicker(msgId: number) {
+  if (reactionPickerMsgId.value === msgId) {
+    reactionPickerMsgId.value = null;
+    reactionPickerExpanded.value = false;
+  } else {
+    reactionPickerMsgId.value = msgId;
+    reactionPickerExpanded.value = false;
+  }
+}
+
+function getChosenEmoji(msg: MessageDoc): string | null {
+  const chosen = (msg.reactions || []).find((r) => r.chosen);
+  return chosen ? chosen.emoji : null;
+}
+
+function buildOptimisticReactions(
+  current: MessageReactionItem[],
+  nextEmoji: string | null
+): MessageReactionItem[] {
+  const list = current.map((r) => ({ ...r, recentPeerIds: [...(r.recentPeerIds || [])] }));
+  // Decrement previously chosen emoji
+  for (let i = list.length - 1; i >= 0; i--) {
+    if (list[i].chosen) {
+      list[i].chosen = false;
+      list[i].count = Math.max(0, list[i].count - 1);
+      if (list[i].count === 0) list.splice(i, 1);
+    }
+  }
+  if (nextEmoji) {
+    const existing = list.find((r) => r.emoji === nextEmoji);
+    if (existing) {
+      existing.chosen = true;
+      existing.count += 1;
+    } else {
+      list.push({ emoji: nextEmoji, count: 1, chosen: true, recentPeerIds: [] });
+    }
+  }
+  return list;
+}
+
+async function handleToggleReaction(msg: MessageDoc, emoji: string) {
+  if (!conv.value || reactingMsgId.value === msg.telegramMsgId) return;
+  const prevReactions = msg.reactions || [];
+  const currentlyChosen = prevReactions.some((r) => r.emoji === emoji && r.chosen);
+  const targetEmoji = currentlyChosen ? null : emoji;
+
+  reactionPickerMsgId.value = null;
+  reactionPickerExpanded.value = false;
+  reactingMsgId.value = msg.telegramMsgId;
+
+  // Instant optimistic feedback like native Telegram app
+  inboxStore.patchLocalMessage(conv.value.id, msg.telegramMsgId, {
+    reactions: buildOptimisticReactions(prevReactions, targetEmoji),
+  });
+
+  try {
+    const res = await dispatchWorkerCommand<{
+      reactions?: MessageReactionItem[];
+    }>(
+      'send_reaction',
+      {
+        chatId: conv.value.chatId,
+        messageId: msg.telegramMsgId,
+        emoji: targetEmoji,
+      },
+      conv.value.accountId
+    );
+    if (Array.isArray(res.reactions)) {
+      inboxStore.patchLocalMessage(conv.value.id, msg.telegramMsgId, {
+        reactions: res.reactions,
+      });
+    }
+  } catch (err) {
+    // Revert optimistic change on failure
+    inboxStore.patchLocalMessage(conv.value.id, msg.telegramMsgId, {
+      reactions: prevReactions,
+    });
+    toast.error((err as Error).message);
+  } finally {
+    reactingMsgId.value = null;
+  }
+}
+
 async function deleteMessageItem(msg: MessageDoc) {
   if (!conv.value) return;
   const label = msg.isOutgoing
@@ -519,6 +624,7 @@ async function deleteMessageItem(msg: MessageDoc) {
       },
       conv.value.accountId
     );
+    inboxStore.removeLocalMessage(conv.value.id, msg.telegramMsgId);
     if (editingMessage.value?.telegramMsgId === msg.telegramMsgId) {
       cancelEditMessage();
     }
@@ -541,7 +647,10 @@ async function sendReply() {
     }
     sending.value = true;
     try {
-      await dispatchWorkerCommand(
+      const edited = await dispatchWorkerCommand<{
+        text?: string;
+        html?: string;
+      }>(
         'edit_message',
         {
           chatId: conv.value.chatId,
@@ -550,6 +659,11 @@ async function sendReply() {
         },
         conv.value.accountId
       );
+      inboxStore.patchLocalMessage(conv.value.id, editingMessage.value.telegramMsgId, {
+        text: edited.text ?? draft.value,
+        html: edited.html ?? draft.value,
+        editedAt: Date.now(),
+      });
       editingMessage.value = null;
       draft.value = '';
       toast.success('Đã cập nhật nội dung tin nhắn trên Telegram.');
@@ -564,7 +678,9 @@ async function sendReply() {
   if (!draft.value.trim() && attachments.value.length === 0) return;
   sending.value = true;
   try {
-    await dispatchWorkerCommand(
+    const res = await dispatchWorkerCommand<{
+      sentMessages?: MessageDoc[];
+    }>(
       'send_reply',
       {
         chatId: conv.value.chatId,
@@ -577,6 +693,9 @@ async function sendReply() {
       },
       conv.value.accountId
     );
+    if (res.sentMessages && res.sentMessages.length > 0) {
+      inboxStore.mergeLocalMessages(conv.value.id, res.sentMessages);
+    }
     draft.value = '';
     attachments.value = [];
     replyingTo.value = null;
@@ -594,11 +713,21 @@ async function refreshHistory() {
   if (!conv.value) return;
   loadingHistory.value = true;
   try {
-    const res = await dispatchWorkerCommand<{ count: number }>(
+    const res = await dispatchWorkerCommand<{
+      count: number;
+      conversationId?: string;
+      messages?: MessageDoc[];
+    }>(
       'fetch_history',
       { chatId: conv.value.chatId, limit: 50 },
       conv.value.accountId
     );
+    if (res.messages && res.messages.length > 0) {
+      inboxStore.mergeLocalMessages(res.conversationId || conv.value.id, res.messages);
+    }
+    if (isMainChat.value) {
+      void refreshChatReadReceipts(true);
+    }
     toast.success(`Đã đồng bộ ${res.count || 0} tin nhắn mới nhất từ Telegram.`);
   } catch (err) {
     toast.error((err as Error).message);
@@ -874,6 +1003,7 @@ function handleKeydown(ev: KeyboardEvent) {
       <div
         ref="scrollContainerRef"
         class="flex-1 space-y-3 overflow-y-auto bg-[#0b121c] px-5 py-4"
+        @click="reactionPickerMsgId = null; reactionPickerExpanded = false"
       >
         <div
           v-if="loadingHistory && inboxStore.messages.length === 0"
@@ -893,8 +1023,66 @@ function handleKeydown(ev: KeyboardEvent) {
         <div
           v-for="msg in inboxStore.messages"
           :key="msg.id"
-          class="space-y-1"
+          class="relative space-y-1"
         >
+          <!-- Floating Telegram-style Reaction Picker Bar -->
+          <div
+            v-if="reactionPickerMsgId === msg.telegramMsgId"
+            class="mb-1 flex"
+            :class="msg.isOutgoing ? 'justify-end' : 'justify-start pl-10'"
+            @click.stop
+          >
+            <div class="inline-flex max-w-full flex-col gap-1.5 rounded-2xl border border-slate-700/90 bg-slate-900/95 px-2.5 py-1.5 shadow-2xl backdrop-blur">
+              <div class="flex items-center gap-0.5">
+                <button
+                  v-for="em in QUICK_REACTIONS"
+                  :key="em"
+                  type="button"
+                  class="flex h-8 w-8 items-center justify-center rounded-full text-lg transition-transform hover:scale-125 hover:bg-slate-800"
+                  :class="
+                    getChosenEmoji(msg) === em
+                      ? 'bg-sky-500/25 ring-1 ring-sky-400/60'
+                      : ''
+                  "
+                  :title="getChosenEmoji(msg) === em ? 'Bấm để bỏ react này' : `Thả ${em}`"
+                  @click="handleToggleReaction(msg, em)"
+                >
+                  {{ em }}
+                </button>
+                <button
+                  type="button"
+                  class="ml-0.5 flex h-7 w-7 items-center justify-center rounded-full bg-slate-800 text-slate-300 transition hover:bg-slate-700 hover:text-white"
+                  :title="reactionPickerExpanded ? 'Thu gọn' : 'Thêm biểu cảm'"
+                  @click="reactionPickerExpanded = !reactionPickerExpanded"
+                >
+                  <Plus
+                    class="h-3.5 w-3.5 transition-transform"
+                    :class="reactionPickerExpanded ? 'rotate-45' : ''"
+                  />
+                </button>
+              </div>
+              <div
+                v-if="reactionPickerExpanded"
+                class="flex flex-wrap items-center gap-0.5 border-t border-slate-800 pt-1.5"
+              >
+                <button
+                  v-for="em in MORE_REACTIONS"
+                  :key="em"
+                  type="button"
+                  class="flex h-8 w-8 items-center justify-center rounded-full text-lg transition-transform hover:scale-125 hover:bg-slate-800"
+                  :class="
+                    getChosenEmoji(msg) === em
+                      ? 'bg-sky-500/25 ring-1 ring-sky-400/60'
+                      : ''
+                  "
+                  @click="handleToggleReaction(msg, em)"
+                >
+                  {{ em }}
+                </button>
+              </div>
+            </div>
+          </div>
+
           <div
             class="group flex items-end gap-2"
             :class="msg.isOutgoing ? 'justify-end' : 'justify-start'"
@@ -910,11 +1098,20 @@ function handleKeydown(ev: KeyboardEvent) {
               size="sm"
             />
 
-            <!-- Action buttons (outgoing left): Seen-by, Reply, Edit, Forward, Delete -->
+            <!-- Action buttons (outgoing left): React, Seen-by, Reply, Edit, Forward, Delete -->
             <div
               v-if="msg.isOutgoing"
               class="mb-1 flex items-center gap-0.5 opacity-0 transition group-hover:opacity-100"
+              :class="reactionPickerMsgId === msg.telegramMsgId ? 'opacity-100' : ''"
             >
+              <button
+                type="button"
+                class="rounded-lg p-1.5 text-slate-500 hover:bg-slate-800 hover:text-amber-300"
+                title="Thả biểu cảm (React)"
+                @click.stop="toggleReactionPicker(msg.telegramMsgId)"
+              >
+                <SmilePlus class="h-3.5 w-3.5" />
+              </button>
               <button
                 v-if="isMainChat && isOutgoingMsgRead(msg)"
                 type="button"
@@ -1035,6 +1232,51 @@ function handleKeydown(ev: KeyboardEvent) {
               v-html="renderTelegramHtmlSafe(msg.html || msg.text)"
             />
 
+            <!-- Telegram Reaction Pills (1-click toggle, with mini reactor avatars like Telegram app) -->
+            <div
+              v-if="msg.reactions && msg.reactions.length > 0"
+              class="mt-1.5 flex flex-wrap items-center gap-1"
+            >
+              <button
+                v-for="r in msg.reactions"
+                :key="r.emoji"
+                type="button"
+                :disabled="reactingMsgId === msg.telegramMsgId"
+                class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold transition active:scale-95 disabled:opacity-60"
+                :class="
+                  r.chosen
+                    ? msg.isOutgoing
+                      ? 'bg-white/25 text-white ring-1 ring-white/55 hover:bg-white/35'
+                      : 'bg-sky-500/25 text-sky-100 ring-1 ring-sky-400/55 hover:bg-sky-500/35'
+                    : msg.isOutgoing
+                      ? 'bg-black/20 text-sky-50 hover:bg-black/30'
+                      : 'bg-slate-950/60 text-slate-200 ring-1 ring-slate-700/70 hover:bg-slate-800'
+                "
+                :title="r.chosen ? `Bấm để bỏ ${r.emoji}` : `Thả ${r.emoji}`"
+                @click.stop="handleToggleReaction(msg, r.emoji)"
+              >
+                <span class="text-[13px] leading-none">{{ r.emoji }}</span>
+                <div
+                  v-if="r.recentPeerIds && r.recentPeerIds.length > 0 && r.count <= 3"
+                  class="flex items-center -space-x-1"
+                >
+                  <TelegramAvatar
+                    v-for="pid in r.recentPeerIds.slice(0, 3)"
+                    :key="pid"
+                    :account-id="conv.accountId"
+                    :entity-id="pid"
+                    :name="pid"
+                    fallback-color="#334155"
+                    size="xxs"
+                    class="ring-1 ring-slate-900"
+                  />
+                </div>
+                <span v-else-if="r.count > 0" class="text-[11px] leading-none">
+                  {{ r.count }}
+                </span>
+              </button>
+            </div>
+
             <div class="mt-1 flex items-center justify-end gap-1 text-[10px] opacity-80">
               <span v-if="msg.editedAt" class="italic">đã sửa ·</span>
               <span>{{ formatDateTimeVN(msg.createdAt) }}</span>
@@ -1053,8 +1295,20 @@ function handleKeydown(ev: KeyboardEvent) {
             </div>
           </div>
 
-          <!-- Action buttons (incoming right): Reply, @Tag, Forward, Delete -->
-          <div v-if="!msg.isOutgoing" class="mb-1 flex items-center gap-0.5 opacity-0 transition group-hover:opacity-100">
+          <!-- Action buttons (incoming right): React, Reply, @Tag, Forward, Delete -->
+          <div
+            v-if="!msg.isOutgoing"
+            class="mb-1 flex items-center gap-0.5 opacity-0 transition group-hover:opacity-100"
+            :class="reactionPickerMsgId === msg.telegramMsgId ? 'opacity-100' : ''"
+          >
+            <button
+              type="button"
+              class="rounded-lg p-1.5 text-slate-500 hover:bg-slate-800 hover:text-amber-300"
+              title="Thả biểu cảm (React)"
+              @click.stop="toggleReactionPicker(msg.telegramMsgId)"
+            >
+              <SmilePlus class="h-3.5 w-3.5" />
+            </button>
             <button
               type="button"
               class="rounded-lg p-1.5 text-slate-500 hover:bg-slate-800 hover:text-sky-400"

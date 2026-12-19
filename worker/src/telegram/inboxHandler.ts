@@ -1,8 +1,9 @@
 import admin from 'firebase-admin';
-import { Api, TelegramClient } from 'teleproto';
+import { Api, TelegramClient, utils } from 'teleproto';
 import {
   MessageRead,
   NewMessage,
+  Raw,
   type MessageReadEvent,
   type NewMessageEvent,
 } from 'teleproto/events';
@@ -23,6 +24,7 @@ import {
   setCachedDialogMeta,
 } from './dialogSync';
 import { buildSnippet, entitiesToTelegramHtml } from './formatHelper';
+import { extractMessageReactions } from './messageSender';
 import { invalidateReadReceiptsCache } from './readReceipts';
 
 const attachedClients = new WeakSet<TelegramClient>();
@@ -105,6 +107,32 @@ export function attachInboxListener(accountId: string, client: TelegramClient): 
       }
     },
     new MessageRead({ inbox: false })
+  );
+
+  // Realtime Telegram reactions listener for non-archived (Main) chats
+  client.addEventHandler(
+    async (update: Api.TypeUpdate) => {
+      try {
+        if (!(update instanceof Api.UpdateMessageReactions) || !update.peer || !update.msgId) {
+          return;
+        }
+        const chatId = utils.getPeerId(update.peer).toString();
+        const meta = getCachedDialogMeta(accountId, chatId);
+        if (meta?.archived || isFirestoreQuotaExceeded()) return;
+
+        const reactions = extractMessageReactions(update.reactions);
+        const convId = `${accountId}__${chatId}`;
+        await getDb()
+          .collection('conversations')
+          .doc(convId)
+          .collection('messages')
+          .doc(String(update.msgId))
+          .set({ reactions }, { merge: true });
+      } catch (err) {
+        if (isQuotaError(err)) markFirestoreQuotaExceeded();
+      }
+    },
+    new Raw({ types: [Api.UpdateMessageReactions] })
   );
 }
 
@@ -268,6 +296,7 @@ async function handleIncomingMessage(
         hasMedia: Boolean(mediaKind),
         replyToMsgId,
         replyPreview,
+        reactions: extractMessageReactions(msg.reactions),
         triggerReason,
         createdAt: timestampMs,
       },
@@ -346,7 +375,11 @@ export async function fetchChatHistoryToFirestore(
   accountId: string,
   chatId: string,
   limit = 40
-): Promise<{ count: number; conversationId: string }> {
+): Promise<{
+  count: number;
+  conversationId: string;
+  messages: Array<Record<string, unknown>>;
+}> {
   const client = accountManager.requireOnlineClient(accountId);
   const peer = await accountManager.resolveInputPeer(client, chatId);
   const entity = await client.getEntity(peer).catch(() => undefined);
@@ -373,7 +406,8 @@ export async function fetchChatHistoryToFirestore(
   const meta = getCachedDialogMeta(accountId, chatId);
   const convRef = db.collection('conversations').doc(convId);
   const batch = db.batch();
-  let newest: { snippet: string; senderName: string; out: boolean; createdAt: number } | null =
+  const collectedMessages: Array<Record<string, unknown>> = [];
+  let newest: { snippet: string; senderName: string; out: boolean; createdAt: number; msgId: number } | null =
     null;
 
   for (const m of messages) {
@@ -398,31 +432,31 @@ export async function fetchChatHistoryToFirestore(
         senderName,
         out: Boolean(m.out),
         createdAt,
+        msgId: m.id,
       };
     }
 
-    batch.set(
-      convRef.collection('messages').doc(String(m.id)),
-      {
-        id: String(m.id),
-        telegramMsgId: m.id,
-        accountId,
-        chatId,
-        senderId: m.senderId?.toString() || null,
-        senderName,
-        senderUsername,
-        senderHasPhoto,
-        isOutgoing: Boolean(m.out),
-        text,
-        html,
-        mediaKind,
-        hasMedia: Boolean(mediaKind),
-        replyToMsgId,
-        replyPreview: null,
-        createdAt,
-      },
-      { merge: true }
-    );
+    const msgDoc = {
+      id: String(m.id),
+      telegramMsgId: m.id,
+      accountId,
+      chatId,
+      senderId: m.senderId?.toString() || null,
+      senderName,
+      senderUsername,
+      senderHasPhoto,
+      isOutgoing: Boolean(m.out),
+      text,
+      html,
+      mediaKind,
+      hasMedia: Boolean(mediaKind),
+      replyToMsgId,
+      replyPreview: null,
+      reactions: extractMessageReactions(m.reactions),
+      createdAt,
+    };
+    collectedMessages.push(msgDoc);
+    batch.set(convRef.collection('messages').doc(String(m.id)), msgDoc, { merge: true });
   }
 
   batch.set(
@@ -446,13 +480,27 @@ export async function fetchChatHistoryToFirestore(
       lastMessageSender: newest?.senderName || '',
       lastMessageOut: newest?.out ?? false,
       lastMessageAt: newest?.createdAt || Date.now(),
+      ...(newest?.msgId ? { lastMessageId: newest.msgId } : {}),
       updatedAt: Date.now(),
     },
     { merge: true }
   );
 
-  await batch.commit();
-  return { count: messages.length, conversationId: convId };
+  if (!isFirestoreQuotaExceeded()) {
+    try {
+      await Promise.race([
+        batch.commit(),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('fetchHistory Firestore commit timeout')), 6_000)
+        ),
+      ]);
+    } catch (err) {
+      if (isQuotaError(err)) markFirestoreQuotaExceeded();
+    }
+  }
+
+  collectedMessages.sort((a, b) => Number(a.createdAt || 0) - Number(b.createdAt || 0));
+  return { count: collectedMessages.length, conversationId: convId, messages: collectedMessages };
 }
 
 export async function recordOutgoingMessagesToFirestore(params: {
@@ -523,6 +571,8 @@ export async function recordOutgoingMessagesToFirestore(params: {
     invalidateReadReceiptsCache(accountId, chatId);
   }
 
+  if (isFirestoreQuotaExceeded()) return;
+
   batch.set(
     convRef,
     {
@@ -543,7 +593,16 @@ export async function recordOutgoingMessagesToFirestore(params: {
     { merge: true }
   );
 
-  await batch.commit();
+  try {
+    await Promise.race([
+      batch.commit(),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('recordOutgoing Firestore commit timeout')), 6_000)
+      ),
+    ]);
+  } catch (err) {
+    if (isQuotaError(err)) markFirestoreQuotaExceeded();
+  }
 }
 
 export async function markAllConversationsRead(params: {
@@ -634,21 +693,6 @@ export async function markAllConversationsRead(params: {
 }
 
 export async function markConversationRead(accountId: string, chatId: string): Promise<void> {
-  const db = getDb();
-  const convId = `${accountId}__${chatId}`;
-  await Promise.all([
-    db
-      .collection('conversations')
-      .doc(convId)
-      .set({ unreadCount: 0, unreadMentionsCount: 0, updatedAt: Date.now() }, { merge: true }),
-    db
-      .collection('accounts')
-      .doc(accountId)
-      .collection('dialogs')
-      .doc(chatId)
-      .set({ unreadCount: 0, unreadMentionsCount: 0, updatedAt: Date.now() }, { merge: true }),
-  ]);
-
   const client = accountManager.getClient(accountId);
   if (client && client.connected) {
     try {
@@ -657,6 +701,31 @@ export async function markConversationRead(accountId: string, chatId: string): P
     } catch {
       // Ignore read-receipt failures
     }
+  }
+
+  if (isFirestoreQuotaExceeded()) return;
+  const db = getDb();
+  const convId = `${accountId}__${chatId}`;
+  try {
+    await Promise.race([
+      Promise.all([
+        db
+          .collection('conversations')
+          .doc(convId)
+          .set({ unreadCount: 0, unreadMentionsCount: 0, updatedAt: Date.now() }, { merge: true }),
+        db
+          .collection('accounts')
+          .doc(accountId)
+          .collection('dialogs')
+          .doc(chatId)
+          .set({ unreadCount: 0, unreadMentionsCount: 0, updatedAt: Date.now() }, { merge: true }),
+      ]),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('markConversationRead Firestore timeout')), 5_000)
+      ),
+    ]);
+  } catch (err) {
+    if (isQuotaError(err)) markFirestoreQuotaExceeded();
   }
 }
 

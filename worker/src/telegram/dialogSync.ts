@@ -4,7 +4,12 @@ import bigInt from 'big-integer';
 import { Api } from 'teleproto';
 import type { Dialog } from 'teleproto/tl/custom/dialog';
 import { env } from '../config/env';
-import { getDb } from '../db/firebase';
+import {
+  getDb,
+  isFirestoreQuotaExceeded,
+  isQuotaError,
+  markFirestoreQuotaExceeded,
+} from '../db/firebase';
 import { localVault } from '../db/localStore';
 import type { DialogDoc, ForumTopicInfo } from '../types';
 import { accountManager } from './accountManager';
@@ -512,18 +517,6 @@ export async function fetchNativeScheduledMessages(
   const rawMessages =
     'messages' in res && Array.isArray(res.messages) ? res.messages : [];
 
-  const db = getDb();
-  const colRef = db
-    .collection('accounts')
-    .doc(accountId)
-    .collection('native_scheduled');
-
-  const prevSnap = await colRef.where('chatId', '==', chatId).get();
-  const batch = db.batch();
-  for (const d of prevSnap.docs) {
-    batch.delete(d.ref);
-  }
-
   const items: NativeScheduledItem[] = [];
   for (const m of rawMessages) {
     if (!(m instanceof Api.Message)) continue;
@@ -535,7 +528,7 @@ export async function fetchNativeScheduledMessages(
       ? replyHeader.replyToTopId ?? replyHeader.replyToMsgId ?? null
       : null;
 
-    const item: NativeScheduledItem = {
+    items.push({
       id: `${chatId}__${m.id}`,
       accountId,
       chatId,
@@ -548,12 +541,43 @@ export async function fetchNativeScheduledMessages(
       mediaKind,
       topMsgId,
       updatedAt: Date.now(),
-    };
-    items.push(item);
-    batch.set(colRef.doc(item.id), item);
+    });
   }
 
-  await batch.commit();
+  items.sort((a, b) => a.scheduleDate - b.scheduleDate);
+
+  if (!isFirestoreQuotaExceeded()) {
+    try {
+      const db = getDb();
+      const colRef = db
+        .collection('accounts')
+        .doc(accountId)
+        .collection('native_scheduled');
+
+      const prevSnap = await Promise.race([
+        colRef.where('chatId', '==', chatId).get(),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('fetchNativeScheduled read timeout')), 5_000)
+        ),
+      ]);
+      const batch = db.batch();
+      for (const d of prevSnap.docs) {
+        batch.delete(d.ref);
+      }
+      for (const item of items) {
+        batch.set(colRef.doc(item.id), item);
+      }
+      await Promise.race([
+        batch.commit(),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('fetchNativeScheduled write timeout')), 5_000)
+        ),
+      ]);
+    } catch (err) {
+      if (isQuotaError(err)) markFirestoreQuotaExceeded();
+    }
+  }
+
   return items;
 }
 
@@ -571,16 +595,26 @@ export async function deleteNativeScheduledMessages(
     })
   );
 
-  const db = getDb();
-  const colRef = db
-    .collection('accounts')
-    .doc(accountId)
-    .collection('native_scheduled');
-  const batch = db.batch();
-  for (const msgId of messageIds) {
-    batch.delete(colRef.doc(`${chatId}__${msgId}`));
+  if (isFirestoreQuotaExceeded()) return;
+  try {
+    const db = getDb();
+    const colRef = db
+      .collection('accounts')
+      .doc(accountId)
+      .collection('native_scheduled');
+    const batch = db.batch();
+    for (const msgId of messageIds) {
+      batch.delete(colRef.doc(`${chatId}__${msgId}`));
+    }
+    await Promise.race([
+      batch.commit(),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('deleteNativeScheduled write timeout')), 5_000)
+      ),
+    ]);
+  } catch (err) {
+    if (isQuotaError(err)) markFirestoreQuotaExceeded();
   }
-  await batch.commit();
 }
 
 export async function sendNativeScheduledNow(
@@ -597,16 +631,26 @@ export async function sendNativeScheduledNow(
     })
   );
 
-  const db = getDb();
-  const colRef = db
-    .collection('accounts')
-    .doc(accountId)
-    .collection('native_scheduled');
-  const batch = db.batch();
-  for (const msgId of messageIds) {
-    batch.delete(colRef.doc(`${chatId}__${msgId}`));
+  if (isFirestoreQuotaExceeded()) return;
+  try {
+    const db = getDb();
+    const colRef = db
+      .collection('accounts')
+      .doc(accountId)
+      .collection('native_scheduled');
+    const batch = db.batch();
+    for (const msgId of messageIds) {
+      batch.delete(colRef.doc(`${chatId}__${msgId}`));
+    }
+    await Promise.race([
+      batch.commit(),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('sendNativeScheduled write timeout')), 5_000)
+      ),
+    ]);
+  } catch (err) {
+    if (isQuotaError(err)) markFirestoreQuotaExceeded();
   }
-  await batch.commit();
 }
 
 export function detectMediaKind(media?: Api.TypeMessageMedia): string | null {
