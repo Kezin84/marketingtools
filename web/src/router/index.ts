@@ -20,6 +20,11 @@ const router = createRouter({
       component: () => import('@/views/InboxView.vue'),
     },
     {
+      path: '/monitor',
+      name: 'monitor',
+      component: () => import('@/views/MonitorView.vue'),
+    },
+    {
       path: '/composer',
       name: 'composer',
       component: () => import('@/views/ComposerView.vue'),

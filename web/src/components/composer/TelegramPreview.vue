@@ -3,14 +3,14 @@ import { computed, ref } from 'vue';
 import {
   BellOff,
   CheckCheck,
-  FileText,
-  Film,
+  Clock,
   Globe,
   Hash,
   Moon,
   Sun,
 } from 'lucide-vue-next';
 import TelegramAvatar from '@/components/common/TelegramAvatar.vue';
+import TelegramMediaGrid, { type MediaGridItem } from '@/components/common/TelegramMediaGrid.vue';
 import { buildUploadedMediaUrl } from '@/config/firebase';
 import { useAuthStore } from '@/stores/auth';
 import type { MediaAttachment } from '@/types';
@@ -43,7 +43,16 @@ const props = withDefaults(
 
 const authStore = useAuthStore();
 const lightTheme = ref(false);
-const revealedMediaIds = ref<Record<string, boolean>>({});
+
+const previewMediaItems = computed<MediaGridItem[]>(() =>
+  props.attachments.map((att) => ({
+    id: att.id,
+    src: buildUploadedMediaUrl(att.filename, authStore.idToken),
+    kind: att.kind,
+    alt: att.originalName,
+    spoiler: att.spoiler,
+  }))
+);
 
 const todayStr = computed(() =>
   new Intl.DateTimeFormat('vi-VN', {
@@ -72,23 +81,12 @@ const currentTime = computed(() =>
   }).format(new Date())
 );
 
-function getUrl(att: MediaAttachment): string {
-  return buildUploadedMediaUrl(att.filename, authStore.idToken);
-}
-
 function handleHtmlClick(ev: MouseEvent) {
   const target = ev.target as HTMLElement | null;
   const spoiler = target?.closest('.tg-spoiler');
   if (spoiler) {
     spoiler.classList.toggle('revealed');
   }
-}
-
-function toggleRevealMedia(id: string) {
-  revealedMediaIds.value = {
-    ...revealedMediaIds.value,
-    [id]: !revealedMediaIds.value[id],
-  };
 }
 </script>
 
@@ -165,10 +163,11 @@ function toggleRevealMedia(id: string) {
         </span>
         <span
           v-if="scheduledLabel"
-          class="inline-block rounded-full px-3 py-0.5 text-[11px] font-medium"
+          class="inline-flex items-center gap-1 rounded-full px-3 py-0.5 text-[11px] font-medium"
           :class="lightTheme ? 'bg-sky-600/15 text-sky-900' : 'bg-sky-500/15 text-sky-300 ring-1 ring-sky-500/30'"
         >
-          ⏰ {{ scheduledLabel }}
+          <Clock class="h-3 w-3 shrink-0" />
+          <span>{{ scheduledLabel }}</span>
         </span>
       </div>
 
@@ -200,49 +199,12 @@ function toggleRevealMedia(id: string) {
           </div>
 
           <div class="flex flex-col" :class="invertMedia ? 'flex-col-reverse' : ''">
-            <!-- Media Grid -->
-            <div v-if="attachments.length > 0" class="px-1.5 py-1">
-              <div
-                class="grid gap-1 overflow-hidden rounded-xl"
-                :class="
-                  attachments.length === 1
-                    ? 'grid-cols-1'
-                    : attachments.length === 2
-                      ? 'grid-cols-2'
-                      : 'grid-cols-3'
-                "
-              >
-                <div
-                  v-for="att in attachments.slice(0, 10)"
-                  :key="att.id"
-                  class="relative flex cursor-pointer items-center justify-center overflow-hidden bg-slate-900/60"
-                  :class="attachments.length === 1 ? 'max-h-68 min-h-40' : 'h-24'"
-                  @click="att.spoiler && toggleRevealMedia(att.id)"
-                >
-                  <img
-                    v-if="att.kind === 'photo'"
-                    :src="getUrl(att)"
-                    :alt="att.originalName"
-                    class="h-full w-full object-cover transition duration-300"
-                    :class="att.spoiler && !revealedMediaIds[att.id] ? 'blur-lg scale-110' : ''"
-                  />
-                  <div v-else-if="att.kind === 'video'" class="flex flex-col items-center gap-1 p-2 text-sky-300">
-                    <Film class="h-6 w-6" />
-                    <span class="max-w-full truncate text-[10px]">{{ att.originalName }}</span>
-                  </div>
-                  <div v-else class="flex flex-col items-center gap-1 p-2 text-slate-300">
-                    <FileText class="h-6 w-6" />
-                    <span class="max-w-full truncate text-[10px]">{{ att.originalName }}</span>
-                  </div>
-                  <span
-                    v-if="att.spoiler && !revealedMediaIds[att.id]"
-                    class="absolute rounded-full bg-black/65 px-2 py-0.5 text-[10px] font-medium text-white backdrop-blur"
-                  >
-                    Spoiler · bấm để xem
-                  </span>
-                </div>
-              </div>
-            </div>
+            <!-- Media Grid (Authentic Telegram Mosaic Album Layout 1–10 items) -->
+            <TelegramMediaGrid
+              v-if="previewMediaItems.length > 0"
+              :items="previewMediaItems"
+              :inline-single-video="false"
+            />
 
             <!-- Message Text -->
             <div class="px-3.5 py-2 text-[13.5px]">

@@ -263,6 +263,12 @@ export const useAccountsStore = defineStore('accounts', () => {
     return accounts.value.find((a) => a.id === accountId);
   }
 
+  function patchAccountLocal(accountId: string, patch: Partial<AccountDoc>): void {
+    accounts.value = accounts.value.map((a) =>
+      a.id === accountId ? { ...a, ...patch } : a
+    );
+  }
+
   return {
     accounts,
     orderedAccounts,
@@ -284,5 +290,6 @@ export const useAccountsStore = defineStore('accounts', () => {
     updateDialogTags,
     saveAccountOrder,
     getAccountById,
+    patchAccountLocal,
   };
 });

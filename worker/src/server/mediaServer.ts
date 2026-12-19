@@ -4,7 +4,7 @@ import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import cors from 'cors';
 import multer from 'multer';
-import { Api } from 'teleproto';
+import { Api, utils } from 'teleproto';
 import { env } from '../config/env';
 import { getAuth, isFirestoreQuotaExceeded } from '../db/firebase';
 import { executeCommandDirect } from '../commands/commandProcessor';
@@ -79,7 +79,137 @@ interface CachedParticipantsEntry {
 }
 const participantsCache = new Map<string, CachedParticipantsEntry>();
 
+interface CachedEntityProfileEntry {
+  fetchedAt: number;
+  profile: Record<string, unknown>;
+}
+const entityProfileCache = new Map<string, CachedEntityProfileEntry>();
+
+function formatUserStatusLabel(status?: Api.TypeUserStatus): {
+  label: string;
+  isOnline: boolean;
+} {
+  if (!status) return { label: 'Ngoại tuyến', isOnline: false };
+  if (status instanceof Api.UserStatusOnline) {
+    return { label: 'Đang hoạt động', isOnline: true };
+  }
+  if (status instanceof Api.UserStatusOffline) {
+    const sec = Number(status.wasOnline || 0);
+    if (!sec) return { label: 'Ngoại tuyến', isOnline: false };
+    const diffMin = Math.floor((Date.now() - sec * 1000) / 60_000);
+    if (diffMin < 1) return { label: 'Vừa mới truy cập', isOnline: false };
+    if (diffMin < 60) return { label: `Truy cập ${diffMin} phút trước`, isOnline: false };
+    const d = new Date(sec * 1000);
+    const fmt = new Intl.DateTimeFormat('vi-VN', {
+      hour: '2-digit',
+      minute: '2-digit',
+      day: '2-digit',
+      month: '2-digit',
+    }).format(d);
+    return { label: `Truy cập lần cuối ${fmt}`, isOnline: false };
+  }
+  if (status instanceof Api.UserStatusRecently) {
+    return { label: 'Truy cập gần đây', isOnline: false };
+  }
+  if (status instanceof Api.UserStatusLastWeek) {
+    return { label: 'Truy cập trong tuần qua', isOnline: false };
+  }
+  if (status instanceof Api.UserStatusLastMonth) {
+    return { label: 'Truy cập trong tháng qua', isOnline: false };
+  }
+  return { label: 'Lâu không hoạt động', isOnline: false };
+}
+
+const MAX_MEDIA_CACHE_BYTES = 300 * 1024 * 1024; // Cap worker/data/cache at 300 MB (safe for 15 GB VPS)
+const MAX_SINGLE_CACHE_FILE_BYTES = 25 * 1024 * 1024; // Do not persist huge videos (> 25 MB) to disk cache
+let lastCachePruneAt = 0;
+
+function pruneMediaCache(force = false): void {
+  const now = Date.now();
+  if (!force && now - lastCachePruneAt < 5 * 60_000) return;
+  lastCachePruneAt = now;
+
+  try {
+    if (!fs.existsSync(env.cacheDir)) return;
+    const entries = fs
+      .readdirSync(env.cacheDir)
+      .map((name) => {
+        const fullPath = path.join(env.cacheDir, name);
+        try {
+          const st = fs.statSync(fullPath);
+          if (!st.isFile()) return null;
+          return { fullPath, size: st.size, mtimeMs: st.mtimeMs };
+        } catch {
+          return null;
+        }
+      })
+      .filter((x): x is { fullPath: string; size: number; mtimeMs: number } => Boolean(x));
+
+    let totalBytes = entries.reduce((sum, f) => sum + f.size, 0);
+    if (totalBytes <= MAX_MEDIA_CACHE_BYTES) return;
+
+    // Delete oldest files first until under 80% of cap
+    const targetBytes = Math.floor(MAX_MEDIA_CACHE_BYTES * 0.8);
+    entries.sort((a, b) => a.mtimeMs - b.mtimeMs);
+    let removed = 0;
+    for (const file of entries) {
+      if (totalBytes <= targetBytes) break;
+      try {
+        fs.unlinkSync(file.fullPath);
+        totalBytes -= file.size;
+        removed++;
+      } catch {
+        // Ignore locked file
+      }
+    }
+    if (removed > 0) {
+      console.log(
+        `[MediaCache] Đã tự động dọn ${removed} file cache cũ (còn ${Math.round(totalBytes / 1024 / 1024)} MB / 300 MB).`
+      );
+    }
+  } catch {
+    // Ignore cache prune errors
+  }
+}
+
+export function invalidateTelegramMediaCache(
+  accountId: string,
+  chatId: string,
+  msgId: number
+): void {
+  const safeAcc = path.basename(String(accountId || ''));
+  const cacheKey = `${safeAcc}_${chatId.replace(/[^a-zA-Z0-9-]/g, '')}_${msgId}`;
+  const cachedMetaPath = path.join(env.cacheDir, `${cacheKey}.json`);
+  const cachedBinPath = path.join(env.cacheDir, `${cacheKey}.bin`);
+  try {
+    if (fs.existsSync(cachedMetaPath)) fs.unlinkSync(cachedMetaPath);
+  } catch {
+    // Ignore cache unlink errors
+  }
+  try {
+    if (fs.existsSync(cachedBinPath)) fs.unlinkSync(cachedBinPath);
+  } catch {
+    // Ignore cache unlink errors
+  }
+}
+
+export function invalidateAvatarCache(accountId: string, entityId: string): void {
+  const safeAcc = path.basename(String(accountId || ''));
+  const safeEntity = String(entityId || '').trim().replace(/[^a-zA-Z0-9_-]/g, '');
+  if (!safeAcc || !safeEntity) return;
+  const cacheKey = `avatar_${safeAcc}_${safeEntity}`;
+  for (const ext of ['.jpg', '.none']) {
+    const filePath = path.join(env.cacheDir, `${cacheKey}${ext}`);
+    try {
+      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+    } catch {
+      // Ignore unlink errors
+    }
+  }
+}
+
 export function startMediaServer(): void {
+  pruneMediaCache(true);
   const app = express();
 
   app.use(
@@ -240,6 +370,170 @@ export function startMediaServer(): void {
         res.json({ ok: true, members });
       } catch (err) {
         res.status(500).json({ error: (err as Error).message });
+      }
+    }
+  );
+
+  // Resolve & fetch full Telegram User / Group / Channel profile by @username or peerId (0 Firestore reads!)
+  app.get(
+    '/api/telegram/entity/:accountId/:target',
+    requireFirebaseAuth,
+    async (req, res) => {
+      try {
+        const accountId = path.basename(String(req.params.accountId || ''));
+        const rawTarget = String(req.params.target || '').trim();
+        const forceRefresh = req.query.refresh === '1';
+        if (!accountId || !rawTarget) {
+          res.status(400).json({ ok: false, error: 'Thiếu accountId hoặc target' });
+          return;
+        }
+
+        const isNumeric = /^-?\d+$/.test(rawTarget);
+        const normalizedTarget = isNumeric ? rawTarget : rawTarget.replace(/^@+/, '');
+        const cacheKey = `${accountId}__${normalizedTarget.toLowerCase()}`;
+        if (!forceRefresh) {
+          const cached = entityProfileCache.get(cacheKey);
+          if (cached && Date.now() - cached.fetchedAt < 2 * 60_000) {
+            res.json({ ok: true, profile: cached.profile });
+            return;
+          }
+        }
+
+        const client = accountManager.requireOnlineClient(accountId);
+        let entity: Api.User | Api.Channel | Api.Chat | null = null;
+
+        if (isNumeric) {
+          const peer = await accountManager.resolveInputPeer(client, normalizedTarget);
+          const resolved = await client.getEntity(peer);
+          if (
+            resolved instanceof Api.User ||
+            resolved instanceof Api.Channel ||
+            resolved instanceof Api.Chat
+          ) {
+            entity = resolved;
+          }
+        } else {
+          try {
+            const resolved = await client.invoke(
+              new Api.contacts.ResolveUsername({ username: normalizedTarget })
+            );
+            const peerId = resolved.peer ? utils.getPeerId(resolved.peer).toString() : '';
+            const foundUser = (resolved.users || []).find(
+              (u): u is Api.User =>
+                u instanceof Api.User && utils.getPeerId(u).toString() === peerId
+            );
+            const foundChat = (resolved.chats || []).find(
+              (c): c is Api.Channel | Api.Chat =>
+                (c instanceof Api.Channel || c instanceof Api.Chat) &&
+                utils.getPeerId(c).toString() === peerId
+            );
+            entity = foundUser || foundChat || null;
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            if (msg.includes('USERNAME_NOT_OCCUPIED') || msg.includes('USERNAME_INVALID')) {
+              res.status(404).json({
+                ok: false,
+                error: `Không tìm thấy tài khoản hoặc nhóm @${normalizedTarget} trên Telegram.`,
+              });
+              return;
+            }
+            throw err;
+          }
+        }
+
+        if (!entity) {
+          res.status(404).json({
+            ok: false,
+            error: `Không tìm thấy thông tin cho "${rawTarget}" trên Telegram.`,
+          });
+          return;
+        }
+
+        const peerId = utils.getPeerId(entity).toString();
+        let profile: Record<string, unknown>;
+
+        if (entity instanceof Api.User) {
+          const inputUser = await client.getInputEntity(entity).catch(() => undefined);
+          const full = inputUser
+            ? await client
+                .invoke(new Api.users.GetFullUser({ id: utils.getInputUser(inputUser) }))
+                .catch(() => null)
+            : null;
+          const firstName = (entity.firstName || '').trim();
+          const lastName = (entity.lastName || '').trim();
+          const fullName =
+            [firstName, lastName].filter(Boolean).join(' ').trim() ||
+            (entity.username ? `@${entity.username}` : `User ${peerId}`);
+          const st = formatUserStatusLabel(entity.status);
+
+          profile = {
+            kind: 'user',
+            id: peerId,
+            title: fullName,
+            firstName,
+            lastName,
+            username: entity.username || null,
+            phone: entity.phone ? `+${entity.phone.replace(/^\+/, '')}` : null,
+            bio: (full?.fullUser?.about || '').trim(),
+            statusLabel: entity.bot ? 'Bot Telegram' : st.label,
+            isOnline: entity.bot ? false : st.isOnline,
+            isBot: Boolean(entity.bot),
+            isPremium: Boolean(entity.premium),
+            isVerified: Boolean(entity.verified),
+            isScam: Boolean(entity.scam),
+            isFake: Boolean(entity.fake),
+            hasPhoto: entityHasPhoto(entity),
+            commonChatsCount: Number(full?.fullUser?.commonChatsCount || 0),
+          };
+        } else if (entity instanceof Api.Channel) {
+          const inputChannel = await client.getInputEntity(entity).catch(() => undefined);
+          const full = inputChannel
+            ? await client
+                .invoke(
+                  new Api.channels.GetFullChannel({
+                    channel: utils.getInputChannel(inputChannel),
+                  })
+                )
+                .catch(() => null)
+            : null;
+          const fullChat =
+            full?.fullChat instanceof Api.ChannelFull ? full.fullChat : null;
+
+          profile = {
+            kind: entity.megagroup ? 'supergroup' : 'channel',
+            id: peerId,
+            title: entity.title || peerId,
+            username: entity.username || null,
+            bio: (fullChat?.about || '').trim(),
+            participantsCount: Number(fullChat?.participantsCount ?? entity.participantsCount ?? 0),
+            isForum: Boolean(entity.forum),
+            isVerified: Boolean(entity.verified),
+            isScam: Boolean(entity.scam),
+            isFake: Boolean(entity.fake),
+            hasPhoto: entityHasPhoto(entity),
+          };
+        } else {
+          const full = await client
+            .invoke(new Api.messages.GetFullChat({ chatId: entity.id }))
+            .catch(() => null);
+          const fullChat = full?.fullChat instanceof Api.ChatFull ? full.fullChat : null;
+
+          profile = {
+            kind: 'group',
+            id: peerId,
+            title: entity.title || peerId,
+            username: null,
+            bio: (fullChat?.about || '').trim(),
+            participantsCount: Number(entity.participantsCount || 0),
+            hasPhoto: entityHasPhoto(entity),
+          };
+        }
+
+        entityProfileCache.set(cacheKey, { fetchedAt: Date.now(), profile });
+        res.json({ ok: true, profile });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        res.status(500).json({ ok: false, error: message });
       }
     }
   );
@@ -406,8 +700,9 @@ export function startMediaServer(): void {
         const cacheKey = `${accountId}_${chatId.replace(/[^a-zA-Z0-9-]/g, '')}_${msgId}`;
         const cachedMetaPath = path.join(env.cacheDir, `${cacheKey}.json`);
         const cachedBinPath = path.join(env.cacheDir, `${cacheKey}.bin`);
+        const forceRefresh = req.query.refresh === '1';
 
-        if (fs.existsSync(cachedMetaPath) && fs.existsSync(cachedBinPath)) {
+        if (!forceRefresh && fs.existsSync(cachedMetaPath) && fs.existsSync(cachedBinPath)) {
           const meta = JSON.parse(fs.readFileSync(cachedMetaPath, 'utf8')) as {
             mimeType: string;
           };
@@ -442,8 +737,15 @@ export function startMediaServer(): void {
           return;
         }
 
-        fs.writeFileSync(cachedBinPath, buffer);
-        fs.writeFileSync(cachedMetaPath, JSON.stringify({ mimeType }));
+        if (buffer.length <= MAX_SINGLE_CACHE_FILE_BYTES) {
+          try {
+            fs.writeFileSync(cachedBinPath, buffer);
+            fs.writeFileSync(cachedMetaPath, JSON.stringify({ mimeType }));
+            pruneMediaCache(false);
+          } catch {
+            // Skip disk caching if disk is temporarily full
+          }
+        }
 
         res.setHeader('Content-Type', mimeType);
         res.setHeader('Cache-Control', 'private, max-age=86400');

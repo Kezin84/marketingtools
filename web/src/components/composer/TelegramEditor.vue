@@ -17,12 +17,14 @@ import {
   Loader2,
   Quote,
   RemoveFormatting,
+  SlidersHorizontal,
   Sparkles,
   Strikethrough,
   Trash2,
   Underline,
   UploadCloud,
 } from 'lucide-vue-next';
+import ImageEditModal from '@/components/common/ImageEditModal.vue';
 import { buildUploadedMediaUrl, uploadMediaFiles } from '@/config/firebase';
 import { useAuthStore } from '@/stores/auth';
 import { useToastStore } from '@/stores/toast';
@@ -44,12 +46,16 @@ const props = withDefaults(
     linkPreview?: boolean;
     silent?: boolean;
     invertMedia?: boolean;
+    compact?: boolean;
+    placeholder?: string;
   }>(),
   {
     isPremium: false,
     linkPreview: true,
     silent: false,
     invertMedia: false,
+    compact: false,
+    placeholder: '',
   }
 );
 
@@ -75,6 +81,37 @@ const draggingFiles = ref(false);
 const showLinkInput = ref(false);
 const linkUrl = ref('https://');
 const linkText = ref('');
+const editingPhotoIdx = ref<number | null>(null);
+const editingPhotoUrl = ref('');
+const editingPhotoName = ref('photo.jpg');
+
+function openPhotoEditor(idx: number) {
+  const att = props.attachments[idx];
+  if (!att || att.kind !== 'photo') return;
+  editingPhotoIdx.value = idx;
+  editingPhotoUrl.value = getPreviewUrl(att);
+  editingPhotoName.value = att.originalName || 'photo.jpg';
+}
+
+async function handleEditedPhotoSave(file: File) {
+  const idx = editingPhotoIdx.value;
+  editingPhotoIdx.value = null;
+  if (idx === null || !props.attachments[idx]) return;
+  uploading.value = true;
+  try {
+    const uploaded = await uploadMediaFiles([file]);
+    if (uploaded.length === 0) return;
+    const prevSpoiler = Boolean(props.attachments[idx].spoiler);
+    const next = [...props.attachments];
+    next[idx] = { ...uploaded[0], spoiler: prevSpoiler };
+    emit('update:attachments', next);
+    toast.success('Đã cập nhật ảnh đính kèm.');
+  } catch (err) {
+    toast.error((err as Error).message);
+  } finally {
+    uploading.value = false;
+  }
+}
 
 let lastSyncedHtml = '';
 let savedRange: Range | null = null;
@@ -105,6 +142,7 @@ function loadHtmlIntoEditor(telegramHtml: string) {
   if (!el) return;
   el.innerHTML = telegramHtmlToEditorHtml(telegramHtml || '');
   lastSyncedHtml = telegramHtml || '';
+  updateActiveFormats();
 }
 
 function syncFromEditor() {
@@ -839,7 +877,7 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- Formatting Toolbar -->
-    <div class="flex flex-wrap items-center gap-1 border-b border-slate-800 bg-slate-900/95 px-3 py-2">
+    <div class="flex flex-wrap items-center gap-1 border-b border-slate-800 bg-slate-900/95 px-2.5 py-2 sm:px-3">
       <button
         type="button"
         class="toolbar-btn"
@@ -1055,10 +1093,13 @@ onBeforeUnmount(() => {
     <div v-if="!rawHtmlMode" class="relative bg-slate-950/40">
       <div
         v-if="isEmpty"
-        class="pointer-events-none absolute inset-x-0 top-0 p-4 text-sm leading-relaxed text-slate-500 select-none"
+        class="pointer-events-none absolute inset-x-0 top-0 text-sm leading-relaxed text-slate-500 select-none"
+        :class="compact ? 'p-3' : 'p-4'"
       >
-        <p class="font-medium text-slate-400">Soạn nội dung bài viết tại đây...</p>
-        <p class="mt-1.5 text-xs text-slate-500">
+        <p class="font-medium text-slate-400">
+          {{ placeholder || 'Soạn nội dung bài viết tại đây...' }}
+        </p>
+        <p class="mt-1 text-xs text-slate-500">
           Bôi đen chữ rồi bấm thanh công cụ (hoặc <b class="text-slate-400">Ctrl+B / I / U / K</b>) để xem định dạng trực tiếp — dán ảnh <b class="text-slate-400">Ctrl+V</b> hoặc kéo thả ảnh/video vào khung.
         </p>
       </div>
@@ -1066,7 +1107,12 @@ onBeforeUnmount(() => {
         ref="editorRef"
         contenteditable="true"
         spellcheck="false"
-        class="tg-editor min-h-[220px] max-h-[460px] w-full overflow-y-auto p-4 text-sm text-slate-100 outline-none"
+        class="tg-editor w-full overflow-y-auto text-sm text-slate-100 outline-none"
+        :class="
+          compact
+            ? 'min-h-[115px] max-h-[260px] p-3'
+            : 'min-h-[160px] max-h-[420px] p-3.5 lg:min-h-[220px] lg:max-h-[460px] lg:p-4'
+        "
         @input="syncFromEditor"
         @keyup="updateActiveFormats"
         @mouseup="updateActiveFormats"
@@ -1129,6 +1175,15 @@ onBeforeUnmount(() => {
           </div>
           <div class="absolute top-1.5 right-1.5 flex gap-1">
             <button
+              v-if="att.kind === 'photo'"
+              type="button"
+              class="rounded-md bg-slate-900/85 p-1 text-sky-300 backdrop-blur transition hover:bg-sky-500 hover:text-white"
+              title="Chỉnh sửa / thay thế ảnh này"
+              @click="openPhotoEditor(idx)"
+            >
+              <SlidersHorizontal class="h-3 w-3" />
+            </button>
+            <button
               v-if="att.kind === 'photo' || att.kind === 'video'"
               type="button"
               class="rounded-md px-1.5 py-0.5 text-[10px] font-medium backdrop-blur"
@@ -1159,7 +1214,7 @@ onBeforeUnmount(() => {
     <div
       class="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 bg-slate-900/90 px-3.5 py-2 text-[11px]"
     >
-      <div class="flex flex-wrap items-center gap-1.5">
+      <div v-if="!compact" class="flex flex-wrap items-center gap-1.5">
         <button
           type="button"
           class="inline-flex items-center gap-1 rounded-lg border px-2 py-1 font-medium transition"
@@ -1205,6 +1260,9 @@ onBeforeUnmount(() => {
           <span>Ảnh dưới chữ</span>
         </button>
       </div>
+      <span v-else class="text-[11px] text-slate-500">
+        Hỗ trợ định dạng chuẩn Telegram & tối đa 10 ảnh/video
+      </span>
 
       <span
         class="font-mono text-xs font-semibold"
@@ -1222,6 +1280,14 @@ onBeforeUnmount(() => {
         </span>
       </span>
     </div>
+
+    <ImageEditModal
+      :open="editingPhotoIdx !== null"
+      :image-url="editingPhotoUrl"
+      :file-name="editingPhotoName"
+      @close="editingPhotoIdx = null"
+      @save="handleEditedPhotoSave"
+    />
   </div>
 </template>
 

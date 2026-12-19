@@ -9,8 +9,7 @@ import {
   ChevronRight,
   Clock,
   Hash,
-  Megaphone,
-  MessageCircle,
+  PanelLeftClose,
   Pin,
   RefreshCw,
   Search,
@@ -18,8 +17,10 @@ import {
   Users,
   X,
 } from 'lucide-vue-next';
+import ChatTypeIcon from '@/components/common/ChatTypeIcon.vue';
 import TelegramAvatar from '@/components/common/TelegramAvatar.vue';
 import { useAccountsStore } from '@/stores/accounts';
+import { useLayoutStore } from '@/stores/layout';
 import { useToastStore } from '@/stores/toast';
 import type { CampaignTarget, DialogDoc, ForumTopicInfo } from '@/types';
 import { dispatchWorkerCommand } from '@/utils/commands';
@@ -38,6 +39,7 @@ const emit = defineEmits<{
 }>();
 
 const accountsStore = useAccountsStore();
+const layoutStore = useLayoutStore();
 const toast = useToastStore();
 
 const search = ref('');
@@ -162,6 +164,11 @@ const filteredSelectedTargets = computed<CampaignTarget[]>(() => {
   });
 });
 
+function findDialogForTarget(t: CampaignTarget): DialogDoc | undefined {
+  const list = accountsStore.dialogsByAccount[t.accountId] || [];
+  return list.find((d) => d.id === t.chatId);
+}
+
 function handleRowClick(dlg: DialogDoc) {
   if (!props.selectedAccountId || isSelectedOverview.value) return;
 
@@ -243,11 +250,20 @@ async function syncCurrentAccountDialogs() {
 </script>
 
 <template>
-  <div class="flex h-full w-80 shrink-0 flex-col border-r border-slate-800 bg-slate-900/70 xl:w-84">
+  <div class="flex h-full w-full min-w-0 shrink-0 flex-col overflow-hidden bg-slate-900/70 lg:border-r lg:border-slate-800">
     <!-- Top Header + Search + Filters (Mirrors Inbox ConversationList) -->
     <div class="space-y-2.5 border-b border-slate-800 p-3.5">
-      <div class="flex items-center justify-between gap-2">
-        <div class="flex min-w-0 items-center gap-2">
+      <div class="flex items-center justify-between gap-1.5">
+        <div class="flex min-w-0 items-center gap-1.5">
+          <button
+            v-if="layoutStore.accountRailHidden"
+            type="button"
+            class="hidden h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-slate-700/80 bg-slate-900 text-slate-300 transition hover:border-sky-500/40 hover:bg-sky-500/15 hover:text-sky-300 lg:inline-flex"
+            title="Mở lại cột tài khoản"
+            @click="layoutStore.accountRailHidden = false"
+          >
+            <Users class="h-3.5 w-3.5" />
+          </button>
           <button
             v-if="!isSelectedOverview && folderView === 'archived'"
             type="button"
@@ -312,6 +328,14 @@ async function syncCurrentAccountDialogs() {
               <RefreshCw class="h-3.5 w-3.5" :class="syncing ? 'animate-spin' : ''" />
             </button>
           </template>
+          <button
+            type="button"
+            class="hidden h-7 w-7 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-800 hover:text-white lg:inline-flex"
+            title="Đóng cột chọn nhóm đích để mở rộng khung soạn"
+            @click="layoutStore.composerListOpen = false"
+          >
+            <PanelLeftClose class="h-4 w-4" />
+          </button>
         </div>
       </div>
 
@@ -386,7 +410,7 @@ async function syncCurrentAccountDialogs() {
           </button>
         </div>
 
-        <div class="flex gap-1 overflow-x-auto pb-0.5 text-[11px] font-medium">
+        <div class="no-scrollbar flex gap-1 overflow-x-auto pb-0.5 text-[11px] font-medium">
           <button
             v-for="t in [
               { id: 'all', label: `Tất cả (${rawAccountDialogs.length})` },
@@ -430,15 +454,37 @@ async function syncCurrentAccountDialogs() {
         :key="targetKey(t.accountId, t.chatId, t.topMsgId)"
         class="group flex items-center gap-3 border-b border-slate-800/60 bg-sky-500/5 px-3.5 py-2.5 transition hover:bg-slate-800/40"
       >
-        <TelegramAvatar
-          :account-id="t.accountId"
-          :entity-id="t.chatId"
-          :name="t.chatTitle"
-          :fallback-color="accountsStore.getAccountById(t.accountId)?.color"
-          size="md"
-        />
+        <div class="relative shrink-0">
+          <TelegramAvatar
+            :account-id="t.accountId"
+            :entity-id="t.chatId"
+            :name="t.chatTitle"
+            :fallback-color="accountsStore.getAccountById(t.accountId)?.color"
+            size="md"
+          />
+          <span
+            class="pointer-events-none absolute -right-0.5 -bottom-0.5 rounded-full ring-2 ring-slate-900"
+            :title="`Nick: ${accountsStore.getAccountById(t.accountId)?.nick || t.accountId}`"
+          >
+            <TelegramAvatar
+              :account-id="t.accountId"
+              entity-id="me"
+              :has-photo="accountsStore.getAccountById(t.accountId)?.hasPhoto !== false"
+              :name="accountsStore.getAccountById(t.accountId)?.nick || t.accountId"
+              :fallback-color="accountsStore.getAccountById(t.accountId)?.color"
+              size="xxs"
+              class="!h-[18px] !w-[18px]"
+            />
+          </span>
+        </div>
         <div class="min-w-0 flex-1">
-          <p class="truncate text-xs font-semibold text-white">{{ t.chatTitle }}</p>
+          <p class="flex items-center gap-1.5 truncate text-xs font-semibold text-white">
+            <ChatTypeIcon
+              :type="findDialogForTarget(t)?.type || 'group'"
+              :is-forum="Boolean(t.topicTitle || findDialogForTarget(t)?.isForum)"
+            />
+            <span class="truncate">{{ t.chatTitle }}</span>
+          </p>
           <div class="mt-0.5 flex flex-wrap items-center gap-1">
             <span
               class="inline-flex max-w-28 truncate rounded px-1.5 py-0.5 text-[10px] font-semibold"
@@ -515,7 +561,7 @@ async function syncCurrentAccountDialogs() {
           "
           @click="handleRowClick(dlg)"
         >
-          <!-- Real Telegram Avatar + Chat Type Badge -->
+          <!-- Real Telegram Avatar + Account Mini Avatar Badge -->
           <div class="relative shrink-0">
             <TelegramAvatar
               :account-id="selectedAccountId"
@@ -526,19 +572,27 @@ async function syncCurrentAccountDialogs() {
               size="md"
             />
             <span
-              class="absolute -right-0.5 -bottom-0.5 flex h-4 w-4 items-center justify-center rounded-full border border-slate-900 bg-slate-800 text-slate-200"
+              v-if="activeAccount"
+              class="pointer-events-none absolute -right-0.5 -bottom-0.5 rounded-full ring-2 ring-slate-900"
+              :title="`Nick: ${activeAccount.nick}`"
             >
-              <Hash v-if="dlg.isForum" class="h-2.5 w-2.5 text-sky-400" />
-              <Megaphone v-else-if="dlg.type === 'channel'" class="h-2.5 w-2.5 text-amber-400" />
-              <Users v-else-if="dlg.type !== 'private'" class="h-2.5 w-2.5" />
-              <MessageCircle v-else class="h-2.5 w-2.5" />
+              <TelegramAvatar
+                :account-id="activeAccount.id"
+                entity-id="me"
+                :has-photo="activeAccount.hasPhoto !== false"
+                :name="activeAccount.nick"
+                :fallback-color="activeAccount.color"
+                size="xxs"
+                class="!h-[18px] !w-[18px]"
+              />
             </span>
           </div>
 
           <!-- Dialog Meta -->
           <div class="min-w-0 flex-1">
-            <div class="flex items-center gap-1">
+            <div class="flex items-center gap-1.5">
               <Pin v-if="dlg.pinned" class="h-3 w-3 shrink-0 text-sky-400" />
+              <ChatTypeIcon :type="dlg.type" :is-forum="dlg.isForum" />
               <p class="truncate text-xs font-semibold text-white">
                 {{ dlg.title }}
               </p>

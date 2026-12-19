@@ -13,25 +13,32 @@ import {
   Pin,
   Plus,
   Power,
+  RefreshCw,
   ShieldAlert,
   Sparkles,
   Trash2,
+  UserPen,
   Users,
 } from 'lucide-vue-next';
 import AccountLoginModal from '@/components/accounts/AccountLoginModal.vue';
+import AccountProfileModal from '@/components/accounts/AccountProfileModal.vue';
 import AddAccountModal from '@/components/accounts/AddAccountModal.vue';
 import TelegramAvatar from '@/components/common/TelegramAvatar.vue';
 import { useAccountsStore } from '@/stores/accounts';
+import { useConfirmStore } from '@/stores/confirm';
 import { useToastStore } from '@/stores/toast';
 import type { AccountDoc } from '@/types';
 import { dispatchWorkerCommand } from '@/utils/commands';
 import { formatRelativeTime } from '@/utils/time';
 
 const accountsStore = useAccountsStore();
+const confirmModal = useConfirmStore();
 const toast = useToastStore();
 
 const loginModalAccountId = ref<string | null>(null);
 const loginModalTab = ref<'auth' | 'proxy'>('auth');
+const profileModalAccountId = ref<string | null>(null);
+const syncingAllProfiles = ref(false);
 const showAddModal = ref(false);
 const busyMap = ref<Record<string, string>>({});
 const expandedDialogsAccId = ref<string | null>(null);
@@ -43,6 +50,51 @@ const modalAccount = computed<AccountDoc | null>(() =>
     ? accountsStore.getAccountById(loginModalAccountId.value) || null
     : null
 );
+
+const profileModalAccount = computed<AccountDoc | null>(() =>
+  profileModalAccountId.value
+    ? accountsStore.getAccountById(profileModalAccountId.value) || null
+    : null
+);
+
+async function syncAllAccountProfiles() {
+  syncingAllProfiles.value = true;
+  try {
+    const res = await dispatchWorkerCommand<{
+      synced?: number;
+      failed?: number;
+      profiles?: Array<{
+        accountId: string;
+        nick?: string;
+        firstName?: string;
+        lastName?: string;
+        username?: string;
+        bio?: string;
+        hasPhoto?: boolean;
+        isPremium?: boolean;
+        avatarUpdatedAt?: number;
+      }>;
+    }>('sync_all_profiles', {});
+
+    for (const p of res.profiles || []) {
+      accountsStore.patchAccountLocal(p.accountId, {
+        nick: p.nick,
+        firstName: p.firstName,
+        lastName: p.lastName,
+        username: p.username,
+        bio: p.bio,
+        hasPhoto: p.hasPhoto,
+        isPremium: p.isPremium,
+        avatarUpdatedAt: p.avatarUpdatedAt ?? Date.now(),
+      });
+    }
+    toast.success(`Đã đồng bộ tên, @username & ảnh đại diện thật cho ${res.synced ?? 0} nick!`);
+  } catch (err) {
+    toast.error((err as Error).message);
+  } finally {
+    syncingAllProfiles.value = false;
+  }
+}
 
 const expandedDialogs = computed(() => {
   if (!expandedDialogsAccId.value) return [];
@@ -100,7 +152,14 @@ async function runAction(accId: string, actionName: string, cmdType: string, pay
 }
 
 async function handleDeleteAccount(acc: AccountDoc) {
-  if (!confirm(`Xoá tài khoản "${acc.nick}" khỏi hệ thống?`)) return;
+  const ok = await confirmModal.ask({
+    title: `Xoá tài khoản "${acc.nick}"`,
+    message: `Bạn có chắc muốn gỡ tài khoản "${acc.nick}" khỏi hệ thống TeleHub?`,
+    detail: 'Session đăng nhập cục bộ của tài khoản này trong Worker sẽ bị xoá (tài khoản Telegram trên điện thoại không bị ảnh hưởng).',
+    confirmText: 'Xoá tài khoản',
+    variant: 'danger',
+  });
+  if (!ok) return;
   await runAction(acc.id, 'delete', 'delete_account');
 }
 
@@ -115,7 +174,7 @@ async function toggleDialogMute(accountId: string, chatId: string, nextMuted: bo
 </script>
 
 <template>
-  <div class="h-screen overflow-y-auto bg-slate-950 p-6">
+  <div class="h-full overflow-y-auto bg-slate-950 p-4 pt-[max(1rem,env(safe-area-inset-top))] lg:p-6">
     <div class="mx-auto max-w-7xl space-y-6">
       <!-- Header -->
       <div class="flex flex-wrap items-center justify-between gap-3">
@@ -125,14 +184,26 @@ async function toggleDialogMute(accountId: string, chatId: string, nextMuted: bo
             Session & api_hash được mã hoá AES-256-GCM tại Worker local. Đăng nhập tuần tự từng tài khoản để an toàn tối đa.
           </p>
         </div>
-        <button
-          type="button"
-          class="flex items-center gap-1.5 rounded-xl bg-sky-500 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-400"
-          @click="showAddModal = true"
-        >
-          <Plus class="h-4 w-4" />
-          <span>Thêm tài khoản</span>
-        </button>
+        <div class="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            :disabled="syncingAllProfiles || accountsStore.onlineAccounts.length === 0"
+            class="flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs font-semibold text-slate-200 transition hover:border-sky-500/40 hover:bg-slate-800 hover:text-sky-300 disabled:opacity-45"
+            title="Cập nhật tên, @username, tiểu sử và ảnh đại diện thật từ Telegram cho tất cả nick đang online"
+            @click="syncAllAccountProfiles"
+          >
+            <RefreshCw class="h-3.5 w-3.5" :class="syncingAllProfiles ? 'animate-spin text-sky-400' : ''" />
+            <span>Đồng bộ tên & @username</span>
+          </button>
+          <button
+            type="button"
+            class="flex items-center gap-1.5 rounded-xl bg-sky-500 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-400"
+            @click="showAddModal = true"
+          >
+            <Plus class="h-4 w-4" />
+            <span>Thêm tài khoản</span>
+          </button>
+        </div>
       </div>
 
       <!-- Firestore Quota Exceeded Banner -->
@@ -239,6 +310,9 @@ async function toggleDialogMute(accountId: string, chatId: string, nextMuted: bo
                   {{ acc.dialogsCount ?? 0 }} · {{ formatRelativeTime(acc.lastSyncedAt) }}
                 </span>
               </div>
+              <div v-if="acc.bio" class="border-t border-slate-800/80 pt-1.5 text-[11px] text-slate-300">
+                <span class="line-clamp-2">{{ acc.bio }}</span>
+              </div>
             </div>
 
             <!-- Error / Spam Status -->
@@ -293,6 +367,16 @@ async function toggleDialogMute(accountId: string, chatId: string, nextMuted: bo
                 <span>Đồng bộ nhóm</span>
               </button>
             </template>
+
+            <button
+              v-if="acc.status === 'online'"
+              type="button"
+              class="rounded-xl border border-slate-700/80 p-2 text-slate-300 hover:bg-slate-800 hover:text-sky-300"
+              title="Chỉnh sửa tên, @username, bio & ảnh đại diện Telegram"
+              @click="profileModalAccountId = acc.id"
+            >
+              <UserPen class="h-4 w-4" />
+            </button>
 
             <button
               type="button"
@@ -486,6 +570,10 @@ async function toggleDialogMute(accountId: string, chatId: string, nextMuted: bo
       :account="modalAccount"
       :initial-tab="loginModalTab"
       @close="loginModalAccountId = null"
+    />
+    <AccountProfileModal
+      :account="profileModalAccount"
+      @close="profileModalAccountId = null"
     />
     <AddAccountModal :open="showAddModal" @close="showAddModal = false" />
   </div>

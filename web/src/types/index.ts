@@ -27,8 +27,11 @@ export interface AccountDoc {
   telegramUserId?: string;
   username?: string;
   firstName?: string;
+  lastName?: string;
+  bio?: string;
   isPremium?: boolean;
   hasPhoto?: boolean;
+  avatarUpdatedAt?: number;
   proxyEnabled: boolean;
   proxySummary?: string;
   dialogsCount?: number;
@@ -60,6 +63,7 @@ export interface DialogDoc {
   unreadMentionsCount?: number;
   archived?: boolean;
   pinned?: boolean;
+  pinnedOrder?: number | null;
   muted?: boolean;
   muteUntil?: number | null;
   folderId?: number;
@@ -83,6 +87,7 @@ export interface ConversationDoc {
   category: 'dm' | 'mention_reply' | 'group';
   archived?: boolean;
   pinned?: boolean;
+  pinnedOrder?: number | null;
   muted?: boolean;
   muteUntil?: number | null;
   folderId?: number;
@@ -122,12 +127,24 @@ export interface MessageDoc {
   html: string;
   mediaKind?: string | null;
   hasMedia?: boolean;
+  groupedId?: string | null;
   replyToMsgId?: number | null;
   replyPreview?: string | null;
   reactions?: MessageReactionItem[];
   triggerReason?: string | null;
   editedAt?: number | null;
   createdAt: number;
+  /** Client-only optimistic UI state while sending */
+  pending?: boolean;
+  failed?: boolean;
+  errorText?: string;
+  optimisticSrc?: string;
+  retryPayload?: {
+    html: string;
+    attachments: MediaAttachment[];
+    replyToMsgId: number | null;
+    replyPreview: string | null;
+  };
 }
 
 export interface GroupMemberItem {
@@ -136,6 +153,28 @@ export interface GroupMemberItem {
   username: string | null;
   hasPhoto: boolean;
   isBot?: boolean;
+}
+
+export interface TelegramEntityProfile {
+  kind: 'user' | 'group' | 'supergroup' | 'channel';
+  id: string;
+  title: string;
+  firstName?: string;
+  lastName?: string;
+  username?: string | null;
+  phone?: string | null;
+  bio?: string;
+  statusLabel?: string;
+  isOnline?: boolean;
+  isBot?: boolean;
+  isPremium?: boolean;
+  isVerified?: boolean;
+  isScam?: boolean;
+  isFake?: boolean;
+  isForum?: boolean;
+  hasPhoto?: boolean;
+  participantsCount?: number;
+  commonChatsCount?: number;
 }
 
 export interface MessageReaderItem {
@@ -248,6 +287,7 @@ export interface QuickReplyDoc {
   title: string;
   accountId: string; // "all" or specific accountId
   content: string;
+  attachments?: MediaAttachment[];
   updatedAt: number;
 }
 
@@ -269,8 +309,151 @@ export interface NotificationSettingsDoc {
   notifyArchivedGroups: boolean;
   keywords: string[];
   soundEnabled: boolean;
+  ringtoneId: string;
   browserNotifEnabled: boolean;
   alertBotEnabled: boolean;
   alertBotToken: string;
   alertBotChatId: string;
+  fcmVapidKey?: string;
+}
+
+export interface AutoReplyRuleConfig {
+  enabled: boolean;
+  useDefault?: boolean;
+
+  // 1. Greeting Message (New & Returning DM users)
+  greetingEnabled: boolean;
+  greetingForNew: boolean;
+  greetingForReturning: boolean;
+  returningDays: number;
+  greetingHtml: string;
+  greetingAttachments: MediaAttachment[];
+
+  // 2. Scheduled Time-Window Auto-Reply (Custom hours + days of week)
+  timedEnabled: boolean;
+  timedStartTime: string; // HH:mm
+  timedEndTime: string; // HH:mm (supports overnight wrap e.g. 22:00 -> 07:00)
+  timedDaysOfWeek: number[]; // 0=Sun..6=Sat
+  timedCooldownHours: number;
+  timedPriorityOverGreeting: boolean;
+  timedHtml: string;
+  timedAttachments: MediaAttachment[];
+
+  // 3. Natural timing & Anti-spam safety
+  delayMinSec: number;
+  delayMaxSec: number;
+  simulateTyping: boolean;
+  cancelIfManualReply: boolean;
+  skipArchived: boolean;
+  skipBots: boolean;
+  skipOwnAccounts: boolean;
+  excludedTargets: string[];
+  timezone: string;
+}
+
+export interface AutoReplySettingsDoc {
+  defaultRule: AutoReplyRuleConfig;
+  byAccount: Record<string, AutoReplyRuleConfig>;
+  updatedAt: number;
+}
+
+export interface AutoReplyActivityItem {
+  id: string;
+  accountId: string;
+  accountNick: string;
+  chatId: string;
+  peerName: string;
+  kind: 'greeting_new' | 'greeting_returning' | 'timed';
+  status: 'sent' | 'cancelled_manual' | 'failed';
+  error?: string;
+  createdAt: number;
+}
+
+export interface KeywordMonitorAccountRule {
+  enabled: boolean;
+  scopeMode: 'all_groups' | 'selected_groups';
+  selectedChatIds: string[];
+  keywords: string[];
+  excludeKeywords: string[];
+  useGlobalKeywords: boolean;
+  skipArchived: boolean;
+  skipBots: boolean;
+  skipOwnMessages: boolean;
+}
+
+export interface KeywordMonitorSettingsDoc {
+  enabled: boolean;
+  globalKeywords: string[];
+  globalExcludeKeywords: string[];
+  dedupeAcrossAccounts: boolean;
+  botAlertEnabled: boolean;
+  botToken: string;
+  botChatId: string;
+  maxHitsStored: number;
+  byAccount: Record<string, KeywordMonitorAccountRule>;
+  updatedAt: number;
+}
+
+export interface KeywordHitDoc {
+  id: string;
+  accountId: string;
+  accountNick: string;
+  accountColor: string;
+  chatId: string;
+  chatTitle: string;
+  chatType: 'private' | 'group' | 'supergroup' | 'channel';
+  chatUsername?: string | null;
+  isForum?: boolean;
+  archived?: boolean;
+  telegramMsgId: number;
+  senderId?: string | null;
+  senderName: string;
+  senderUsername?: string | null;
+  senderHasPhoto?: boolean;
+  text: string;
+  html: string;
+  mediaKind?: string | null;
+  matchedKeywords: string[];
+  botAlertSent: boolean;
+  botAlertError?: string | null;
+  read: boolean;
+  createdAt: number;
+}
+
+export interface CrmTagDef {
+  id: string;
+  label: string;
+  color: string;
+}
+
+export interface CrmCustomerDoc {
+  convId: string;
+  accountId: string;
+  chatId: string;
+  chatTitle: string;
+  chatUsername?: string | null;
+  chatType: 'private' | 'group' | 'supergroup' | 'channel';
+  tags: string[];
+  phone: string;
+  address: string;
+  note: string;
+  updatedAt: number;
+}
+
+export interface CrmReminderDoc {
+  id: string;
+  convId: string;
+  accountId: string;
+  accountNick: string;
+  accountColor: string;
+  chatId: string;
+  chatTitle: string;
+  chatUsername?: string | null;
+  chatType: 'private' | 'group' | 'supergroup' | 'channel';
+  note: string;
+  dueAt: number;
+  status: 'pending' | 'due' | 'done';
+  botNotifiedAt?: number | null;
+  createdAt: number;
+  updatedAt: number;
 }

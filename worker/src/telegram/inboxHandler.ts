@@ -18,6 +18,11 @@ import {
 import { localVault } from '../db/localStore';
 import { accountManager } from './accountManager';
 import {
+  handleAutoReplyForIncomingDm,
+  notifyManualOutgoingDm,
+} from './autoReplyEngine';
+import { handleKeywordMonitorIncomingGroupMessage } from './keywordMonitorEngine';
+import {
   detectMediaKind,
   entityHasPhoto,
   getCachedDialogMeta,
@@ -162,6 +167,33 @@ async function handleIncomingMessage(
     meta?.muted && (!meta.muteUntil || meta.muteUntil > nowSec)
   );
 
+  // Hook Auto-Reply Engine for Private DMs & Keyword Monitor Engine for Groups/Channels
+  // BEFORE archive/muted/quota skips so muted marketing groups are scanned in 0.001ms RAM!
+  if (isPrivate) {
+    if (isOutgoing) {
+      notifyManualOutgoingDm(accountId, chatId);
+    } else {
+      void handleAutoReplyForIncomingDm({
+        accountId,
+        client: _client,
+        msg,
+        chatId,
+        isArchived,
+      }).catch((err) => {
+        console.warn(`[AutoReply][${accountId}] Lỗi xử lý DM đến:`, (err as Error).message);
+      });
+    }
+  } else if (!isOutgoing) {
+    void handleKeywordMonitorIncomingGroupMessage({
+      accountId,
+      msg,
+      chatId,
+      isArchived,
+    }).catch((err) => {
+      console.warn(`[KeywordMonitor][${accountId}] Lỗi quét từ khoá:`, (err as Error).message);
+    });
+  }
+
   // Immediately skip all incoming junk in Archive (0 RPC calls, 0 Firestore reads/writes)
   if (isArchived && !isOutgoing && !meta?.watchInbox && !isChatRecentlyOpened(accountId, chatId)) {
     return;
@@ -252,6 +284,7 @@ async function handleIncomingMessage(
   const chatHasPhoto = entityHasPhoto(chat) || Boolean(meta?.hasPhoto);
   const senderHasPhoto = entityHasPhoto(sender);
   const mediaKind = detectMediaKind(msg.media);
+  const groupedId = msg.groupedId ? String(msg.groupedId) : null;
   const html = entitiesToTelegramHtml(text, msg.entities);
   const snippet = buildSnippet(text, mediaKind);
   const timestampMs = msg.date ? msg.date * 1000 : Date.now();
@@ -294,6 +327,7 @@ async function handleIncomingMessage(
         html,
         mediaKind,
         hasMedia: Boolean(mediaKind),
+        groupedId,
         replyToMsgId,
         replyPreview,
         reactions: extractMessageReactions(msg.reactions),
@@ -316,11 +350,16 @@ async function handleIncomingMessage(
             : null,
         chatType,
         category,
-        archived: isArchived,
-        pinned: Boolean(meta?.pinned),
-        muted: isMuted,
-        muteUntil: isMuted ? meta?.muteUntil ?? 2147483647 : null,
-        folderId: isArchived ? 1 : 0,
+        ...(meta
+          ? {
+              archived: isArchived,
+              pinned: Boolean(meta.pinned),
+              ...(meta.pinnedOrder !== undefined ? { pinnedOrder: meta.pinnedOrder } : {}),
+              muted: isMuted,
+              muteUntil: isMuted ? meta.muteUntil ?? 2147483647 : null,
+              folderId: isArchived ? 1 : 0,
+            }
+          : {}),
         hasPhoto: chatHasPhoto,
         lastMessageText: snippet,
         lastMessageSender: senderName,
@@ -374,10 +413,12 @@ async function handleIncomingMessage(
 export async function fetchChatHistoryToFirestore(
   accountId: string,
   chatId: string,
-  limit = 40
+  limit = 40,
+  aroundMsgId?: number | null
 ): Promise<{
   count: number;
   conversationId: string;
+  conversation: Record<string, unknown>;
   messages: Array<Record<string, unknown>>;
 }> {
   const client = accountManager.requireOnlineClient(accountId);
@@ -391,7 +432,33 @@ export async function fetchChatHistoryToFirestore(
 
   markChatActiveInUi(accountId, chatId);
 
-  const messages = await client.getMessages(peer, { limit });
+  const latestMessages = await client.getMessages(peer, { limit });
+  const messageMap = new Map<number, Api.Message>();
+  for (const m of latestMessages) {
+    if (m instanceof Api.Message) messageMap.set(m.id, m);
+  }
+
+  // If jumping to a specific older message (e.g. from Keyword Monitor), fetch ~35 surrounding messages too!
+  if (aroundMsgId && aroundMsgId > 0 && !messageMap.has(aroundMsgId)) {
+    try {
+      const around = await client.getMessages(peer, {
+        offsetId: aroundMsgId + 15,
+        limit: 35,
+      });
+      for (const m of around) {
+        if (m instanceof Api.Message) messageMap.set(m.id, m);
+      }
+      if (!messageMap.has(aroundMsgId)) {
+        const direct = await client.getMessages(peer, { ids: [aroundMsgId] });
+        for (const m of direct) {
+          if (m instanceof Api.Message) messageMap.set(m.id, m);
+        }
+      }
+    } catch {
+      // Fall back gracefully to latest messages
+    }
+  }
+  const messages = Array.from(messageMap.values());
   const chatTitle = extractChatTitle(entity, chatId);
   const chatHasPhoto = entityHasPhoto(entity);
   const chatType =
@@ -420,6 +487,7 @@ export async function fetchChatHistoryToFirestore(
         : null;
     const senderHasPhoto = entityHasPhoto(sender);
     const mediaKind = detectMediaKind(m.media);
+    const groupedId = m.groupedId ? String(m.groupedId) : null;
     const text = m.message || '';
     const html = entitiesToTelegramHtml(text, m.entities);
     const createdAt = m.date ? m.date * 1000 : Date.now();
@@ -450,6 +518,7 @@ export async function fetchChatHistoryToFirestore(
       html,
       mediaKind,
       hasMedia: Boolean(mediaKind),
+      groupedId,
       replyToMsgId,
       replyPreview: null,
       reactions: extractMessageReactions(m.reactions),
@@ -459,32 +528,38 @@ export async function fetchChatHistoryToFirestore(
     batch.set(convRef.collection('messages').doc(String(m.id)), msgDoc, { merge: true });
   }
 
-  batch.set(
-    convRef,
-    {
-      id: convId,
-      accountId,
-      accountNick,
-      accountColor,
-      chatId,
-      chatTitle,
-      chatUsername:
-        entity && 'username' in entity && typeof entity.username === 'string'
-          ? entity.username
-          : null,
-      chatType,
-      category: chatType === 'private' ? 'dm' : 'group',
-      hasPhoto: chatHasPhoto || Boolean(meta?.hasPhoto),
-      ...(meta ? { archived: meta.archived, pinned: meta.pinned, folderId: meta.archived ? 1 : 0 } : {}),
-      lastMessageText: newest?.snippet || '',
-      lastMessageSender: newest?.senderName || '',
-      lastMessageOut: newest?.out ?? false,
-      lastMessageAt: newest?.createdAt || Date.now(),
-      ...(newest?.msgId ? { lastMessageId: newest.msgId } : {}),
-      updatedAt: Date.now(),
-    },
-    { merge: true }
-  );
+  const convDocPayload = {
+    id: convId,
+    accountId,
+    accountNick,
+    accountColor,
+    chatId,
+    chatTitle,
+    chatUsername:
+      entity && 'username' in entity && typeof entity.username === 'string'
+        ? entity.username
+        : null,
+    chatType,
+    category: chatType === 'private' ? 'dm' : 'group',
+    hasPhoto: chatHasPhoto || Boolean(meta?.hasPhoto),
+    ...(meta
+      ? {
+          archived: meta.archived,
+          pinned: meta.pinned,
+          ...(meta.pinnedOrder !== undefined ? { pinnedOrder: meta.pinnedOrder } : {}),
+          folderId: meta.archived ? 1 : 0,
+        }
+      : {}),
+    lastMessageText: newest?.snippet || '',
+    lastMessageSender: newest?.senderName || '',
+    lastMessageOut: newest?.out ?? false,
+    lastMessageAt: newest?.createdAt || Date.now(),
+    ...(newest?.msgId ? { lastMessageId: newest.msgId } : {}),
+    unreadCount: 0,
+    updatedAt: Date.now(),
+  };
+
+  batch.set(convRef, convDocPayload, { merge: true });
 
   if (!isFirestoreQuotaExceeded()) {
     try {
@@ -500,7 +575,12 @@ export async function fetchChatHistoryToFirestore(
   }
 
   collectedMessages.sort((a, b) => Number(a.createdAt || 0) - Number(b.createdAt || 0));
-  return { count: collectedMessages.length, conversationId: convId, messages: collectedMessages };
+  return {
+    count: collectedMessages.length,
+    conversationId: convId,
+    conversation: convDocPayload,
+    messages: collectedMessages,
+  };
 }
 
 export async function recordOutgoingMessagesToFirestore(params: {
@@ -510,6 +590,7 @@ export async function recordOutgoingMessagesToFirestore(params: {
   text: string;
   html: string;
   mediaKinds?: Array<string | null>;
+  groupedId?: string | null;
   replyToMsgId?: number | null;
   replyPreview?: string | null;
   createdAtMs?: number;
@@ -550,6 +631,7 @@ export async function recordOutgoingMessagesToFirestore(params: {
         html: itemHtml,
         mediaKind: itemMediaKind,
         hasMedia: Boolean(itemMediaKind),
+        groupedId: params.groupedId ?? null,
         replyToMsgId: isPrimary ? params.replyToMsgId ?? null : null,
         replyPreview: isPrimary ? params.replyPreview ?? null : null,
         triggerReason: 'outgoing',

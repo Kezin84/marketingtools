@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import bigInt from 'big-integer';
 import {
   Api,
@@ -6,8 +8,10 @@ import {
   TelegramClient,
   type Transport,
 } from 'teleproto';
+import { CustomFile } from 'teleproto/client/uploads';
 import { StringSession } from 'teleproto/sessions';
 import { LogLevel } from 'teleproto/extensions/Logger';
+import { env } from '../config/env';
 import {
   clearFirestoreQuotaExceeded,
   getDb,
@@ -20,6 +24,7 @@ import {
   localVault,
   maskPhone,
 } from '../db/localStore';
+import { invalidateAvatarCache } from '../server/mediaServer';
 import type {
   AccountAuthState,
   AccountConnectionStatus,
@@ -44,8 +49,11 @@ export interface RuntimeAccountState {
   telegramUserId?: string;
   username?: string;
   firstName?: string;
+  lastName?: string;
+  bio?: string;
   isPremium?: boolean;
   hasPhoto?: boolean;
+  avatarUpdatedAt?: number;
   floodWaitUntil?: number | null;
   spamStatus?: string | null;
   lastError?: string | null;
@@ -170,8 +178,11 @@ class AccountManager {
       telegramUserId: current.telegramUserId,
       username: current.username,
       firstName: current.firstName,
+      lastName: current.lastName,
+      bio: current.bio,
       isPremium: Boolean(current.isPremium),
       hasPhoto: Boolean(current.hasPhoto),
+      avatarUpdatedAt: current.avatarUpdatedAt,
       proxyEnabled: Boolean(acc.proxy?.enabled),
       proxySummary: acc.proxy?.enabled
         ? `${acc.proxy.type.toUpperCase()}://${acc.proxy.host}:${acc.proxy.port}`
@@ -248,22 +259,14 @@ class AccountManager {
         throw new Error('Session hết hạn');
       }
 
-      const me = (await client.getMe()) as Api.User;
       this.registerClientLifecycle(accountId, client);
       this.clients.set(accountId, client);
 
-      await this.pushPublicDoc(accountId, {
-        status: 'online',
-        authState: 'authenticated',
-        telegramUserId: me?.id?.toString(),
-        username: me?.username || undefined,
-        firstName: [me?.firstName, me?.lastName].filter(Boolean).join(' ') || acc.nick,
-        isPremium: Boolean(me?.premium),
-        hasPhoto: Boolean(me?.photo && !(me.photo instanceof Api.UserProfilePhotoEmpty)),
-        lastError: null,
-      });
+      const profile = await this.syncProfileFromClient(accountId, client, false);
 
-      console.log(`[Accounts] ✅ Online: ${acc.nick} (@${me?.username || me?.id?.toString()})`);
+      console.log(
+        `[Accounts] ✅ Online: ${profile.nick} (@${profile.username || profile.telegramUserId || accountId})`
+      );
       for (const hook of this.onConnectedHooks) {
         hook(accountId, client);
       }
@@ -393,22 +396,12 @@ class AccountManager {
         const sessionStr = String(client.session.save() || '');
         localVault.updateSession(accountId, sessionStr);
 
-        const me = (await client.getMe()) as Api.User;
         this.registerClientLifecycle(accountId, client);
         this.clients.set(accountId, client);
 
-        await this.pushPublicDoc(accountId, {
-          status: 'online',
-          authState: 'authenticated',
-          telegramUserId: me?.id?.toString(),
-          username: me?.username || undefined,
-          firstName: [me?.firstName, me?.lastName].filter(Boolean).join(' ') || acc.nick,
-          isPremium: Boolean(me?.premium),
-          hasPhoto: Boolean(me?.photo && !(me.photo instanceof Api.UserProfilePhotoEmpty)),
-          lastError: null,
-        });
+        const profile = await this.syncProfileFromClient(accountId, client, true);
 
-        console.log(`[Auth] 🎉 Đăng nhập thành công: ${acc.nick}`);
+        console.log(`[Auth] 🎉 Đăng nhập thành công: ${profile.nick}`);
         for (const hook of this.onConnectedHooks) {
           hook(accountId, client);
         }
@@ -529,6 +522,198 @@ class AccountManager {
     const reply = msgs.find((m) => !m.out)?.message || 'Không nhận được phản hồi từ @SpamBot';
     await this.pushPublicDoc(accountId, { spamStatus: reply });
     return reply;
+  }
+
+  private async syncProfileFromClient(
+    accountId: string,
+    client: TelegramClient,
+    refreshAvatar = false
+  ): Promise<{
+    nick: string;
+    firstName: string;
+    lastName: string;
+    username: string;
+    bio: string;
+    telegramUserId?: string;
+    isPremium: boolean;
+    hasPhoto: boolean;
+    avatarUpdatedAt?: number;
+  }> {
+    const acc = localVault.getById(accountId);
+    const me = (await client.getMe()) as Api.User;
+    const full = await client
+      .invoke(new Api.users.GetFullUser({ id: new Api.InputUserSelf() }))
+      .catch(() => null);
+
+    const firstName = (me?.firstName || '').trim();
+    const lastName = (me?.lastName || '').trim();
+    const fullName = [firstName, lastName].filter(Boolean).join(' ').trim();
+    const username = (me?.username || '').trim();
+    const bio = (full?.fullUser?.about || '').trim();
+    const hasPhoto = Boolean(me?.photo && !(me.photo instanceof Api.UserProfilePhotoEmpty));
+    const isPremium = Boolean(me?.premium);
+    const telegramUserId = me?.id?.toString();
+
+    const realNick = fullName || (username ? `@${username}` : acc?.nick || accountId);
+    localVault.updateNick(accountId, realNick);
+
+    let avatarUpdatedAt: number | undefined;
+    if (refreshAvatar) {
+      invalidateAvatarCache(accountId, 'me');
+      avatarUpdatedAt = Date.now();
+    }
+
+    await this.pushPublicDoc(accountId, {
+      status: 'online',
+      authState: 'authenticated',
+      telegramUserId,
+      username,
+      firstName,
+      lastName,
+      bio,
+      isPremium,
+      hasPhoto,
+      ...(avatarUpdatedAt ? { avatarUpdatedAt } : {}),
+      lastError: null,
+    });
+
+    return {
+      nick: realNick,
+      firstName,
+      lastName,
+      username,
+      bio,
+      telegramUserId,
+      isPremium,
+      hasPhoto,
+      avatarUpdatedAt,
+    };
+  }
+
+  async syncProfile(accountId: string): Promise<Record<string, unknown>> {
+    const client = this.requireOnlineClient(accountId);
+    const profile = await this.syncProfileFromClient(accountId, client, true);
+    return { ok: true, accountId, ...profile };
+  }
+
+  async syncAllProfiles(): Promise<{
+    ok: true;
+    synced: number;
+    failed: number;
+    profiles: Array<Record<string, unknown>>;
+  }> {
+    const accounts = localVault.getAll();
+    let synced = 0;
+    let failed = 0;
+    const profiles: Array<Record<string, unknown>> = [];
+
+    for (const acc of accounts) {
+      const client = this.clients.get(acc.id);
+      if (!client || !client.connected) continue;
+      try {
+        const p = await this.syncProfileFromClient(acc.id, client, true);
+        profiles.push({ accountId: acc.id, ...p });
+        synced++;
+      } catch {
+        failed++;
+      }
+      await delay(300);
+    }
+
+    return { ok: true, synced, failed, profiles };
+  }
+
+  async updateProfile(
+    accountId: string,
+    input: {
+      firstName?: string;
+      lastName?: string;
+      bio?: string;
+      username?: string;
+    }
+  ): Promise<Record<string, unknown>> {
+    const client = this.requireOnlineClient(accountId);
+    const currentRuntime = this.getRuntime(accountId);
+
+    const nextFirstName =
+      typeof input.firstName === 'string'
+        ? input.firstName.trim()
+        : (currentRuntime.firstName || '').trim();
+    const nextLastName =
+      typeof input.lastName === 'string'
+        ? input.lastName.trim()
+        : (currentRuntime.lastName || '').trim();
+    const nextBio =
+      typeof input.bio === 'string' ? input.bio.trim() : (currentRuntime.bio || '').trim();
+
+    if (!nextFirstName) {
+      throw new Error('Tên (First Name) không được để trống.');
+    }
+
+    await client.invoke(
+      new Api.account.UpdateProfile({
+        firstName: nextFirstName,
+        lastName: nextLastName,
+        about: nextBio,
+      })
+    );
+
+    if (typeof input.username === 'string') {
+      const cleanUsername = input.username.trim().replace(/^@+/, '');
+      const currentUsername = (currentRuntime.username || '').trim();
+      if (cleanUsername !== currentUsername) {
+        try {
+          await client.invoke(
+            new Api.account.UpdateUsername({
+              username: cleanUsername,
+            })
+          );
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          if (!msg.includes('USERNAME_NOT_MODIFIED')) {
+            if (msg.includes('USERNAME_OCCUPIED')) {
+              throw new Error(`Username @${cleanUsername} đã có người sử dụng.`);
+            }
+            if (msg.includes('USERNAME_INVALID')) {
+              throw new Error(
+                'Username không hợp lệ (chỉ gồm chữ cái a-z, số 0-9, dấu gạch dưới _, dài 5-32 ký tự).'
+              );
+            }
+            throw err;
+          }
+        }
+      }
+    }
+
+    const profile = await this.syncProfileFromClient(accountId, client, false);
+    return { ok: true, accountId, ...profile };
+  }
+
+  async updateProfileAvatar(
+    accountId: string,
+    filename: string
+  ): Promise<Record<string, unknown>> {
+    const client = this.requireOnlineClient(accountId);
+    const safeName = path.basename(String(filename || ''));
+    const fullPath = path.join(env.uploadsDir, safeName);
+    if (!safeName || !fs.existsSync(fullPath)) {
+      throw new Error('Không tìm thấy file ảnh đại diện trên Worker. Hãy tải lên lại.');
+    }
+
+    const stat = fs.statSync(fullPath);
+    const uploaded = await client.uploadFile({
+      file: new CustomFile(safeName, stat.size, fullPath),
+      workers: 1,
+    });
+
+    await client.invoke(
+      new Api.photos.UploadProfilePhoto({
+        file: uploaded,
+      })
+    );
+
+    const profile = await this.syncProfileFromClient(accountId, client, true);
+    return { ok: true, accountId, ...profile };
   }
 
   requireOnlineClient(accountId: string): TelegramClient {

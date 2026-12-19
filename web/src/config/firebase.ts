@@ -12,6 +12,7 @@ import type {
   GroupMemberItem,
   MediaAttachment,
   OutboxReadStatusItem,
+  TelegramEntityProfile,
 } from '@/types';
 
 const firebaseConfig = {
@@ -108,17 +109,21 @@ export function buildTelegramMediaUrl(
   accountId: string,
   chatId: string,
   msgId: number,
-  idToken: string
+  idToken: string,
+  cacheVersion?: number | null
 ): string {
-  return `${getWorkerBaseUrl()}/api/media/telegram/${encodeURIComponent(accountId)}/${encodeURIComponent(chatId)}/${msgId}?token=${encodeURIComponent(idToken)}`;
+  const v = cacheVersion ? `&v=${encodeURIComponent(String(cacheVersion))}` : '';
+  return `${getWorkerBaseUrl()}/api/media/telegram/${encodeURIComponent(accountId)}/${encodeURIComponent(chatId)}/${msgId}?token=${encodeURIComponent(idToken)}${v}`;
 }
 
 export function buildTelegramAvatarUrl(
   accountId: string,
   entityId: string,
-  idToken: string
+  idToken: string,
+  cacheVersion?: number | null
 ): string {
-  return `${getWorkerBaseUrl()}/api/media/avatar/${encodeURIComponent(accountId)}/${encodeURIComponent(entityId)}?token=${encodeURIComponent(idToken)}`;
+  const v = cacheVersion ? `&v=${encodeURIComponent(String(cacheVersion))}` : '';
+  return `${getWorkerBaseUrl()}/api/media/avatar/${encodeURIComponent(accountId)}/${encodeURIComponent(entityId)}?token=${encodeURIComponent(idToken)}${v}`;
 }
 
 export async function fetchGroupMembers(
@@ -141,6 +146,28 @@ export async function fetchGroupMembers(
     return [];
   }
   return (data.members || []) as GroupMemberItem[];
+}
+
+export async function fetchTelegramEntityProfile(
+  accountId: string,
+  target: string,
+  forceRefresh = false
+): Promise<TelegramEntityProfile> {
+  const token = await getAuthIdToken();
+  const qs = forceRefresh ? '?refresh=1' : '';
+  const res = await fetch(
+    `${getWorkerBaseUrl()}/api/telegram/entity/${encodeURIComponent(accountId)}/${encodeURIComponent(target)}${qs}`,
+    {
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    }
+  );
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.ok || !data.profile) {
+    throw new Error(data.error || `Không tải được hồ sơ cho "${target}"`);
+  }
+  return data.profile as TelegramEntityProfile;
 }
 
 export async function fetchChatReadReceipts(

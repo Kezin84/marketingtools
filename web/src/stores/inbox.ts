@@ -18,20 +18,84 @@ import { getToken } from 'firebase/messaging';
 import { db, getFirebaseMessaging } from '@/config/firebase';
 import { useAccountsStore } from '@/stores/accounts';
 import type {
+  AutoReplyRuleConfig,
+  AutoReplySettingsDoc,
   ConversationDoc,
   MessageDoc,
   NotificationSettingsDoc,
   QuickReplyDoc,
 } from '@/types';
-import { playNotificationChime } from '@/utils/sound';
+import { dispatchWorkerCommand } from '@/utils/commands';
+import { DEFAULT_RINGTONE_ID, playRingtone } from '@/utils/sound';
+import {
+  detectIsIos,
+  detectIsStandalone,
+  refreshNotificationPermission,
+  registerAppServiceWorker,
+  showSystemNotification,
+} from '@/utils/pwa';
+
+const VAPID_STORAGE_KEY = 'telehub_fcm_vapid_key';
+
+export function createDefaultAutoReplyRule(): AutoReplyRuleConfig {
+  return {
+    enabled: false,
+    useDefault: true,
+    greetingEnabled: true,
+    greetingForNew: true,
+    greetingForReturning: true,
+    returningDays: 14,
+    greetingHtml: '',
+    greetingAttachments: [],
+    timedEnabled: false,
+    timedStartTime: '22:00',
+    timedEndTime: '07:00',
+    timedDaysOfWeek: [0, 1, 2, 3, 4, 5, 6],
+    timedCooldownHours: 6,
+    timedPriorityOverGreeting: true,
+    timedHtml: '',
+    timedAttachments: [],
+    delayMinSec: 3,
+    delayMaxSec: 6,
+    simulateTyping: true,
+    cancelIfManualReply: true,
+    skipArchived: true,
+    skipBots: true,
+    skipOwnAccounts: true,
+    excludedTargets: [],
+    timezone: 'Asia/Ho_Chi_Minh',
+  };
+}
 
 export const useInboxStore = defineStore('inbox', () => {
-  const conversations = ref<ConversationDoc[]>([]);
+  const recentConversations = ref<ConversationDoc[]>([]);
+  const pinnedConversations = ref<ConversationDoc[]>([]);
   const unreadConversations = ref<ConversationDoc[]>([]);
   const conversationsByAccount = ref<Record<string, ConversationDoc[]>>({});
   const activeConversationId = ref<string | null>(null);
+  const pendingJumpMsgId = ref<number | null>(null);
   const messages = ref<MessageDoc[]>([]);
   const quickReplies = ref<QuickReplyDoc[]>([]);
+
+  // Unified global conversation list: ALWAYS includes ALL pinned conversations + top 150 recent
+  const conversations = computed<ConversationDoc[]>(() => {
+    const byId = new Map<string, ConversationDoc>();
+    for (const c of pinnedConversations.value) {
+      byId.set(c.id, c);
+    }
+    for (const c of recentConversations.value) {
+      const existing = byId.get(c.id);
+      if (!existing || (c.updatedAt || 0) >= (existing.updatedAt || 0)) {
+        byId.set(c.id, c);
+      }
+    }
+    return Array.from(byId.values());
+  });
+  const autoReplySettings = ref<AutoReplySettingsDoc>({
+    defaultRule: { ...createDefaultAutoReplyRule(), useDefault: false },
+    byAccount: {},
+    updatedAt: 0,
+  });
   const notifSettings = ref<NotificationSettingsDoc>({
     notifyDm: true,
     muteArchive: true,
@@ -42,18 +106,30 @@ export const useInboxStore = defineStore('inbox', () => {
     notifyArchivedGroups: false,
     keywords: [],
     soundEnabled: true,
+    ringtoneId: DEFAULT_RINGTONE_ID,
     browserNotifEnabled: true,
     alertBotEnabled: false,
     alertBotToken: '',
     alertBotChatId: '',
+    fcmVapidKey: '',
   });
-  const fcmStatus = ref<'idle' | 'enabled' | 'unsupported' | 'denied'>('idle');
+  const fcmStatus = ref<'idle' | 'enabled' | 'unsupported' | 'denied'>(
+    typeof window !== 'undefined' && 'Notification' in window
+      ? Notification.permission === 'granted'
+        ? 'enabled'
+        : Notification.permission === 'denied'
+          ? 'denied'
+          : 'idle'
+      : 'unsupported'
+  );
 
   let unsubConvs: Unsubscribe | null = null;
+  let unsubPinned: Unsubscribe | null = null;
   let unsubUnread: Unsubscribe | null = null;
   let unsubMsgs: Unsubscribe | null = null;
   let unsubQuickReplies: Unsubscribe | null = null;
   let unsubSettings: Unsubscribe | null = null;
+  let unsubAutoReply: Unsubscribe | null = null;
   const accountConvUnsubs = new Map<string, Unsubscribe>();
   let initialConvsLoaded = false;
   const lastSeenTimestamps = new Map<string, number>();
@@ -131,7 +207,20 @@ export const useInboxStore = defineStore('inbox', () => {
             lastSeenTimestamps.set(c.id, c.lastMessageAt || 0);
           }
           initialConvsLoaded = true;
-          conversations.value = next;
+          recentConversations.value = next;
+        },
+        (err) => accountsStore.handleFirestoreError(err)
+      );
+    }
+
+    if (!unsubPinned) {
+      unsubPinned = onSnapshot(
+        query(collection(db, 'conversations'), where('pinned', '==', true), limit(200)),
+        (snap) => {
+          pinnedConversations.value = snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<ConversationDoc, 'id'>),
+          }));
         },
         (err) => accountsStore.handleFirestoreError(err)
       );
@@ -172,6 +261,32 @@ export const useInboxStore = defineStore('inbox', () => {
         }
       });
     }
+
+    if (!unsubAutoReply) {
+      unsubAutoReply = onSnapshot(doc(db, 'settings', 'auto_reply'), (snap) => {
+        if (snap.exists()) {
+          const data = snap.data() as Partial<AutoReplySettingsDoc>;
+          const normalizedByAccount: Record<string, AutoReplyRuleConfig> = {};
+          if (data.byAccount && typeof data.byAccount === 'object') {
+            for (const [accId, rule] of Object.entries(data.byAccount)) {
+              normalizedByAccount[accId] = {
+                ...createDefaultAutoReplyRule(),
+                ...rule,
+              };
+            }
+          }
+          autoReplySettings.value = {
+            defaultRule: {
+              ...createDefaultAutoReplyRule(),
+              ...(data.defaultRule || {}),
+              useDefault: false,
+            },
+            byAccount: normalizedByAccount,
+            updatedAt: Number(data.updatedAt || Date.now()),
+          };
+        }
+      });
+    }
   }
 
   function watchAccountConversations(accountId: string): void {
@@ -197,6 +312,8 @@ export const useInboxStore = defineStore('inbox', () => {
   function stop(): void {
     unsubConvs?.();
     unsubConvs = null;
+    unsubPinned?.();
+    unsubPinned = null;
     unsubUnread?.();
     unsubUnread = null;
     unsubMsgs?.();
@@ -205,6 +322,8 @@ export const useInboxStore = defineStore('inbox', () => {
     unsubQuickReplies = null;
     unsubSettings?.();
     unsubSettings = null;
+    unsubAutoReply?.();
+    unsubAutoReply = null;
     for (const u of accountConvUnsubs.values()) u();
     accountConvUnsubs.clear();
     initialConvsLoaded = false;
@@ -239,6 +358,28 @@ export const useInboxStore = defineStore('inbox', () => {
     );
   }
 
+  function openConversationAtMessage(
+    convId: string,
+    msgId: number,
+    fallbackConv?: ConversationDoc
+  ): void {
+    const existsInGlobal = conversations.value.some((c) => c.id === convId);
+    let existsInAcc = false;
+    if (!existsInGlobal) {
+      for (const list of Object.values(conversationsByAccount.value)) {
+        if (list.some((c) => c.id === convId)) {
+          existsInAcc = true;
+          break;
+        }
+      }
+    }
+    if (!existsInGlobal && !existsInAcc && fallbackConv) {
+      upsertLocalConversation(fallbackConv);
+    }
+    pendingJumpMsgId.value = msgId > 0 ? msgId : null;
+    selectConversation(convId);
+  }
+
   function mergeLocalMessages(convId: string, incoming: MessageDoc[]): void {
     if (activeConversationId.value !== convId || incoming.length === 0) return;
     const byId = new Map<string, MessageDoc>();
@@ -247,12 +388,94 @@ export const useInboxStore = defineStore('inbox', () => {
     }
     for (const m of incoming) {
       if (m && m.id) {
-        byId.set(String(m.id), m);
+        const key = String(m.id);
+        const existing = byId.get(key);
+        byId.set(key, {
+          ...m,
+          ...(existing?.optimisticSrc && !m.editedAt
+            ? { optimisticSrc: existing.optimisticSrc }
+            : {}),
+        });
       }
     }
     messages.value = Array.from(byId.values()).sort(
       (a, b) => (a.createdAt || 0) - (b.createdAt || 0)
     );
+  }
+
+  function appendOptimisticMessages(
+    convId: string,
+    optimisticMsgs: MessageDoc[],
+    previewSnippet?: string
+  ): void {
+    if (optimisticMsgs.length === 0) return;
+    if (activeConversationId.value === convId) {
+      messages.value = [...messages.value, ...optimisticMsgs];
+    }
+
+    // Optimistically update ConversationList preview snippet at 0ms too
+    const conv = conversations.value.find((c) => c.id === convId) || activeConversation.value;
+    if (conv && previewSnippet !== undefined) {
+      const now = optimisticMsgs[optimisticMsgs.length - 1]?.createdAt || Date.now();
+      upsertLocalConversation({
+        ...conv,
+        lastMessageText: previewSnippet,
+        lastMessageSender: optimisticMsgs[0]?.senderName || conv.accountNick,
+        lastMessageOut: true,
+        lastMessageAt: now,
+        lastMessageRead: false,
+        unreadCount: 0,
+        updatedAt: now,
+      });
+    }
+  }
+
+  function replaceOptimisticMessages(
+    convId: string,
+    tempIds: string[],
+    realMsgs: MessageDoc[]
+  ): void {
+    if (activeConversationId.value !== convId) return;
+    const tempSet = new Set(tempIds);
+    const oldOptimistics = messages.value.filter((m) => tempSet.has(m.id));
+    const remaining = messages.value.filter((m) => !tempSet.has(m.id));
+
+    const byId = new Map<string, MessageDoc>();
+    for (const m of remaining) {
+      byId.set(m.id, m);
+    }
+    realMsgs.forEach((m, idx) => {
+      if (!m || !m.id) return;
+      const prevOpt = oldOptimistics[idx];
+      byId.set(String(m.id), {
+        ...m,
+        pending: false,
+        failed: false,
+        ...(prevOpt?.optimisticSrc ? { optimisticSrc: prevOpt.optimisticSrc } : {}),
+      });
+    });
+
+    messages.value = Array.from(byId.values()).sort(
+      (a, b) => (a.createdAt || 0) - (b.createdAt || 0)
+    );
+  }
+
+  function markOptimisticFailed(
+    convId: string,
+    tempIds: string[],
+    errorText: string
+  ): void {
+    if (activeConversationId.value !== convId) return;
+    const tempSet = new Set(tempIds);
+    messages.value = messages.value.map((m) =>
+      tempSet.has(m.id) ? { ...m, pending: false, failed: true, errorText } : m
+    );
+  }
+
+  function removeMessagesByDocIds(convId: string, docIds: string[]): void {
+    if (activeConversationId.value !== convId) return;
+    const idSet = new Set(docIds);
+    messages.value = messages.value.filter((m) => !idSet.has(m.id));
   }
 
   function patchLocalMessage(
@@ -271,12 +494,107 @@ export const useInboxStore = defineStore('inbox', () => {
     messages.value = messages.value.filter((m) => m.telegramMsgId !== telegramMsgId);
   }
 
+  function upsertLocalConversation(conv: ConversationDoc): void {
+    const idx = recentConversations.value.findIndex((c) => c.id === conv.id);
+    if (idx >= 0) {
+      const next = [...recentConversations.value];
+      next[idx] = { ...next[idx], ...conv };
+      recentConversations.value = next;
+    } else {
+      recentConversations.value = [conv, ...recentConversations.value];
+    }
+
+    const pIdx = pinnedConversations.value.findIndex((c) => c.id === conv.id);
+    if (conv.pinned) {
+      if (pIdx >= 0) {
+        const nextPin = [...pinnedConversations.value];
+        nextPin[pIdx] = { ...nextPin[pIdx], ...conv };
+        pinnedConversations.value = nextPin;
+      } else {
+        pinnedConversations.value = [conv, ...pinnedConversations.value];
+      }
+    } else if (pIdx >= 0 && conv.pinned === false) {
+      pinnedConversations.value = pinnedConversations.value.filter((c) => c.id !== conv.id);
+    }
+
+    const accList = conversationsByAccount.value[conv.accountId];
+    if (accList) {
+      const aIdx = accList.findIndex((c) => c.id === conv.id);
+      const nextAcc = [...accList];
+      if (aIdx >= 0) nextAcc[aIdx] = { ...nextAcc[aIdx], ...conv };
+      else nextAcc.unshift(conv);
+      conversationsByAccount.value = {
+        ...conversationsByAccount.value,
+        [conv.accountId]: nextAcc,
+      };
+    }
+  }
+
+  function patchLocalConversation(
+    convId: string,
+    patch: Partial<ConversationDoc>
+  ): void {
+    recentConversations.value = recentConversations.value.map((c) =>
+      c.id === convId ? { ...c, ...patch } : c
+    );
+    if (patch.pinned === false) {
+      pinnedConversations.value = pinnedConversations.value.filter((c) => c.id !== convId);
+    } else if (patch.pinned === true) {
+      const existsInPinned = pinnedConversations.value.some((c) => c.id === convId);
+      if (existsInPinned) {
+        pinnedConversations.value = pinnedConversations.value.map((c) =>
+          c.id === convId ? { ...c, ...patch } : c
+        );
+      } else {
+        const source =
+          recentConversations.value.find((c) => c.id === convId) ||
+          activeConversation.value;
+        if (source && source.id === convId) {
+          pinnedConversations.value = [{ ...source, ...patch }, ...pinnedConversations.value];
+        }
+      }
+    } else {
+      pinnedConversations.value = pinnedConversations.value.map((c) =>
+        c.id === convId ? { ...c, ...patch } : c
+      );
+    }
+    unreadConversations.value = unreadConversations.value.map((c) =>
+      c.id === convId ? { ...c, ...patch } : c
+    );
+    const updatedByAcc: Record<string, ConversationDoc[]> = {};
+    for (const [accId, list] of Object.entries(conversationsByAccount.value)) {
+      updatedByAcc[accId] = list.map((c) => (c.id === convId ? { ...c, ...patch } : c));
+    }
+    conversationsByAccount.value = updatedByAcc;
+  }
+
+  function clearLocalMessages(convId: string): void {
+    if (activeConversationId.value === convId) {
+      messages.value = [];
+    }
+    patchLocalConversation(convId, { lastMessageText: '', unreadCount: 0 });
+  }
+
+  function removeLocalConversation(convId: string): void {
+    recentConversations.value = recentConversations.value.filter((c) => c.id !== convId);
+    pinnedConversations.value = pinnedConversations.value.filter((c) => c.id !== convId);
+    unreadConversations.value = unreadConversations.value.filter((c) => c.id !== convId);
+    const updatedByAcc: Record<string, ConversationDoc[]> = {};
+    for (const [accId, list] of Object.entries(conversationsByAccount.value)) {
+      updatedByAcc[accId] = list.filter((c) => c.id !== convId);
+    }
+    conversationsByAccount.value = updatedByAcc;
+    if (activeConversationId.value === convId) {
+      selectConversation(null);
+    }
+  }
+
   function triggerLocalAlert(c: ConversationDoc): void {
     // Respect per-chat/group mute AND master Archive mute
     if (isConversationMuted(c)) return;
 
     if (notifSettings.value.soundEnabled) {
-      playNotificationChime();
+      void playRingtone(notifSettings.value.ringtoneId);
     }
     if (
       notifSettings.value.browserNotifEnabled &&
@@ -288,68 +606,160 @@ export const useInboxStore = defineStore('inbox', () => {
         c.chatType === 'private'
           ? `[${c.accountNick}] ${c.chatTitle}`
           : `[${c.accountNick}] ${c.lastMessageSender} @ ${c.chatTitle}`;
-      const n = new Notification(title, {
+      void showSystemNotification({
+        title,
         body: c.lastMessageText || 'Tin nhắn mới',
-        icon: '/favicon.svg',
         tag: c.id,
+        conversationId: c.id,
+        onClickFallback: () => selectConversation(c.id),
       });
-      n.onclick = () => {
-        window.focus();
-        selectConversation(c.id);
-      };
     }
+  }
+
+  function getEffectiveVapidKey(): string {
+    const fromSettings = (notifSettings.value.fcmVapidKey || '').trim();
+    if (fromSettings) return fromSettings;
+    const fromLocal = (localStorage.getItem(VAPID_STORAGE_KEY) || '').trim();
+    if (fromLocal) return fromLocal;
+    return (import.meta.env.VITE_FIREBASE_VAPID_KEY || '').trim();
+  }
+
+  async function saveVapidKey(key: string): Promise<void> {
+    const cleaned = key.trim();
+    if (cleaned) {
+      localStorage.setItem(VAPID_STORAGE_KEY, cleaned);
+    } else {
+      localStorage.removeItem(VAPID_STORAGE_KEY);
+    }
+    await saveNotificationSettings({ fcmVapidKey: cleaned });
   }
 
   async function saveNotificationSettings(patch: Partial<NotificationSettingsDoc>): Promise<void> {
     const merged = { ...notifSettings.value, ...patch };
     notifSettings.value = merged;
+    if (typeof patch.fcmVapidKey === 'string') {
+      const cleaned = patch.fcmVapidKey.trim();
+      if (cleaned) localStorage.setItem(VAPID_STORAGE_KEY, cleaned);
+      else localStorage.removeItem(VAPID_STORAGE_KEY);
+    }
     await setDoc(doc(db, 'settings', 'notifications'), merged, { merge: true });
   }
 
-  async function enableBrowserAndFcmPush(): Promise<string> {
+  /** Writes only the sound fields, so it can never overwrite settings that have not loaded yet. */
+  async function saveSoundSettings(
+    patch: Partial<Pick<NotificationSettingsDoc, 'ringtoneId' | 'soundEnabled'>>
+  ): Promise<void> {
+    notifSettings.value = { ...notifSettings.value, ...patch };
+    await setDoc(doc(db, 'settings', 'notifications'), patch, { merge: true });
+  }
+
+  async function saveAutoReplySettings(next: AutoReplySettingsDoc): Promise<void> {
+    const payload: AutoReplySettingsDoc = {
+      defaultRule: { ...next.defaultRule, useDefault: false },
+      byAccount: { ...next.byAccount },
+      updatedAt: Date.now(),
+    };
+    autoReplySettings.value = payload;
+    // Push directly to Worker (0ms instant apply even if Firestore quota hits cap) + persist in Firestore
+    await Promise.allSettled([
+      dispatchWorkerCommand('update_auto_reply_settings', {
+        settings: payload,
+      }),
+      setDoc(doc(db, 'settings', 'auto_reply'), payload, { merge: true }),
+    ]);
+  }
+
+  async function sendTestNotification(): Promise<void> {
+    if (!('Notification' in window)) {
+      throw new Error('Thiết bị/trình duyệt chưa hỗ trợ thông báo Web');
+    }
+    if (Notification.permission !== 'granted') {
+      const perm = await Notification.requestPermission();
+      refreshNotificationPermission();
+      if (perm !== 'granted') {
+        throw new Error('Chưa cấp quyền thông báo cho TeleHub');
+      }
+    }
+    const ok = await showSystemNotification({
+      title: 'TeleHub — Thử thông báo thành công',
+      body: 'Thông báo tin nhắn Telegram trên thiết bị này đang hoạt động ổn định!',
+      tag: 'telehub-test-notif',
+    });
+    if (!ok) {
+      throw new Error('Không thể hiển thị thông báo hệ thống trên trình duyệt này');
+    }
+  }
+
+  async function enableBrowserAndFcmPush(customVapidKey?: string): Promise<string> {
+    if (detectIsIos() && !detectIsStandalone()) {
+      throw new Error(
+        'Trên iPhone/iPad: bấm nút Chia sẻ (↑) → "Thêm vào MH chính", sau đó mở app TeleHub từ biểu tượng ngoài màn hình chính rồi bấm bật lại thông báo.'
+      );
+    }
+
     if (!('Notification' in window)) {
       fcmStatus.value = 'unsupported';
+      refreshNotificationPermission();
       throw new Error('Trình duyệt không hỗ trợ Web Notification');
     }
 
     const permission = await Notification.requestPermission();
+    refreshNotificationPermission();
     if (permission !== 'granted') {
       fcmStatus.value = 'denied';
-      throw new Error('Bạn đã từ chối quyền thông báo trên trình duyệt');
+      throw new Error('Bạn đã từ chối quyền thông báo trên thiết bị');
     }
 
-    const vapidKey = (import.meta.env.VITE_FIREBASE_VAPID_KEY || '').trim();
+    if (typeof customVapidKey === 'string' && customVapidKey.trim()) {
+      await saveVapidKey(customVapidKey.trim()).catch(() => {
+        localStorage.setItem(VAPID_STORAGE_KEY, customVapidKey.trim());
+      });
+    }
+
+    const vapidKey = (customVapidKey || getEffectiveVapidKey()).trim();
     if (!vapidKey) {
       fcmStatus.value = 'enabled';
-      return 'Đã bật thông báo trình duyệt! (Thêm VITE_FIREBASE_VAPID_KEY nếu muốn nhận FCM Push ngay cả khi đóng tab)';
+      return 'Đã bật thông báo khi mở app! Nhập thêm Firebase Web Push VAPID Key bên dưới để nhận thông báo đẩy kể cả khi tắt app/khóa màn hình.';
     }
 
     const messaging = await getFirebaseMessaging();
     if (!messaging) {
       fcmStatus.value = 'enabled';
-      return 'Đã bật thông báo trình duyệt (FCM không được hỗ trợ trên trình duyệt này).';
+      return 'Đã bật thông báo cục bộ (FCM Push nền chưa được hỗ trợ trên trình duyệt này).';
     }
 
-    const swReg = await navigator.serviceWorker.register('/firebase-messaging-sw.js');
+    const swReg =
+      (await registerAppServiceWorker()) ||
+      (await navigator.serviceWorker.register('/firebase-messaging-sw.js'));
+    await navigator.serviceWorker.ready;
+
     const token = await getToken(messaging, {
       vapidKey,
       serviceWorkerRegistration: swReg,
     });
     if (token) {
       const docId = token.slice(0, 40).replace(/[^a-zA-Z0-9_-]/g, '_');
+      const platform = detectIsIos()
+        ? 'ios-pwa'
+        : /Android/i.test(navigator.userAgent)
+          ? 'android'
+          : 'desktop';
       await setDoc(
         doc(db, 'fcm_tokens', docId),
         {
           token,
-          userAgent: navigator.userAgent.slice(0, 120),
+          platform,
+          standalone: detectIsStandalone(),
+          userAgent: navigator.userAgent.slice(0, 140),
           updatedAt: Date.now(),
         },
         { merge: true }
       );
       fcmStatus.value = 'enabled';
-      return 'Đã bật FCM Web Push thành công! Bạn sẽ nhận được thông báo kể cả khi đóng tab.';
+      return 'Đã bật FCM Web Push thành công! Điện thoại sẽ nhận thông báo tin nhắn kể cả khi đóng app hoặc khóa màn hình.';
     }
-    return 'Đã bật thông báo trình duyệt.';
+    fcmStatus.value = 'enabled';
+    return 'Đã bật thông báo thiết bị.';
   }
 
   async function saveQuickReply(data: Omit<QuickReplyDoc, 'id' | 'updatedAt'>, id?: string): Promise<void> {
@@ -358,6 +768,7 @@ export const useInboxStore = defineStore('inbox', () => {
       title: data.title.trim(),
       accountId: data.accountId || 'all',
       content: data.content,
+      attachments: Array.isArray(data.attachments) ? data.attachments : [],
       updatedAt: Date.now(),
     };
     if (id) {
@@ -383,9 +794,11 @@ export const useInboxStore = defineStore('inbox', () => {
     conversationsByAccount,
     activeConversationId,
     activeConversation,
+    pendingJumpMsgId,
     messages,
     quickReplies,
     notifSettings,
+    autoReplySettings,
     fcmStatus,
     totalUnread,
     unreadByAccount,
@@ -395,10 +808,24 @@ export const useInboxStore = defineStore('inbox', () => {
     stop,
     watchAccountConversations,
     selectConversation,
+    openConversationAtMessage,
     mergeLocalMessages,
+    appendOptimisticMessages,
+    replaceOptimisticMessages,
+    markOptimisticFailed,
+    removeMessagesByDocIds,
     patchLocalMessage,
     removeLocalMessage,
+    upsertLocalConversation,
+    patchLocalConversation,
+    clearLocalMessages,
+    removeLocalConversation,
     saveNotificationSettings,
+    saveSoundSettings,
+    saveAutoReplySettings,
+    getEffectiveVapidKey,
+    saveVapidKey,
+    sendTestNotification,
     enableBrowserAndFcmPush,
     saveQuickReply,
     deleteQuickReply,

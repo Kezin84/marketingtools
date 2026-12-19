@@ -18,6 +18,7 @@ import { buildSnippet, entitiesToTelegramHtml } from './formatHelper';
 export interface CachedDialogMeta {
   archived: boolean;
   pinned: boolean;
+  pinnedOrder?: number | null;
   muted: boolean;
   muteUntil: number | null;
   watchInbox: boolean;
@@ -163,6 +164,8 @@ export async function syncAccountDialogs(
   let ops = 0;
   let mainCount = 0;
   let archivedCount = 0;
+  let mainPinSeq = 0;
+  let archivedPinSeq = 0;
 
   for (const { dialog, archived } of combined) {
     if (!dialog.id) continue;
@@ -217,6 +220,11 @@ export async function syncAccountDialogs(
     }
 
     const pinned = Boolean(dialog.pinned);
+    const pinnedOrder = pinned
+      ? archived
+        ? archivedPinSeq++
+        : mainPinSeq++
+      : null;
     const folderId = archived ? 1 : 0;
     const notifySettings =
       dialog.dialog instanceof Api.Dialog ? dialog.dialog.notifySettings : undefined;
@@ -259,6 +267,7 @@ export async function syncAccountDialogs(
     setCachedDialogMeta(accountId, chatId, {
       archived,
       pinned,
+      pinnedOrder,
       muted,
       muteUntil,
       watchInbox,
@@ -312,6 +321,7 @@ export async function syncAccountDialogs(
         category: type === 'private' ? 'dm' : unreadMentionsCount > 0 ? 'mention_reply' : 'group',
         archived,
         pinned,
+        pinnedOrder,
         muted,
         muteUntil,
         folderId,
@@ -419,7 +429,8 @@ export async function setChatPinned(
     })
   );
 
-  setCachedDialogMeta(accountId, chatId, { pinned }, true);
+  const pinnedOrder = pinned ? -Date.now() : null;
+  setCachedDialogMeta(accountId, chatId, { pinned, pinnedOrder }, true);
   const db = getDb();
   const convId = `${accountId}__${chatId}`;
   await Promise.all([
@@ -428,11 +439,11 @@ export async function setChatPinned(
       .doc(accountId)
       .collection('dialogs')
       .doc(chatId)
-      .set({ pinned, updatedAt: Date.now() }, { merge: true }),
+      .set({ pinned, pinnedOrder, updatedAt: Date.now() }, { merge: true }),
     db
       .collection('conversations')
       .doc(convId)
-      .set({ pinned, updatedAt: Date.now() }, { merge: true }),
+      .set({ pinned, pinnedOrder, updatedAt: Date.now() }, { merge: true }),
   ]);
 }
 
@@ -482,6 +493,224 @@ export async function setChatMuted(
   ]);
 
   return { muted, muteUntil: normalizedUntil };
+}
+
+/**
+ * Marks a dialog as unread (or clears manual unread flag) directly on Telegram.
+ */
+export async function setChatUnread(
+  accountId: string,
+  chatId: string,
+  unread: boolean
+): Promise<{ unread: boolean }> {
+  const client = accountManager.requireOnlineClient(accountId);
+  const peer = await accountManager.resolveInputPeer(client, chatId);
+
+  await client.invoke(
+    new Api.messages.MarkDialogUnread({
+      peer,
+      unread,
+    })
+  );
+
+  if (!isFirestoreQuotaExceeded()) {
+    const db = getDb();
+    const convId = `${accountId}__${chatId}`;
+    const nextCount = unread ? 1 : 0;
+    void Promise.all([
+      db
+        .collection('accounts')
+        .doc(accountId)
+        .collection('dialogs')
+        .doc(chatId)
+        .set({ unreadCount: nextCount, updatedAt: Date.now() }, { merge: true }),
+      db
+        .collection('conversations')
+        .doc(convId)
+        .set({ unreadCount: nextCount, updatedAt: Date.now() }, { merge: true }),
+    ]).catch((err) => {
+      if (isQuotaError(err)) markFirestoreQuotaExceeded();
+    });
+  }
+
+  return { unread };
+}
+
+/**
+ * Toggles Watch Inbox flag for a group/channel (syncs both memory cache and Firestore).
+ */
+export async function setChatWatchInbox(
+  accountId: string,
+  chatId: string,
+  watchInbox: boolean
+): Promise<{ watchInbox: boolean }> {
+  setCachedDialogMeta(accountId, chatId, { watchInbox }, true);
+
+  if (!isFirestoreQuotaExceeded()) {
+    const db = getDb();
+    void db
+      .collection('accounts')
+      .doc(accountId)
+      .collection('dialogs')
+      .doc(chatId)
+      .set({ watchInbox, updatedAt: Date.now() }, { merge: true })
+      .catch((err) => {
+        if (isQuotaError(err)) markFirestoreQuotaExceeded();
+      });
+  }
+
+  return { watchInbox };
+}
+
+/**
+ * Clears message history in a Private DM or Basic Group while keeping the conversation.
+ */
+export async function clearChatHistory(
+  accountId: string,
+  chatId: string,
+  revoke = false
+): Promise<{ cleared: true }> {
+  const client = accountManager.requireOnlineClient(accountId);
+  const peer = await accountManager.resolveInputPeer(client, chatId);
+
+  await client.invoke(
+    new Api.messages.DeleteHistory({
+      peer,
+      maxId: 0,
+      justClear: true,
+      revoke,
+    })
+  );
+
+  if (!isFirestoreQuotaExceeded()) {
+    const db = getDb();
+    const convId = `${accountId}__${chatId}`;
+    void (async () => {
+      try {
+        const msgSnap = await db
+          .collection('conversations')
+          .doc(convId)
+          .collection('messages')
+          .limit(400)
+          .get();
+        const batch = db.batch();
+        for (const d of msgSnap.docs) batch.delete(d.ref);
+        batch.set(
+          db.collection('conversations').doc(convId),
+          { lastMessageText: '', unreadCount: 0, updatedAt: Date.now() },
+          { merge: true }
+        );
+        await batch.commit();
+      } catch (err) {
+        if (isQuotaError(err)) markFirestoreQuotaExceeded();
+      }
+    })();
+  }
+
+  return { cleared: true };
+}
+
+/**
+ * Deletes a Private DM conversation (1-side or 2-side) OR Leaves a Group / Supergroup / Channel.
+ */
+export async function deleteOrLeaveChat(
+  accountId: string,
+  chatId: string,
+  revoke = false
+): Promise<{ action: 'deleted' | 'left' }> {
+  const client = accountManager.requireOnlineClient(accountId);
+  const peer = await accountManager.resolveInputPeer(client, chatId);
+
+  let action: 'deleted' | 'left' = 'deleted';
+
+  if (peer instanceof Api.InputPeerChannel) {
+    await client.invoke(new Api.channels.LeaveChannel({ channel: peer }));
+    action = 'left';
+  } else if (peer instanceof Api.InputPeerChat) {
+    try {
+      await client.invoke(
+        new Api.messages.DeleteChatUser({
+          chatId: peer.chatId,
+          userId: new Api.InputUserSelf(),
+          revokeHistory: revoke,
+        })
+      );
+    } catch {
+      // May already have left basic group; continue to delete local history
+    }
+    try {
+      await client.invoke(
+        new Api.messages.DeleteHistory({
+          peer,
+          maxId: 0,
+          justClear: false,
+          revoke,
+        })
+      );
+    } catch {
+      // Ignore if already purged
+    }
+    action = 'left';
+  } else {
+    await client.invoke(
+      new Api.messages.DeleteHistory({
+        peer,
+        maxId: 0,
+        justClear: false,
+        revoke,
+      })
+    );
+    action = 'deleted';
+  }
+
+  dialogMetaCache.delete(`${accountId}__${chatId}`);
+  saveDialogMetaCacheToDisk();
+
+  if (!isFirestoreQuotaExceeded()) {
+    const db = getDb();
+    const convId = `${accountId}__${chatId}`;
+    void (async () => {
+      try {
+        const msgSnap = await db
+          .collection('conversations')
+          .doc(convId)
+          .collection('messages')
+          .limit(400)
+          .get();
+        const batch = db.batch();
+        for (const d of msgSnap.docs) batch.delete(d.ref);
+        batch.delete(db.collection('conversations').doc(convId));
+        batch.delete(
+          db.collection('accounts').doc(accountId).collection('dialogs').doc(chatId)
+        );
+        await batch.commit();
+      } catch (err) {
+        if (isQuotaError(err)) markFirestoreQuotaExceeded();
+      }
+    })();
+  }
+
+  return { action };
+}
+
+/**
+ * Blocks or Unblocks a Telegram user in a Private DM.
+ */
+export async function setUserBlocked(
+  accountId: string,
+  chatId: string,
+  blocked: boolean
+): Promise<{ blocked: boolean }> {
+  const client = accountManager.requireOnlineClient(accountId);
+  const peer = await accountManager.resolveInputPeer(client, chatId);
+
+  if (blocked) {
+    await client.invoke(new Api.contacts.Block({ id: peer }));
+  } else {
+    await client.invoke(new Api.contacts.Unblock({ id: peer }));
+  }
+
+  return { blocked };
 }
 
 export interface NativeScheduledItem {

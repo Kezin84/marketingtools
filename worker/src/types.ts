@@ -53,8 +53,11 @@ export interface AccountPublicDoc {
   telegramUserId?: string;
   username?: string;
   firstName?: string;
+  lastName?: string;
+  bio?: string;
   isPremium?: boolean;
   hasPhoto?: boolean;
+  avatarUpdatedAt?: number;
   proxyEnabled: boolean;
   proxySummary?: string;
   dialogsCount?: number;
@@ -175,6 +178,147 @@ export interface NotificationSettings {
   alertBotChatId?: string;
 }
 
+export interface AutoReplyRuleConfig {
+  enabled: boolean;
+  useDefault?: boolean;
+
+  // 1. Greeting Message (New & Returning DM users)
+  greetingEnabled: boolean;
+  greetingForNew: boolean;
+  greetingForReturning: boolean;
+  returningDays: number;
+  greetingHtml: string;
+  greetingAttachments: MediaAttachment[];
+
+  // 2. Scheduled Time-Window Auto-Reply (Custom hours + days of week)
+  timedEnabled: boolean;
+  timedStartTime: string; // HH:mm
+  timedEndTime: string; // HH:mm (supports overnight wrap e.g. 22:00 -> 07:00)
+  timedDaysOfWeek: number[]; // 0=Sun..6=Sat
+  timedCooldownHours: number;
+  timedPriorityOverGreeting: boolean;
+  timedHtml: string;
+  timedAttachments: MediaAttachment[];
+
+  // 3. Natural timing & Anti-spam safety
+  delayMinSec: number;
+  delayMaxSec: number;
+  simulateTyping: boolean;
+  cancelIfManualReply: boolean;
+  skipArchived: boolean;
+  skipBots: boolean;
+  skipOwnAccounts: boolean;
+  excludedTargets: string[];
+  timezone: string;
+}
+
+export interface AutoReplySettingsDoc {
+  defaultRule: AutoReplyRuleConfig;
+  byAccount: Record<string, AutoReplyRuleConfig>;
+  updatedAt: number;
+}
+
+export interface AutoReplyActivityItem {
+  id: string;
+  accountId: string;
+  accountNick: string;
+  chatId: string;
+  peerName: string;
+  kind: 'greeting_new' | 'greeting_returning' | 'timed';
+  status: 'sent' | 'cancelled_manual' | 'failed';
+  error?: string;
+  createdAt: number;
+}
+
+export interface KeywordMonitorAccountRule {
+  enabled: boolean;
+  scopeMode: 'all_groups' | 'selected_groups';
+  selectedChatIds: string[];
+  keywords: string[];
+  excludeKeywords: string[];
+  useGlobalKeywords: boolean;
+  skipArchived: boolean;
+  skipBots: boolean;
+  skipOwnMessages: boolean;
+}
+
+export interface KeywordMonitorSettingsDoc {
+  enabled: boolean;
+  globalKeywords: string[];
+  globalExcludeKeywords: string[];
+  dedupeAcrossAccounts: boolean;
+  botAlertEnabled: boolean;
+  botToken: string;
+  botChatId: string;
+  maxHitsStored: number;
+  byAccount: Record<string, KeywordMonitorAccountRule>;
+  updatedAt: number;
+}
+
+export interface KeywordHitDoc {
+  id: string;
+  accountId: string;
+  accountNick: string;
+  accountColor: string;
+  chatId: string;
+  chatTitle: string;
+  chatType: 'private' | 'group' | 'supergroup' | 'channel';
+  chatUsername?: string | null;
+  isForum?: boolean;
+  archived?: boolean;
+  telegramMsgId: number;
+  senderId?: string | null;
+  senderName: string;
+  senderUsername?: string | null;
+  senderHasPhoto?: boolean;
+  text: string;
+  html: string;
+  mediaKind?: string | null;
+  matchedKeywords: string[];
+  botAlertSent: boolean;
+  botAlertError?: string | null;
+  read: boolean;
+  createdAt: number;
+}
+
+export interface CrmTagDef {
+  id: string;
+  label: string;
+  color: string;
+}
+
+export interface CrmCustomerDoc {
+  convId: string;
+  accountId: string;
+  chatId: string;
+  chatTitle: string;
+  chatUsername?: string | null;
+  chatType: 'private' | 'group' | 'supergroup' | 'channel';
+  tags: string[];
+  phone: string;
+  address: string;
+  note: string;
+  updatedAt: number;
+}
+
+export interface CrmReminderDoc {
+  id: string;
+  convId: string;
+  accountId: string;
+  accountNick: string;
+  accountColor: string;
+  chatId: string;
+  chatTitle: string;
+  chatUsername?: string | null;
+  chatType: 'private' | 'group' | 'supergroup' | 'channel';
+  note: string;
+  dueAt: number;
+  status: 'pending' | 'due' | 'done';
+  botNotifiedAt?: number | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface CommandDoc {
   id: string;
   type:
@@ -201,11 +345,35 @@ export interface CommandDoc {
     | 'archive_chat'
     | 'pin_chat'
     | 'mute_chat'
+    | 'mark_unread'
+    | 'set_watch_inbox'
+    | 'clear_chat_history'
+    | 'delete_or_leave_chat'
+    | 'block_user'
     | 'fetch_native_scheduled'
     | 'delete_native_scheduled'
     | 'send_native_now'
     | 'run_campaign_now'
-    | 'check_spambot';
+    | 'check_spambot'
+    | 'sync_profile'
+    | 'sync_all_profiles'
+    | 'update_profile'
+    | 'update_avatar'
+    | 'update_auto_reply_settings'
+    | 'get_auto_reply_status'
+    | 'get_keyword_monitor_state'
+    | 'update_keyword_monitor_settings'
+    | 'delete_keyword_hits'
+    | 'mark_keyword_hits_read'
+    | 'detect_monitor_bot_chats'
+    | 'test_monitor_bot_alert'
+    | 'send_quick_dm'
+    | 'get_crm_state'
+    | 'upsert_crm_customer'
+    | 'save_crm_tags'
+    | 'create_crm_reminder'
+    | 'update_crm_reminder'
+    | 'delete_crm_reminder';
   accountId?: string;
   payload?: Record<string, unknown>;
   status: 'pending' | 'processing' | 'done' | 'error';

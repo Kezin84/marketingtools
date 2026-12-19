@@ -9,7 +9,8 @@ import {
   markFirestoreQuotaExceeded,
 } from '../db/firebase';
 import { localVault } from '../db/localStore';
-import type { PostPayload } from '../types';
+import { invalidateTelegramMediaCache } from '../server/mediaServer';
+import type { MediaAttachment, PostPayload } from '../types';
 import { accountManager } from './accountManager';
 import { detectMediaKind } from './dialogSync';
 import {
@@ -119,7 +120,8 @@ export async function sendTelegramPost(
             createdAt: createdAtMs,
           },
         ];
-        await recordOutgoingMessagesToFirestore({
+        // Persist to Firestore in background so HTTP send_reply returns immediately after Telegram ACK
+        void recordOutgoingMessagesToFirestore({
           accountId,
           chatId,
           messageIds: msgIds,
@@ -177,16 +179,26 @@ export async function sendTelegramPost(
 
     const ids: number[] = [];
     let sentDateMs = Date.now();
+    let groupedId: string | null = null;
     if (Array.isArray(result)) {
       for (const m of result) {
         if (m && 'id' in m && typeof m.id === 'number') {
           ids.push(m.id);
           if ('date' in m && typeof m.date === 'number') sentDateMs = m.date * 1000;
+          if (!groupedId && 'groupedId' in m && m.groupedId) {
+            groupedId = String(m.groupedId);
+          }
         }
+      }
+      if (!groupedId && ids.length > 1) {
+        groupedId = `album_${ids[0]}`;
       }
     } else if (result && 'id' in result && typeof result.id === 'number') {
       ids.push(result.id);
       if ('date' in result && typeof result.date === 'number') sentDateMs = result.date * 1000;
+      if ('groupedId' in result && result.groupedId) {
+        groupedId = String(result.groupedId);
+      }
     }
 
     let sentMessages: Array<Record<string, unknown>> | undefined;
@@ -207,18 +219,21 @@ export async function sendTelegramPost(
         html: idx === 0 ? syncedHtml : '',
         mediaKind: mediaKinds[idx] ?? null,
         hasMedia: Boolean(mediaKinds[idx]),
+        groupedId,
         replyToMsgId: idx === 0 ? payload.replyToMsgId ?? null : null,
         replyPreview: idx === 0 ? payload.replyPreview ?? null : null,
         triggerReason: 'outgoing',
         createdAt: sentDateMs + idx,
       }));
-      await recordOutgoingMessagesToFirestore({
+      // Persist to Firestore in background so HTTP send_reply returns immediately after Telegram ACK
+      void recordOutgoingMessagesToFirestore({
         accountId,
         chatId,
         messageIds: ids,
         text: parsed.text,
         html: syncedHtml,
         mediaKinds,
+        groupedId,
         replyToMsgId: payload.replyToMsgId ?? null,
         replyPreview: payload.replyPreview ?? null,
         createdAtMs: sentDateMs,
@@ -315,44 +330,103 @@ export async function editTelegramMessage(
   accountId: string,
   chatId: string,
   messageId: number,
-  html: string
-): Promise<{ ok: true; messageId: number; text: string; html: string }> {
+  html: string,
+  options?: {
+    replacementAttachment?: MediaAttachment | null;
+    hasExistingMedia?: boolean;
+  }
+): Promise<{
+  ok: true;
+  messageId: number;
+  text: string;
+  html: string;
+  editedAt: number;
+  hasMedia?: boolean;
+  mediaKind?: string | null;
+}> {
   const client = accountManager.requireOnlineClient(accountId);
+  const runtime = accountManager.getRuntime(accountId);
   const parsed = parseTelegramHtml(html || '');
-  if (!parsed.text.trim()) {
+  const replacement = options?.replacementAttachment || null;
+  const isMediaMessage = Boolean(replacement || options?.hasExistingMedia);
+
+  if (!parsed.text.trim() && !isMediaMessage) {
     throw createSendError('VALIDATION', 'Nội dung tin nhắn sau khi sửa không được để trống.');
+  }
+
+  const lengthError = validateTelegramLength(
+    parsed.plainLength,
+    isMediaMessage,
+    Boolean(runtime.isPremium)
+  );
+  if (lengthError) {
+    throw createSendError('VALIDATION', lengthError);
+  }
+
+  let replacementFilePath: string | undefined;
+  if (replacement) {
+    const safeName = path.basename(replacement.filename);
+    const fullPath = path.join(env.uploadsDir, safeName);
+    if (!fs.existsSync(fullPath)) {
+      throw createSendError(
+        'VALIDATION',
+        `Không tìm thấy file thay thế "${replacement.originalName}" trên Worker. Hãy tải lên lại.`
+      );
+    }
+    replacementFilePath = fullPath;
   }
 
   const peer = await accountManager.resolveInputPeer(client, chatId);
   const resolvedEntities = await resolveMentionEntities(client, parsed.entities);
 
   try {
-    await client.editMessage(peer, {
+    const edited = await client.editMessage(peer, {
       message: messageId,
       text: parsed.text,
       formattingEntities: resolvedEntities.length > 0 ? resolvedEntities : undefined,
+      file: replacementFilePath,
+      forceDocument: replacement ? replacement.kind === 'document' : undefined,
     });
 
+    if (replacement) {
+      invalidateTelegramMediaCache(accountId, chatId, messageId);
+    }
+
     const syncedHtml = entitiesToTelegramHtml(parsed.text, parsed.entities);
+    const now = Date.now();
+    const updatedMediaKind = replacement
+      ? replacement.kind
+      : edited instanceof Api.Message && edited.media
+        ? detectMediaKind(edited.media)
+        : undefined;
+    const updatedHasMedia = replacement
+      ? true
+      : updatedMediaKind !== undefined
+        ? Boolean(updatedMediaKind)
+        : undefined;
+
     if (!isFirestoreQuotaExceeded()) {
       try {
         const db = getDb();
         const convId = `${accountId}__${chatId}`;
-        const now = Date.now();
+        const patchDoc: Record<string, unknown> = {
+          text: parsed.text,
+          html: syncedHtml,
+          editedAt: now,
+        };
+        if (updatedHasMedia !== undefined) {
+          patchDoc.hasMedia = updatedHasMedia;
+        }
+        if (updatedMediaKind !== undefined) {
+          patchDoc.mediaKind = updatedMediaKind;
+        }
         await Promise.race([
           db
             .collection('conversations')
             .doc(convId)
             .collection('messages')
             .doc(String(messageId))
-            .set(
-              {
-                text: parsed.text,
-                html: syncedHtml,
-                editedAt: now,
-              },
-              { merge: true }
-            ),
+            .set(patchDoc, { merge: true }),
           new Promise<never>((_, reject) =>
             setTimeout(() => reject(new Error('editMessage Firestore timeout')), 5_000)
           ),
@@ -362,7 +436,15 @@ export async function editTelegramMessage(
       }
     }
 
-    return { ok: true, messageId, text: parsed.text, html: syncedHtml };
+    return {
+      ok: true,
+      messageId,
+      text: parsed.text,
+      html: syncedHtml,
+      editedAt: now,
+      ...(updatedHasMedia !== undefined ? { hasMedia: updatedHasMedia } : {}),
+      ...(updatedMediaKind !== undefined ? { mediaKind: updatedMediaKind } : {}),
+    };
   } catch (err) {
     throw normalizeTelegramError(accountId, err);
   }

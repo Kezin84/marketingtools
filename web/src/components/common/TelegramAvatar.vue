@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { buildTelegramAvatarUrl } from '@/config/firebase';
+import { useAccountsStore } from '@/stores/accounts';
 import { useAuthStore } from '@/stores/auth';
 
 const props = withDefaults(
@@ -22,10 +23,16 @@ const props = withDefaults(
 );
 
 const authStore = useAuthStore();
+const accountsStore = useAccountsStore();
 const loadFailed = ref(false);
 
+const avatarVersion = computed(() => {
+  if (props.entityId !== 'me' || !props.accountId) return null;
+  return accountsStore.getAccountById(props.accountId)?.avatarUpdatedAt ?? null;
+});
+
 watch(
-  () => `${props.accountId}::${props.entityId}::${props.hasPhoto}`,
+  () => `${props.accountId}::${props.entityId}::${props.hasPhoto}::${avatarVersion.value}`,
   () => {
     loadFailed.value = false;
   }
@@ -35,7 +42,12 @@ const imgSrc = computed(() => {
   if (!props.hasPhoto || !props.accountId || !props.entityId || !authStore.idToken) {
     return '';
   }
-  return buildTelegramAvatarUrl(props.accountId, props.entityId, authStore.idToken);
+  return buildTelegramAvatarUrl(
+    props.accountId,
+    props.entityId,
+    authStore.idToken,
+    avatarVersion.value
+  );
 });
 
 const initials = computed(() => {

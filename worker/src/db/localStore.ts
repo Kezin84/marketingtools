@@ -85,6 +85,18 @@ class LocalVaultStore {
     });
   }
 
+  updateNick(id: string, nick: string): VaultAccount | undefined {
+    const clean = nick.trim();
+    if (!clean) return this.getById(id);
+    const existing = this.getById(id);
+    if (!existing) return undefined;
+    if (existing.nick === clean) return existing;
+    return this.upsert({
+      ...existing,
+      nick: clean,
+    });
+  }
+
   delete(id: string): boolean {
     this.ensureLoaded();
     const existed = this.accounts.delete(id);

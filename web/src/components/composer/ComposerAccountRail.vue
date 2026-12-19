@@ -6,9 +6,11 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Trash2,
+  X,
 } from 'lucide-vue-next';
 import TelegramAvatar from '@/components/common/TelegramAvatar.vue';
 import { useAccountsStore } from '@/stores/accounts';
+import { useLayoutStore } from '@/stores/layout';
 import { useToastStore } from '@/stores/toast';
 import type { CampaignTarget } from '@/types';
 
@@ -23,9 +25,23 @@ const emit = defineEmits<{
 }>();
 
 const accountsStore = useAccountsStore();
+const layoutStore = useLayoutStore();
 const toast = useToastStore();
 
-const compact = ref(false);
+const compact = computed({
+  get: () => layoutStore.accountRailCompact,
+  set: (v: boolean) => {
+    layoutStore.accountRailCompact = v;
+  },
+});
+
+const railStyle = computed(() => {
+  if (!layoutStore.isDesktop) return undefined;
+  return {
+    width: `${compact.value ? 72 : layoutStore.accountRailWidth}px`,
+  };
+});
+
 const draggingId = ref<string | null>(null);
 const dragOverId = ref<string | null>(null);
 
@@ -93,23 +109,24 @@ function handleDragEnd() {
 
 <template>
   <aside
-    class="flex h-full shrink-0 flex-col border-r border-slate-800/90 bg-slate-950/90 transition-all duration-200"
-    :class="compact ? 'w-[76px]' : 'w-56'"
+    :style="railStyle"
+    class="flex h-full shrink-0 flex-col overflow-hidden border-r border-slate-800/90 bg-slate-950/90"
+    :class="layoutStore.isResizing ? '' : 'transition-[width] duration-200 ease-out'"
   >
     <!-- Header -->
     <div
-      class="flex items-center border-b border-slate-800/80 px-3 py-3"
-      :class="compact ? 'justify-center' : 'justify-between'"
+      class="flex items-center border-b border-slate-800/80 py-3"
+      :class="compact ? 'flex-col gap-1.5 px-1.5' : 'justify-between px-3'"
     >
       <div v-if="!compact" class="min-w-0">
         <p class="truncate text-xs font-bold tracking-wide text-slate-200 uppercase">
           Tài khoản ({{ accountsStore.orderedAccounts.length }})
         </p>
-        <p class="text-[10px] text-emerald-400">
+        <p class="truncate text-[10px] text-emerald-400">
           {{ accountsStore.onlineAccounts.length }} đang online · kéo thả để xếp
         </p>
       </div>
-      <div class="flex items-center gap-1">
+      <div class="flex shrink-0 items-center gap-0.5" :class="compact ? 'flex-col gap-1' : ''">
         <button
           v-if="!compact && targets.length > 0"
           type="button"
@@ -122,11 +139,19 @@ function handleDragEnd() {
         <button
           type="button"
           class="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-white"
-          :title="compact ? 'Mở rộng cột tài khoản' : 'Thu gọn cột tài khoản'"
+          :title="compact ? 'Mở rộng cột tài khoản' : 'Thu gọn cột tài khoản (chỉ hiện avatar)'"
           @click="compact = !compact"
         >
           <PanelLeftOpen v-if="compact" class="h-4 w-4" />
           <PanelLeftClose v-else class="h-4 w-4" />
+        </button>
+        <button
+          type="button"
+          class="rounded-lg p-1.5 text-slate-500 transition hover:bg-slate-800 hover:text-slate-200"
+          title="Ẩn cột tài khoản"
+          @click="layoutStore.accountRailHidden = true"
+        >
+          <X class="h-3.5 w-3.5" />
         </button>
       </div>
     </div>

@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import {
   AlertCircle,
+  ArrowRight,
   BookmarkPlus,
   CalendarClock,
   Check,
@@ -12,15 +14,19 @@ import {
   Info,
   Layers,
   Loader2,
+  PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
+  PenSquare,
   Plus,
   Repeat,
   RotateCcw,
   Search,
   Send,
+  Shield,
   StopCircle,
   Trash2,
+  Users,
   X,
 } from 'lucide-vue-next';
 import TelegramAvatar from '@/components/common/TelegramAvatar.vue';
@@ -28,7 +34,11 @@ import ComposerAccountRail from '@/components/composer/ComposerAccountRail.vue';
 import TargetDialogList from '@/components/composer/TargetDialogList.vue';
 import TelegramEditor from '@/components/composer/TelegramEditor.vue';
 import TelegramPreview from '@/components/composer/TelegramPreview.vue';
+import PaneResizer from '@/components/layout/PaneResizer.vue';
 import { useAccountsStore } from '@/stores/accounts';
+import { useConfirmStore } from '@/stores/confirm';
+import { LAYOUT_DEFAULTS, useLayoutStore } from '@/stores/layout';
+import { useMobileAccountStore } from '@/stores/mobileAccount';
 import { computeClientNextRunAt, useSchedulesStore } from '@/stores/schedules';
 import { useToastStore } from '@/stores/toast';
 import type { CampaignTarget, MediaAttachment, PostTemplateDoc } from '@/types';
@@ -36,12 +46,21 @@ import { dispatchWorkerCommand } from '@/utils/commands';
 import { extractPlainText, getTelegramCharLimit } from '@/utils/telegramFormat';
 import { toLocalDateTimeInput } from '@/utils/time';
 
+const route = useRoute();
 const accountsStore = useAccountsStore();
+const confirmModal = useConfirmStore();
+const layoutStore = useLayoutStore();
+const mobileAcc = useMobileAccountStore();
 const schedulesStore = useSchedulesStore();
 const toast = useToastStore();
 
-// Active left-rail account selection ("__selected__" or accountId)
-const selectedAccountId = ref<string>('');
+// Active left-rail / mobile-bottom-sheet account selection ("__selected__" or accountId)
+const selectedAccountId = computed({
+  get: () => mobileAcc.composerAccountId,
+  set: (val: string) => {
+    mobileAcc.composerAccountId = val;
+  },
+});
 
 // Post content state
 const html = ref('');
@@ -104,15 +123,86 @@ const onceMultiDateTime = ref(toLocalDateTimeInput(new Date(Date.now() + 60 * 60
 const delayMinSec = ref(15);
 const delayMaxSec = ref(45);
 
+// Immediate send anti-spam pacing state (random delay between targets to prevent FloodWait/Spam)
+const nowDelayPresets = [
+  { label: 'Gửi liền (0s)', min: 0, max: 0 },
+  { label: 'Nhanh (3–6s)', min: 3, max: 6 },
+  { label: 'An toàn (8–15s)', min: 8, max: 15 },
+  { label: 'Chậm sạch (20–40s)', min: 20, max: 40 },
+  { label: 'Cực chậm (45–90s)', min: 45, max: 90 },
+] as const;
+const nowDelayMinSec = ref(8);
+const nowDelayMaxSec = ref(15);
+const nowSendProgress = ref<{
+  done: number;
+  total: number;
+  ok: number;
+  failed: number;
+  currentTitle: string;
+  waitingSec: number;
+} | null>(null);
+const nowCancelRequested = ref(false);
+
+const nowEstimatedDurationLabel = computed(() => {
+  const n = targets.value.length;
+  if (n <= 1) return '';
+  const minS = Math.max(0, Number(nowDelayMinSec.value) || 0);
+  const maxS = Math.max(minS, Number(nowDelayMaxSec.value) || minS);
+  if (maxS === 0) return 'Gửi liên tiếp không chờ (chỉ nên dùng dưới 3 nhóm)';
+  const totalMinSec = (n - 1) * minS;
+  const totalMaxSec = (n - 1) * maxS;
+  const fmt = (sec: number) =>
+    sec >= 60 ? `${(sec / 60).toFixed(1)} phút` : `${sec} giây`;
+  return minS === maxS
+    ? `Ước tính gửi ${n} đích trong khoảng ${fmt(totalMinSec)}`
+    : `Ước tính gửi ${n} đích trong khoảng ${fmt(totalMinSec)} – ${fmt(totalMaxSec)}`;
+});
+
 // Templates & Inspector UI state
 const templateTitle = ref('');
 const templateCategory = ref('Menu / Giới thiệu');
 const templateSearch = ref('');
 const showSaveTemplate = ref(false);
-const inspectorOpen = ref(true);
+const inspectorOpen = computed({
+  get: () => layoutStore.composerInspectorOpen,
+  set: (val: boolean) => {
+    layoutStore.composerInspectorOpen = val;
+  },
+});
 const mobileInspectorOpen = ref(false);
 const inspectorTab = ref<'preview' | 'templates'>('preview');
+const mobileTab = ref<'targets' | 'compose' | 'preview'>(
+  typeof route.query.chatId === 'string' && route.query.chatId ? 'compose' : 'targets'
+);
 const submitting = ref(false);
+
+const selectedCountByAccount = computed(() => {
+  const map: Record<string, number> = {};
+  for (const t of targets.value) {
+    map[t.accountId] = (map[t.accountId] || 0) + 1;
+  }
+  return map;
+});
+
+watch(
+  [() => targets.value.length, selectedCountByAccount],
+  ([total, byAcc]) => {
+    mobileAcc.composerTargetCountTotal = total;
+    mobileAcc.composerTargetCountByAccount = byAcc;
+  },
+  { immediate: true }
+);
+
+watch(
+  () => mobileAcc.sheetPickTick,
+  () => {
+    if (!route.path.startsWith('/composer')) return;
+    if (selectedAccountId.value && selectedAccountId.value !== '__selected__') {
+      accountsStore.watchDialogs(selectedAccountId.value);
+    }
+    mobileTab.value = 'targets';
+  }
+);
 
 const quickNativePresets = [
   { id: '15m', label: '+15 phút' },
@@ -135,6 +225,77 @@ const weekDays = [
   { val: 6, label: 'T7' },
   { val: 0, label: 'CN' },
 ];
+
+function applyComposerRoutePreset() {
+  const qAcc = typeof route.query.accountId === 'string' ? route.query.accountId.trim() : '';
+  const qChat = typeof route.query.chatId === 'string' ? route.query.chatId.trim() : '';
+  const qTitle = typeof route.query.chatTitle === 'string' ? route.query.chatTitle.trim() : '';
+  const qMode = typeof route.query.mode === 'string' ? route.query.mode.trim() : '';
+
+  if (qMode === 'native_schedule' || qMode === 'recurring_campaign' || qMode === 'now') {
+    dispatchMode.value = qMode;
+  }
+
+  if (qAcc) {
+    selectedAccountId.value = qAcc;
+    accountsStore.watchDialogs(qAcc);
+
+    if (qChat) {
+      mobileTab.value = 'compose';
+      const dialogs = accountsStore.dialogsByAccount[qAcc] || [];
+      const dlg = dialogs.find((d) => d.id === qChat);
+      const firstTopic = dlg?.isForum && dlg.topics.length > 0 ? dlg.topics[0] : null;
+      const presetTarget: CampaignTarget = {
+        accountId: qAcc,
+        chatId: qChat,
+        chatTitle: dlg?.title || qTitle || qChat,
+        topMsgId: firstTopic?.id ?? null,
+        topicTitle: firstTopic?.title ?? null,
+      };
+      // Replace targets cleanly with the deep-linked group if not already present
+      const alreadyHas = targets.value.some(
+        (t) => t.accountId === qAcc && t.chatId === qChat
+      );
+      if (!alreadyHas) {
+        targets.value = [presetTarget];
+      }
+    }
+  }
+}
+
+watch(
+  () => [route.query.accountId, route.query.chatId, route.query.chatTitle, route.query.mode],
+  () => {
+    applyComposerRoutePreset();
+  },
+  { immediate: true }
+);
+
+// Update deep-linked target title / forum topic once dialogs finish loading from Firestore
+watch(
+  () =>
+    selectedAccountId.value && selectedAccountId.value !== '__selected__'
+      ? accountsStore.dialogsByAccount[selectedAccountId.value]
+      : undefined,
+  (dialogs) => {
+    const qAcc = typeof route.query.accountId === 'string' ? route.query.accountId.trim() : '';
+    const qChat = typeof route.query.chatId === 'string' ? route.query.chatId.trim() : '';
+    if (!qAcc || !qChat || !dialogs || dialogs.length === 0) return;
+    const dlg = dialogs.find((d) => d.id === qChat);
+    if (!dlg) return;
+    const idx = targets.value.findIndex((t) => t.accountId === qAcc && t.chatId === qChat);
+    if (idx >= 0) {
+      const curr = targets.value[idx];
+      const firstTopic =
+        !curr.topMsgId && dlg.isForum && dlg.topics.length > 0 ? dlg.topics[0] : null;
+      targets.value[idx] = {
+        ...curr,
+        chatTitle: dlg.title,
+        ...(firstTopic ? { topMsgId: firstTopic.id, topicTitle: firstTopic.title } : {}),
+      };
+    }
+  }
+);
 
 watch(
   () => accountsStore.orderedAccounts,
@@ -369,9 +530,15 @@ function toggleInspector() {
   }
 }
 
-function resetDraft() {
+async function resetDraft() {
   if (!html.value.trim() && attachments.value.length === 0) return;
-  if (!confirm('Xoá toàn bộ nội dung và tệp đính kèm đang soạn?')) return;
+  const ok = await confirmModal.ask({
+    title: 'Xoá bản nháp đang soạn',
+    message: 'Xoá toàn bộ nội dung văn bản và ảnh/video đính kèm trong khung soạn hiện tại?',
+    confirmText: 'Xoá nháp',
+    variant: 'warning',
+  });
+  if (!ok) return;
   html.value = '';
   attachments.value = [];
   toast.info('Đã làm mới khung soạn bài.');
@@ -424,6 +591,9 @@ async function handleSubmit() {
         nextRunAt,
       });
       toast.success('Đã tạo lịch định kỳ / đa nhóm thành công! Quản lý trong mục Lịch hẹn bài.');
+      html.value = '';
+      attachments.value = [];
+      campaignName.value = '';
       return;
     }
 
@@ -518,6 +688,10 @@ async function handleSubmit() {
             : `Đã đẩy thành công ${ok}/${total} lịch hẹn trực tiếp vào Scheduled Messages của Telegram! Tắt máy bài vẫn tự đăng.`
         );
       }
+      if (failed === 0 && ok > 0 && !batchCancelRequested.value) {
+        html.value = '';
+        attachments.value = [];
+      }
       if (failed > 0 && errors.length > 0) {
         toast.error(
           `${failed} lịch lỗi: ${errors.join(' | ')}${failed > errors.length ? ' ...' : ''}`
@@ -539,7 +713,33 @@ async function handleSubmit() {
 
     let okCount = 0;
     const errors: string[] = [];
-    for (const target of effectiveTargets) {
+    const useNowPacing = dispatchMode.value === 'now' && effectiveTargets.length > 1;
+    const pacingMin = Math.max(0, Math.min(600, Math.floor(Number(nowDelayMinSec.value) || 0)));
+    const pacingMax = Math.max(
+      pacingMin,
+      Math.min(900, Math.floor(Number(nowDelayMaxSec.value) || pacingMin))
+    );
+
+    if (useNowPacing) {
+      nowCancelRequested.value = false;
+      nowSendProgress.value = {
+        done: 0,
+        total: effectiveTargets.length,
+        ok: 0,
+        failed: 0,
+        currentTitle: effectiveTargets[0]?.chatTitle || '',
+        waitingSec: 0,
+      };
+    }
+
+    for (let i = 0; i < effectiveTargets.length; i++) {
+      if (useNowPacing && nowCancelRequested.value) break;
+      const target = effectiveTargets[i];
+      if (nowSendProgress.value) {
+        nowSendProgress.value.currentTitle = target.chatTitle;
+        nowSendProgress.value.waitingSec = 0;
+      }
+
       try {
         await dispatchWorkerCommand(
           'send_post',
@@ -559,17 +759,45 @@ async function handleSubmit() {
           target.accountId
         );
         okCount++;
+        if (nowSendProgress.value) nowSendProgress.value.ok = okCount;
       } catch (err) {
         errors.push(`${target.chatTitle}: ${(err as Error).message}`);
+        if (nowSendProgress.value) nowSendProgress.value.failed = errors.length;
+      }
+
+      if (nowSendProgress.value) {
+        nowSendProgress.value.done = i + 1;
+      }
+
+      // Natural randomized anti-spam countdown between targets (immediate send mode)
+      if (useNowPacing && i < effectiveTargets.length - 1 && !nowCancelRequested.value) {
+        const waitSec =
+          pacingMax > pacingMin
+            ? pacingMin + Math.floor(Math.random() * (pacingMax - pacingMin + 1))
+            : pacingMin;
+        for (let remain = waitSec; remain > 0; remain--) {
+          if (nowCancelRequested.value) break;
+          if (nowSendProgress.value) {
+            nowSendProgress.value.waitingSec = remain;
+            nowSendProgress.value.currentTitle = effectiveTargets[i + 1]?.chatTitle || '';
+          }
+          await new Promise((r) => setTimeout(r, 1000));
+        }
       }
     }
 
     if (okCount > 0) {
       toast.success(
-        scheduleUnix
-          ? `Đã đẩy ${okCount}/${effectiveTargets.length} bài hẹn giờ trực tiếp lên server Telegram!`
-          : `Đã đăng thành công ${okCount}/${effectiveTargets.length} bài!`
+        nowCancelRequested.value
+          ? `Đã dừng giữa chừng — đã đăng thành công ${okCount}/${effectiveTargets.length} bài.`
+          : scheduleUnix
+            ? `Đã đẩy ${okCount}/${effectiveTargets.length} bài hẹn giờ trực tiếp lên server Telegram!`
+            : `Đã đăng thành công ${okCount}/${effectiveTargets.length} bài!`
       );
+    }
+    if (okCount > 0 && errors.length === 0 && !nowCancelRequested.value) {
+      html.value = '';
+      attachments.value = [];
     }
     if (errors.length > 0) {
       toast.error(errors.join(' | '));
@@ -578,6 +806,8 @@ async function handleSubmit() {
     submitting.value = false;
     batchProgress.value = null;
     batchCancelRequested.value = false;
+    nowSendProgress.value = null;
+    nowCancelRequested.value = false;
   }
 }
 
@@ -607,37 +837,169 @@ function loadTemplate(tpl: PostTemplateDoc) {
   silent.value = Boolean(tpl.silent);
   invertMedia.value = Boolean(tpl.invertMedia);
   mobileInspectorOpen.value = false;
+  if (mobileTab.value === 'preview') {
+    mobileTab.value = 'compose';
+  }
   toast.info(`Đã nạp mẫu "${tpl.title}"`);
 }
 </script>
 
 <template>
-  <!-- 3-Pane Console Layout matching InboxView -->
-  <div class="flex h-screen w-full overflow-hidden bg-slate-950">
-    <!-- Pane 1: Account Rail -->
+  <!-- 3-Pane Console Layout matching InboxView (Mobile: 3-Tab Workflow) -->
+  <div class="flex h-full w-full flex-col overflow-hidden bg-slate-950 lg:flex-row">
+    <!-- Mobile Top 3-Tab Switcher -->
+    <div
+      class="shrink-0 border-b border-slate-800 bg-slate-900/95 px-3 pb-2 lg:hidden"
+      style="padding-top: max(0.5rem, env(safe-area-inset-top))"
+    >
+      <div class="grid grid-cols-3 gap-1 rounded-xl bg-slate-950/90 p-1 text-[11px] font-semibold">
+        <button
+          type="button"
+          class="flex items-center justify-center gap-1 rounded-lg py-1.5 transition"
+          :class="
+            mobileTab === 'targets'
+              ? 'bg-sky-500/20 text-sky-300 ring-1 ring-inset ring-sky-500/40'
+              : 'text-slate-400 active:text-slate-200'
+          "
+          @click="mobileTab = 'targets'"
+        >
+          <Users class="h-3.5 w-3.5 shrink-0" />
+          <span class="truncate">Nhóm ({{ targets.length }})</span>
+        </button>
+        <button
+          type="button"
+          class="flex items-center justify-center gap-1 rounded-lg py-1.5 transition"
+          :class="
+            mobileTab === 'compose'
+              ? 'bg-sky-500/20 text-sky-300 ring-1 ring-inset ring-sky-500/40'
+              : 'text-slate-400 active:text-slate-200'
+          "
+          @click="mobileTab = 'compose'"
+        >
+          <PenSquare class="h-3.5 w-3.5 shrink-0" />
+          <span class="truncate">Soạn & Hẹn</span>
+        </button>
+        <button
+          type="button"
+          class="flex items-center justify-center gap-1 rounded-lg py-1.5 transition"
+          :class="
+            mobileTab === 'preview'
+              ? 'bg-sky-500/20 text-sky-300 ring-1 ring-inset ring-sky-500/40'
+              : 'text-slate-400 active:text-slate-200'
+          "
+          @click="mobileTab = 'preview'"
+        >
+          <Eye class="h-3.5 w-3.5 shrink-0" />
+          <span class="truncate">Xem trước</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Pane 1: Desktop Vertical Account Rail (Collapsible + Resizable) -->
     <ComposerAccountRail
+      v-if="!layoutStore.accountRailHidden"
+      class="hidden lg:flex"
       :selected-account-id="selectedAccountId"
       :targets="targets"
       @select="handleSelectAccount"
       @clear-targets="clearAllTargets"
     />
+    <PaneResizer
+      v-if="!layoutStore.accountRailHidden"
+      v-model="layoutStore.accountRailWidth"
+      :min="172"
+      :max="340"
+      :default-width="LAYOUT_DEFAULTS.accountRailWidth"
+      :collapsed="layoutStore.accountRailCompact"
+      :collapsed-width="72"
+      :collapse-threshold="125"
+      :expand-threshold="140"
+      tooltip="Kéo đổi rộng cột tài khoản · Kéo sát trái để thu gọn avatar · Nhấn đúp để mặc định"
+      @collapse="layoutStore.accountRailCompact = true"
+      @expand="layoutStore.accountRailCompact = false"
+    />
 
-    <!-- Pane 2: Multi-Select Group / Channel / Forum Picker -->
-    <TargetDialogList
-      :selected-account-id="selectedAccountId"
-      :targets="targets"
-      @toggle-target="toggleTarget"
-      @add-targets="addTargets"
-      @remove-target="removeTarget"
-      @clear-account-targets="clearAccountTargets"
-      @clear-all-targets="clearAllTargets"
+    <!-- Pane 2: Multi-Select Group / Channel / Forum Picker (Collapsible + Resizable on PC) -->
+    <div
+      v-if="!layoutStore.isDesktop || layoutStore.composerListOpen"
+      :style="layoutStore.isDesktop ? { width: `${layoutStore.composerListWidth}px` } : undefined"
+      class="min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden lg:flex lg:flex-none"
+      :class="[
+        mobileTab === 'targets' ? 'flex' : 'hidden lg:flex',
+        layoutStore.isResizing ? '' : 'lg:transition-[width] lg:duration-150',
+      ]"
+    >
+      <TargetDialogList
+        class="min-h-0 flex-1"
+        :selected-account-id="selectedAccountId"
+        :targets="targets"
+        @toggle-target="toggleTarget"
+        @add-targets="addTargets"
+        @remove-target="removeTarget"
+        @clear-account-targets="clearAccountTargets"
+        @clear-all-targets="clearAllTargets"
+      />
+
+      <!-- Mobile Sticky Next Step Bar on Targets Tab -->
+      <div class="flex shrink-0 items-center justify-between gap-2 border-t border-slate-800 bg-slate-900/95 px-3.5 py-2.5 lg:hidden">
+        <span class="text-xs font-medium text-slate-300">
+          Đã chọn <b class="text-sky-300">{{ targets.length }} đích</b>
+          <span v-if="uniqueAccountCount > 0" class="text-slate-500"> ({{ uniqueAccountCount }} nick)</span>
+        </span>
+        <button
+          type="button"
+          class="flex items-center gap-1.5 rounded-xl bg-sky-500 px-4 py-2 text-xs font-bold text-white shadow active:bg-sky-400"
+          @click="mobileTab = 'compose'"
+        >
+          <span>Tiếp tục soạn bài</span>
+          <ArrowRight class="h-3.5 w-3.5" />
+        </button>
+      </div>
+    </div>
+    <PaneResizer
+      v-if="layoutStore.composerListOpen"
+      v-model="layoutStore.composerListWidth"
+      :min="240"
+      :max="560"
+      :default-width="LAYOUT_DEFAULTS.composerListWidth"
+      :collapse-threshold="160"
+      tooltip="Kéo đổi rộng cột chọn nhóm đích · Kéo sát trái để ẩn · Nhấn đúp để mặc định"
+      @collapse="layoutStore.composerListOpen = false"
     />
 
     <!-- Pane 3: Main Compose Workspace (mirrors ChatWindow) -->
-    <section class="flex h-full min-w-0 flex-1 flex-col bg-slate-950">
+    <section
+      class="min-h-0 min-w-0 flex-1 flex-col bg-slate-950 lg:flex lg:h-full"
+      :class="mobileTab === 'targets' ? 'hidden lg:flex' : 'flex'"
+    >
       <!-- Top Header Bar -->
-      <header class="flex shrink-0 items-center justify-between gap-3 border-b border-slate-800 bg-slate-900/90 px-5 py-3">
-        <div class="flex min-w-0 items-center gap-3">
+      <header
+        class="shrink-0 items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/90 px-3.5 py-2.5 lg:flex lg:gap-3 lg:px-5 lg:py-3"
+        :class="mobileTab === 'preview' ? 'hidden lg:flex' : 'flex'"
+      >
+        <div class="flex min-w-0 items-center gap-2.5 lg:gap-3">
+          <div
+            v-if="!layoutStore.composerListOpen"
+            class="hidden shrink-0 items-center gap-1 lg:flex"
+          >
+            <button
+              v-if="layoutStore.accountRailHidden"
+              type="button"
+              class="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-700/80 bg-slate-900 text-slate-300 transition hover:border-sky-500/40 hover:bg-sky-500/15 hover:text-sky-300"
+              title="Mở lại cột tài khoản"
+              @click="layoutStore.accountRailHidden = false"
+            >
+              <Users class="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              class="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-700/80 bg-slate-900 text-slate-300 transition hover:border-sky-500/40 hover:bg-sky-500/15 hover:text-sky-300"
+              title="Mở lại cột chọn nhóm đích"
+              @click="layoutStore.composerListOpen = true"
+            >
+              <PanelLeftOpen class="h-4 w-4" />
+            </button>
+          </div>
           <TelegramAvatar
             v-if="previewSender"
             :account-id="previewSender.id"
@@ -660,7 +1022,7 @@ function loadTemplate(tpl: PostTemplateDoc) {
                     : 'bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30'
                 "
                 title="Xem danh sách nhóm đích đã chọn"
-                @click="handleSelectAccount('__selected__')"
+                @click="handleSelectAccount('__selected__'); mobileTab = 'targets'"
               >
                 {{
                   targets.length > 0
@@ -689,7 +1051,7 @@ function loadTemplate(tpl: PostTemplateDoc) {
               </span>
             </div>
 
-            <p class="truncate text-[11px] text-slate-400">
+            <p class="hidden truncate text-[11px] text-slate-400 lg:block">
               Chọn nhóm ở cột giữa · soạn chuẩn MTProto · dán ảnh Ctrl+V hoặc kéo thả Album tối đa 10 tệp
             </p>
           </div>
@@ -699,7 +1061,7 @@ function loadTemplate(tpl: PostTemplateDoc) {
         <div class="flex shrink-0 items-center gap-1.5">
           <button
             type="button"
-            class="flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition"
+            class="hidden items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition lg:flex"
             :class="
               inspectorTab === 'templates' && (inspectorOpen || mobileInspectorOpen)
                 ? 'border-sky-500/50 bg-sky-500/15 text-sky-300'
@@ -725,7 +1087,7 @@ function loadTemplate(tpl: PostTemplateDoc) {
             @click="showSaveTemplate = !showSaveTemplate"
           >
             <BookmarkPlus class="h-3.5 w-3.5 text-sky-400" />
-            <span class="hidden md:inline">Lưu mẫu</span>
+            <span>Lưu mẫu</span>
           </button>
 
           <button
@@ -740,7 +1102,7 @@ function loadTemplate(tpl: PostTemplateDoc) {
 
           <button
             type="button"
-            class="flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition"
+            class="hidden items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition lg:flex"
             :class="
               inspectorOpen
                 ? 'border-sky-500/40 bg-sky-500/10 text-sky-300 hover:bg-sky-500/20'
@@ -795,7 +1157,8 @@ function loadTemplate(tpl: PostTemplateDoc) {
       <!-- Selected Targets Quick Strip -->
       <div
         v-if="targets.length > 0"
-        class="flex shrink-0 items-center gap-2 border-b border-slate-800/80 bg-slate-950/90 px-5 py-2"
+        class="shrink-0 items-center gap-2 border-b border-slate-800/80 bg-slate-950/90 px-3.5 py-2 lg:flex lg:px-5"
+        :class="mobileTab === 'preview' ? 'hidden lg:flex' : 'flex'"
       >
         <span class="shrink-0 text-[11px] font-semibold text-slate-400">
           Gửi tới ({{ targets.length }}):
@@ -843,10 +1206,122 @@ function loadTemplate(tpl: PostTemplateDoc) {
         </button>
       </div>
 
-      <!-- Main Body: Scrollable Editor + Docked Right Inspector -->
+      <!-- Main Body: Scrollable Editor + Docked Right Inspector (Mobile: Preview Tab view) -->
       <div class="relative flex min-h-0 flex-1 overflow-hidden">
+        <!-- Mobile Dedicated Preview & Templates Tab View (< lg) -->
+        <div
+          v-if="mobileTab === 'preview'"
+          class="flex min-h-0 flex-1 flex-col bg-slate-900/50 lg:hidden"
+        >
+          <div class="shrink-0 border-b border-slate-800 p-2.5">
+            <div class="grid grid-cols-2 gap-1 rounded-xl bg-slate-950/90 p-1 text-xs font-semibold">
+              <button
+                type="button"
+                class="flex items-center justify-center gap-1.5 rounded-lg py-1.5 transition"
+                :class="inspectorTab === 'preview' ? 'bg-slate-800 text-white shadow' : 'text-slate-400'"
+                @click="inspectorTab = 'preview'"
+              >
+                <Eye class="h-3.5 w-3.5 text-sky-400" />
+                <span>Xem trước Telegram</span>
+              </button>
+              <button
+                type="button"
+                class="flex items-center justify-center gap-1.5 rounded-lg py-1.5 transition"
+                :class="inspectorTab === 'templates' ? 'bg-slate-800 text-white shadow' : 'text-slate-400'"
+                @click="inspectorTab = 'templates'"
+              >
+                <FileText class="h-3.5 w-3.5 text-sky-400" />
+                <span>Bài mẫu ({{ schedulesStore.templates.length }})</span>
+              </button>
+            </div>
+          </div>
+
+          <div v-if="inspectorTab === 'preview'" class="min-h-0 flex-1">
+            <TelegramPreview
+              :html="html"
+              :attachments="attachments"
+              :sender-account-id="previewSender?.id"
+              :sender-name="previewSender?.nick"
+              :sender-color="previewSender?.color"
+              :sender-has-photo="previewSender?.hasPhoto"
+              :target-chat-id="primaryTarget?.chatId"
+              :target-title="primaryTarget?.chatTitle"
+              :target-topic="primaryTarget?.topicTitle"
+              :link-preview="linkPreview"
+              :silent="silent"
+              :invert-media="invertMedia"
+              :scheduled-label="previewScheduleLabel"
+              :full-height="true"
+            />
+          </div>
+
+          <div v-else class="flex min-h-0 flex-1 flex-col">
+            <div class="border-b border-slate-800 p-3">
+              <div class="relative">
+                <Search class="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+                <input
+                  v-model="templateSearch"
+                  type="text"
+                  placeholder="Tìm kiếm bài mẫu..."
+                  class="w-full rounded-xl border border-slate-800 bg-slate-950/90 py-2 pr-3 pl-8 text-xs text-slate-100 placeholder-slate-500 outline-none focus:border-sky-500"
+                />
+              </div>
+            </div>
+            <div class="flex-1 space-y-2 overflow-y-auto p-3">
+              <div
+                v-if="filteredTemplates.length === 0"
+                class="rounded-xl border border-dashed border-slate-800 px-4 py-10 text-center text-xs text-slate-500"
+              >
+                <FileText class="mx-auto mb-2 h-7 w-7 opacity-40" />
+                <p class="font-medium text-slate-400">Chưa có bài mẫu nào</p>
+              </div>
+              <div
+                v-for="tpl in filteredTemplates"
+                :key="tpl.id"
+                class="rounded-xl border border-slate-800 bg-slate-950/70 p-3 text-xs"
+              >
+                <div class="flex items-start justify-between gap-2">
+                  <div class="min-w-0 flex-1">
+                    <p class="truncate font-semibold text-slate-100">{{ tpl.title }}</p>
+                    <p class="mt-0.5 text-[10px] text-slate-400">
+                      {{ tpl.category }} · {{ tpl.attachments?.length || 0 }} media
+                    </p>
+                  </div>
+                  <div class="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      class="flex items-center gap-1 rounded-lg bg-sky-500/15 px-2.5 py-1 text-[11px] font-semibold text-sky-300"
+                      @click="loadTemplate(tpl)"
+                    >
+                      <Check class="h-3 w-3" />
+                      <span>Dùng</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="rounded-lg p-1 text-slate-500 hover:text-rose-400"
+                      title="Xoá bài mẫu"
+                      @click="schedulesStore.deleteTemplate(tpl.id)"
+                    >
+                      <Trash2 class="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+                <p
+                  v-if="extractPlainText(tpl.html)"
+                  class="mt-2 line-clamp-2 text-[11px] leading-relaxed text-slate-400"
+                >
+                  {{ extractPlainText(tpl.html) }}
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <!-- Editor & Dispatch Settings -->
-        <div class="min-w-0 flex-1 overflow-y-auto p-5">
+        <div
+          class="min-w-0 flex-1 overflow-y-auto p-3.5 lg:block lg:p-5"
+          :class="mobileTab === 'preview' ? 'hidden lg:block' : 'block'"
+        >
           <div class="mx-auto max-w-4xl space-y-4">
             <!-- Rich Telegram Editor -->
             <TelegramEditor
@@ -864,8 +1339,9 @@ function loadTemplate(tpl: PostTemplateDoc) {
                 <h2 class="text-xs font-bold tracking-wide text-slate-200 uppercase">
                   Chế độ đăng & Hẹn giờ
                 </h2>
-                <span v-if="previewScheduleLabel" class="text-[11px] font-medium text-sky-300">
-                  ⏰ {{ previewScheduleLabel }}
+                <span v-if="previewScheduleLabel" class="inline-flex items-center gap-1 text-[11px] font-medium text-sky-300">
+                  <Clock class="h-3 w-3 shrink-0" />
+                  <span>{{ previewScheduleLabel }}</span>
                 </span>
               </div>
 
@@ -1145,9 +1621,10 @@ function loadTemplate(tpl: PostTemplateDoc) {
 
                     <p
                       v-if="generatedBatchSlots.length > 90"
-                      class="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-300"
+                      class="flex items-start gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-300"
                     >
-                      ⚠️ Telegram giới hạn tối đa <b>100 bài hẹn giờ</b> trên mỗi nhóm. Bạn đang chọn {{ generatedBatchSlots.length }} khung giờ/nhóm.
+                      <AlertCircle class="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <span>Telegram giới hạn tối đa <b>100 bài hẹn giờ</b> trên mỗi nhóm. Bạn đang chọn {{ generatedBatchSlots.length }} khung giờ/nhóm.</span>
                     </p>
 
                     <div
@@ -1300,28 +1777,139 @@ function loadTemplate(tpl: PostTemplateDoc) {
                 </div>
               </div>
 
-              <!-- Sub-form: Immediate Send Info -->
+              <!-- Sub-form: Immediate Send with Anti-Spam Pacing Delay -->
               <div
                 v-if="dispatchMode === 'now'"
-                class="flex items-start gap-2.5 rounded-xl border border-slate-800 bg-slate-950/70 px-3.5 py-2.5 text-xs text-slate-300"
+                class="space-y-3 rounded-xl border border-slate-800 bg-slate-950/70 p-3.5 text-xs text-slate-300"
               >
-                <Info class="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
-                <p class="leading-relaxed">
-                  Bài viết sẽ được gửi ngay tới
-                  <b class="text-white">{{ targets.length }} nhóm đích</b> ngay khi bạn bấm nút bên dưới.
-                  <span v-if="targets.length > 3" class="text-amber-300">
-                    Mẹo: Khi rải nhiều nhóm cùng lúc, bạn có thể chuyển sang tab <b>Lịch lặp / Đa nhóm → Hẹn 1 lần</b> để tự giãn cách tự nhiên chống FloodWait.
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex items-center gap-2 font-semibold text-white">
+                    <Shield class="h-4 w-4 shrink-0 text-amber-400" />
+                    <span>Giãn cách gửi giữa các nhóm (chống spam / FloodWait)</span>
+                  </div>
+                  <span
+                    v-if="nowEstimatedDurationLabel"
+                    class="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[10.5px] font-semibold text-amber-300"
+                  >
+                    {{ nowEstimatedDurationLabel }}
+                  </span>
+                </div>
+
+                <!-- Quick Anti-Spam Pacing Presets -->
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <span class="mr-0.5 text-[11px] text-slate-400">Mức sẵn:</span>
+                  <button
+                    v-for="p in nowDelayPresets"
+                    :key="p.label"
+                    type="button"
+                    class="rounded-lg border px-2.5 py-1 text-[11px] font-medium transition"
+                    :class="
+                      nowDelayMinSec === p.min && nowDelayMaxSec === p.max
+                        ? 'border-amber-500/60 bg-amber-500/15 text-amber-200'
+                        : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200'
+                    "
+                    @click="nowDelayMinSec = p.min; nowDelayMaxSec = p.max"
+                  >
+                    {{ p.label }}
+                  </button>
+                </div>
+
+                <!-- Custom Min / Max Delay Inputs -->
+                <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div>
+                    <label class="mb-1 block text-[11px] text-slate-400">
+                      Cách nhau tối thiểu (giây)
+                    </label>
+                    <input
+                      v-model.number="nowDelayMinSec"
+                      type="number"
+                      min="0"
+                      max="600"
+                      class="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 font-mono text-slate-100 outline-none focus:border-amber-500"
+                    />
+                  </div>
+                  <div>
+                    <label class="mb-1 block text-[11px] text-slate-400">
+                      Cách nhau tối đa (giây — ngẫu nhiên tự nhiên)
+                    </label>
+                    <input
+                      v-model.number="nowDelayMaxSec"
+                      type="number"
+                      min="0"
+                      max="900"
+                      class="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 font-mono text-slate-100 outline-none focus:border-amber-500"
+                    />
+                  </div>
+                </div>
+
+                <p class="flex items-start gap-1.5 text-[11px] leading-relaxed text-slate-400">
+                  <Info class="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-400" />
+                  <span>
+                    Khi đăng tới <b class="text-slate-200">{{ targets.length }} đích</b>, hệ thống sẽ chờ ngẫu nhiên từ
+                    <b class="text-amber-300">{{ nowDelayMinSec }}–{{ Math.max(nowDelayMinSec, nowDelayMaxSec) }} giây</b> sau mỗi nhóm để tránh bị Telegram đánh dấu spam.
                   </span>
                 </p>
+
+                <!-- Live Immediate Send Progress Bar + Countdown + Cancel -->
+                <div
+                  v-if="nowSendProgress"
+                  class="space-y-2 rounded-xl border border-amber-500/35 bg-amber-500/10 p-3"
+                >
+                  <div class="flex items-center justify-between gap-2 text-[11px]">
+                    <span class="flex min-w-0 items-center gap-1.5 font-semibold text-amber-200">
+                      <Loader2 class="h-3.5 w-3.5 shrink-0 animate-spin text-amber-400" />
+                      <span class="truncate">
+                        Đã gửi {{ nowSendProgress.done }}/{{ nowSendProgress.total }}
+                        ({{ nowSendProgress.ok }} thành công{{ nowSendProgress.failed ? `, ${nowSendProgress.failed} lỗi` : '' }})
+                        <template v-if="nowSendProgress.waitingSec > 0">
+                          · Chờ {{ nowSendProgress.waitingSec }}s trước khi gửi tiếp "{{ nowSendProgress.currentTitle }}"
+                        </template>
+                        <template v-else-if="nowSendProgress.currentTitle">
+                          · Đang gửi tới "{{ nowSendProgress.currentTitle }}"...
+                        </template>
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      class="inline-flex shrink-0 items-center gap-1 rounded-lg bg-rose-500/20 px-2.5 py-1 text-[10.5px] font-semibold text-rose-300 hover:bg-rose-500/30"
+                      @click="nowCancelRequested = true"
+                    >
+                      <StopCircle class="h-3 w-3" />
+                      <span>Dừng</span>
+                    </button>
+                  </div>
+                  <div class="h-1.5 w-full overflow-hidden rounded-full bg-slate-900">
+                    <div
+                      class="h-full rounded-full bg-amber-400 transition-all duration-300"
+                      :style="{
+                        width: `${Math.round((nowSendProgress.done / Math.max(1, nowSendProgress.total)) * 100)}%`,
+                      }"
+                    />
+                  </div>
+                </div>
               </div>
             </div>
           </div>
         </div>
 
-        <!-- Right Inspector (Docked on xl+, Slide-over on < xl) -->
+        <!-- Right Inspector Resizer + Docked Panel (xl+, Slide-over on < xl) -->
+        <PaneResizer
+          v-if="inspectorOpen"
+          v-model="layoutStore.composerInspectorWidth"
+          side="left"
+          breakpoint="xl"
+          :min="280"
+          :max="580"
+          :default-width="LAYOUT_DEFAULTS.composerInspectorWidth"
+          :collapse-threshold="200"
+          tooltip="Kéo đổi rộng khung Xem trước / Bài mẫu · Kéo sát phải để ẩn · Nhấn đúp để mặc định"
+          @collapse="inspectorOpen = false"
+        />
         <aside
           v-if="inspectorOpen"
-          class="hidden h-full w-[360px] shrink-0 flex-col border-l border-slate-800 bg-slate-900/50 xl:flex 2xl:w-[400px]"
+          :style="layoutStore.isXl ? { width: `${layoutStore.composerInspectorWidth}px` } : undefined"
+          class="hidden h-full shrink-0 flex-col border-l border-slate-800 bg-slate-900/50 xl:flex"
+          :class="layoutStore.isResizing ? '' : 'transition-[width] duration-150'"
         >
           <!-- Segmented Switcher: Preview | Templates -->
           <div class="shrink-0 border-b border-slate-800 p-2.5">
@@ -1559,7 +2147,7 @@ function loadTemplate(tpl: PostTemplateDoc) {
       </div>
 
       <!-- Sticky Bottom Dispatch Dock (mirrors ChatWindow composer dock) -->
-      <footer class="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-slate-800 bg-slate-900/95 px-5 py-3">
+      <footer class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-800 bg-slate-900/95 px-3.5 py-2.5 lg:gap-3 lg:px-5 lg:py-3">
         <div class="flex min-w-0 flex-wrap items-center gap-3 text-xs">
           <div
             v-if="isOverLimit"
@@ -1610,7 +2198,13 @@ function loadTemplate(tpl: PostTemplateDoc) {
           <CalendarClock v-else-if="dispatchMode !== 'now'" class="h-4 w-4" />
           <Send v-else class="h-4 w-4" />
           <span v-if="dispatchMode === 'now'">
-            Đăng ngay{{ targets.length > 0 ? ` (${targets.length})` : '' }}
+            {{
+              nowSendProgress
+                ? nowSendProgress.waitingSec > 0
+                  ? `Đang chờ ${nowSendProgress.waitingSec}s (${nowSendProgress.done}/${nowSendProgress.total})`
+                  : `Đang gửi ${nowSendProgress.done}/${nowSendProgress.total}...`
+                : `Đăng ngay${targets.length > 0 ? ` (${targets.length})` : ''}`
+            }}
           </span>
           <span v-else-if="dispatchMode === 'native_schedule' && nativeSubMode === 'batch'">
             {{

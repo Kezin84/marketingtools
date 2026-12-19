@@ -6,7 +6,7 @@ const toastStore = useToastStore();
 </script>
 
 <template>
-  <div class="pointer-events-none fixed right-4 bottom-4 z-50 flex w-80 max-w-[92vw] flex-col gap-2">
+  <div class="pointer-events-none fixed right-3 bottom-20 z-50 flex w-80 max-w-[92vw] flex-col gap-2 lg:right-4 lg:bottom-4">
     <TransitionGroup name="toast">
       <div
         v-for="item in toastStore.items"

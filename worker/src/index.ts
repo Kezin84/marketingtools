@@ -20,6 +20,21 @@ import {
 import { startMediaServer } from './server/mediaServer';
 import { accountManager } from './telegram/accountManager';
 import {
+  loadAutoReplyFromDisk,
+  stopAutoReplyEngine,
+  watchAutoReplySettings,
+} from './telegram/autoReplyEngine';
+import {
+  flushKeywordMonitorToDisk,
+  loadKeywordMonitorFromDisk,
+  watchKeywordMonitorSettings,
+} from './telegram/keywordMonitorEngine';
+import {
+  loadCrmFromDisk,
+  startCrmReminderScheduler,
+  stopCrmReminderScheduler,
+} from './telegram/crmEngine';
+import {
   getAccountLastSyncedAtLocal,
   loadDialogMetaCacheFromDisk,
   syncAccountDialogs,
@@ -31,9 +46,12 @@ async function main(): Promise<void> {
   console.log('  TeleHub Worker — MTProto 11-Account Manager');
   console.log('======================================================');
 
-  // 1. Load encrypted local vault & local dialog metadata cache (0 Firestore reads!)
+  // 1. Load encrypted local vault & local dialog/auto-reply/keyword caches (0 Firestore reads!)
   localVault.load();
   loadDialogMetaCacheFromDisk();
+  loadAutoReplyFromDisk();
+  loadKeywordMonitorFromDisk();
+  loadCrmFromDisk();
   if (localVault.getAll().length === 0) {
     await runSeedIfAvailable(false);
   }
@@ -86,8 +104,10 @@ async function main(): Promise<void> {
     }
   });
 
-  // 5. Watch notification settings, RAM-cached FCM tokens & command queue listener
+  // 5. Watch notification, auto-reply, keyword monitor settings, RAM-cached FCM tokens & command queue
   const unsubSettings = watchNotificationSettings();
+  const unsubAutoReply = watchAutoReplySettings();
+  const unsubKeywordMonitor = watchKeywordMonitorSettings();
   const unsubFcmTokens = watchFcmTokens();
   const unsubCommands = startCommandListener();
 
@@ -135,13 +155,19 @@ async function main(): Promise<void> {
   await accountManager.connectSavedAccountsStaggered();
   void updateHeartbeat(true);
   startRecurringScheduler();
+  startCrmReminderScheduler();
 
   // Graceful shutdown
   const shutdown = async (signal: string) => {
     console.log(`\n[Worker] Nhận tín hiệu ${signal}, đang ngắt kết nối an toàn...`);
     clearInterval(heartbeatTimer);
     stopRecurringScheduler();
+    stopAutoReplyEngine();
+    stopCrmReminderScheduler();
+    flushKeywordMonitorToDisk();
     unsubSettings();
+    unsubAutoReply();
+    unsubKeywordMonitor();
     unsubFcmTokens();
     unsubCommands();
     await updateHeartbeat(false);

@@ -172,6 +172,9 @@ export async function dispatchPushNotification(params: {
     const tokens = cachedFcmTokens;
 
     if (tokens.length > 0) {
+      const targetLink = params.conversationId
+        ? `/inbox?conv=${encodeURIComponent(params.conversationId)}`
+        : '/inbox';
       const response = await getMessaging().sendEachForMulticast({
         tokens: tokens.map((t) => t.token),
         notification: {
@@ -184,6 +187,21 @@ export async function dispatchPushNotification(params: {
           conversationId: params.conversationId,
           accountId: params.accountId,
           accountNick: params.accountNick,
+        },
+        webpush: {
+          headers: {
+            Urgency: 'high',
+          },
+          notification: {
+            title: params.title,
+            body: params.body,
+            icon: '/icon-192.png',
+            badge: '/icon-192.png',
+            tag: params.conversationId || 'telehub-msg',
+          },
+          fcmOptions: {
+            link: targetLink,
+          },
         },
       });
 

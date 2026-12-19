@@ -1,3 +1,5 @@
+import { replaceEmojisWithAppleImg } from '@/utils/appleEmoji';
+
 const ALLOWED_TAGS = new Set([
   'b',
   'strong',
@@ -32,20 +34,44 @@ const BLOCK_TAGS = new Set([
   'h6',
 ]);
 
+const RENDER_CACHE_MAX = 600;
+const renderSafeCache = new Map<string, string>();
+const plainTextCache = new Map<string, string>();
+
 /**
  * Safely renders Telegram HTML into sanitized browser HTML for live preview and Inbox display.
+ * Memoized with an LRU-style Map so typing in ChatWindow never re-parses 100 messages per keystroke.
  */
 export function renderTelegramHtmlSafe(input: string): string {
   if (!input) return '';
+  const cached = renderSafeCache.get(input);
+  if (cached !== undefined) return cached;
+
   const doc = new DOMParser().parseFromString(`<div>${input}</div>`, 'text/html');
   const root = doc.body.firstElementChild;
-  if (!root) return '';
-  return sanitizeNode(root);
+  const result = root ? sanitizeNode(root, false) : '';
+
+  if (renderSafeCache.size >= RENDER_CACHE_MAX) {
+    const firstKey = renderSafeCache.keys().next().value;
+    if (firstKey !== undefined) renderSafeCache.delete(firstKey);
+  }
+  renderSafeCache.set(input, result);
+  return result;
 }
 
-function sanitizeNode(node: Node): string {
+function linkifyMentions(escapedWithAppleEmojis: string): string {
+  // Turn standalone @username mentions into clickable profile triggers (without breaking emails)
+  return escapedWithAppleEmojis.replace(
+    /(^|[^\w/@.&;])@([a-zA-Z][a-zA-Z0-9_]{3,31})\b/g,
+    (_m, prefix: string, uname: string) =>
+      `${prefix}<button type="button" class="tg-mention" data-tg-username="${escapeAttr(uname)}" title="Xem hồ sơ @${escapeAttr(uname)}">@${uname}</button>`
+  );
+}
+
+function sanitizeNode(node: Node, insideInteractiveOrCode = false): string {
   if (node.nodeType === Node.TEXT_NODE) {
-    return escapeHtml(node.textContent || '');
+    const withEmojis = replaceEmojisWithAppleImg(escapeHtml(node.textContent || ''));
+    return insideInteractiveOrCode ? withEmojis : linkifyMentions(withEmojis);
   }
   if (node.nodeType !== Node.ELEMENT_NODE) {
     return '';
@@ -53,7 +79,11 @@ function sanitizeNode(node: Node): string {
 
   const el = node as Element;
   const tag = el.tagName.toLowerCase();
-  const childrenHtml = Array.from(el.childNodes).map(sanitizeNode).join('');
+  const suppressMentions =
+    insideInteractiveOrCode || tag === 'a' || tag === 'code' || tag === 'pre';
+  const childrenHtml = Array.from(el.childNodes)
+    .map((c) => sanitizeNode(c, suppressMentions))
+    .join('');
 
   if (tag === 'div') {
     return childrenHtml;
@@ -79,8 +109,10 @@ function sanitizeNode(node: Node): string {
   }
   if (tag === 'a') {
     const rawHref = (el.getAttribute('href') || '').trim();
-    if (/^tg:\/\/user\?id=\d+/i.test(rawHref)) {
-      return `<span class="font-semibold text-sky-300">@${childrenHtml}</span>`;
+    const userIdMatch = rawHref.match(/^tg:\/\/user\?id=(\d+)/i);
+    if (userIdMatch) {
+      const uid = userIdMatch[1];
+      return `<button type="button" class="tg-mention" data-tg-user-id="${escapeAttr(uid)}" title="Xem hồ sơ người dùng">@${childrenHtml}</button>`;
     }
     const safeHref = /^(https?:|mailto:|tg:)/i.test(rawHref) ? rawHref : '#';
     return `<a href="${escapeAttr(safeHref)}" target="_blank" rel="noopener noreferrer">${childrenHtml}</a>`;
@@ -345,11 +377,22 @@ function serializeInlineNode(node: Node, isLastChild: boolean): string {
 
 export function extractPlainText(html: string): string {
   if (!html) return '';
+  if (!html.includes('<') && !html.includes('&')) return html;
+
+  const cached = plainTextCache.get(html);
+  if (cached !== undefined) return cached;
+
   const doc = new DOMParser().parseFromString(
     `<div>${html.replace(/<br\s*\/?>/gi, '\n')}</div>`,
     'text/html'
   );
-  return doc.body.textContent || '';
+  const result = doc.body.textContent || '';
+  if (plainTextCache.size >= RENDER_CACHE_MAX) {
+    const firstKey = plainTextCache.keys().next().value;
+    if (firstKey !== undefined) plainTextCache.delete(firstKey);
+  }
+  plainTextCache.set(html, result);
+  return result;
 }
 
 export function getTelegramCharLimit(hasMedia: boolean, isPremium = false): number {

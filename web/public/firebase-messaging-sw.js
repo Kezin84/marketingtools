@@ -2,6 +2,14 @@
 importScripts('https://www.gstatic.com/firebasejs/11.1.0/firebase-app-compat.js');
 importScripts('https://www.gstatic.com/firebasejs/11.1.0/firebase-messaging-compat.js');
 
+self.addEventListener('install', () => {
+  self.skipWaiting();
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(self.clients.claim());
+});
+
 firebase.initializeApp({
   apiKey: 'AIzaSyDU-w0IT2C5ucG28EQGVWJffjlsm23agpo',
   authDomain: 'marketingtool-9b258.firebaseapp.com',
@@ -18,30 +26,36 @@ messaging.onBackgroundMessage((payload) => {
   const body = payload.notification?.body || payload.data?.body || 'Bạn có tin nhắn mới trên Telegram';
   const convId = payload.data?.conversationId || '';
 
-  self.registration.showNotification(title, {
+  return self.registration.showNotification(title, {
     body,
-    icon: '/favicon.svg',
-    badge: '/favicon.svg',
+    icon: '/icon-192.png',
+    badge: '/icon-192.png',
     tag: convId || 'telehub-msg',
-    data: { conversationId: convId },
+    renotify: true,
+    vibrate: [120, 60, 120],
+    data: { conversationId: convId, url: convId ? `/inbox?conv=${encodeURIComponent(convId)}` : '/inbox' },
   });
 });
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const convId = event.notification.data?.conversationId;
+  const data = event.notification.data || {};
+  const convId = data.conversationId || data.FCM_MSG?.data?.conversationId || '';
   const targetUrl = convId ? `/inbox?conv=${encodeURIComponent(convId)}` : '/inbox';
 
   event.waitUntil(
-    clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
       for (const client of windowClients) {
         if ('focus' in client) {
           client.postMessage({ type: 'OPEN_CONVERSATION', conversationId: convId });
+          if ('navigate' in client && !client.url.includes('/inbox')) {
+            return client.navigate(targetUrl).then((navigated) => navigated?.focus() || client.focus());
+          }
           return client.focus();
         }
       }
-      if (clients.openWindow) {
-        return clients.openWindow(targetUrl);
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetUrl);
       }
     })
   );

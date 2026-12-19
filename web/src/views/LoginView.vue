@@ -41,7 +41,7 @@ async function signInWithGoogle() {
 </script>
 
 <template>
-  <div class="flex min-h-screen items-center justify-center bg-slate-950 p-4">
+  <div class="flex min-h-dvh items-center justify-center bg-slate-950 p-4">
     <div class="w-full max-w-md rounded-3xl border border-slate-800 bg-slate-900/90 p-7 shadow-2xl">
       <div class="mb-6 flex flex-col items-center text-center">
         <div
