@@ -104,7 +104,7 @@ function showSenderPrefix(item: MessagePopupItem): boolean {
   <Teleport to="body">
     <div
       aria-live="polite"
-      class="pointer-events-none fixed inset-x-2.5 top-[max(0.5rem,env(safe-area-inset-top))] z-[70] mx-auto flex max-w-[420px] flex-col gap-2 lg:inset-x-auto lg:top-3.5 lg:right-4 lg:mx-0 lg:w-[368px]"
+      class="pointer-events-none fixed inset-x-2.5 top-[calc(env(safe-area-inset-top)+0.5rem)] z-[70] mx-auto flex max-w-[420px] flex-col gap-2 lg:inset-x-auto lg:top-3.5 lg:right-4 lg:mx-0 lg:w-[368px]"
     >
       <TransitionGroup name="ios-banner">
         <div

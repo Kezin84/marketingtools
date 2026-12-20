@@ -933,7 +933,7 @@ async function openDialogInInbox(chatId: string) {
 <template>
   <div class="flex h-full w-full min-w-0 shrink-0 flex-col overflow-hidden bg-slate-900/70 lg:border-r lg:border-slate-800">
     <!-- Top Header + Search -->
-    <div class="space-y-2.5 border-b border-slate-800 p-3.5 pt-[max(0.875rem,env(safe-area-inset-top))] lg:pt-3.5">
+    <div class="space-y-2.5 border-b border-slate-800 bg-slate-900 px-3.5 py-3">
       <div class="flex items-center justify-between gap-1.5">
         <div class="flex min-w-0 items-center gap-1.5">
           <button

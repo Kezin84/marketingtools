@@ -636,7 +636,7 @@ function formatModeLabel(c: ScheduledCampaignDoc): string {
       ]"
     >
       <!-- Top Header + Mode Switcher + Search -->
-      <div class="space-y-2.5 border-b border-slate-800 p-3.5 pt-[max(0.875rem,env(safe-area-inset-top))] lg:pt-3.5">
+      <div class="space-y-2.5 border-b border-slate-800 bg-slate-900 px-3.5 py-3">
         <div class="flex items-center justify-between gap-1.5">
           <div class="flex min-w-0 items-center gap-1.5">
             <button
@@ -1053,8 +1053,7 @@ function formatModeLabel(c: ScheduledCampaignDoc): string {
       <template v-if="activeTab === 'native'">
         <!-- Header -->
         <header
-          class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/90 px-3.5 py-2.5 lg:flex-nowrap lg:gap-3 lg:px-5 lg:py-3"
-          style="padding-top: max(0.625rem, env(safe-area-inset-top))"
+          class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900 px-3.5 py-3 lg:flex-nowrap lg:gap-3 lg:px-5"
         >
           <div class="flex min-w-0 items-center gap-2 lg:gap-3">
             <div
@@ -1325,8 +1324,7 @@ function formatModeLabel(c: ScheduledCampaignDoc): string {
         <template v-else>
           <!-- Campaign Header -->
           <header
-            class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/90 px-3.5 py-2.5 lg:gap-3 lg:px-5 lg:py-3"
-            style="padding-top: max(0.625rem, env(safe-area-inset-top))"
+            class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900 px-3.5 py-3 lg:gap-3 lg:px-5"
           >
             <div class="flex min-w-0 items-center gap-2">
               <div

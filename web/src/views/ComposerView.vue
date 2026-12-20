@@ -849,8 +849,7 @@ function loadTemplate(tpl: PostTemplateDoc) {
   <div class="flex h-full w-full flex-col overflow-hidden bg-slate-950 lg:flex-row">
     <!-- Mobile Top 3-Tab Switcher -->
     <div
-      class="shrink-0 border-b border-slate-800 bg-slate-900/95 px-3 pb-2 lg:hidden"
-      style="padding-top: max(0.5rem, env(safe-area-inset-top))"
+      class="shrink-0 border-b border-slate-800 bg-slate-900 px-3 py-2.5 lg:hidden"
     >
       <div class="grid grid-cols-3 gap-1 rounded-xl bg-slate-950/90 p-1 text-[11px] font-semibold">
         <button

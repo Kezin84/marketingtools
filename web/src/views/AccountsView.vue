@@ -174,7 +174,7 @@ async function toggleDialogMute(accountId: string, chatId: string, nextMuted: bo
 </script>
 
 <template>
-  <div class="h-full overflow-y-auto bg-slate-950 p-4 pt-[max(1rem,env(safe-area-inset-top))] lg:p-6">
+  <div class="h-full overflow-y-auto bg-slate-950 p-4 lg:p-6">
     <div class="mx-auto max-w-7xl space-y-6">
       <!-- Header -->
       <div class="flex flex-wrap items-center justify-between gap-3">

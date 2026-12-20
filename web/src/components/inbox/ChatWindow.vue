@@ -2261,8 +2261,7 @@ async function deleteOrLeaveActiveChat() {
       <!-- Multi-Select Top Header Bar -->
       <header
         v-if="selectionMode"
-        class="relative flex items-center justify-between gap-2 border-b border-sky-500/30 bg-slate-900/95 px-3 py-2.5 lg:px-5 lg:py-3"
-        style="padding-top: max(0.625rem, env(safe-area-inset-top))"
+        class="relative flex items-center justify-between gap-2 border-b border-sky-500/30 bg-slate-900 px-3 py-3 lg:px-5"
       >
         <div class="flex min-w-0 items-center gap-2.5">
           <button
@@ -2299,8 +2298,7 @@ async function deleteOrLeaveActiveChat() {
       <!-- Normal Chat Header -->
       <header
         v-else
-        class="relative flex items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/90 px-3 py-2.5 lg:px-5 lg:py-3"
-        style="padding-top: max(0.625rem, env(safe-area-inset-top))"
+        class="relative flex items-center justify-between gap-2 border-b border-slate-800 bg-slate-900 px-3 py-3 lg:px-5"
       >
         <div class="flex min-w-0 flex-1 items-center gap-2 lg:gap-2.5">
           <!-- Desktop Restore Controls when Left Panes are Collapsed -->
@@ -4006,7 +4004,7 @@ async function deleteOrLeaveActiveChat() {
         <!-- Top Lightbox Header -->
         <div
           class="flex shrink-0 items-center justify-between gap-3 px-4 py-3 text-white"
-          style="padding-top: max(0.75rem, env(safe-area-inset-top))"
+          style="padding-top: calc(env(safe-area-inset-top) + 0.75rem)"
         >
           <div class="flex min-w-0 items-center gap-2.5">
             <TelegramAvatar

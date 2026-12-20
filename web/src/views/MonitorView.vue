@@ -761,8 +761,7 @@ function renderHighlightedText(text: string, matchedKeywords: string[]): string 
   <div class="flex h-full w-full flex-col overflow-hidden bg-slate-950 lg:flex-row">
     <!-- Mobile Top 3-Tab Bar (Feed vs Bot/KW vs Account/Groups) -->
     <div
-      class="flex shrink-0 items-center gap-1.5 border-b border-slate-800 bg-slate-900/95 px-3 py-2 lg:hidden"
-      style="padding-top: max(0.5rem, env(safe-area-inset-top))"
+      class="flex shrink-0 items-center gap-1.5 border-b border-slate-800 bg-slate-900 px-3 py-2.5 lg:hidden"
     >
       <button
         type="button"

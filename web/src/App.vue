@@ -93,6 +93,19 @@ onMounted(() => {
   </div>
 
   <div v-else class="flex h-dvh w-screen flex-col overflow-hidden bg-slate-950 text-slate-100 lg:flex-row">
+    <!-- Global Mobile Safe-Area Status Bar Shield:
+         Opaque fixed bar at top:0 suppresses iOS 26 progressive Liquid Glass blur over headers,
+         and the flex spacer ensures every view header starts cleanly below the notch/status bar. -->
+    <div
+      aria-hidden="true"
+      class="pointer-events-none fixed inset-x-0 top-0 z-50 bg-[#0f172a] lg:hidden"
+      style="height: env(safe-area-inset-top)"
+    />
+    <div
+      aria-hidden="true"
+      class="w-full shrink-0 bg-[#0f172a] lg:hidden"
+      style="height: env(safe-area-inset-top)"
+    />
     <AppSidebar />
     <main class="min-h-0 min-w-0 flex-1 overflow-hidden">
       <RouterView />
