@@ -102,12 +102,17 @@ export function isFirestoreQuotaExceeded(): boolean {
 
 export function watchFcmTokens(): () => void {
   const db = getDb();
+  let lastLoggedCount = -1;
   return db.collection('fcm_tokens').onSnapshot(
     (snap) => {
       clearFirestoreQuotaExceeded();
       cachedFcmTokens = snap.docs
         .map((d) => ({ id: d.id, token: String(d.data().token || '') }))
         .filter((t) => t.token.length > 10);
+      if (cachedFcmTokens.length !== lastLoggedCount) {
+        lastLoggedCount = cachedFcmTokens.length;
+        console.log(`[FCM] Đang theo dõi ${cachedFcmTokens.length} thiết bị nhận Web Push nền.`);
+      }
     },
     (err) => {
       if (isQuotaError(err)) {
@@ -158,6 +163,8 @@ export function watchNotificationSettings(): () => void {
     );
 }
 
+let lastNoTokenWarnAt = 0;
+
 export async function dispatchPushNotification(params: {
   title: string;
   body: string;
@@ -171,47 +178,44 @@ export async function dispatchPushNotification(params: {
   try {
     const tokens = cachedFcmTokens;
 
-    if (tokens.length > 0) {
-      const targetLink = params.conversationId
-        ? `/inbox?conv=${encodeURIComponent(params.conversationId)}`
-        : '/inbox';
+    if (tokens.length === 0) {
+      if (Date.now() - lastNoTokenWarnAt > 5 * 60_000) {
+        lastNoTokenWarnAt = Date.now();
+        console.warn(
+          '[FCM] Chưa có thiết bị nào đăng ký trong collection fcm_tokens — bỏ qua Web Push nền.'
+        );
+      }
+    } else {
+      // Send a high-priority data-only Web Push message (no relative fcmOptions.link, which FCM HTTP v1 rejects,
+      // and no top-level notification block, so firebase-messaging-sw.js renders a single notification with click deep-link).
       const response = await getMessaging().sendEachForMulticast({
         tokens: tokens.map((t) => t.token),
-        notification: {
-          title: params.title,
-          body: params.body,
-        },
         data: {
           title: params.title,
           body: params.body,
           conversationId: params.conversationId,
           accountId: params.accountId,
           accountNick: params.accountNick,
+          sentAt: String(Date.now()),
         },
         webpush: {
           headers: {
             Urgency: 'high',
-          },
-          notification: {
-            title: params.title,
-            body: params.body,
-            icon: '/icon-192.png',
-            badge: '/icon-192.png',
-            tag: params.conversationId || 'telehub-msg',
-          },
-          fcmOptions: {
-            link: targetLink,
+            TTL: '86400',
           },
         },
       });
 
-      // Clean up expired/invalid tokens automatically
+      // Clean up expired/invalid tokens automatically and log any delivery failure
       response.responses.forEach((res, idx) => {
         if (!res.success) {
-          const code = res.error?.code || '';
+          const code = res.error?.code || 'unknown';
+          const msg = res.error?.message || '';
+          console.warn(`[FCM] Gửi Push thất bại tới token ${tokens[idx].id.slice(0, 12)}...: ${code} — ${msg}`);
           if (
             code === 'messaging/registration-token-not-registered' ||
-            code === 'messaging/invalid-registration-token'
+            code === 'messaging/invalid-registration-token' ||
+            code === 'messaging/mismatched-credential'
           ) {
             db.collection('fcm_tokens').doc(tokens[idx].id).delete().catch(() => undefined);
           }

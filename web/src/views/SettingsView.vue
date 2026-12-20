@@ -816,7 +816,7 @@ async function handleSignOut() {
                   >
                     {{
                       pwa.notificationPermission.value === 'granted'
-                        ? 'Thông báo: Đã bật'
+                        ? 'Quyền thông báo: Đã cấp'
                         : pwa.notificationPermission.value === 'denied'
                           ? 'Thông báo: Bị chặn'
                           : pwa.notificationPermission.value === 'unsupported'
@@ -824,7 +824,31 @@ async function handleSignOut() {
                             : 'Thông báo: Chưa cấp quyền'
                     }}
                   </span>
+                  <span
+                    v-if="pwa.notificationPermission.value === 'granted'"
+                    class="rounded-full px-2.5 py-0.5 font-semibold"
+                    :class="
+                      inboxStore.fcmTokenRegistered
+                        ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30'
+                        : 'bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30'
+                    "
+                  >
+                    {{
+                      inboxStore.fcmTokenRegistered
+                        ? 'Push nền (FCM): Đã kết nối'
+                        : 'Push nền (FCM): Chưa kích hoạt'
+                    }}
+                  </span>
                 </div>
+              </div>
+
+              <!-- FCM Background Push Diagnostic Warning -->
+              <div
+                v-if="inboxStore.fcmLastError && !inboxStore.fcmTokenRegistered"
+                class="mt-3 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 text-[11px] leading-relaxed text-rose-200"
+              >
+                <span class="font-bold">Lỗi đăng ký Push nền (FCM):</span>
+                {{ inboxStore.fcmLastError }}
               </div>
 
               <!-- Android 1-click Install Prompt -->

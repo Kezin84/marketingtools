@@ -22,9 +22,14 @@ firebase.initializeApp({
 const messaging = firebase.messaging();
 
 messaging.onBackgroundMessage((payload) => {
-  const title = payload.notification?.title || payload.data?.title || 'TeleHub - Tin nhắn mới';
-  const body = payload.notification?.body || payload.data?.body || 'Bạn có tin nhắn mới trên Telegram';
-  const convId = payload.data?.conversationId || '';
+  // If payload already carries a top-level `notification` object, Firebase SW SDK
+  // already displayed it automatically before invoking onBackgroundMessage.
+  if (payload.notification) return;
+
+  const data = payload.data || {};
+  const title = data.title || 'TeleHub - Tin nhắn mới';
+  const body = data.body || 'Bạn có tin nhắn mới trên Telegram';
+  const convId = data.conversationId || '';
 
   return self.registration.showNotification(title, {
     body,
@@ -33,7 +38,10 @@ messaging.onBackgroundMessage((payload) => {
     tag: convId || 'telehub-msg',
     renotify: true,
     vibrate: [120, 60, 120],
-    data: { conversationId: convId, url: convId ? `/inbox?conv=${encodeURIComponent(convId)}` : '/inbox' },
+    data: {
+      conversationId: convId,
+      url: convId ? `/inbox?conv=${encodeURIComponent(convId)}` : '/inbox',
+    },
   });
 });
 

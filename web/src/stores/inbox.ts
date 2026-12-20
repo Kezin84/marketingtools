@@ -123,6 +123,8 @@ export const useInboxStore = defineStore('inbox', () => {
           : 'idle'
       : 'unsupported'
   );
+  const fcmTokenRegistered = ref(false);
+  const fcmLastError = ref('');
 
   let unsubConvs: Unsubscribe | null = null;
   let unsubPinned: Unsubscribe | null = null;
@@ -133,6 +135,8 @@ export const useInboxStore = defineStore('inbox', () => {
   let unsubAutoReply: Unsubscribe | null = null;
   const accountConvUnsubs = new Map<string, Unsubscribe>();
   let initialConvsLoaded = false;
+  let fcmSyncInFlight = false;
+  let lastSyncedVapidKey = '';
   const lastSeenTimestamps = new Map<string, number>();
 
   function isChatMutedOnly(c: Pick<ConversationDoc, 'muted' | 'muteUntil'>): boolean {
@@ -268,9 +272,17 @@ export const useInboxStore = defineStore('inbox', () => {
             ...notifSettings.value,
             ...(snap.data() as Partial<NotificationSettingsDoc>),
           };
+          // Auto-register FCM token silently on already-permitted devices (e.g. installed PWA)
+          const effectiveKey = getEffectiveVapidKey();
+          if (effectiveKey && (!fcmTokenRegistered.value || lastSyncedVapidKey !== effectiveKey)) {
+            void syncFcmTokenSilently(effectiveKey);
+          }
         }
       });
     }
+
+    // Attempt early silent FCM token sync if permission was already granted and VAPID key is cached locally
+    void syncFcmTokenSilently();
 
     if (!unsubAutoReply) {
       unsubAutoReply = onSnapshot(doc(db, 'settings', 'auto_reply'), (snap) => {
@@ -337,6 +349,8 @@ export const useInboxStore = defineStore('inbox', () => {
     for (const u of accountConvUnsubs.values()) u();
     accountConvUnsubs.clear();
     initialConvsLoaded = false;
+    fcmTokenRegistered.value = false;
+    lastSyncedVapidKey = '';
     useMessagePopupStore().dismissAll();
   }
 
@@ -658,6 +672,9 @@ export const useInboxStore = defineStore('inbox', () => {
       localStorage.removeItem(VAPID_STORAGE_KEY);
     }
     await saveNotificationSettings({ fcmVapidKey: cleaned });
+    if (cleaned) {
+      void syncFcmTokenSilently(cleaned);
+    }
   }
 
   async function saveNotificationSettings(patch: Partial<NotificationSettingsDoc>): Promise<void> {
@@ -720,6 +737,75 @@ export const useInboxStore = defineStore('inbox', () => {
     return 'Đã gửi cả popup nổi trong app và thông báo hệ điều hành!';
   }
 
+  async function registerFcmTokenWithVapid(vapidKey: string): Promise<string> {
+    const messaging = await getFirebaseMessaging();
+    if (!messaging) {
+      throw new Error(
+        'Trình duyệt hiện tại chưa hỗ trợ FCM Push nền (cần HTTPS, Chrome/Edge hoặc iOS 16.4+ mở từ icon ngoài Màn hình chính).'
+      );
+    }
+
+    let swReg =
+      (await registerAppServiceWorker()) ||
+      (await navigator.serviceWorker.register('/firebase-messaging-sw.js', { scope: '/' }));
+    if (!swReg.active) {
+      swReg = await navigator.serviceWorker.ready;
+    }
+
+    const token = await getToken(messaging, {
+      vapidKey,
+      serviceWorkerRegistration: swReg,
+    });
+    if (!token) {
+      throw new Error('Không lấy được FCM Token từ trình duyệt (kiểm tra lại VAPID Key hoặc quyền Push).');
+    }
+
+    const docId = token.slice(0, 40).replace(/[^a-zA-Z0-9_-]/g, '_');
+    const platform = detectIsIos()
+      ? 'ios-pwa'
+      : /Android/i.test(navigator.userAgent)
+        ? 'android'
+        : 'desktop';
+    await setDoc(
+      doc(db, 'fcm_tokens', docId),
+      {
+        token,
+        platform,
+        standalone: detectIsStandalone(),
+        userAgent: navigator.userAgent.slice(0, 140),
+        updatedAt: Date.now(),
+      },
+      { merge: true }
+    );
+    fcmTokenRegistered.value = true;
+    fcmStatus.value = 'enabled';
+    fcmLastError.value = '';
+    lastSyncedVapidKey = vapidKey;
+    return token;
+  }
+
+  async function syncFcmTokenSilently(customVapidKey?: string): Promise<boolean> {
+    if (fcmSyncInFlight || typeof window === 'undefined') return false;
+    if (!('Notification' in window) || Notification.permission !== 'granted') return false;
+    if (detectIsIos() && !detectIsStandalone()) return false;
+
+    const vapidKey = (customVapidKey || getEffectiveVapidKey()).trim();
+    if (!vapidKey) return false;
+    if (fcmTokenRegistered.value && lastSyncedVapidKey === vapidKey) return true;
+
+    fcmSyncInFlight = true;
+    try {
+      await registerFcmTokenWithVapid(vapidKey);
+      return true;
+    } catch (err) {
+      fcmTokenRegistered.value = false;
+      fcmLastError.value = (err as Error)?.message || String(err);
+      return false;
+    } finally {
+      fcmSyncInFlight = false;
+    }
+  }
+
   async function enableBrowserAndFcmPush(customVapidKey?: string): Promise<string> {
     if (detectIsIos() && !detectIsStandalone()) {
       throw new Error(
@@ -749,47 +835,19 @@ export const useInboxStore = defineStore('inbox', () => {
     const vapidKey = (customVapidKey || getEffectiveVapidKey()).trim();
     if (!vapidKey) {
       fcmStatus.value = 'enabled';
+      fcmTokenRegistered.value = false;
       return 'Đã bật thông báo khi mở app! Nhập thêm Firebase Web Push VAPID Key bên dưới để nhận thông báo đẩy kể cả khi tắt app/khóa màn hình.';
     }
 
-    const messaging = await getFirebaseMessaging();
-    if (!messaging) {
-      fcmStatus.value = 'enabled';
-      return 'Đã bật thông báo cục bộ (FCM Push nền chưa được hỗ trợ trên trình duyệt này).';
+    try {
+      await registerFcmTokenWithVapid(vapidKey);
+      return 'Đã kích hoạt Push nền (FCM) thành công! Điện thoại sẽ nhận thông báo tin nhắn kể cả khi thoát app hoặc khóa màn hình.';
+    } catch (err) {
+      const msg = (err as Error)?.message || 'Không đăng ký được FCM Token';
+      fcmTokenRegistered.value = false;
+      fcmLastError.value = msg;
+      throw new Error(`Không thể đăng ký Push nền (FCM): ${msg}`);
     }
-
-    const swReg =
-      (await registerAppServiceWorker()) ||
-      (await navigator.serviceWorker.register('/firebase-messaging-sw.js'));
-    await navigator.serviceWorker.ready;
-
-    const token = await getToken(messaging, {
-      vapidKey,
-      serviceWorkerRegistration: swReg,
-    });
-    if (token) {
-      const docId = token.slice(0, 40).replace(/[^a-zA-Z0-9_-]/g, '_');
-      const platform = detectIsIos()
-        ? 'ios-pwa'
-        : /Android/i.test(navigator.userAgent)
-          ? 'android'
-          : 'desktop';
-      await setDoc(
-        doc(db, 'fcm_tokens', docId),
-        {
-          token,
-          platform,
-          standalone: detectIsStandalone(),
-          userAgent: navigator.userAgent.slice(0, 140),
-          updatedAt: Date.now(),
-        },
-        { merge: true }
-      );
-      fcmStatus.value = 'enabled';
-      return 'Đã bật FCM Web Push thành công! Điện thoại sẽ nhận thông báo tin nhắn kể cả khi đóng app hoặc khóa màn hình.';
-    }
-    fcmStatus.value = 'enabled';
-    return 'Đã bật thông báo thiết bị.';
   }
 
   async function saveQuickReply(data: Omit<QuickReplyDoc, 'id' | 'updatedAt'>, id?: string): Promise<void> {
@@ -830,6 +888,8 @@ export const useInboxStore = defineStore('inbox', () => {
     notifSettings,
     autoReplySettings,
     fcmStatus,
+    fcmTokenRegistered,
+    fcmLastError,
     totalUnread,
     otherUnreadCount,
     unreadByAccount,
@@ -857,6 +917,7 @@ export const useInboxStore = defineStore('inbox', () => {
     getEffectiveVapidKey,
     saveVapidKey,
     sendTestNotification,
+    syncFcmTokenSilently,
     enableBrowserAndFcmPush,
     saveQuickReply,
     deleteQuickReply,
