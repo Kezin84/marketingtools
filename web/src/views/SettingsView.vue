@@ -430,8 +430,8 @@ async function handleEnablePush() {
 async function handleSendTestPush() {
   testingPush.value = true;
   try {
-    await inboxStore.sendTestNotification();
-    toast.success('Đã gửi thông báo thử tới thiết bị này!');
+    const msg = await inboxStore.sendTestNotification();
+    toast.success(msg);
   } catch (err) {
     toast.error((err as Error).message);
   } finally {

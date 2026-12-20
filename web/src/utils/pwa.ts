@@ -51,6 +51,7 @@ export function registerAppServiceWorker(): Promise<ServiceWorkerRegistration | 
       .register('/firebase-messaging-sw.js', { scope: '/' })
       .catch((err) => {
         console.warn('[PWA] Service Worker registration skipped:', err);
+        swRegistrationPromise = null;
         return null;
       });
   }
@@ -139,8 +140,14 @@ export async function showSystemNotification(params: {
 
   if ('serviceWorker' in navigator) {
     try {
-      const reg = (await registerAppServiceWorker()) || (await navigator.serviceWorker.ready);
-      if (reg && typeof reg.showNotification === 'function') {
+      let reg = await registerAppServiceWorker();
+      if (!reg || !reg.active) {
+        reg = await Promise.race([
+          navigator.serviceWorker.ready,
+          new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 3000)),
+        ]);
+      }
+      if (reg && reg.active && typeof reg.showNotification === 'function') {
         await reg.showNotification(params.title, options);
         return true;
       }

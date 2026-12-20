@@ -2219,11 +2219,17 @@ async function deleteOrLeaveActiveChat() {
           </div>
           <button
             type="button"
-            class="-ml-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-slate-300 transition active:bg-slate-800 lg:hidden"
+            class="-ml-1 flex h-9 min-w-9 shrink-0 items-center justify-center gap-1 rounded-xl px-1.5 text-slate-300 transition active:bg-slate-800 lg:hidden"
             title="Quay lại danh sách chat"
             @click="inboxStore.selectConversation(null)"
           >
-            <ArrowLeft class="h-5 w-5" />
+            <ArrowLeft class="h-5 w-5 shrink-0" />
+            <span
+              v-if="inboxStore.otherUnreadCount > 0"
+              class="flex min-w-[18px] items-center justify-center rounded-full bg-red-500 px-1.5 py-[1px] text-[10px] font-bold leading-4 text-white shadow-sm shadow-red-500/40"
+            >
+              {{ inboxStore.otherUnreadCount > 99 ? '99+' : inboxStore.otherUnreadCount }}
+            </span>
           </button>
           <button
             type="button"

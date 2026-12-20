@@ -3,6 +3,7 @@ import { computed, onMounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import AppSidebar from '@/components/layout/AppSidebar.vue';
 import ConfirmModal from '@/components/layout/ConfirmModal.vue';
+import MessagePopupBanner from '@/components/layout/MessagePopupBanner.vue';
 import MobileBottomNav from '@/components/layout/MobileBottomNav.vue';
 import ToastContainer from '@/components/layout/ToastContainer.vue';
 import { useAccountsStore } from '@/stores/accounts';
@@ -98,6 +99,7 @@ onMounted(() => {
     </main>
     <MobileBottomNav v-if="!hideMobileNav" />
     <ConfirmModal />
+    <MessagePopupBanner />
     <ToastContainer />
   </div>
 </template>

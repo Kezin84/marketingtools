@@ -17,6 +17,7 @@ import {
 import { getToken } from 'firebase/messaging';
 import { db, getFirebaseMessaging } from '@/config/firebase';
 import { useAccountsStore } from '@/stores/accounts';
+import { useMessagePopupStore } from '@/stores/messagePopup';
 import type {
   AutoReplyRuleConfig,
   AutoReplySettingsDoc,
@@ -156,6 +157,15 @@ export const useInboxStore = defineStore('inbox', () => {
 
   const totalUnread = computed(() =>
     unreadConversations.value.reduce((acc, c) => {
+      if (!shouldCountUnread(c)) return acc;
+      return acc + (c.unreadCount || 0);
+    }, 0)
+  );
+
+  /** Unread count across all other conversations except the currently open chat */
+  const otherUnreadCount = computed(() =>
+    unreadConversations.value.reduce((acc, c) => {
+      if (c.id === activeConversationId.value) return acc;
       if (!shouldCountUnread(c)) return acc;
       return acc + (c.unreadCount || 0);
     }, 0)
@@ -327,9 +337,13 @@ export const useInboxStore = defineStore('inbox', () => {
     for (const u of accountConvUnsubs.values()) u();
     accountConvUnsubs.clear();
     initialConvsLoaded = false;
+    useMessagePopupStore().dismissAll();
   }
 
   function selectConversation(convId: string | null): void {
+    if (convId) {
+      useMessagePopupStore().dismiss(convId);
+    }
     if (activeConversationId.value === convId) return;
     activeConversationId.value = convId;
     unsubMsgs?.();
@@ -596,11 +610,23 @@ export const useInboxStore = defineStore('inbox', () => {
     if (notifSettings.value.soundEnabled) {
       void playRingtone(notifSettings.value.ringtoneId);
     }
+
+    const isOnInboxRoute =
+      typeof window === 'undefined' || window.location.pathname.startsWith('/inbox');
+    const isViewingThisChat =
+      !document.hidden && isOnInboxRoute && activeConversationId.value === c.id;
+
+    // 1. In-app floating popup banner (works on Mobile/iOS/Android/Desktop without OS permission)
+    if (notifSettings.value.browserNotifEnabled && !document.hidden && !isViewingThisChat) {
+      useMessagePopupStore().pushFromConversation(c);
+    }
+
+    // 2. OS / Browser / PWA system notification
     if (
       notifSettings.value.browserNotifEnabled &&
       'Notification' in window &&
       Notification.permission === 'granted' &&
-      (document.hidden || activeConversationId.value !== c.id)
+      (document.hidden || !isViewingThisChat)
     ) {
       const title =
         c.chatType === 'private'
@@ -669,15 +695,18 @@ export const useInboxStore = defineStore('inbox', () => {
     ]);
   }
 
-  async function sendTestNotification(): Promise<void> {
+  async function sendTestNotification(): Promise<string> {
+    // Always show the in-app floating popup banner immediately (works on all mobile/desktop browsers)
+    useMessagePopupStore().pushTestPopup();
+
     if (!('Notification' in window)) {
-      throw new Error('Thiết bị/trình duyệt chưa hỗ trợ thông báo Web');
+      return 'Đã hiện popup nổi trong app! (Trình duyệt này chưa hỗ trợ thông báo đẩy hệ điều hành khi tắt app.)';
     }
     if (Notification.permission !== 'granted') {
       const perm = await Notification.requestPermission();
       refreshNotificationPermission();
       if (perm !== 'granted') {
-        throw new Error('Chưa cấp quyền thông báo cho TeleHub');
+        return 'Đã hiện popup nổi trong app! (Chưa cấp quyền thông báo hệ điều hành cho trình duyệt.)';
       }
     }
     const ok = await showSystemNotification({
@@ -686,8 +715,9 @@ export const useInboxStore = defineStore('inbox', () => {
       tag: 'telehub-test-notif',
     });
     if (!ok) {
-      throw new Error('Không thể hiển thị thông báo hệ thống trên trình duyệt này');
+      return 'Đã hiện popup nổi trong app! (Không thể đẩy thêm thông báo hệ điều hành trên trình duyệt này.)';
     }
+    return 'Đã gửi cả popup nổi trong app và thông báo hệ điều hành!';
   }
 
   async function enableBrowserAndFcmPush(customVapidKey?: string): Promise<string> {
@@ -801,6 +831,7 @@ export const useInboxStore = defineStore('inbox', () => {
     autoReplySettings,
     fcmStatus,
     totalUnread,
+    otherUnreadCount,
     unreadByAccount,
     isConversationMuted,
     shouldCountUnread,
