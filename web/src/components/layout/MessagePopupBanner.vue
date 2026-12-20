@@ -1,7 +1,7 @@
 <script setup lang="ts">
+import { reactive } from 'vue';
 import { useRouter } from 'vue-router';
-import { BellRing, X } from 'lucide-vue-next';
-import ChatTypeIcon from '@/components/common/ChatTypeIcon.vue';
+import { Send, X } from 'lucide-vue-next';
 import TelegramAvatar from '@/components/common/TelegramAvatar.vue';
 import { useInboxStore } from '@/stores/inbox';
 import { useMessagePopupStore, type MessagePopupItem } from '@/stores/messagePopup';
@@ -10,9 +10,22 @@ const router = useRouter();
 const inboxStore = useInboxStore();
 const popupStore = useMessagePopupStore();
 
-const touchStartY = new Map<string, number>();
+interface DragState {
+  startY: number;
+  startTime: number;
+  offsetY: number;
+  dragging: boolean;
+  moved: boolean;
+}
+
+const dragStates = reactive<Record<string, DragState>>({});
 
 function handleOpen(item: MessagePopupItem) {
+  const st = dragStates[item.id];
+  if (st?.moved) {
+    delete dragStates[item.id];
+    return;
+  }
   popupStore.dismiss(item.id);
   if (!item.conversationId) return;
   inboxStore.selectConversation(item.conversationId);
@@ -21,18 +34,64 @@ function handleOpen(item: MessagePopupItem) {
 
 function handleTouchStart(id: string, ev: TouchEvent) {
   const touch = ev.touches[0];
-  if (touch) {
-    touchStartY.set(id, touch.clientY);
-  }
+  if (!touch) return;
+  popupStore.pauseDismiss(id);
+  dragStates[id] = {
+    startY: touch.clientY,
+    startTime: Date.now(),
+    offsetY: 0,
+    dragging: true,
+    moved: false,
+  };
 }
 
-function handleTouchEnd(id: string, ev: TouchEvent) {
-  const startY = touchStartY.get(id);
-  touchStartY.delete(id);
-  const touch = ev.changedTouches[0];
-  if (startY !== undefined && touch && startY - touch.clientY > 28) {
-    popupStore.dismiss(id);
+function handleTouchMove(id: string, ev: TouchEvent) {
+  const st = dragStates[id];
+  const touch = ev.touches[0];
+  if (!st || !touch) return;
+
+  const deltaY = touch.clientY - st.startY;
+  if (Math.abs(deltaY) > 6) {
+    st.moved = true;
   }
+
+  // Native iOS feel: 1:1 follow when swiping up, subtle rubber-band when pulling down
+  st.offsetY = deltaY < 0 ? deltaY : Math.min(14, deltaY * 0.22);
+}
+
+function handleTouchEnd(id: string) {
+  const st = dragStates[id];
+  if (!st) return;
+
+  const elapsed = Math.max(1, Date.now() - st.startTime);
+  const velocityUp = -st.offsetY / elapsed; // px per ms
+  const shouldDismiss = st.offsetY < -26 || (st.offsetY < -12 && velocityUp > 0.35);
+
+  if (shouldDismiss) {
+    delete dragStates[id];
+    popupStore.dismiss(id);
+    return;
+  }
+
+  st.dragging = false;
+  st.offsetY = 0;
+  popupStore.resumeDismiss(id, 3500);
+  window.setTimeout(() => {
+    if (dragStates[id] && !dragStates[id].dragging) {
+      delete dragStates[id];
+    }
+  }, 240);
+}
+
+function getCardStyle(id: string): Record<string, string> | undefined {
+  const st = dragStates[id];
+  if (!st) return undefined;
+  const opacity = st.offsetY < -20 ? Math.max(0.2, 1 + (st.offsetY + 20) / 80) : 1;
+  return {
+    transform: `translate3d(0, ${st.offsetY}px, 0)`,
+    opacity: String(opacity),
+    transition: st.dragging ? 'none' : 'transform 0.28s cubic-bezier(0.22, 1.15, 0.36, 1), opacity 0.2s ease',
+  };
 }
 
 function showSenderPrefix(item: MessagePopupItem): boolean {
@@ -45,86 +104,103 @@ function showSenderPrefix(item: MessagePopupItem): boolean {
   <Teleport to="body">
     <div
       aria-live="polite"
-      class="pointer-events-none fixed inset-x-2.5 top-[max(0.625rem,env(safe-area-inset-top))] z-[70] flex flex-col gap-2 lg:inset-x-auto lg:top-4 lg:right-4 lg:w-[23.5rem]"
+      class="pointer-events-none fixed inset-x-2.5 top-[max(0.5rem,env(safe-area-inset-top))] z-[70] mx-auto flex max-w-[420px] flex-col gap-2 lg:inset-x-auto lg:top-3.5 lg:right-4 lg:mx-0 lg:w-[368px]"
     >
-      <TransitionGroup name="msg-popup">
+      <TransitionGroup name="ios-banner">
         <div
           v-for="item in popupStore.items"
           :key="item.id"
           role="button"
           tabindex="0"
-          class="pointer-events-auto relative flex w-full cursor-pointer items-start gap-2.5 overflow-hidden rounded-2xl border border-sky-500/35 bg-slate-900/95 p-3 text-left shadow-2xl shadow-black/65 ring-1 ring-white/5 backdrop-blur-md transition active:scale-[0.985]"
+          :style="getCardStyle(item.id)"
+          class="group pointer-events-auto relative w-full touch-none select-none cursor-pointer overflow-hidden rounded-[22px] border border-white/[0.12] bg-[#1c1c1e]/88 px-3.5 pt-2.5 pb-1.5 text-left shadow-[0_14px_38px_-6px_rgba(0,0,0,0.8),0_2px_10px_rgba(0,0,0,0.45)] ring-1 ring-inset ring-white/[0.06] backdrop-blur-2xl backdrop-saturate-150 transition-transform duration-150 active:scale-[0.985]"
           @click="handleOpen(item)"
           @keydown.enter.prevent="handleOpen(item)"
+          @mouseenter="popupStore.pauseDismiss(item.id)"
+          @mouseleave="popupStore.resumeDismiss(item.id, 3200)"
           @touchstart.passive="handleTouchStart(item.id, $event)"
-          @touchend.passive="handleTouchEnd(item.id, $event)"
+          @touchmove.passive="handleTouchMove(item.id, $event)"
+          @touchend.passive="handleTouchEnd(item.id)"
+          @touchcancel.passive="handleTouchEnd(item.id)"
         >
-          <!-- Account color left accent bar -->
-          <span
-            class="absolute inset-y-0 left-0 w-1"
-            :style="{ backgroundColor: item.accountColor || '#0ea5e9' }"
-          />
-
-          <!-- Avatar -->
-          <div class="relative ml-0.5 shrink-0 pt-0.5">
-            <div
-              v-if="item.isTest"
-              class="flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-br from-sky-500 to-blue-600 text-white shadow"
-            >
-              <BellRing class="h-5 w-5" />
-            </div>
-            <TelegramAvatar
-              v-else
-              :account-id="item.accountId"
-              :entity-id="item.chatId"
-              :has-photo="item.hasPhoto !== false"
-              :name="item.chatTitle"
-              :fallback-color="item.accountColor"
-              size="md"
-            />
-            <span
-              v-if="item.unreadCount > 1"
-              class="absolute -top-1 -right-1 flex min-w-[18px] items-center justify-center rounded-full bg-red-500 px-1 py-[1px] text-[9px] font-bold leading-none text-white ring-2 ring-slate-900"
-            >
-              {{ item.unreadCount > 99 ? '99+' : item.unreadCount }}
-            </span>
-          </div>
-
-          <!-- Content -->
-          <div class="min-w-0 flex-1">
-            <div class="flex items-center gap-1.5">
+          <div class="flex items-center gap-3">
+            <!-- Native iOS Communication Notification Avatar + Mini App Badge -->
+            <div class="relative shrink-0">
+              <img
+                v-if="item.isTest"
+                src="/icon-192.png"
+                alt="TeleHub"
+                class="h-10 w-10 rounded-[11px] object-cover shadow-sm"
+              />
+              <TelegramAvatar
+                v-else
+                :account-id="item.accountId"
+                :entity-id="item.chatId"
+                :has-photo="item.hasPhoto !== false"
+                :name="item.chatTitle"
+                :fallback-color="item.accountColor"
+                size="md"
+              />
+              <!-- Bottom-right mini Telegram/Account badge overlay -->
               <span
-                class="inline-flex max-w-[110px] shrink-0 items-center gap-1 rounded-md border border-slate-700/80 bg-slate-800/90 px-1.5 py-0.5 text-[10px] font-semibold text-slate-200"
+                v-if="!item.isTest"
+                class="absolute -right-0.5 -bottom-0.5 flex h-[17px] w-[17px] items-center justify-center rounded-full text-white shadow ring-[2px] ring-[#1c1c1e]"
+                :style="{ backgroundColor: item.accountColor || '#2AABEE' }"
               >
-                <span
-                  class="h-1.5 w-1.5 shrink-0 rounded-full"
-                  :style="{ backgroundColor: item.accountColor || '#0ea5e9' }"
-                />
-                <span class="truncate">{{ item.accountNick }}</span>
+                <Send class="h-2.5 w-2.5 -translate-x-[0.5px] translate-y-[0.5px]" />
               </span>
-              <ChatTypeIcon v-if="!item.isTest" :type="item.chatType" size="xs" />
-              <p class="min-w-0 flex-1 truncate text-xs font-bold text-white">
-                {{ item.chatTitle }}
+            </div>
+
+            <!-- Message Body -->
+            <div class="min-w-0 flex-1 py-0.5">
+              <!-- Top row: Chat Title + subtle account indicator + native "bây giờ" timestamp -->
+              <div class="flex items-baseline justify-between gap-2">
+                <div class="flex min-w-0 flex-1 items-center gap-1.5">
+                  <p class="truncate text-[14px] font-semibold leading-[1.2] tracking-[-0.01em] text-white">
+                    {{ item.chatTitle }}
+                  </p>
+                  <span
+                    v-if="!item.isTest && item.accountNick"
+                    class="inline-flex max-w-[82px] shrink-0 items-center gap-1 truncate text-[11px] font-medium text-white/45"
+                  >
+                    <span class="text-white/30">·</span>
+                    <span class="truncate">{{ item.accountNick }}</span>
+                  </span>
+                </div>
+
+                <div class="flex shrink-0 items-center gap-1.5">
+                  <span
+                    v-if="item.unreadCount > 1"
+                    class="rounded-full bg-white/14 px-1.5 py-[1px] text-[10px] font-semibold leading-none text-white/85"
+                  >
+                    {{ item.unreadCount > 99 ? '99+' : item.unreadCount }}
+                  </span>
+                  <span class="text-[11px] font-normal text-white/45 lg:group-hover:hidden">
+                    bây giờ
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Đóng thông báo"
+                    class="hidden h-5 w-5 items-center justify-center rounded-full bg-white/15 text-white/80 transition hover:bg-white/25 hover:text-white lg:group-hover:flex"
+                    @click.stop="popupStore.dismiss(item.id)"
+                  >
+                    <X class="h-3 w-3" />
+                  </button>
+                </div>
+              </div>
+
+              <!-- Second row: Sender (if group) + message text -->
+              <p class="mt-0.5 line-clamp-2 text-[13px] leading-[1.35] text-white/85">
+                <span v-if="showSenderPrefix(item)" class="font-medium text-white">
+                  {{ item.senderName }}:
+                </span>
+                <span>{{ item.messageText }}</span>
               </p>
             </div>
-
-            <p class="mt-1 line-clamp-2 text-xs leading-snug text-slate-200">
-              <span v-if="showSenderPrefix(item)" class="font-semibold text-sky-300">
-                {{ item.senderName }}:
-              </span>
-              <span>{{ item.messageText }}</span>
-            </p>
           </div>
 
-          <!-- Dismiss Button -->
-          <button
-            type="button"
-            aria-label="Đóng thông báo"
-            class="-mt-0.5 -mr-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-800 hover:text-white active:bg-slate-700"
-            @click.stop="popupStore.dismiss(item.id)"
-          >
-            <X class="h-4 w-4" />
-          </button>
+          <!-- Signature iOS Notification Bottom Grabber Pill -->
+          <div class="mx-auto mt-1.5 h-[3.5px] w-9 rounded-full bg-white/22" />
         </div>
       </TransitionGroup>
     </div>
@@ -132,16 +208,22 @@ function showSenderPrefix(item: MessagePopupItem): boolean {
 </template>
 
 <style scoped>
-.msg-popup-enter-active,
-.msg-popup-leave-active {
-  transition: all 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+.ios-banner-enter-active {
+  transition:
+    transform 0.36s cubic-bezier(0.22, 1.14, 0.36, 1),
+    opacity 0.24s ease;
 }
-.msg-popup-enter-from,
-.msg-popup-leave-to {
+.ios-banner-leave-active {
+  transition:
+    transform 0.22s cubic-bezier(0.4, 0, 1, 1),
+    opacity 0.18s ease;
+}
+.ios-banner-enter-from,
+.ios-banner-leave-to {
   opacity: 0;
-  transform: translateY(-16px) scale(0.96);
+  transform: translate3d(0, -115%, 0) scale(0.94);
 }
-.msg-popup-move {
-  transition: transform 0.22s ease;
+.ios-banner-move {
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
 }
 </style>

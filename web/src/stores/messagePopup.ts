@@ -85,19 +85,29 @@ export const useMessagePopupStore = defineStore('messagePopup', () => {
         conversationId: '',
         accountId: '',
         accountNick: 'TeleHub',
-        accountColor: '#0ea5e9',
+        accountColor: '#2AABEE',
         chatId: '',
-        chatTitle: 'Thông báo tin nhắn mới',
+        chatTitle: 'TeleHub',
         chatType: 'private',
         hasPhoto: false,
         senderName: 'TeleHub',
-        messageText: 'Popup nổi trong app đã bật thành công! Chạm vào banner để mở ngay đoạn chat.',
+        messageText: 'Thông báo tin nhắn mới đã sẵn sàng! Chạm để mở chat hoặc vuốt lên để đóng.',
         unreadCount: 1,
         timestamp: Date.now(),
         isTest: true,
       },
       durationMs
     );
+  }
+
+  function pauseDismiss(id: string): void {
+    clearTimer(id);
+  }
+
+  function resumeDismiss(id: string, durationMs = 3500): void {
+    if (items.value.some((i) => i.id === id)) {
+      scheduleDismiss(id, durationMs);
+    }
   }
 
   function dismiss(id: string): void {
@@ -119,6 +129,8 @@ export const useMessagePopupStore = defineStore('messagePopup', () => {
     push,
     pushFromConversation,
     pushTestPopup,
+    pauseDismiss,
+    resumeDismiss,
     dismiss,
     dismissAll,
   };
