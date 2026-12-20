@@ -40,6 +40,7 @@ import {
 } from '../telegram/dialogSync';
 import {
   fetchChatHistoryToFirestore,
+  fetchOlderChatMessages,
   markAllConversationsRead,
   markConversationRead,
 } from '../telegram/inboxHandler';
@@ -366,7 +367,12 @@ async function dispatchCommand(cmd: CommandDoc): Promise<Record<string, unknown>
 
     case 'fetch_history': {
       const chatId = String(payload.chatId || '');
-      const limit = Number(payload.limit || 40);
+      const limit = Number(payload.limit || 25);
+      const beforeMsgId = payload.beforeMsgId ? Number(payload.beforeMsgId) : null;
+      if (beforeMsgId && beforeMsgId > 0) {
+        const res = await fetchOlderChatMessages(accountId, chatId, beforeMsgId, limit);
+        return { ok: true, ...res };
+      }
       const aroundMsgId = payload.aroundMsgId ? Number(payload.aroundMsgId) : null;
       const res = await fetchChatHistoryToFirestore(accountId, chatId, limit, aroundMsgId);
       return { ok: true, ...res };

@@ -427,10 +427,11 @@ async function handleIncomingMessage(
 export async function fetchChatHistoryToFirestore(
   accountId: string,
   chatId: string,
-  limit = 40,
+  limit = 25,
   aroundMsgId?: number | null
 ): Promise<{
   count: number;
+  hasMore: boolean;
   conversationId: string;
   conversation: Record<string, unknown>;
   messages: Array<Record<string, unknown>>;
@@ -591,8 +592,92 @@ export async function fetchChatHistoryToFirestore(
   collectedMessages.sort((a, b) => Number(a.createdAt || 0) - Number(b.createdAt || 0));
   return {
     count: collectedMessages.length,
+    hasMore: latestMessages.length >= limit,
     conversationId: convId,
     conversation: convDocPayload,
+    messages: collectedMessages,
+  };
+}
+
+/**
+ * Lazy-load older messages strictly before `beforeMsgId` directly from Telegram.
+ * Performs 0 Firestore writes so scrolling through long chat history never burns quota
+ * or overwrites live conversation unread/snippet metadata.
+ */
+export async function fetchOlderChatMessages(
+  accountId: string,
+  chatId: string,
+  beforeMsgId: number,
+  limit = 25
+): Promise<{
+  count: number;
+  hasMore: boolean;
+  conversationId: string;
+  messages: Array<Record<string, unknown>>;
+}> {
+  const safeLimit = Math.max(5, Math.min(50, Math.round(limit || 25)));
+  const client = accountManager.requireOnlineClient(accountId);
+  const peer = await accountManager.resolveInputPeer(client, chatId);
+  const entity = await client.getEntity(peer).catch(() => undefined);
+  const vaultAcc = localVault.getById(accountId);
+  const accountNick = vaultAcc?.nick || accountId;
+  const convId = `${accountId}__${chatId}`;
+  const chatTitle = extractChatTitle(entity, chatId);
+
+  markChatActiveInUi(accountId, chatId);
+
+  const rawMessages = await client.getMessages(peer, {
+    offsetId: beforeMsgId,
+    limit: safeLimit,
+  });
+
+  const collectedMessages: Array<Record<string, unknown>> = [];
+  for (const m of rawMessages) {
+    if (!(m instanceof Api.Message)) continue;
+    if (m.id >= beforeMsgId) continue;
+
+    const sender = await m.getSender().catch(() => undefined);
+    const senderName = extractSenderName(sender, m.out ? accountNick : chatTitle);
+    const senderUsername =
+      sender && 'username' in sender && typeof sender.username === 'string'
+        ? sender.username
+        : null;
+    const senderHasPhoto = entityHasPhoto(sender);
+    const mediaKind = detectMediaKind(m.media);
+    const groupedId = m.groupedId ? String(m.groupedId) : null;
+    const text = m.message || '';
+    const html = entitiesToTelegramHtml(text, m.entities);
+    const createdAt = m.date ? m.date * 1000 : Date.now();
+    const replyToMsgId =
+      m.replyTo instanceof Api.MessageReplyHeader ? m.replyTo.replyToMsgId ?? null : null;
+
+    collectedMessages.push({
+      id: String(m.id),
+      telegramMsgId: m.id,
+      accountId,
+      chatId,
+      senderId: m.senderId?.toString() || null,
+      senderName,
+      senderUsername,
+      senderHasPhoto,
+      isOutgoing: Boolean(m.out),
+      text,
+      html,
+      mediaKind,
+      hasMedia: Boolean(mediaKind),
+      groupedId,
+      replyToMsgId,
+      replyPreview: null,
+      reactions: extractMessageReactions(m.reactions),
+      createdAt,
+    });
+  }
+
+  collectedMessages.sort((a, b) => Number(a.createdAt || 0) - Number(b.createdAt || 0));
+  return {
+    count: collectedMessages.length,
+    hasMore: rawMessages.length >= safeLimit && collectedMessages.length > 0,
+    conversationId: convId,
     messages: collectedMessages,
   };
 }

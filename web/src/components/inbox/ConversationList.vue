@@ -670,9 +670,45 @@ const filteredConversations = computed(() => {
   });
 });
 
+const CONV_PAGE_SIZE = 35;
+const visibleConvLimit = ref(CONV_PAGE_SIZE);
+const convListScrollRef = ref<HTMLDivElement | null>(null);
+
+const displayedConversations = computed(() =>
+  filteredConversations.value.slice(0, visibleConvLimit.value)
+);
+
+const hasMoreConversations = computed(
+  () => visibleConvLimit.value < filteredConversations.value.length
+);
+
+function loadMoreConversations() {
+  if (hasMoreConversations.value) {
+    visibleConvLimit.value += CONV_PAGE_SIZE;
+  }
+}
+
+function handleConvListScroll() {
+  const el = convListScrollRef.value;
+  if (!el || !hasMoreConversations.value) return;
+  if (el.scrollHeight - el.scrollTop - el.clientHeight < 280) {
+    loadMoreConversations();
+  }
+}
+
+watch(
+  [() => props.selectedAccountId, folderView, activeTab, activeTagFilter, search],
+  () => {
+    visibleConvLimit.value = CONV_PAGE_SIZE;
+    if (convListScrollRef.value) {
+      convListScrollRef.value.scrollTop = 0;
+    }
+  }
+);
+
 const lastPinnedIndex = computed(() => {
   let idx = -1;
-  const list = filteredConversations.value;
+  const list = displayedConversations.value;
   for (let i = 0; i < list.length; i++) {
     if (list[i].pinned) idx = i;
     else break;
@@ -881,7 +917,7 @@ async function openDialogInInbox(chatId: string) {
   try {
     const res = await dispatchWorkerCommand<{ conversationId: string }>(
       'fetch_history',
-      { chatId, limit: 40 },
+      { chatId, limit: 25 },
       pickerAccountId.value
     );
     inboxStore.selectConversation(res.conversationId || `${pickerAccountId.value}__${chatId}`);
@@ -1184,7 +1220,11 @@ async function openDialogInInbox(chatId: string) {
     </div>
 
     <!-- Conversation List -->
-    <div class="flex-1 overflow-y-auto">
+    <div
+      ref="convListScrollRef"
+      class="flex-1 overflow-y-auto"
+      @scroll.passive="handleConvListScroll"
+    >
       <!-- Archive Mute Quick Toggle Bar when inside Archived Chats -->
       <div
         v-if="folderView === 'archived'"
@@ -1246,13 +1286,13 @@ async function openDialogInInbox(chatId: string) {
       </div>
 
       <div
-        v-for="(conv, convIdx) in filteredConversations"
+        v-for="(conv, convIdx) in displayedConversations"
         :key="conv.id"
         role="button"
         tabindex="0"
         class="group relative flex w-full cursor-pointer items-start gap-3 px-3.5 py-3 text-left transition select-none"
         :class="[
-          convIdx === lastPinnedIndex && lastPinnedIndex < filteredConversations.length - 1
+          convIdx === lastPinnedIndex && lastPinnedIndex < displayedConversations.length - 1
             ? 'border-b-2 border-slate-700/85'
             : 'border-b border-slate-800/60',
           inboxStore.activeConversationId === conv.id
@@ -1461,6 +1501,20 @@ async function openDialogInInbox(chatId: string) {
             </div>
           </div>
         </div>
+      </div>
+
+      <!-- Progressive Lazy-Load Footer for Long Conversation Lists -->
+      <div
+        v-if="hasMoreConversations"
+        class="flex items-center justify-center py-3"
+      >
+        <button
+          type="button"
+          class="rounded-full border border-slate-800 bg-slate-900/90 px-3.5 py-1.5 text-[11px] font-medium text-slate-300 transition hover:border-slate-700 hover:text-white"
+          @click="loadMoreConversations"
+        >
+          Xem thêm hội thoại ({{ displayedConversations.length }}/{{ filteredConversations.length }})
+        </button>
       </div>
     </div>
 

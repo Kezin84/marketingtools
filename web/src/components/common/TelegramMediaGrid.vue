@@ -183,7 +183,7 @@ function handleTileClick(ev: MouseEvent, index: number, item: MediaGridItem) {
           v-else-if="item.kind === 'video'"
           class="relative flex h-full w-full items-center justify-center bg-slate-950/90"
         >
-          <video :src="item.src" preload="metadata" muted playsinline class="h-full w-full object-cover opacity-75" />
+          <video :src="item.src" preload="none" muted playsinline class="h-full w-full object-cover opacity-75" />
           <span class="absolute flex h-10 w-10 items-center justify-center rounded-full bg-black/60 text-white ring-1 ring-white/25 backdrop-blur">
             <Play class="h-4.5 w-4.5 translate-x-[1px] fill-current" />
           </span>
@@ -229,7 +229,7 @@ function handleTileClick(ev: MouseEvent, index: number, item: MediaGridItem) {
           v-else-if="item.kind === 'video'"
           class="relative flex h-full w-full items-center justify-center bg-slate-950/90"
         >
-          <video :src="item.src" preload="metadata" muted playsinline class="h-full w-full object-cover opacity-75" />
+          <video :src="item.src" preload="none" muted playsinline class="h-full w-full object-cover opacity-75" />
           <span class="absolute flex h-9 w-9 items-center justify-center rounded-full bg-black/60 text-white ring-1 ring-white/25 backdrop-blur">
             <Play class="h-4 w-4 translate-x-[1px] fill-current" />
           </span>
@@ -286,7 +286,7 @@ function handleTileClick(ev: MouseEvent, index: number, item: MediaGridItem) {
           v-else-if="item.kind === 'video'"
           class="relative flex h-full w-full items-center justify-center bg-slate-950/90"
         >
-          <video :src="item.src" preload="metadata" muted playsinline class="h-full w-full object-cover opacity-75" />
+          <video :src="item.src" preload="none" muted playsinline class="h-full w-full object-cover opacity-75" />
           <span class="absolute flex h-8 w-8 items-center justify-center rounded-full bg-black/60 text-white ring-1 ring-white/25 backdrop-blur">
             <Play class="h-3.5 w-3.5 translate-x-[1px] fill-current" />
           </span>
@@ -334,7 +334,7 @@ function handleTileClick(ev: MouseEvent, index: number, item: MediaGridItem) {
             v-else-if="entry.item.kind === 'video'"
             class="relative flex h-full w-full items-center justify-center bg-slate-950/90"
           >
-            <video :src="entry.item.src" preload="metadata" muted playsinline class="h-full w-full object-cover opacity-75" />
+            <video :src="entry.item.src" preload="none" muted playsinline class="h-full w-full object-cover opacity-75" />
             <span class="absolute flex h-8 w-8 items-center justify-center rounded-full bg-black/60 text-white ring-1 ring-white/25 backdrop-blur">
               <Play class="h-3.5 w-3.5 translate-x-[1px] fill-current" />
             </span>

@@ -380,7 +380,7 @@ export const useInboxStore = defineStore('inbox', () => {
       query(
         collection(db, 'conversations', convId, 'messages'),
         orderBy('createdAt', 'desc'),
-        limit(100)
+        limit(25)
       ),
       (snap) => {
         const fromDb = snap.docs

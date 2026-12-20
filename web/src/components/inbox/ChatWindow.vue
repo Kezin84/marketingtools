@@ -117,7 +117,13 @@ const deletingMsgId = ref<number | null>(null);
 const bulkDeleting = ref(false);
 const sending = ref(false);
 const uploading = ref(false);
+const INITIAL_MESSAGE_LIMIT = 25;
+const OLDER_MESSAGE_PAGE_SIZE = 25;
 const loadingHistory = ref(false);
+const loadingOlder = ref(false);
+const hasMoreOlder = ref(true);
+let olderLoadCooldownUntil = 0;
+let preservingScrollForOlder = false;
 const togglingMeta = ref(false);
 const showCrmPanel = ref(false);
 const showReminderModal = ref(false);
@@ -814,6 +820,20 @@ function handleMessagesScroll() {
   if (distanceFromBottom < 80) {
     newMessagesWhileScrolledUp.value = 0;
   }
+
+  // Lazy-load older messages progressively when scrolling near top of the chat
+  if (
+    el.scrollTop < 140 &&
+    !forceScrollToBottomOnce &&
+    !preservingScrollForOlder &&
+    !loadingOlder.value &&
+    !loadingHistory.value &&
+    hasMoreOlder.value &&
+    inboxStore.messages.length > 0 &&
+    Date.now() >= olderLoadCooldownUntil
+  ) {
+    void loadOlderMessages();
+  }
 }
 
 function scrollToBottom(smooth = true) {
@@ -1076,6 +1096,10 @@ watch(
     showScrollToBottom.value = false;
     newMessagesWhileScrolledUp.value = 0;
     forceScrollToBottomOnce = !inboxStore.pendingJumpMsgId;
+    loadingOlder.value = false;
+    hasMoreOlder.value = true;
+    olderLoadCooldownUntil = 0;
+    preservingScrollForOlder = false;
     highlightedMsgId.value = null;
     if (highlightClearTimer) {
       window.clearTimeout(highlightClearTimer);
@@ -1113,7 +1137,7 @@ watch(
       autoFetchedChats.add(newId);
       void jumpToMessage(conv.value.accountId, conv.value.chatId, inboxStore.pendingJumpMsgId);
     } else if (!autoFetchedChats.has(newId)) {
-      // Auto-load latest 40 messages from Telegram on first click (like real Telegram app!)
+      // Lazy-load only latest 25 messages from Telegram on first click; older messages load on scroll up
       autoFetchedChats.add(newId);
       void silentLoadHistory(conv.value.accountId, conv.value.chatId);
     }
@@ -1133,22 +1157,33 @@ watch(
   () => [inboxStore.messages.length, inboxStore.messages[inboxStore.messages.length - 1]?.id] as const,
   async ([newLen, newLastId], [oldLen, oldLastId]) => {
     await nextTick();
-    // Do NOT hijack scroll position while jumping to or spotlighting a specific keyword message
-    if (inboxStore.pendingJumpMsgId || highlightedMsgId.value) {
+    // Do NOT hijack scroll position while lazy-loading older messages or spotlighting a jump target
+    if (
+      preservingScrollForOlder ||
+      loadingOlder.value ||
+      inboxStore.pendingJumpMsgId ||
+      highlightedMsgId.value
+    ) {
       return;
     }
     const el = scrollContainerRef.value;
     if (el) {
       const lastMsg = inboxStore.messages[inboxStore.messages.length - 1];
       const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-      if (forceScrollToBottomOnce || distanceFromBottom < 180 || lastMsg?.isOutgoing) {
+      if (forceScrollToBottomOnce) {
         el.scrollTop = el.scrollHeight;
         showScrollToBottom.value = false;
         newMessagesWhileScrolledUp.value = 0;
         if (newLen > 0) forceScrollToBottomOnce = false;
-      } else if (newLastId && newLastId !== oldLastId && newLen > (oldLen || 0)) {
-        newMessagesWhileScrolledUp.value += Math.max(1, newLen - (oldLen || 0));
-        showScrollToBottom.value = true;
+      } else if (newLastId && newLastId !== oldLastId) {
+        if (distanceFromBottom < 180 || lastMsg?.isOutgoing) {
+          el.scrollTop = el.scrollHeight;
+          showScrollToBottom.value = false;
+          newMessagesWhileScrolledUp.value = 0;
+        } else if (newLen > (oldLen || 0)) {
+          newMessagesWhileScrolledUp.value += Math.max(1, newLen - (oldLen || 0));
+          showScrollToBottom.value = true;
+        }
       }
     }
     if (conv.value && !conv.value.archived && latestOutgoingMsg.value) {
@@ -1256,27 +1291,97 @@ async function jumpToMessage(accountId: string, chatId: string, targetMsgId: num
 
 async function silentLoadHistory(accountId: string, chatId: string) {
   loadingHistory.value = true;
+  const targetConvId = `${accountId}__${chatId}`;
   try {
     const res = await dispatchWorkerCommand<{
       count?: number;
+      hasMore?: boolean;
       conversationId?: string;
       conversation?: ConversationDoc;
       messages?: MessageDoc[];
-    }>('fetch_history', { chatId, limit: 40 }, accountId, 30_000);
+    }>('fetch_history', { chatId, limit: INITIAL_MESSAGE_LIMIT }, accountId, 30_000);
     if (res.conversation) {
       inboxStore.upsertLocalConversation(res.conversation);
     }
     if (res.messages && res.messages.length > 0) {
-      inboxStore.mergeLocalMessages(
-        res.conversationId || `${accountId}__${chatId}`,
-        res.messages
-      );
+      inboxStore.mergeLocalMessages(res.conversationId || targetConvId, res.messages);
+    }
+    if (conv.value?.id === targetConvId && res.hasMore === false) {
+      hasMoreOlder.value = false;
     }
   } catch {
     // Allow retry if account was briefly offline
-    autoFetchedChats.delete(`${accountId}__${chatId}`);
+    autoFetchedChats.delete(targetConvId);
   } finally {
     loadingHistory.value = false;
+  }
+}
+
+async function loadOlderMessages() {
+  if (!conv.value || loadingOlder.value || loadingHistory.value || !hasMoreOlder.value) {
+    return;
+  }
+
+  let oldestMsgId = Infinity;
+  for (const m of inboxStore.messages) {
+    if (!m.pending && typeof m.telegramMsgId === 'number' && m.telegramMsgId > 0) {
+      if (m.telegramMsgId < oldestMsgId) {
+        oldestMsgId = m.telegramMsgId;
+      }
+    }
+  }
+  if (!Number.isFinite(oldestMsgId) || oldestMsgId <= 1) {
+    hasMoreOlder.value = false;
+    return;
+  }
+
+  const targetConvId = conv.value.id;
+  const accountId = conv.value.accountId;
+  const chatId = conv.value.chatId;
+  loadingOlder.value = true;
+
+  try {
+    const res = await dispatchWorkerCommand<{
+      count?: number;
+      hasMore?: boolean;
+      conversationId?: string;
+      messages?: MessageDoc[];
+    }>(
+      'fetch_history',
+      { chatId, limit: OLDER_MESSAGE_PAGE_SIZE, beforeMsgId: oldestMsgId },
+      accountId,
+      25_000
+    );
+
+    if (conv.value?.id !== targetConvId) return;
+
+    const incoming = res.messages || [];
+    if (incoming.length > 0) {
+      const el = scrollContainerRef.value;
+      const prevScrollHeight = el ? el.scrollHeight : 0;
+      const prevScrollTop = el ? el.scrollTop : 0;
+
+      preservingScrollForOlder = true;
+      inboxStore.mergeLocalMessages(targetConvId, incoming);
+      await nextTick();
+
+      if (el) {
+        const delta = el.scrollHeight - prevScrollHeight;
+        if (delta > 0) {
+          el.scrollTop = prevScrollTop + delta;
+        }
+      }
+      preservingScrollForOlder = false;
+    }
+
+    if (res.hasMore === false || incoming.length === 0) {
+      hasMoreOlder.value = false;
+    }
+  } catch {
+    olderLoadCooldownUntil = Date.now() + 4000;
+  } finally {
+    preservingScrollForOlder = false;
+    loadingOlder.value = false;
   }
 }
 
@@ -1802,15 +1907,19 @@ async function refreshHistory() {
   try {
     const res = await dispatchWorkerCommand<{
       count: number;
+      hasMore?: boolean;
       conversationId?: string;
       messages?: MessageDoc[];
     }>(
       'fetch_history',
-      { chatId: conv.value.chatId, limit: 50 },
+      { chatId: conv.value.chatId, limit: INITIAL_MESSAGE_LIMIT },
       conv.value.accountId
     );
     if (res.messages && res.messages.length > 0) {
       inboxStore.mergeLocalMessages(res.conversationId || conv.value.id, res.messages);
+    }
+    if (res.hasMore === false) {
+      hasMoreOlder.value = false;
     }
     if (isMainChat.value) {
       void refreshChatReadReceipts(true);
@@ -2720,6 +2829,34 @@ async function deleteOrLeaveActiveChat() {
           class="py-12 text-center text-xs text-slate-500"
         >
           Chưa có tin nhắn nào. Bấm <b>Làm mới</b> ở góc trên để tải từ Telegram.
+        </div>
+
+        <!-- Top Lazy-Load Older Messages Indicator -->
+        <div
+          v-if="inboxStore.messages.length > 0"
+          class="flex items-center justify-center py-1.5"
+        >
+          <div
+            v-if="loadingOlder"
+            class="inline-flex items-center gap-1.5 rounded-full border border-slate-800 bg-slate-900/90 px-3 py-1 text-[11px] text-slate-300"
+          >
+            <Loader2 class="h-3.5 w-3.5 animate-spin text-sky-400" />
+            <span>Đang tải thêm tin nhắn cũ...</span>
+          </div>
+          <button
+            v-else-if="hasMoreOlder"
+            type="button"
+            class="rounded-full border border-slate-800/90 bg-slate-900/75 px-3 py-1 text-[11px] font-medium text-slate-400 transition hover:border-slate-700 hover:text-slate-200"
+            @click.stop="loadOlderMessages"
+          >
+            Tải thêm tin nhắn cũ
+          </button>
+          <span
+            v-else
+            class="text-[10.5px] text-slate-500"
+          >
+            Đã hiển thị toàn bộ lịch sử tin nhắn
+          </span>
         </div>
 
         <div
