@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { reactive } from 'vue';
 import { useRouter } from 'vue-router';
-import { Send, X } from 'lucide-vue-next';
+import { X } from 'lucide-vue-next';
 import TelegramAvatar from '@/components/common/TelegramAvatar.vue';
 import { useInboxStore } from '@/stores/inbox';
 import { useMessagePopupStore, type MessagePopupItem } from '@/stores/messagePopup';
@@ -127,10 +127,10 @@ function showSenderPrefix(item: MessagePopupItem): boolean {
             <!-- Native iOS Communication Notification Avatar + Mini App Badge -->
             <div class="relative shrink-0">
               <img
-                v-if="item.isTest"
-                src="/icon-192.png"
+                v-if="item.isTest || item.showAvatar === false"
+                src="/icon-192.png?v=2"
                 alt="TeleHub"
-                class="h-10 w-10 rounded-[11px] object-cover shadow-sm"
+                class="h-10 w-10 rounded-[11px] bg-white object-cover shadow-sm"
               />
               <TelegramAvatar
                 v-else
@@ -141,31 +141,29 @@ function showSenderPrefix(item: MessagePopupItem): boolean {
                 :fallback-color="item.accountColor"
                 size="md"
               />
-              <!-- Bottom-right mini Telegram/Account badge overlay -->
-              <span
-                v-if="!item.isTest"
-                class="absolute -right-0.5 -bottom-0.5 flex h-[17px] w-[17px] items-center justify-center rounded-full text-white shadow ring-[2px] ring-[#1c1c1e]"
-                :style="{ backgroundColor: item.accountColor || '#2AABEE' }"
-              >
-                <Send class="h-2.5 w-2.5 -translate-x-[0.5px] translate-y-[0.5px]" />
-              </span>
+              <!-- Bottom-right mini TeleHub rocket app badge overlay -->
+              <img
+                v-if="!item.isTest && item.showAvatar !== false && item.showAccountBadge !== false"
+                src="/icon-192.png?v=2"
+                alt=""
+                class="absolute -right-0.5 -bottom-0.5 h-[17px] w-[17px] rounded-full bg-white object-cover shadow ring-[2px] ring-[#1c1c1e]"
+              />
             </div>
 
             <!-- Message Body -->
             <div class="min-w-0 flex-1 py-0.5">
-              <!-- Top row: Chat Title + subtle account indicator + native "bây giờ" timestamp -->
-              <div class="flex items-baseline justify-between gap-2">
+              <!-- Top row: Account pill pinned FIRST (never hidden by long group names) + Chat Title + "bây giờ" -->
+              <div class="flex items-center justify-between gap-2">
                 <div class="flex min-w-0 flex-1 items-center gap-1.5">
-                  <p class="truncate text-[14px] font-semibold leading-[1.2] tracking-[-0.01em] text-white">
-                    {{ item.chatTitle }}
-                  </p>
                   <span
-                    v-if="!item.isTest && item.accountNick"
-                    class="inline-flex max-w-[82px] shrink-0 items-center gap-1 truncate text-[11px] font-medium text-white/45"
+                    v-if="item.accountNick"
+                    class="inline-flex max-w-[116px] shrink-0 items-center truncate rounded-full border border-white/15 bg-white/[0.11] px-1.5 py-[1px] text-[10.5px] font-semibold text-white"
                   >
-                    <span class="text-white/30">·</span>
                     <span class="truncate">{{ item.accountNick }}</span>
                   </span>
+                  <p class="min-w-0 flex-1 truncate text-[14px] font-semibold leading-[1.2] tracking-[-0.01em] text-white">
+                    {{ item.chatTitle }}
+                  </p>
                 </div>
 
                 <div class="flex shrink-0 items-center gap-1.5">

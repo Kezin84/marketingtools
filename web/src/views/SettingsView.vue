@@ -42,6 +42,7 @@ import TelegramMediaGrid, { type MediaGridItem } from '@/components/common/Teleg
 import TelegramEditor from '@/components/composer/TelegramEditor.vue';
 import PaneResizer from '@/components/layout/PaneResizer.vue';
 import AutoReplySettingsPanel from '@/components/settings/AutoReplySettingsPanel.vue';
+import NotificationFormatPanel from '@/components/settings/NotificationFormatPanel.vue';
 import RingtonePicker from '@/components/settings/RingtonePicker.vue';
 import { buildUploadedMediaUrl, getWorkerBaseUrl, setWorkerBaseUrl } from '@/config/firebase';
 import { useAccountsStore } from '@/stores/accounts';
@@ -152,7 +153,7 @@ const sections = computed(() => [
       'Cài đặt TeleHub lên màn hình chính điện thoại (PWA) và kích hoạt Web Push / FCM để nhận tin nhắn kể cả khi khoá máy.',
     icon: Smartphone,
     iconBg: 'bg-sky-500/15 text-sky-400 ring-1 ring-sky-500/30',
-    keywords: 'pwa app điện thoại mobile push fcm vapid thông báo đẩy iphone android ios bộ chuông nhạc chuông âm thanh ringtone zalo telegram facebook messenger custom tự tải',
+    keywords: 'pwa app điện thoại mobile push fcm vapid thông báo đẩy iphone android ios bộ chuông nhạc chuông âm thanh ringtone zalo telegram facebook messenger custom tự tải định dạng format mẫu hiển thị ẩn nội dung riêng tư màn hình khóa inapp',
     badge: pwa.notificationPermission.value === 'granted' ? 'Bật' : null,
     badgeClass: 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30',
   },
@@ -926,6 +927,8 @@ async function handleSignOut() {
             </div>
 
             <RingtonePicker />
+
+            <NotificationFormatPanel />
 
             <!-- Firebase VAPID Key Card -->
             <div class="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/80 p-4 text-xs lg:p-5">

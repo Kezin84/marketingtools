@@ -31,6 +31,7 @@ import {
 import { buildSnippet, entitiesToTelegramHtml } from './formatHelper';
 import { extractMessageReactions } from './messageSender';
 import { invalidateReadReceiptsCache } from './readReceipts';
+import { formatExternalPushNotification } from '../utils/notificationFormat';
 
 const attachedClients = new WeakSet<TelegramClient>();
 /** Tracks conversations recently opened on Web UI so live replies appear even in unwatchlisted groups */
@@ -399,9 +400,22 @@ async function handleIncomingMessage(
       const prefix = isPrivate
         ? `[${accountNick}]${archiveTag} ${senderName}`
         : `[${accountNick}]${archiveTag} ${senderName} @ ${chatTitle}`;
+      const extPush = formatExternalPushNotification(settings.displayFormat, {
+        accountId,
+        isPrivate,
+        isArchived,
+        accountNick,
+        senderName,
+        chatTitle,
+        messageText: snippet,
+      });
       await dispatchPushNotification({
         title: prefix,
         body: snippet,
+        fcmTitle: extPush.title,
+        fcmBody: extPush.body,
+        fcmEnabled: extPush.enabled && !extPush.muted,
+        fcmTag: extPush.groupByChat ? convId : `${convId}_${Date.now()}`,
         conversationId: convId,
         accountId,
         accountNick,

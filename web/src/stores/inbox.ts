@@ -23,10 +23,17 @@ import type {
   AutoReplySettingsDoc,
   ConversationDoc,
   MessageDoc,
+  NotificationDisplaySettings,
   NotificationSettingsDoc,
   QuickReplyDoc,
 } from '@/types';
 import { dispatchWorkerCommand } from '@/utils/commands';
+import {
+  createDefaultNotificationDisplaySettings,
+  formatNotificationContent,
+  getEffectiveExternalFormat,
+  normalizeNotificationDisplaySettings,
+} from '@/utils/notificationFormat';
 import { DEFAULT_RINGTONE_ID, playRingtone } from '@/utils/sound';
 import {
   detectIsIos,
@@ -113,6 +120,7 @@ export const useInboxStore = defineStore('inbox', () => {
     alertBotToken: '',
     alertBotChatId: '',
     fcmVapidKey: '',
+    displayFormat: createDefaultNotificationDisplaySettings(),
   });
   const fcmStatus = ref<'idle' | 'enabled' | 'unsupported' | 'denied'>(
     typeof window !== 'undefined' && 'Notification' in window
@@ -268,9 +276,11 @@ export const useInboxStore = defineStore('inbox', () => {
     if (!unsubSettings) {
       unsubSettings = onSnapshot(doc(db, 'settings', 'notifications'), (snap) => {
         if (snap.exists()) {
+          const data = snap.data() as Partial<NotificationSettingsDoc>;
           notifSettings.value = {
             ...notifSettings.value,
-            ...(snap.data() as Partial<NotificationSettingsDoc>),
+            ...data,
+            displayFormat: normalizeNotificationDisplaySettings(data.displayFormat),
           };
           // Auto-register FCM token silently on already-permitted devices (e.g. installed PWA)
           const effectiveKey = getEffectiveVapidKey();
@@ -621,6 +631,11 @@ export const useInboxStore = defineStore('inbox', () => {
     // Respect per-chat/group mute AND master Archive mute
     if (isConversationMuted(c)) return;
 
+    const displayFmt = normalizeNotificationDisplaySettings(notifSettings.value.displayFormat);
+    const extFmt = getEffectiveExternalFormat(displayFmt);
+    const isAccountMutedInFormat = Boolean(displayFmt.byAccount?.[c.accountId]?.muted);
+    if (isAccountMutedInFormat) return;
+
     if (notifSettings.value.soundEnabled) {
       void playRingtone(notifSettings.value.ringtoneId);
     }
@@ -631,28 +646,47 @@ export const useInboxStore = defineStore('inbox', () => {
       !document.hidden && isOnInboxRoute && activeConversationId.value === c.id;
 
     // 1. In-app floating popup banner (works on Mobile/iOS/Android/Desktop without OS permission)
-    if (notifSettings.value.browserNotifEnabled && !document.hidden && !isViewingThisChat) {
-      useMessagePopupStore().pushFromConversation(c);
+    if (
+      notifSettings.value.browserNotifEnabled &&
+      displayFmt.inApp.enabled &&
+      !document.hidden &&
+      !isViewingThisChat
+    ) {
+      useMessagePopupStore().pushFromConversation(c, displayFmt);
     }
 
     // 2. OS / Browser / PWA system notification
     if (
       notifSettings.value.browserNotifEnabled &&
+      extFmt.enabled &&
       'Notification' in window &&
       Notification.permission === 'granted' &&
       (document.hidden || !isViewingThisChat)
     ) {
-      const title =
-        c.chatType === 'private'
-          ? `[${c.accountNick}] ${c.chatTitle}`
-          : `[${c.accountNick}] ${c.lastMessageSender} @ ${c.chatTitle}`;
-      void showSystemNotification({
-        title,
-        body: c.lastMessageText || 'Tin nhắn mới',
-        tag: c.id,
-        conversationId: c.id,
-        onClickFallback: () => selectConversation(c.id),
-      });
+      const formatted = formatNotificationContent(
+        extFmt,
+        {
+          accountId: c.accountId,
+          isPrivate: c.chatType === 'private',
+          isArchived: Boolean(c.archived),
+          accountNick: c.accountNick || c.accountId,
+          senderName: c.lastMessageSender || c.chatTitle || '',
+          chatTitle: c.chatTitle || 'Hội thoại mới',
+          messageText: c.lastMessageText || 'Tin nhắn mới',
+          unreadCount: c.unreadCount || 1,
+        },
+        'external',
+        displayFmt.byAccount
+      );
+      if (!formatted.muted) {
+        void showSystemNotification({
+          title: formatted.title,
+          body: formatted.body,
+          tag: extFmt.groupByChat ? c.id : `${c.id}_${Date.now()}`,
+          conversationId: c.id,
+          onClickFallback: () => selectConversation(c.id),
+        });
+      }
     }
   }
 
@@ -688,6 +722,17 @@ export const useInboxStore = defineStore('inbox', () => {
     await setDoc(doc(db, 'settings', 'notifications'), merged, { merge: true });
   }
 
+  /** Writes only the display format config so it never overwrites other notification rules. */
+  async function saveDisplayFormat(displayFormat: NotificationDisplaySettings): Promise<void> {
+    const normalized = normalizeNotificationDisplaySettings(displayFormat);
+    notifSettings.value = { ...notifSettings.value, displayFormat: normalized };
+    await setDoc(
+      doc(db, 'settings', 'notifications'),
+      { displayFormat: normalized },
+      { merge: true }
+    );
+  }
+
   /** Writes only the sound fields, so it can never overwrite settings that have not loaded yet. */
   async function saveSoundSettings(
     patch: Partial<Pick<NotificationSettingsDoc, 'ringtoneId' | 'soundEnabled'>>
@@ -713,8 +758,15 @@ export const useInboxStore = defineStore('inbox', () => {
   }
 
   async function sendTestNotification(): Promise<string> {
-    // Always show the in-app floating popup banner immediately (works on all mobile/desktop browsers)
-    useMessagePopupStore().pushTestPopup();
+    const displayFmt = normalizeNotificationDisplaySettings(notifSettings.value.displayFormat);
+    const extFmt = getEffectiveExternalFormat(displayFmt);
+    const firstAcc = useAccountsStore().orderedAccounts[0];
+
+    // Always show the in-app floating popup banner immediately using the user's configured format
+    useMessagePopupStore().pushTestPopup(
+      displayFmt,
+      firstAcc ? { id: firstAcc.id, nick: firstAcc.nick, color: firstAcc.color } : undefined
+    );
 
     if (!('Notification' in window)) {
       return 'Đã hiện popup nổi trong app! (Trình duyệt này chưa hỗ trợ thông báo đẩy hệ điều hành khi tắt app.)';
@@ -726,9 +778,24 @@ export const useInboxStore = defineStore('inbox', () => {
         return 'Đã hiện popup nổi trong app! (Chưa cấp quyền thông báo hệ điều hành cho trình duyệt.)';
       }
     }
+    const extPreview = formatNotificationContent(
+      extFmt,
+      {
+        accountId: firstAcc?.id,
+        isPrivate: true,
+        isArchived: false,
+        accountNick: firstAcc?.nick || 'Sale 1',
+        senderName: 'Minh Anh',
+        chatTitle: 'Minh Anh',
+        messageText: 'Thông báo tin nhắn Telegram trên thiết bị này đang hoạt động ổn định!',
+        unreadCount: 1,
+      },
+      'external',
+      displayFmt.byAccount
+    );
     const ok = await showSystemNotification({
-      title: 'TeleHub — Thử thông báo thành công',
-      body: 'Thông báo tin nhắn Telegram trên thiết bị này đang hoạt động ổn định!',
+      title: extPreview.title,
+      body: extPreview.body,
       tag: 'telehub-test-notif',
     });
     if (!ok) {
@@ -913,6 +980,7 @@ export const useInboxStore = defineStore('inbox', () => {
     removeLocalConversation,
     saveNotificationSettings,
     saveSoundSettings,
+    saveDisplayFormat,
     saveAutoReplySettings,
     getEffectiveVapidKey,
     saveVapidKey,

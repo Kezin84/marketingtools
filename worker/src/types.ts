@@ -164,6 +164,48 @@ export interface ScheduledCampaignDoc {
   updatedAt: number;
 }
 
+export type NotificationFormatPreset = 'full' | 'hide_content' | 'private' | 'custom';
+
+export interface NotificationFormatProfile {
+  preset: NotificationFormatPreset;
+  showAccountNick: boolean;
+  showSenderName: boolean;
+  showMessagePreview: boolean;
+  maxBodyLength: number;
+  maskedTitle: string;
+  maskedBody: string;
+  dmTitleTemplate: string;
+  groupTitleTemplate: string;
+  bodyTemplate: string;
+}
+
+export interface InAppNotificationFormat extends NotificationFormatProfile {
+  enabled: boolean;
+  durationSec: number;
+  showAvatar: boolean;
+  showAccountBadge: boolean;
+}
+
+export interface ExternalNotificationFormat extends NotificationFormatProfile {
+  enabled: boolean;
+  groupByChat: boolean;
+}
+
+export interface AccountNotificationOverride {
+  customLabel?: string;
+  emoji?: string;
+  muted?: boolean;
+  customMaskedTitle?: string;
+  customMaskedBody?: string;
+}
+
+export interface NotificationDisplaySettings {
+  syncBoth: boolean;
+  inApp: InAppNotificationFormat;
+  external: ExternalNotificationFormat;
+  byAccount?: Record<string, AccountNotificationOverride>;
+}
+
 export interface NotificationSettings {
   notifyDm: boolean;
   muteArchive: boolean;
@@ -176,6 +218,7 @@ export interface NotificationSettings {
   alertBotEnabled: boolean;
   alertBotToken?: string;
   alertBotChatId?: string;
+  displayFormat?: NotificationDisplaySettings;
 }
 
 export interface AutoReplyRuleConfig {

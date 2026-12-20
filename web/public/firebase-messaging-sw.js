@@ -30,12 +30,13 @@ messaging.onBackgroundMessage((payload) => {
   const title = data.title || 'TeleHub - Tin nhắn mới';
   const body = data.body || 'Bạn có tin nhắn mới trên Telegram';
   const convId = data.conversationId || '';
+  const tag = data.tag || convId || 'telehub-msg';
 
   return self.registration.showNotification(title, {
     body,
-    icon: '/icon-192.png',
-    badge: '/icon-192.png',
-    tag: convId || 'telehub-msg',
+    icon: '/icon-192.png?v=2',
+    badge: '/icon-192.png?v=2',
+    tag,
     renotify: true,
     vibrate: [120, 60, 120],
     data: {

@@ -9,7 +9,6 @@ import {
   PanelLeftOpen,
   PenSquare,
   Radar,
-  Send,
   Settings,
   Users,
   Wifi,
@@ -98,10 +97,14 @@ async function handleSignOut() {
     >
       <div class="flex min-w-0 items-center gap-2.5">
         <div
-          class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-sky-400 to-blue-600 text-white shadow-lg shadow-sky-500/20"
+          class="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white shadow-lg shadow-sky-500/20 ring-1 ring-white/15"
           title="TeleHub — Multi-Account Console"
         >
-          <Send class="h-4.5 w-4.5" />
+          <img
+            src="/icon-192.png?v=2"
+            alt="TeleHub"
+            class="h-full w-full object-cover"
+          />
         </div>
         <div v-if="!layoutStore.navCollapsed" class="min-w-0">
           <h1 class="truncate text-sm font-bold tracking-tight text-white">TeleHub</h1>

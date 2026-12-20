@@ -2,6 +2,10 @@ import fs from 'node:fs';
 import admin from 'firebase-admin';
 import { env } from '../config/env';
 import type { NotificationSettings } from '../types';
+import {
+  createDefaultNotificationDisplaySettings,
+  normalizeNotificationDisplaySettings,
+} from '../utils/notificationFormat';
 
 let initialized = false;
 
@@ -66,6 +70,7 @@ let cachedNotifSettings: NotificationSettings = {
   alertBotEnabled: Boolean(env.alertBotToken && env.alertBotChatId),
   alertBotToken: env.alertBotToken,
   alertBotChatId: env.alertBotChatId,
+  displayFormat: createDefaultNotificationDisplaySettings(),
 };
 
 let cachedFcmTokens: Array<{ id: string; token: string }> = [];
@@ -151,6 +156,7 @@ export function watchNotificationSettings(): () => void {
           alertBotEnabled: Boolean(data.alertBotEnabled ?? (env.alertBotToken && env.alertBotChatId)),
           alertBotToken: String(data.alertBotToken || env.alertBotToken || '').trim(),
           alertBotChatId: String(data.alertBotChatId || env.alertBotChatId || '').trim(),
+          displayFormat: normalizeNotificationDisplaySettings(data.displayFormat),
         };
       },
       (err) => {
@@ -168,6 +174,10 @@ let lastNoTokenWarnAt = 0;
 export async function dispatchPushNotification(params: {
   title: string;
   body: string;
+  fcmTitle?: string;
+  fcmBody?: string;
+  fcmEnabled?: boolean;
+  fcmTag?: string;
   conversationId: string;
   accountId: string;
   accountNick: string;
@@ -175,58 +185,63 @@ export async function dispatchPushNotification(params: {
   const db = getDb();
 
   // 1. Send FCM Web Push using RAM-cached tokens (0 Firestore reads per incoming message!)
-  try {
-    const tokens = cachedFcmTokens;
+  if (params.fcmEnabled !== false) {
+    try {
+      const tokens = cachedFcmTokens;
 
-    if (tokens.length === 0) {
-      if (Date.now() - lastNoTokenWarnAt > 5 * 60_000) {
-        lastNoTokenWarnAt = Date.now();
-        console.warn(
-          '[FCM] Chưa có thiết bị nào đăng ký trong collection fcm_tokens — bỏ qua Web Push nền.'
-        );
-      }
-    } else {
-      // Send a high-priority data-only Web Push message (no relative fcmOptions.link, which FCM HTTP v1 rejects,
-      // and no top-level notification block, so firebase-messaging-sw.js renders a single notification with click deep-link).
-      const response = await getMessaging().sendEachForMulticast({
-        tokens: tokens.map((t) => t.token),
-        data: {
-          title: params.title,
-          body: params.body,
-          conversationId: params.conversationId,
-          accountId: params.accountId,
-          accountNick: params.accountNick,
-          sentAt: String(Date.now()),
-        },
-        webpush: {
-          headers: {
-            Urgency: 'high',
-            TTL: '86400',
-          },
-        },
-      });
-
-      // Clean up expired/invalid tokens automatically and log any delivery failure
-      response.responses.forEach((res, idx) => {
-        if (!res.success) {
-          const code = res.error?.code || 'unknown';
-          const msg = res.error?.message || '';
-          console.warn(`[FCM] Gửi Push thất bại tới token ${tokens[idx].id.slice(0, 12)}...: ${code} — ${msg}`);
-          if (
-            code === 'messaging/registration-token-not-registered' ||
-            code === 'messaging/invalid-registration-token' ||
-            code === 'messaging/mismatched-credential'
-          ) {
-            db.collection('fcm_tokens').doc(tokens[idx].id).delete().catch(() => undefined);
-          }
+      if (tokens.length === 0) {
+        if (Date.now() - lastNoTokenWarnAt > 5 * 60_000) {
+          lastNoTokenWarnAt = Date.now();
+          console.warn(
+            '[FCM] Chưa có thiết bị nào đăng ký trong collection fcm_tokens — bỏ qua Web Push nền.'
+          );
         }
-      });
-    }
-  } catch (err) {
-    if (isQuotaError(err)) {
-      markFirestoreQuotaExceeded();
-    } else {
-      console.warn('[FCM] Push skipped/failed:', (err as Error).message);
+      } else {
+        // Send a high-priority data-only Web Push message (no relative fcmOptions.link, which FCM HTTP v1 rejects,
+        // and no top-level notification block, so firebase-messaging-sw.js renders a single notification with click deep-link).
+        const response = await getMessaging().sendEachForMulticast({
+          tokens: tokens.map((t) => t.token),
+          data: {
+            title: params.fcmTitle ?? params.title,
+            body: params.fcmBody ?? params.body,
+            tag: params.fcmTag || params.conversationId || 'telehub-msg',
+            conversationId: params.conversationId,
+            accountId: params.accountId,
+            accountNick: params.accountNick,
+            sentAt: String(Date.now()),
+          },
+          webpush: {
+            headers: {
+              Urgency: 'high',
+              TTL: '86400',
+            },
+          },
+        });
+
+        // Clean up expired/invalid tokens automatically and log any delivery failure
+        response.responses.forEach((res, idx) => {
+          if (!res.success) {
+            const code = res.error?.code || 'unknown';
+            const msg = res.error?.message || '';
+            console.warn(
+              `[FCM] Gửi Push thất bại tới token ${tokens[idx].id.slice(0, 12)}...: ${code} — ${msg}`
+            );
+            if (
+              code === 'messaging/registration-token-not-registered' ||
+              code === 'messaging/invalid-registration-token' ||
+              code === 'messaging/mismatched-credential'
+            ) {
+              db.collection('fcm_tokens').doc(tokens[idx].id).delete().catch(() => undefined);
+            }
+          }
+        });
+      }
+    } catch (err) {
+      if (isQuotaError(err)) {
+        markFirestoreQuotaExceeded();
+      } else {
+        console.warn('[FCM] Push skipped/failed:', (err as Error).message);
+      }
     }
   }
 

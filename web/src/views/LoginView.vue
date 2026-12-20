@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { Loader2, Lock, Mail, Send } from 'lucide-vue-next';
+import { Loader2, Lock, Mail } from 'lucide-vue-next';
 import { useAuthStore } from '@/stores/auth';
 import { useToastStore } from '@/stores/toast';
 
@@ -46,9 +46,13 @@ async function signInWithGoogle() {
     <div class="w-full max-w-md rounded-3xl border border-slate-800 bg-slate-900/90 p-7 shadow-2xl">
       <div class="mb-6 flex flex-col items-center text-center">
         <div
-          class="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-400 to-blue-600 text-white shadow-xl shadow-sky-500/20"
+          class="mb-3 flex h-14 w-14 items-center justify-center overflow-hidden rounded-2xl bg-white shadow-xl shadow-sky-500/20 ring-1 ring-white/15"
         >
-          <Send class="h-7 w-7" />
+          <img
+            src="/icon-192.png?v=2"
+            alt="TeleHub"
+            class="h-full w-full object-cover"
+          />
         </div>
         <h1 class="text-xl font-bold text-white">TeleHub Admin</h1>
         <p class="mt-1 text-xs text-slate-400">
