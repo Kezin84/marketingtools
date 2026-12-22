@@ -311,8 +311,8 @@ async function handleIncomingMessage(
   // Skip untargeted noisy chatter in unwatched groups to protect Firestore free quota
   if (!triggerReason) return;
 
-  // Avoid piling up 600s Firestore retries while quota cooldown is active
-  if (isFirestoreQuotaExceeded()) return;
+  // Outgoing messages never notify, so skip them early while quota cooldown is active
+  if (isOutgoing && isFirestoreQuotaExceeded()) return;
 
   const chat = await msg.getChat().catch(() => undefined);
   const sender = await msg.getSender().catch(() => undefined);
@@ -342,6 +342,57 @@ async function handleIncomingMessage(
     : triggerReason === 'reply' || triggerReason === 'mention' || triggerReason === 'keyword'
       ? 'mention_reply'
       : 'group';
+
+  // Push FIRST: must never wait for (or be blocked by) Firestore writes/quota
+  if (!isOutgoing) {
+    // Hard mute checks: per-chat mute OR master Archive mute suppresses all push/bot alerts
+    let shouldNotify = false;
+    if (!isMuted && !(isArchived && settings.muteArchive)) {
+      if (triggerReason === 'dm') {
+        shouldNotify = isArchived ? settings.notifyArchivedDm : settings.notifyDm;
+      } else if (triggerReason === 'reply') {
+        shouldNotify = settings.notifyGroupReply;
+      } else if (triggerReason === 'mention') {
+        shouldNotify = settings.notifyGroupMention;
+      } else if (triggerReason === 'keyword') {
+        shouldNotify = true;
+      } else if (triggerReason === 'watchlist') {
+        shouldNotify = isArchived
+          ? settings.notifyArchivedGroups
+          : settings.notifyWatchlistGroups;
+      }
+    }
+
+    if (shouldNotify) {
+      const archiveTag = isArchived ? ' [Archive]' : '';
+      const prefix = isPrivate
+        ? `[${accountNick}]${archiveTag} ${senderName}`
+        : `[${accountNick}]${archiveTag} ${senderName} @ ${chatTitle}`;
+      const extPush = formatExternalPushNotification(settings.displayFormat, {
+        accountId,
+        isPrivate,
+        isArchived,
+        accountNick,
+        senderName,
+        chatTitle,
+        messageText: snippet,
+      });
+      void dispatchPushNotification({
+        title: prefix,
+        body: snippet,
+        fcmTitle: extPush.title,
+        fcmBody: extPush.body,
+        fcmEnabled: extPush.enabled && !extPush.muted,
+        fcmTag: extPush.groupByChat ? convId : `${convId}_${Date.now()}`,
+        conversationId: convId,
+        accountId,
+        accountNick,
+      }).catch((err) => console.warn('[Push] Lỗi gửi thông báo:', (err as Error).message));
+    }
+  }
+
+  // Avoid piling up 600s Firestore retries while quota cooldown is active
+  if (isFirestoreQuotaExceeded()) return;
 
   const convRef = db.collection('conversations').doc(convId);
   const msgRef = convRef.collection('messages').doc(String(msg.id));
@@ -417,53 +468,6 @@ async function handleIncomingMessage(
       { merge: true }
     ),
   ]);
-
-  if (!isOutgoing) {
-    // Hard mute checks: per-chat mute OR master Archive mute suppresses all push/bot alerts
-    let shouldNotify = false;
-    if (!isMuted && !(isArchived && settings.muteArchive)) {
-      if (triggerReason === 'dm') {
-        shouldNotify = isArchived ? settings.notifyArchivedDm : settings.notifyDm;
-      } else if (triggerReason === 'reply') {
-        shouldNotify = settings.notifyGroupReply;
-      } else if (triggerReason === 'mention') {
-        shouldNotify = settings.notifyGroupMention;
-      } else if (triggerReason === 'keyword') {
-        shouldNotify = true;
-      } else if (triggerReason === 'watchlist') {
-        shouldNotify = isArchived
-          ? settings.notifyArchivedGroups
-          : settings.notifyWatchlistGroups;
-      }
-    }
-
-    if (shouldNotify) {
-      const archiveTag = isArchived ? ' [Archive]' : '';
-      const prefix = isPrivate
-        ? `[${accountNick}]${archiveTag} ${senderName}`
-        : `[${accountNick}]${archiveTag} ${senderName} @ ${chatTitle}`;
-      const extPush = formatExternalPushNotification(settings.displayFormat, {
-        accountId,
-        isPrivate,
-        isArchived,
-        accountNick,
-        senderName,
-        chatTitle,
-        messageText: snippet,
-      });
-      await dispatchPushNotification({
-        title: prefix,
-        body: snippet,
-        fcmTitle: extPush.title,
-        fcmBody: extPush.body,
-        fcmEnabled: extPush.enabled && !extPush.muted,
-        fcmTag: extPush.groupByChat ? convId : `${convId}_${Date.now()}`,
-        conversationId: convId,
-        accountId,
-        accountNick,
-      });
-    }
-  }
 }
 
 export async function fetchChatHistoryToFirestore(

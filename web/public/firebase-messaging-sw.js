@@ -1,6 +1,9 @@
 /* eslint-disable no-undef */
-importScripts('https://www.gstatic.com/firebasejs/11.1.0/firebase-app-compat.js');
-importScripts('https://www.gstatic.com/firebasejs/11.1.0/firebase-messaging-compat.js');
+// KHÔNG import firebase-messaging ở đây: SDK của Firebase bỏ qua showNotification khi app đang mở,
+// iOS coi đó là "silent push" và thu hồi quyền nhận sau vài lần. getToken() ở trang web vẫn chạy bình thường.
+const UA = self.navigator.userAgent || '';
+const IS_APPLE_WEBKIT =
+  /iPhone|iPad|iPod/.test(UA) || (/Macintosh/.test(UA) && !/Chrome|Chromium|Firefox|Edg/.test(UA));
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -10,33 +13,28 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(self.clients.claim());
 });
 
-firebase.initializeApp({
-  apiKey: 'AIzaSyDU-w0IT2C5ucG28EQGVWJffjlsm23agpo',
-  authDomain: 'marketingtool-9b258.firebaseapp.com',
-  projectId: 'marketingtool-9b258',
-  storageBucket: 'marketingtool-9b258.firebasestorage.app',
-  messagingSenderId: '685301782628',
-  appId: '1:685301782628:web:e11ea3f6e7b2c63ccee771',
-});
+async function handlePush(event) {
+  let payload = {};
+  try {
+    payload = event.data ? event.data.json() : {};
+  } catch {
+    // Payload lỗi vẫn phải hiện thông báo mặc định bên dưới
+  }
 
-const messaging = firebase.messaging();
-
-messaging.onBackgroundMessage((payload) => {
-  // If payload already carries a top-level `notification` object, Firebase SW SDK
-  // already displayed it automatically before invoking onBackgroundMessage.
-  if (payload.notification) return;
+  // Trình duyệt khác Safari: app đang mở thì để popup trong app lo, tránh báo 2 lần
+  if (!IS_APPLE_WEBKIT) {
+    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    if (windows.some((c) => c.visibilityState === 'visible')) return;
+  }
 
   const data = payload.data || {};
-  const title = data.title || 'TeleHub - Tin nhắn mới';
-  const body = data.body || 'Bạn có tin nhắn mới trên Telegram';
+  const notif = payload.notification || {};
   const convId = data.conversationId || '';
-  const tag = data.tag || convId || 'telehub-msg';
-
-  return self.registration.showNotification(title, {
-    body,
+  await self.registration.showNotification(data.title || notif.title || 'TeleHub - Tin nhắn mới', {
+    body: data.body || notif.body || 'Bạn có tin nhắn mới trên Telegram',
     icon: '/icon-192.png?v=2',
     badge: '/icon-192.png?v=2',
-    tag,
+    tag: data.tag || convId || 'telehub-msg',
     renotify: true,
     vibrate: [120, 60, 120],
     data: {
@@ -44,6 +42,10 @@ messaging.onBackgroundMessage((payload) => {
       url: convId ? `/inbox?conv=${encodeURIComponent(convId)}` : '/inbox',
     },
   });
+}
+
+self.addEventListener('push', (event) => {
+  event.waitUntil(handlePush(event));
 });
 
 self.addEventListener('notificationclick', (event) => {

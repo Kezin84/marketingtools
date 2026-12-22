@@ -5,6 +5,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDocFromServer,
   limit,
   onSnapshot,
   orderBy,
@@ -36,6 +37,7 @@ import {
 } from '@/utils/notificationFormat';
 import { DEFAULT_RINGTONE_ID, playRingtone } from '@/utils/sound';
 import {
+  detectIsAppleWebKit,
   detectIsIos,
   detectIsStandalone,
   refreshNotificationPermission,
@@ -44,6 +46,9 @@ import {
 } from '@/utils/pwa';
 
 const VAPID_STORAGE_KEY = 'telehub_fcm_vapid_key';
+const FCM_DOC_KEY = 'telehub_fcm_doc_id';
+const FCM_WRITTEN_AT_KEY = 'telehub_fcm_written_at';
+const FCM_RECHECK_GAP_MS = 5 * 60 * 1000;
 
 export function createDefaultAutoReplyRule(): AutoReplyRuleConfig {
   return {
@@ -145,6 +150,7 @@ export const useInboxStore = defineStore('inbox', () => {
   let initialConvsLoaded = false;
   let fcmSyncInFlight = false;
   let lastSyncedVapidKey = '';
+  let lastFcmCheckAt = 0;
   const lastSeenTimestamps = new Map<string, number>();
 
   function isChatMutedOnly(c: Pick<ConversationDoc, 'muted' | 'muteUntil'>): boolean {
@@ -285,14 +291,16 @@ export const useInboxStore = defineStore('inbox', () => {
           // Auto-register FCM token silently on already-permitted devices (e.g. installed PWA)
           const effectiveKey = getEffectiveVapidKey();
           if (effectiveKey && (!fcmTokenRegistered.value || lastSyncedVapidKey !== effectiveKey)) {
-            void syncFcmTokenSilently(effectiveKey);
+            void recheckFcmToken(true);
           }
         }
       });
     }
 
     // Attempt early silent FCM token sync if permission was already granted and VAPID key is cached locally
-    void syncFcmTokenSilently();
+    void recheckFcmToken(true);
+    document.addEventListener('visibilitychange', onAppVisible);
+    window.addEventListener('pageshow', onAppVisible);
 
     if (!unsubAutoReply) {
       unsubAutoReply = onSnapshot(doc(db, 'settings', 'auto_reply'), (snap) => {
@@ -342,6 +350,8 @@ export const useInboxStore = defineStore('inbox', () => {
   }
 
   function stop(): void {
+    document.removeEventListener('visibilitychange', onAppVisible);
+    window.removeEventListener('pageshow', onAppVisible);
     unsubConvs?.();
     unsubConvs = null;
     unsubPinned?.();
@@ -661,6 +671,8 @@ export const useInboxStore = defineStore('inbox', () => {
       extFmt.enabled &&
       'Notification' in window &&
       Notification.permission === 'granted' &&
+      // Trên Safari/iOS, Service Worker đã tự hiện thông báo push, hiện thêm ở đây sẽ bị báo 2 lần
+      !(detectIsAppleWebKit() && fcmTokenRegistered.value) &&
       (document.hidden || !isViewingThisChat)
     ) {
       const formatted = formatNotificationContent(
@@ -833,17 +845,27 @@ export const useInboxStore = defineStore('inbox', () => {
       : /Android/i.test(navigator.userAgent)
         ? 'android'
         : 'desktop';
-    await setDoc(
-      doc(db, 'fcm_tokens', docId),
-      {
-        token,
-        platform,
-        standalone: detectIsStandalone(),
-        userAgent: navigator.userAgent.slice(0, 140),
-        updatedAt: Date.now(),
-      },
-      { merge: true }
-    );
+    const prevDocId = localStorage.getItem(FCM_DOC_KEY) || '';
+    const writtenAt = Number(localStorage.getItem(FCM_WRITTEN_AT_KEY) || 0);
+    // Chỉ ghi Firestore khi token đổi hoặc quá 24h, đỡ tốn hạn mức miễn phí
+    if (prevDocId !== docId || Date.now() - writtenAt > 24 * 60 * 60 * 1000) {
+      await setDoc(
+        doc(db, 'fcm_tokens', docId),
+        {
+          token,
+          platform,
+          standalone: detectIsStandalone(),
+          userAgent: navigator.userAgent.slice(0, 140),
+          updatedAt: Date.now(),
+        },
+        { merge: true }
+      );
+      localStorage.setItem(FCM_DOC_KEY, docId);
+      localStorage.setItem(FCM_WRITTEN_AT_KEY, String(Date.now()));
+      if (prevDocId && prevDocId !== docId) {
+        void deleteDoc(doc(db, 'fcm_tokens', prevDocId)).catch(() => undefined);
+      }
+    }
     fcmTokenRegistered.value = true;
     fcmStatus.value = 'enabled';
     fcmLastError.value = '';
@@ -868,6 +890,43 @@ export const useInboxStore = defineStore('inbox', () => {
       fcmTokenRegistered.value = false;
       fcmLastError.value = (err as Error)?.message || String(err);
       return false;
+    } finally {
+      fcmSyncInFlight = false;
+    }
+  }
+
+  function onAppVisible(): void {
+    if (!document.hidden) void recheckFcmToken();
+  }
+
+  /** Mỗi lần mở lại app: kiểm tra đăng ký push còn sống không, mất thì tự đăng ký lại. */
+  async function recheckFcmToken(force = false): Promise<void> {
+    if (fcmSyncInFlight || typeof window === 'undefined') return;
+    if (!force && Date.now() - lastFcmCheckAt < FCM_RECHECK_GAP_MS) return;
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    if (detectIsIos() && !detectIsStandalone()) return;
+    const vapidKey = getEffectiveVapidKey();
+    if (!vapidKey) return;
+
+    fcmSyncInFlight = true;
+    lastFcmCheckAt = Date.now();
+    try {
+      const savedDocId = localStorage.getItem(FCM_DOC_KEY);
+      if (savedDocId) {
+        const snap = await getDocFromServer(doc(db, 'fcm_tokens', savedDocId)).catch(() => null);
+        if (snap && !snap.exists()) {
+          // Worker đã xoá token vì FCM báo chết: huỷ subscription cũ để getToken() cấp token mới
+          const reg = await registerAppServiceWorker();
+          const sub = await reg?.pushManager.getSubscription();
+          await sub?.unsubscribe();
+          localStorage.removeItem(FCM_DOC_KEY);
+        }
+      }
+      // getToken() tự tạo lại subscription nếu iOS đã thu hồi
+      await registerFcmTokenWithVapid(vapidKey);
+    } catch (err) {
+      fcmTokenRegistered.value = false;
+      fcmLastError.value = (err as Error)?.message || String(err);
     } finally {
       fcmSyncInFlight = false;
     }
@@ -907,6 +966,7 @@ export const useInboxStore = defineStore('inbox', () => {
     }
 
     try {
+      localStorage.removeItem(FCM_WRITTEN_AT_KEY); // Bấm bật tay thì luôn ghi lại token
       await registerFcmTokenWithVapid(vapidKey);
       return 'Đã kích hoạt Push nền (FCM) thành công! Điện thoại sẽ nhận thông báo tin nhắn kể cả khi thoát app hoặc khóa màn hình.';
     } catch (err) {

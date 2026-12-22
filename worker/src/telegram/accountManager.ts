@@ -124,7 +124,7 @@ class AccountManager {
     const transport = this.buildTransport(account.proxy);
     const client = new TelegramClient(session, account.apiId, account.apiHash, {
       connectionRetries: 5,
-      reconnectRetries: 20,
+      reconnectRetries: Infinity,
       timeout: 15,
       deviceModel: account.deviceModel || 'Desktop',
       systemVersion: account.systemVersion || 'Windows 11',
@@ -238,6 +238,7 @@ class AccountManager {
       throw new Error(`Tài khoản ${acc.nick} chưa có session. Vui lòng đăng nhập OTP.`);
     }
 
+    this.manualOffline.delete(accountId);
     await this.disconnectAccount(accountId, false);
     await this.pushPublicDoc(accountId, {
       status: 'connecting',
@@ -247,7 +248,19 @@ class AccountManager {
     const client = this.createClient(acc);
     try {
       await client.connect();
-      const authorized = await client.checkAuthorization();
+      // Do NOT use client.checkAuthorization(): it returns false on ANY error, including network drops.
+      let authorized = true;
+      try {
+        await client.invoke(new Api.updates.GetState());
+      } catch (err) {
+        const reason = String(
+          (err as { errorMessage?: string }).errorMessage || (err as Error).message || ''
+        );
+        if (!/AUTH_KEY_(UNREGISTERED|INVALID|DUPLICATED)|SESSION_(REVOKED|EXPIRED|PASSWORD_NEEDED)|USER_DEACTIVATED/.test(reason)) {
+          throw err; // Temporary problem: keep the saved session, watchdog will retry
+        }
+        authorized = false;
+      }
       if (!authorized) {
         await client.disconnect().catch(() => undefined);
         localVault.updateSession(accountId, '');
@@ -272,6 +285,7 @@ class AccountManager {
       }
       return client;
     } catch (err) {
+      if (this.clients.get(accountId) === client) this.clients.delete(accountId);
       await client.disconnect().catch(() => undefined);
       await this.pushPublicDoc(accountId, {
         status: 'error',
@@ -288,6 +302,7 @@ class AccountManager {
       await existing.disconnect().catch(() => undefined);
     }
     if (updateDoc) {
+      this.manualOffline.add(accountId); // User pressed "disconnect": watchdog must not reconnect it
       await this.pushPublicDoc(accountId, {
         status: 'offline',
       });
@@ -605,6 +620,39 @@ class AccountManager {
     return this.syncAllProfilesInternal(true);
   }
 
+  private manualOffline = new Set<string>();
+  private watchdogTimer: NodeJS.Timeout | null = null;
+  private watchdogBusy = false;
+
+  /** Retries accounts that failed to connect (e.g. phone booted before Wi-Fi was ready). */
+  startConnectionWatchdog(intervalMs = 2 * 60 * 1000): void {
+    if (this.watchdogTimer) return;
+    this.watchdogTimer = setInterval(() => void this.runWatchdogOnce(), intervalMs);
+  }
+
+  stopConnectionWatchdog(): void {
+    if (this.watchdogTimer) clearInterval(this.watchdogTimer);
+    this.watchdogTimer = null;
+  }
+
+  async runWatchdogOnce(): Promise<void> {
+    if (this.watchdogBusy) return;
+    this.watchdogBusy = true;
+    try {
+      for (const acc of localVault.getAll()) {
+        if (!acc.sessionString || this.clients.has(acc.id)) continue;
+        if (this.manualOffline.has(acc.id) || this.pendingAuth.has(acc.id)) continue;
+        console.log(`[Watchdog] Thử nối lại ${acc.nick}...`);
+        await this.connectAccount(acc.id).catch((err) => {
+          console.warn(`[Watchdog] ${acc.nick} chưa nối được:`, (err as Error).message);
+        });
+        await delay(1500);
+      }
+    } finally {
+      this.watchdogBusy = false;
+    }
+  }
+
   private profileRefreshTimer: NodeJS.Timeout | null = null;
 
   startPeriodicProfileSync(intervalMs = 4 * 60 * 60 * 1000): void {
@@ -787,6 +835,7 @@ class AccountManager {
   }
 
   async shutdownAll(): Promise<void> {
+    this.stopConnectionWatchdog();
     this.stopPeriodicProfileSync();
     for (const id of Array.from(this.pendingAuth.keys())) {
       await this.cancelAuth(id);

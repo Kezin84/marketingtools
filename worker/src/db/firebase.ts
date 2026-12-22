@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import admin from 'firebase-admin';
 import { env } from '../config/env';
 import type { NotificationSettings } from '../types';
@@ -105,8 +106,17 @@ export function isFirestoreQuotaExceeded(): boolean {
   return Date.now() < firestoreQuotaExceededUntil;
 }
 
+const fcmTokensFile = path.join(env.dataDir, 'fcm-tokens.json');
+
 export function watchFcmTokens(): () => void {
   const db = getDb();
+  // Warm start from disk so push still works when Firestore quota is exhausted at boot
+  try {
+    const saved = JSON.parse(fs.readFileSync(fcmTokensFile, 'utf8'));
+    if (Array.isArray(saved)) cachedFcmTokens = saved;
+  } catch {
+    // No cache yet
+  }
   let lastLoggedCount = -1;
   return db.collection('fcm_tokens').onSnapshot(
     (snap) => {
@@ -114,6 +124,11 @@ export function watchFcmTokens(): () => void {
       cachedFcmTokens = snap.docs
         .map((d) => ({ id: d.id, token: String(d.data().token || '') }))
         .filter((t) => t.token.length > 10);
+      try {
+        fs.writeFileSync(fcmTokensFile, JSON.stringify(cachedFcmTokens), { mode: 0o600 });
+      } catch {
+        // Ignore transient disk write errors
+      }
       if (cachedFcmTokens.length !== lastLoggedCount) {
         lastLoggedCount = cachedFcmTokens.length;
         console.log(`[FCM] Đang theo dõi ${cachedFcmTokens.length} thiết bị nhận Web Push nền.`);

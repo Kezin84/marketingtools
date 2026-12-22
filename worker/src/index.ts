@@ -176,6 +176,7 @@ async function main(): Promise<void> {
   // 8. Connect saved Telegram accounts gently (staggered) & start recurring schedulers
   await accountManager.connectSavedAccountsStaggered();
   accountManager.startPeriodicProfileSync();
+  accountManager.startConnectionWatchdog();
   void updateHeartbeat(true);
   startRecurringScheduler();
   startCrmReminderScheduler();

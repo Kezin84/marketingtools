@@ -29,6 +29,13 @@ export function detectIsIos(): boolean {
   return isAppleTouch || isIpadOs;
 }
 
+/** Safari (Mac) + mọi trình duyệt trên iPhone/iPad: Service Worker luôn tự hiện thông báo push. */
+export function detectIsAppleWebKit(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return detectIsIos() || (/Macintosh/.test(ua) && !/Chrome|Chromium|Firefox|Edg/.test(ua));
+}
+
 export function detectIsAndroid(): boolean {
   if (typeof navigator === 'undefined') return false;
   return /Android/i.test(navigator.userAgent || '');
