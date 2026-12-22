@@ -294,7 +294,7 @@ export interface CampaignLogDoc {
 
 export interface PostTemplateDoc {
   id: string;
-  kind?: 'template' | 'posting_script';
+  kind?: 'template' | 'posting_script' | 'story_script';
   title: string;
   category: string;
   /** Optional account ID when saved specifically for one nick */
@@ -682,10 +682,66 @@ export type StoryPrivacyMode = 'all' | 'contacts' | 'close_friends';
 export type StoryContentMode = 'shared' | 'pool' | 'per_account';
 export type StoryPoolStrategy = 'round_robin' | 'random';
 
+export interface StoryScriptItem {
+  id: string;
+  label?: string;
+  media: MediaAttachment;
+  captionHtml: string;
+  ctaUrl?: string | null;
+}
+
 export interface StoryAccountOverride {
   media?: MediaAttachment | null;
   captionHtml?: string | null;
   ctaUrl?: string | null;
+  /** Optional multi-story script rotated across scheduled runs for this account */
+  scriptItems?: StoryScriptItem[];
+}
+
+export interface StoryScriptScheduleConfig {
+  mode: 'daily' | 'weekly' | 'interval' | 'once';
+  slotMode: 'single' | 'interval_slots' | 'multi';
+  timeOfDay: string;
+  multiTimes: string[];
+  slotStartTime: string;
+  slotEndTime: string;
+  slotRepeatValue: number;
+  slotRepeatUnit: 'minutes' | 'hours';
+  daysOfWeek: number[];
+  intervalValue: number;
+  intervalUnit: 'minutes' | 'hours';
+  intervalStartTime?: string;
+  endDaysSpan?: number | null;
+}
+
+/**
+ * Saved Story Script (Kịch bản đăng Story) inside StoriesView:
+ * stores selected accounts + Story content / multi-story rotation + schedule settings.
+ */
+export interface StoryScriptDoc {
+  id: string;
+  kind: 'story_script';
+  name: string;
+  /** Optional account ID this script belongs to (null = multi-nick / shared) */
+  accountId?: string | null;
+  accountIds: string[];
+  contentMode: StoryContentMode;
+  scriptItems: StoryScriptItem[];
+  scriptRotationMode: 'round_robin' | 'random';
+  mediaPool?: MediaAttachment[];
+  poolStrategy?: StoryPoolStrategy;
+  perAccountContent?: Record<string, StoryAccountOverride>;
+  captionHtml: string;
+  ctaUrl?: string | null;
+  privacyMode: StoryPrivacyMode;
+  periodHours: 6 | 12 | 24 | 48;
+  pinned: boolean;
+  noforwards: boolean;
+  delayMinSec: number;
+  delayMaxSec: number;
+  shuffleAccounts: boolean;
+  scheduleConfig: StoryScriptScheduleConfig;
+  updatedAt: number;
 }
 
 export interface StoryCapabilityInfo {
@@ -750,6 +806,9 @@ export interface StoryBatchDoc {
   mediaPool?: MediaAttachment[];
   poolStrategy?: StoryPoolStrategy;
   perAccountContent?: Record<string, StoryAccountOverride>;
+  /** Optional multi-story script rotated across accounts or scheduled runs */
+  scriptItems?: StoryScriptItem[];
+  scriptRotationMode?: 'round_robin' | 'random';
   captionHtml: string;
   privacyMode: StoryPrivacyMode;
   periodHours: 6 | 12 | 24 | 48;
@@ -781,6 +840,9 @@ export interface StoryScheduleDoc {
   mediaPool?: MediaAttachment[];
   poolStrategy?: StoryPoolStrategy;
   perAccountContent?: Record<string, StoryAccountOverride>;
+  /** Optional multi-story script rotated across accounts or scheduled runs */
+  scriptItems?: StoryScriptItem[];
+  scriptRotationMode?: 'round_robin' | 'random';
   captionHtml: string;
   privacyMode: StoryPrivacyMode;
   periodHours: 6 | 12 | 24 | 48;
@@ -791,8 +853,16 @@ export interface StoryScheduleDoc {
   delayMaxSec: number;
   shuffleAccounts: boolean;
   timeOfDay?: string;
+  /** Multiple daily HH:mm slots (e.g. generated from 1 start time + repeat interval) */
+  timeSlots?: string[];
   daysOfWeek?: number[];
   intervalMinutes?: number;
+  /** Optional inclusive start date YYYY-MM-DD in schedule timezone */
+  startDate?: string | null;
+  /** Optional inclusive end date YYYY-MM-DD in schedule timezone (auto-stops after endDate) */
+  endDate?: string | null;
+  /** Cursor index for round_robin rotation across scheduled runs */
+  scriptNextIndex?: number;
   timezone: string;
   nextRunAt: number | null;
   lastRunAt?: number | null;

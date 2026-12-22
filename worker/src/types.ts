@@ -490,10 +490,20 @@ export type StoryPrivacyMode = 'all' | 'contacts' | 'close_friends';
 export type StoryContentMode = 'shared' | 'pool' | 'per_account';
 export type StoryPoolStrategy = 'round_robin' | 'random';
 
+export interface StoryScriptItem {
+  id: string;
+  label?: string;
+  media: MediaAttachment;
+  captionHtml: string;
+  ctaUrl?: string | null;
+}
+
 export interface StoryAccountOverride {
   media?: MediaAttachment | null;
   captionHtml?: string | null;
   ctaUrl?: string | null;
+  /** Optional multi-story script rotated across scheduled runs for this account */
+  scriptItems?: StoryScriptItem[];
 }
 
 export interface StoryCapabilityInfo {
@@ -558,6 +568,9 @@ export interface StoryBatchDoc {
   mediaPool?: MediaAttachment[];
   poolStrategy?: StoryPoolStrategy;
   perAccountContent?: Record<string, StoryAccountOverride>;
+  /** Optional multi-story script rotated across accounts or scheduled runs */
+  scriptItems?: StoryScriptItem[];
+  scriptRotationMode?: 'round_robin' | 'random';
   captionHtml: string;
   privacyMode: StoryPrivacyMode;
   periodHours: 6 | 12 | 24 | 48;
@@ -589,6 +602,9 @@ export interface StoryScheduleDoc {
   mediaPool?: MediaAttachment[];
   poolStrategy?: StoryPoolStrategy;
   perAccountContent?: Record<string, StoryAccountOverride>;
+  /** Optional multi-story script rotated across accounts or scheduled runs */
+  scriptItems?: StoryScriptItem[];
+  scriptRotationMode?: 'round_robin' | 'random';
   captionHtml: string;
   privacyMode: StoryPrivacyMode;
   periodHours: 6 | 12 | 24 | 48;
@@ -599,8 +615,16 @@ export interface StoryScheduleDoc {
   delayMaxSec: number;
   shuffleAccounts: boolean;
   timeOfDay?: string;
+  /** Multiple daily HH:mm slots (e.g. generated from 1 start time + repeat interval) */
+  timeSlots?: string[];
   daysOfWeek?: number[];
   intervalMinutes?: number;
+  /** Optional inclusive start date YYYY-MM-DD in schedule timezone */
+  startDate?: string | null;
+  /** Optional inclusive end date YYYY-MM-DD in schedule timezone (auto-stops after endDate) */
+  endDate?: string | null;
+  /** Cursor index for round_robin rotation across scheduled runs */
+  scriptNextIndex?: number;
   timezone: string;
   nextRunAt: number | null;
   lastRunAt?: number | null;
@@ -975,6 +999,7 @@ export interface CommandDoc {
     | 'control_story_batch'
     | 'save_story_schedule'
     | 'delete_story_schedule'
+    | 'run_story_schedule_now'
     | 'fetch_account_stories'
     | 'delete_account_story'
     | 'toggle_pin_story'

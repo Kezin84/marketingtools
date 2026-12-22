@@ -2,7 +2,13 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import {
+  AlertCircle,
+  ArrowLeft,
+  ArrowRight,
+  BookmarkCheck,
   CalendarClock,
+  CalendarRange,
+  Check,
   CheckCircle2,
   Clock,
   Copy,
@@ -16,17 +22,21 @@ import {
   Maximize2,
   MessageCircle,
   Pause,
+  PenSquare,
   Pin,
   PinOff,
   Play,
   Plus,
   RefreshCw,
+  Repeat,
   RotateCcw,
+  Save,
   ShieldCheck,
   Shuffle,
   SlidersHorizontal,
   Sparkles,
   Square,
+  Timer,
   Trash2,
   Upload,
   UserCheck,
@@ -45,6 +55,7 @@ import {
 import { useAccountsStore } from '@/stores/accounts';
 import { useConfirmStore } from '@/stores/confirm';
 import { useInboxStore } from '@/stores/inbox';
+import { useSchedulesStore } from '@/stores/schedules';
 import { useStoriesStore } from '@/stores/stories';
 import { useToastStore } from '@/stores/toast';
 import type {
@@ -54,17 +65,37 @@ import type {
   StoryContentMode,
   StoryPoolStrategy,
   StoryPrivacyMode,
+  StoryScheduleDoc,
+  StoryScriptDoc,
+  StoryScriptItem,
+  StoryScriptScheduleConfig,
   StoryViewerItem,
 } from '@/types';
 import { dispatchWorkerCommand } from '@/utils/commands';
+import {
+  addDaysToYmd,
+  diffDaysInclusive,
+  formatYmdVN,
+  todayLocalDateInput,
+} from '@/utils/composerDraft';
+import {
+  createDefaultStoryScheduleConfig,
+  describeStoryScheduleSummary,
+  describeStoryScriptSchedule,
+  getStoryEffectiveTimeSlots,
+  getStoryIntervalMinutes,
+  getStorySlotGeneratedTimes,
+} from '@/utils/storyScript';
 
 type StoryFrameMode = 'fit_blur' | 'cover' | 'original';
 type StoryBgStyle = 'blur' | 'dark' | 'gradient';
 
 interface StoryDraftSlot {
   id: string;
+  label: string;
   file: File | null;
   objectUrl: string;
+  remoteUrl: string;
   isVideo: boolean;
   width: number;
   height: number;
@@ -84,11 +115,15 @@ interface StoryDraftSlot {
   lastUploadedKey: string;
 }
 
-function createDraftSlot(id: string): StoryDraftSlot {
+let slotUidSeq = 1;
+function createDraftSlot(idPrefix = 'slot', label = ''): StoryDraftSlot {
+  slotUidSeq += 1;
   return reactive<StoryDraftSlot>({
-    id,
+    id: `${idPrefix}_${Date.now()}_${slotUidSeq}`,
+    label,
     file: null,
     objectUrl: '',
+    remoteUrl: '',
     isVideo: false,
     width: 0,
     height: 0,
@@ -111,6 +146,7 @@ function createDraftSlot(id: string): StoryDraftSlot {
 
 const router = useRouter();
 const accountsStore = useAccountsStore();
+const schedulesStore = useSchedulesStore();
 const storiesStore = useStoriesStore();
 const inboxStore = useInboxStore();
 const confirmModal = useConfirmStore();
@@ -118,6 +154,7 @@ const toast = useToastStore();
 
 const activeTab = ref<'post' | 'schedules' | 'live'>('post');
 const idToken = ref('');
+const imageLoadTick = ref(0);
 const nowTick = ref(Date.now());
 let tickTimer: number | null = null;
 
@@ -125,6 +162,7 @@ let tickTimer: number | null = null;
 const batchName = ref('');
 const selectedAccountIds = ref<string[]>([]);
 const contentMode = ref<StoryContentMode>('shared');
+const scriptRotationMode = ref<'round_robin' | 'random'>('round_robin');
 const poolStrategy = ref<StoryPoolStrategy>('round_robin');
 const privacyMode = ref<StoryPrivacyMode>('all');
 const periodHours = ref<6 | 12 | 24 | 48>(24);
@@ -135,11 +173,15 @@ const delayMaxSec = ref(75);
 const shuffleAccounts = ref(true);
 const submitting = ref(false);
 
-// Unified Story Draft Slots for all 3 modes
-const sharedSlot = createDraftSlot('shared');
+// Unified Story Draft Slots for all 3 modes (shared & per_account support multi-story scripts!)
+const sharedSlots = ref<StoryDraftSlot[]>([createDraftSlot('shared')]);
+const activeSharedIdx = ref(0);
 const poolSlots = ref<StoryDraftSlot[]>([]);
 const activePoolIdx = ref(0);
-const perAccountSlots = reactive<Record<string, StoryDraftSlot>>({});
+const poolCaptionHtml = ref('');
+const poolCtaUrl = ref('');
+const perAccountSlotLists = reactive<Record<string, StoryDraftSlot[]>>({});
+const perAccountActiveIdx = reactive<Record<string, number>>({});
 const editingAccountId = ref('');
 
 // Loaded HTMLImageElement cache keyed by slot.id
@@ -166,13 +208,53 @@ let dragStartXVal = 0;
 let dragStartYVal = 0;
 let dragTargetCanvas: HTMLCanvasElement | null = null;
 
-// Schedule form mode
-const scheduleMode = ref<'daily' | 'weekly' | 'interval' | 'once'>('daily');
-const scheduleTime = ref('09:00');
-const scheduleDays = ref<number[]>([1, 2, 3, 4, 5, 6]);
-const scheduleIntervalMins = ref(360);
+// Schedule form config (matching ComposerView recurring scheduling)
+const editingScheduleId = ref<string | null>(null);
+const scheduleConfig = reactive<StoryScriptScheduleConfig>(createDefaultStoryScheduleConfig());
+const scheduleStartDate = ref(todayLocalDateInput());
+const scheduleEndDate = ref('');
 const scheduleOnceAt = ref('');
+const customScheduleTime = ref('09:00');
 const savingSchedule = ref(false);
+
+// Saved Story Scripts (Kịch bản đăng Story: tài khoản + nội dung/xoay vòng Story + lịch hẹn)
+const activeStoryScriptId = ref<string | null>(null);
+const storyScriptFilter = ref<'account' | 'all'>('all');
+const showSaveStoryScript = ref(false);
+const newStoryScriptName = ref('');
+const newStoryScriptAccountScope = ref<'current' | 'all'>('all');
+const savingStoryScript = ref(false);
+
+const STORY_PRESET_TIMES = [
+  '07:30',
+  '08:30',
+  '10:00',
+  '11:30',
+  '12:00',
+  '14:00',
+  '16:00',
+  '18:00',
+  '20:00',
+  '21:30',
+] as const;
+
+const STORY_INTERVAL_PRESETS = [
+  { label: '30 phút', value: 30, unit: 'minutes' as const },
+  { label: '1 giờ', value: 1, unit: 'hours' as const },
+  { label: '2 giờ', value: 2, unit: 'hours' as const },
+  { label: '3 giờ', value: 3, unit: 'hours' as const },
+  { label: '4 giờ', value: 4, unit: 'hours' as const },
+  { label: '6 giờ', value: 6, unit: 'hours' as const },
+  { label: '12 giờ', value: 12, unit: 'hours' as const },
+] as const;
+
+const STORY_DAY_PRESETS = [
+  { days: 3, label: '3 ngày' },
+  { days: 5, label: '5 ngày' },
+  { days: 7, label: '7 ngày' },
+  { days: 14, label: '14 ngày' },
+  { days: 30, label: '30 ngày' },
+] as const;
 
 // Active stories & viewers
 const inspectAccountId = ref('');
@@ -203,11 +285,36 @@ const DAY_LABELS = [
   { val: 0, label: 'CN' },
 ];
 
-function ensureAccountSlot(accountId: string): StoryDraftSlot {
-  if (!perAccountSlots[accountId]) {
-    perAccountSlots[accountId] = createDraftSlot(`acc_${accountId}`);
+function slotHasMedia(slot?: StoryDraftSlot | null): boolean {
+  return Boolean(slot && (slot.file || slot.uploadedMedia));
+}
+
+function slotPreviewThumbUrl(slot?: StoryDraftSlot | null): string {
+  if (!slot) return '';
+  if (slot.objectUrl) return slot.objectUrl;
+  if (slot.remoteUrl) return slot.remoteUrl;
+  if (slot.uploadedMedia && idToken.value) {
+    return buildUploadedMediaUrl(slot.uploadedMedia.filename, idToken.value);
   }
-  return perAccountSlots[accountId];
+  return '';
+}
+
+function ensureAccountSlots(accountId: string): StoryDraftSlot[] {
+  if (!perAccountSlotLists[accountId] || perAccountSlotLists[accountId].length === 0) {
+    perAccountSlotLists[accountId] = [createDraftSlot(`acc_${accountId}`)];
+    perAccountActiveIdx[accountId] = 0;
+  }
+  const list = perAccountSlotLists[accountId];
+  const curIdx = perAccountActiveIdx[accountId] ?? 0;
+  if (curIdx < 0 || curIdx >= list.length) {
+    perAccountActiveIdx[accountId] = 0;
+  }
+  return list;
+}
+
+function ensureAccountPrimarySlot(accountId: string): StoryDraftSlot {
+  const list = ensureAccountSlots(accountId);
+  return list[perAccountActiveIdx[accountId] || 0] || list[0];
 }
 
 // Keep editingAccountId synced with selectedAccountIds
@@ -215,7 +322,7 @@ watch(
   selectedAccountIds,
   (ids) => {
     for (const id of ids) {
-      ensureAccountSlot(id);
+      ensureAccountSlots(id);
     }
     if (ids.length === 0) {
       editingAccountId.value = '';
@@ -226,61 +333,93 @@ watch(
   { immediate: true }
 );
 
+const activeStoryList = computed<StoryDraftSlot[]>(() => {
+  if (contentMode.value === 'shared') {
+    if (sharedSlots.value.length === 0) {
+      sharedSlots.value = [createDraftSlot('shared')];
+      activeSharedIdx.value = 0;
+    }
+    return sharedSlots.value;
+  }
+  if (contentMode.value === 'per_account' && editingAccountId.value) {
+    return ensureAccountSlots(editingAccountId.value);
+  }
+  return [];
+});
+
+const activeStoryIdx = computed<number>({
+  get: () => {
+    if (contentMode.value === 'shared') {
+      return Math.max(0, Math.min(sharedSlots.value.length - 1, activeSharedIdx.value));
+    }
+    if (contentMode.value === 'per_account' && editingAccountId.value) {
+      const list = ensureAccountSlots(editingAccountId.value);
+      return Math.max(0, Math.min(list.length - 1, perAccountActiveIdx[editingAccountId.value] || 0));
+    }
+    return 0;
+  },
+  set: (val: number) => {
+    if (contentMode.value === 'shared') {
+      activeSharedIdx.value = Math.max(0, Math.min(sharedSlots.value.length - 1, val));
+    } else if (contentMode.value === 'per_account' && editingAccountId.value) {
+      const list = ensureAccountSlots(editingAccountId.value);
+      perAccountActiveIdx[editingAccountId.value] = Math.max(0, Math.min(list.length - 1, val));
+    }
+  },
+});
+
+const activeValidStoryCount = computed(() =>
+  activeStoryList.value.filter((s) => slotHasMedia(s)).length
+);
+
 const activeSlot = computed<StoryDraftSlot | null>(() => {
-  if (contentMode.value === 'shared') return sharedSlot;
+  if (contentMode.value === 'shared') {
+    return activeStoryList.value[activeStoryIdx.value] || activeStoryList.value[0] || null;
+  }
   if (contentMode.value === 'pool') {
     return poolSlots.value[activePoolIdx.value] || null;
   }
   if (!editingAccountId.value) return null;
-  return ensureAccountSlot(editingAccountId.value);
+  const list = ensureAccountSlots(editingAccountId.value);
+  return list[activeStoryIdx.value] || list[0] || null;
 });
 
 const activeSlotHasImage = computed(() =>
-  Boolean(activeSlot.value && !activeSlot.value.isVideo && activeSlot.value.file)
+  Boolean(activeSlot.value && !activeSlot.value.isVideo && slotHasMedia(activeSlot.value))
 );
 
-const activeSlotHasMedia = computed(() =>
-  Boolean(activeSlot.value && (activeSlot.value.file || activeSlot.value.uploadedMedia))
-);
+const activeSlotHasMedia = computed(() => slotHasMedia(activeSlot.value));
 
 const activeVideoPreviewUrl = computed(() => {
   const s = activeSlot.value;
   if (!s || !s.isVideo) return '';
-  if (s.objectUrl) return s.objectUrl;
-  if (s.uploadedMedia && idToken.value) {
-    return buildUploadedMediaUrl(s.uploadedMedia.filename, idToken.value);
-  }
-  return '';
+  return slotPreviewThumbUrl(s);
 });
 
 const activeCaptionModel = computed({
   get: () => {
-    if (contentMode.value === 'per_account' && activeSlot.value) {
-      return activeSlot.value.captionHtml;
-    }
-    return sharedSlot.captionHtml;
+    if (contentMode.value === 'pool') return poolCaptionHtml.value;
+    return activeSlot.value?.captionHtml ?? '';
   },
   set: (val: string) => {
-    if (contentMode.value === 'per_account' && activeSlot.value) {
+    if (contentMode.value === 'pool') {
+      poolCaptionHtml.value = val;
+    } else if (activeSlot.value) {
       activeSlot.value.captionHtml = val;
-    } else {
-      sharedSlot.captionHtml = val;
     }
   },
 });
 
 const activeCtaModel = computed({
   get: () => {
-    if (contentMode.value === 'per_account' && activeSlot.value) {
-      return activeSlot.value.ctaUrl;
-    }
-    return sharedSlot.ctaUrl;
+    if (contentMode.value === 'pool') return poolCtaUrl.value;
+    return activeSlot.value?.ctaUrl ?? '';
   },
   set: (val: string) => {
-    if (contentMode.value === 'per_account' && activeSlot.value) {
+    if (contentMode.value === 'pool') {
+      poolCtaUrl.value = val;
+    } else if (activeSlot.value) {
       activeSlot.value.ctaUrl = val;
-    } else {
-      sharedSlot.ctaUrl = val;
     }
   },
 });
@@ -295,6 +434,14 @@ const hasAnySelectedRegular = computed(() =>
 
 const editingAccountDoc = computed(() =>
   editingAccountId.value ? accountsStore.getAccountById(editingAccountId.value) || null : null
+);
+
+const focusedAccountId = computed(
+  () => editingAccountId.value || selectedAccountIds.value[0] || ''
+);
+
+const focusedAccountDoc = computed(() =>
+  focusedAccountId.value ? accountsStore.getAccountById(focusedAccountId.value) || null : null
 );
 
 const previewAccount = computed(() => {
@@ -322,9 +469,9 @@ const plainCaptionLength = computed(() =>
 
 const previewCaptionText = computed(() => {
   const raw =
-    contentMode.value === 'per_account' && activeSlot.value
-      ? activeSlot.value.captionHtml || sharedSlot.captionHtml
-      : sharedSlot.captionHtml;
+    contentMode.value === 'pool'
+      ? poolCaptionHtml.value
+      : activeSlot.value?.captionHtml || '';
   const plain = raw
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<[^>]+>/g, '')
@@ -352,25 +499,25 @@ const imageRatioLabel = computed(() => {
 
 const perAccountReadyCount = computed(() =>
   selectedAccountIds.value.filter((id) => {
-    const s = perAccountSlots[id];
-    return Boolean(s && (s.file || s.uploadedMedia));
+    const list = perAccountSlotLists[id] || [];
+    return list.some((s) => slotHasMedia(s));
   }).length
 );
 
 const missingPerAccountIds = computed(() =>
   selectedAccountIds.value.filter((id) => {
-    const s = perAccountSlots[id];
-    return !(s && (s.file || s.uploadedMedia));
+    const list = perAccountSlotLists[id] || [];
+    return !list.some((s) => slotHasMedia(s));
   })
 );
 
 const isReadyToSubmit = computed(() => {
   if (selectedAccountIds.value.length === 0) return false;
   if (contentMode.value === 'shared') {
-    return Boolean(sharedSlot.file || sharedSlot.uploadedMedia);
+    return sharedSlots.value.some((s) => slotHasMedia(s));
   }
   if (contentMode.value === 'pool') {
-    return poolSlots.value.some((s) => Boolean(s.file || s.uploadedMedia));
+    return poolSlots.value.some((s) => slotHasMedia(s));
   }
   return missingPerAccountIds.value.length === 0;
 });
@@ -383,8 +530,50 @@ const currentAccountStories = computed<ActiveStoryItem[]>(() =>
   inspectAccountId.value ? storiesStore.activeStoriesByAccount[inspectAccountId.value] || [] : []
 );
 
+const scheduleSlotGeneratedTimes = computed(() => getStorySlotGeneratedTimes(scheduleConfig));
+const scheduleEffectiveTimeSlots = computed(() => getStoryEffectiveTimeSlots(scheduleConfig));
+
+// Saved Story Scripts computed
+const activeStoryScript = computed<StoryScriptDoc | null>(() => {
+  if (!activeStoryScriptId.value) return null;
+  return schedulesStore.storyScripts.find((s) => s.id === activeStoryScriptId.value) || null;
+});
+
+const currentNickStoryScriptsCount = computed(() => {
+  const accId = focusedAccountId.value;
+  if (!accId) return 0;
+  return schedulesStore.storyScripts.filter(
+    (s) => s.accountId === accId || (s.accountIds || []).includes(accId)
+  ).length;
+});
+
+const visibleStoryScripts = computed<StoryScriptDoc[]>(() => {
+  const all = schedulesStore.storyScripts;
+  if (storyScriptFilter.value === 'all' || !focusedAccountId.value) return all;
+  const accId = focusedAccountId.value;
+  return all.filter(
+    (s) => s.accountId === accId || (!s.accountId && (s.accountIds || []).includes(accId))
+  );
+});
+
 function slotRenderKey(slot: StoryDraftSlot): string {
-  if (!slot.file) return slot.uploadedMedia?.filename || '';
+  if (!slot.file) {
+    if (!slot.uploadedMedia) return '';
+    if (slot.frameMode === 'original') {
+      return `uploaded:${slot.uploadedMedia.filename}`;
+    }
+    return JSON.stringify({
+      u: slot.uploadedMedia.filename,
+      mode: slot.frameMode,
+      bg: slot.bgStyle,
+      fz: slot.fitZoom,
+      fx: slot.fitOffsetX,
+      fy: slot.fitOffsetY,
+      cz: slot.coverZoom,
+      cx: slot.coverPanX,
+      cy: slot.coverPanY,
+    });
+  }
   return JSON.stringify({
     n: slot.file.name,
     s: slot.file.size,
@@ -522,7 +711,7 @@ function renderSlotToCanvas(
 
 function redrawActivePreviewCanvases() {
   const slot = activeSlot.value;
-  if (!slot || slot.isVideo || !slot.file) return;
+  if (!slot || slot.isVideo || !slotHasMedia(slot)) return;
   const img = loadedImagesMap.get(slot.id) || null;
   if (!img) return;
   renderSlotToCanvas(previewCanvasRef.value, slot, img, true);
@@ -548,6 +737,7 @@ function clearSlotMedia(slot: StoryDraftSlot) {
   loadedImagesMap.delete(slot.id);
   slot.file = null;
   slot.objectUrl = '';
+  slot.remoteUrl = '';
   slot.isVideo = false;
   slot.width = 0;
   slot.height = 0;
@@ -555,6 +745,61 @@ function clearSlotMedia(slot: StoryDraftSlot) {
   slot.size = 0;
   slot.uploadedMedia = null;
   slot.lastUploadedKey = '';
+}
+
+async function ensureAuthToken(): Promise<string> {
+  if (idToken.value) return idToken.value;
+  try {
+    idToken.value = await getAuthIdToken(false);
+  } catch {
+    // ignore
+  }
+  return idToken.value;
+}
+
+function loadUploadedMediaIntoSlot(
+  slot: StoryDraftSlot,
+  media: MediaAttachment,
+  opts?: { label?: string; captionHtml?: string | null; ctaUrl?: string | null }
+) {
+  clearSlotMedia(slot);
+  if (opts?.label !== undefined) slot.label = opts.label;
+  if (opts?.captionHtml !== undefined) slot.captionHtml = opts.captionHtml || '';
+  if (opts?.ctaUrl !== undefined) slot.ctaUrl = opts.ctaUrl || '';
+
+  const isVideo = media.kind === 'video' || (media.mimeType || '').startsWith('video/');
+  slot.uploadedMedia = { ...media };
+  slot.isVideo = isVideo;
+  slot.name = media.originalName || media.filename;
+  slot.size = media.size || 0;
+  slot.frameMode = 'original';
+  slot.bgStyle = 'blur';
+  resetSlotFrameAdjustments(slot);
+  slot.lastUploadedKey = `uploaded:${media.filename}`;
+
+  const hydrateUrl = (token: string) => {
+    if (!token || slot.uploadedMedia?.filename !== media.filename) return;
+    const url = buildUploadedMediaUrl(media.filename, token);
+    slot.remoteUrl = url;
+    if (isVideo) return;
+    const el = new Image();
+    el.crossOrigin = 'anonymous';
+    el.onload = () => {
+      if (slot.uploadedMedia?.filename !== media.filename || slot.file) return;
+      loadedImagesMap.set(slot.id, el);
+      slot.width = el.naturalWidth;
+      slot.height = el.naturalHeight;
+      imageLoadTick.value += 1;
+      void nextTick().then(() => redrawActivePreviewCanvases());
+    };
+    el.src = url;
+  };
+
+  if (idToken.value) {
+    hydrateUrl(idToken.value);
+  } else {
+    void ensureAuthToken().then((tok) => hydrateUrl(tok));
+  }
 }
 
 function handleClearActiveMedia() {
@@ -588,6 +833,127 @@ function removePoolSlotAt(idx: number) {
   }
 }
 
+// Multi-Story Script actions (Story 1, Story 2, ...)
+function addStoryToScript() {
+  if (contentMode.value === 'shared') {
+    sharedSlots.value.push(createDraftSlot('shared'));
+    activeSharedIdx.value = sharedSlots.value.length - 1;
+    return;
+  }
+  if (contentMode.value === 'per_account' && editingAccountId.value) {
+    const list = ensureAccountSlots(editingAccountId.value);
+    list.push(createDraftSlot(`acc_${editingAccountId.value}`));
+    perAccountActiveIdx[editingAccountId.value] = list.length - 1;
+  }
+}
+
+async function cloneSlotIntoNew(src: StoryDraftSlot, idPrefix: string): Promise<StoryDraftSlot> {
+  const copy = createDraftSlot(idPrefix, src.label ? `${src.label} (bản sao)` : '');
+  copy.captionHtml = src.captionHtml;
+  copy.ctaUrl = src.ctaUrl;
+  if (src.file) {
+    await loadFileIntoSlot(copy, src.file);
+    copy.frameMode = src.frameMode;
+    copy.bgStyle = src.bgStyle;
+    copy.fitZoom = src.fitZoom;
+    copy.fitOffsetX = src.fitOffsetX;
+    copy.fitOffsetY = src.fitOffsetY;
+    copy.coverZoom = src.coverZoom;
+    copy.coverPanX = src.coverPanX;
+    copy.coverPanY = src.coverPanY;
+  } else if (src.uploadedMedia) {
+    loadUploadedMediaIntoSlot(copy, src.uploadedMedia, {
+      label: copy.label,
+      captionHtml: src.captionHtml,
+      ctaUrl: src.ctaUrl,
+    });
+    copy.frameMode = src.frameMode;
+    copy.bgStyle = src.bgStyle;
+    copy.fitZoom = src.fitZoom;
+    copy.fitOffsetX = src.fitOffsetX;
+    copy.fitOffsetY = src.fitOffsetY;
+    copy.coverZoom = src.coverZoom;
+    copy.coverPanX = src.coverPanX;
+    copy.coverPanY = src.coverPanY;
+  }
+  return copy;
+}
+
+async function duplicateActiveStory() {
+  const src = activeSlot.value;
+  if (!src) return;
+  if (contentMode.value === 'shared') {
+    const copy = await cloneSlotIntoNew(src, 'shared');
+    const nextIdx = activeSharedIdx.value + 1;
+    sharedSlots.value.splice(nextIdx, 0, copy);
+    activeSharedIdx.value = nextIdx;
+    await nextTick();
+    redrawActivePreviewCanvases();
+    toast.info(`Đã nhân bản thành Story ${nextIdx + 1}.`);
+    return;
+  }
+  if (contentMode.value === 'per_account' && editingAccountId.value) {
+    const list = ensureAccountSlots(editingAccountId.value);
+    const copy = await cloneSlotIntoNew(src, `acc_${editingAccountId.value}`);
+    const nextIdx = activeStoryIdx.value + 1;
+    list.splice(nextIdx, 0, copy);
+    perAccountActiveIdx[editingAccountId.value] = nextIdx;
+    await nextTick();
+    redrawActivePreviewCanvases();
+    toast.info(`Đã nhân bản thành Story ${nextIdx + 1} cho ${editingAccountDoc.value?.nick || editingAccountId.value}.`);
+  }
+}
+
+function moveActiveStory(delta: -1 | 1) {
+  const list = activeStoryList.value;
+  const idx = activeStoryIdx.value;
+  const nextIdx = idx + delta;
+  if (nextIdx < 0 || nextIdx >= list.length) return;
+  const [item] = list.splice(idx, 1);
+  list.splice(nextIdx, 0, item);
+  activeStoryIdx.value = nextIdx;
+}
+
+function removeStoryFromScript(idx: number) {
+  const list = activeStoryList.value;
+  if (list.length <= 1) return;
+  const [removed] = list.splice(idx, 1);
+  if (removed) clearSlotMedia(removed);
+  activeStoryIdx.value = Math.max(0, Math.min(list.length - 1, activeStoryIdx.value));
+}
+
+async function resetStoryDraft() {
+  const ok = await confirmModal.ask({
+    title: 'Làm mới nháp Story',
+    message: 'Xoá toàn bộ ảnh/video & nội dung Story đang soạn trong màn hình này?',
+    confirmText: 'Làm mới',
+    variant: 'warning',
+  });
+  if (!ok) return;
+  for (const s of sharedSlots.value) clearSlotMedia(s);
+  sharedSlots.value = [createDraftSlot('shared')];
+  activeSharedIdx.value = 0;
+  for (const s of poolSlots.value) clearSlotMedia(s);
+  poolSlots.value = [];
+  activePoolIdx.value = 0;
+  poolCaptionHtml.value = '';
+  poolCtaUrl.value = '';
+  for (const list of Object.values(perAccountSlotLists)) {
+    for (const s of list) clearSlotMedia(s);
+  }
+  for (const key of Object.keys(perAccountSlotLists)) {
+    delete perAccountSlotLists[key];
+    delete perAccountActiveIdx[key];
+  }
+  for (const id of selectedAccountIds.value) {
+    ensureAccountSlots(id);
+  }
+  batchName.value = '';
+  editingScheduleId.value = null;
+  activeStoryScriptId.value = null;
+  toast.info('Đã làm mới khung soạn Story.');
+}
+
 // Re-render live preview whenever active slot properties change
 watch(
   () => {
@@ -595,11 +961,15 @@ watch(
     return [
       activeTab.value,
       contentMode.value,
+      activeSharedIdx.value,
       activePoolIdx.value,
       editingAccountId.value,
+      activeStoryIdx.value,
       previewLightboxOpen.value,
+      imageLoadTick.value,
       s?.id,
       s?.objectUrl,
+      s?.remoteUrl,
       s?.frameMode,
       s?.bgStyle,
       s?.fitZoom,
@@ -782,9 +1152,9 @@ async function handlePickedFilesForActiveTarget(files: File[]) {
       toast.error('Hãy chọn ít nhất 1 tài khoản ở Bước 1 trước.');
       return;
     }
-    // Single file -> assign to currently edited account
+    // Single file -> assign to currently active story slot of currently edited account
     if (files.length === 1 && editingAccountId.value) {
-      const slot = ensureAccountSlot(editingAccountId.value);
+      const slot = ensureAccountPrimarySlot(editingAccountId.value);
       const ok = await loadFileIntoSlot(slot, files[0]);
       if (ok) {
         await nextTick();
@@ -798,16 +1168,40 @@ async function handlePickedFilesForActiveTarget(files: File[]) {
     return;
   }
 
-  // Shared mode
-  const ok = await loadFileIntoSlot(sharedSlot, files[0]);
-  if (ok) {
+  // Shared mode: single file -> active story slot; multiple files -> create Story 1, Story 2...
+  if (files.length === 1) {
+    const targetSlot = activeSlot.value || sharedSlots.value[0];
+    if (!targetSlot) return;
+    const ok = await loadFileIntoSlot(targetSlot, files[0]);
+    if (ok) {
+      await nextTick();
+      redrawActivePreviewCanvases();
+      toast.success(
+        targetSlot.isVideo
+          ? `Đã nạp video ${targetSlot.name}!`
+          : `Đã nạp ảnh ${targetSlot.width}×${targetSlot.height} — kéo trực tiếp trên khung để căn!`
+      );
+    }
+    return;
+  }
+
+  let added = 0;
+  for (let i = 0; i < files.length; i++) {
+    let targetSlot: StoryDraftSlot;
+    if (i === 0 && activeSlot.value && !slotHasMedia(activeSlot.value)) {
+      targetSlot = activeSlot.value;
+    } else {
+      targetSlot = createDraftSlot('shared');
+      sharedSlots.value.push(targetSlot);
+    }
+    const ok = await loadFileIntoSlot(targetSlot, files[i]);
+    if (ok) added++;
+  }
+  if (added > 0) {
+    activeSharedIdx.value = sharedSlots.value.length - 1;
     await nextTick();
     redrawActivePreviewCanvases();
-    toast.success(
-      sharedSlot.isVideo
-        ? `Đã nạp video ${sharedSlot.name}!`
-        : `Đã nạp ảnh ${sharedSlot.width}×${sharedSlot.height} — kéo trực tiếp trên khung để căn!`
-    );
+    toast.success(`Đã nạp ${added} Story vào kịch bản xoay vòng!`);
   }
 }
 
@@ -834,7 +1228,7 @@ async function bulkAssignFilesToAccounts(files: File[]) {
   let lastAccId = editingAccountId.value;
   for (let i = 0; i < files.length && i < targetOrder.length; i++) {
     const accId = targetOrder[i];
-    const slot = ensureAccountSlot(accId);
+    const slot = ensureAccountSlots(accId)[0];
     const ok = await loadFileIntoSlot(slot, files[i]);
     if (ok) {
       assigned++;
@@ -851,7 +1245,7 @@ async function bulkAssignFilesToAccounts(files: File[]) {
 
 async function copyActiveAccountToEmptyAccounts() {
   const src = activeSlot.value;
-  if (!src || !src.file) {
+  if (!src || !slotHasMedia(src)) {
     toast.error('Tài khoản đang chọn chưa có ảnh/video để sao chép.');
     return;
   }
@@ -862,8 +1256,17 @@ async function copyActiveAccountToEmptyAccounts() {
   }
   let copied = 0;
   for (const accId of targets) {
-    const dst = ensureAccountSlot(accId);
-    const ok = await loadFileIntoSlot(dst, src.file);
+    const dst = ensureAccountSlots(accId)[0];
+    let ok = false;
+    if (src.file) {
+      ok = await loadFileIntoSlot(dst, src.file);
+    } else if (src.uploadedMedia) {
+      loadUploadedMediaIntoSlot(dst, src.uploadedMedia, {
+        captionHtml: dst.captionHtml.trim() ? dst.captionHtml : src.captionHtml,
+        ctaUrl: dst.ctaUrl.trim() ? dst.ctaUrl : src.ctaUrl,
+      });
+      ok = true;
+    }
     if (ok) {
       dst.frameMode = src.frameMode;
       dst.bgStyle = src.bgStyle;
@@ -966,12 +1369,42 @@ async function uploadSlotIfNeeded(
   slot: StoryDraftSlot,
   dedupCache: Map<string, MediaAttachment>
 ): Promise<MediaAttachment> {
+  const key = slotRenderKey(slot);
   if (!slot.file) {
-    if (slot.uploadedMedia) return slot.uploadedMedia;
-    throw new Error('Thiếu file ảnh hoặc video Story.');
+    if (!slot.uploadedMedia) {
+      throw new Error('Thiếu file ảnh hoặc video Story.');
+    }
+    const cachedInRun = key ? dedupCache.get(key) : undefined;
+    if (cachedInRun) return cachedInRun;
+    if (slot.lastUploadedKey === key || slot.isVideo || slot.frameMode === 'original') {
+      if (key) dedupCache.set(key, slot.uploadedMedia);
+      return slot.uploadedMedia;
+    }
+    const remoteImg = loadedImagesMap.get(slot.id) || null;
+    if (!remoteImg) {
+      return slot.uploadedMedia;
+    }
+    const outCanvas = document.createElement('canvas');
+    outCanvas.width = 1080;
+    outCanvas.height = 1920;
+    renderSlotToCanvas(outCanvas, slot, remoteImg, false);
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      outCanvas.toBlob(
+        (b) => (b ? resolve(b) : reject(new Error('Không thể xuất ảnh Story từ khung xem trước.'))),
+        'image/jpeg',
+        0.92
+      );
+    });
+    const baseName = slot.name.replace(/\.[^.]+$/, '') || 'story';
+    const renderedFile = new File([blob], `${baseName}_story.jpg`, { type: 'image/jpeg' });
+    const uploaded = await uploadMediaFiles([renderedFile]);
+    if (!uploaded[0]) throw new Error(`Tải lên "${slot.name}" thất bại.`);
+    slot.uploadedMedia = uploaded[0];
+    slot.lastUploadedKey = key;
+    if (key) dedupCache.set(key, uploaded[0]);
+    return uploaded[0];
   }
 
-  const key = slotRenderKey(slot);
   const cachedInRun = dedupCache.get(key);
   if (cachedInRun) {
     slot.uploadedMedia = cachedInRun;
@@ -1029,15 +1462,15 @@ async function uploadSlotIfNeeded(
   slot.uploadedMedia = uploaded[0];
   slot.lastUploadedKey = key;
   dedupCache.set(key, uploaded[0]);
-  if (!idToken.value) {
-    idToken.value = await getAuthIdToken(false).catch(() => '');
-  }
+  await ensureAuthToken();
   return uploaded[0];
 }
 
-async function prepareStoryContentPayload(): Promise<{
+async function prepareStoryContentPayload(allowEmpty = false): Promise<{
   contentMode: StoryContentMode;
-  media: MediaAttachment;
+  media: MediaAttachment | null;
+  scriptItems: StoryScriptItem[];
+  scriptRotationMode: 'round_robin' | 'random';
   mediaPool?: MediaAttachment[];
   poolStrategy?: StoryPoolStrategy;
   perAccountContent?: Record<string, StoryAccountOverride>;
@@ -1050,18 +1483,60 @@ async function prepareStoryContentPayload(): Promise<{
 
   try {
     if (contentMode.value === 'shared') {
-      const uploaded = await uploadSlotIfNeeded(sharedSlot, dedupCache);
+      const validSlots = sharedSlots.value.filter((s) => slotHasMedia(s));
+      if (validSlots.length === 0) {
+        if (allowEmpty) {
+          return {
+            contentMode: 'shared',
+            media: null,
+            scriptItems: [],
+            scriptRotationMode: scriptRotationMode.value,
+            captionHtml: sharedSlots.value[0]?.captionHtml || '',
+            ctaUrl: sharedSlots.value[0]?.ctaUrl.trim() || null,
+          };
+        }
+        throw new Error('Hãy tải lên ảnh hoặc video cho Story.');
+      }
+      const items: StoryScriptItem[] = [];
+      for (let i = 0; i < validSlots.length; i++) {
+        uploadProgressText.value =
+          validSlots.length > 1
+            ? `Đang xuất & tải Story ${i + 1}/${validSlots.length}...`
+            : 'Đang xuất & tải ảnh...';
+        const uploaded = await uploadSlotIfNeeded(validSlots[i], dedupCache);
+        items.push({
+          id: validSlots[i].id,
+          label: validSlots[i].label.trim() || undefined,
+          media: uploaded,
+          captionHtml: validSlots[i].captionHtml || '',
+          ctaUrl: validSlots[i].ctaUrl.trim() || null,
+        });
+      }
       return {
         contentMode: 'shared',
-        media: uploaded,
-        captionHtml: sharedSlot.captionHtml,
-        ctaUrl: sharedSlot.ctaUrl.trim() || null,
+        media: items[0].media,
+        scriptItems: items,
+        scriptRotationMode: scriptRotationMode.value,
+        captionHtml: items[0].captionHtml,
+        ctaUrl: items[0].ctaUrl || null,
       };
     }
 
     if (contentMode.value === 'pool') {
-      const validSlots = poolSlots.value.filter((s) => Boolean(s.file || s.uploadedMedia));
+      const validSlots = poolSlots.value.filter((s) => slotHasMedia(s));
       if (validSlots.length === 0) {
+        if (allowEmpty) {
+          return {
+            contentMode: 'pool',
+            media: null,
+            scriptItems: [],
+            scriptRotationMode: scriptRotationMode.value,
+            mediaPool: [],
+            poolStrategy: poolStrategy.value,
+            captionHtml: poolCaptionHtml.value,
+            ctaUrl: poolCtaUrl.value.trim() || null,
+          };
+        }
         throw new Error('Hãy tải lên ít nhất 1 ảnh/video vào kho xoay vòng.');
       }
       const uploadedPool: MediaAttachment[] = [];
@@ -1072,15 +1547,17 @@ async function prepareStoryContentPayload(): Promise<{
       return {
         contentMode: 'pool',
         media: uploadedPool[0],
+        scriptItems: [],
+        scriptRotationMode: scriptRotationMode.value,
         mediaPool: uploadedPool,
         poolStrategy: poolStrategy.value,
-        captionHtml: sharedSlot.captionHtml,
-        ctaUrl: sharedSlot.ctaUrl.trim() || null,
+        captionHtml: poolCaptionHtml.value,
+        ctaUrl: poolCtaUrl.value.trim() || null,
       };
     }
 
-    // per_account mode
-    if (missingPerAccountIds.value.length > 0) {
+    // per_account mode (each account can have 1 or multiple rotating stories!)
+    if (!allowEmpty && missingPerAccountIds.value.length > 0) {
       const firstMissing = missingPerAccountIds.value[0];
       editingAccountId.value = firstMissing;
       const nick = accountsStore.getAccountById(firstMissing)?.nick || firstMissing;
@@ -1091,25 +1568,43 @@ async function prepareStoryContentPayload(): Promise<{
 
     const overrides: Record<string, StoryAccountOverride> = {};
     let firstMedia: MediaAttachment | null = null;
-    for (let i = 0; i < selectedAccountIds.value.length; i++) {
-      const accId = selectedAccountIds.value[i];
-      const slot = ensureAccountSlot(accId);
-      uploadProgressText.value = `Đang xuất & tải media acc ${i + 1}/${selectedAccountIds.value.length}...`;
-      const uploaded = await uploadSlotIfNeeded(slot, dedupCache);
-      if (!firstMedia) firstMedia = uploaded;
+    const accList = allowEmpty
+      ? Array.from(new Set([...selectedAccountIds.value, ...Object.keys(perAccountSlotLists)]))
+      : selectedAccountIds.value;
+
+    for (let i = 0; i < accList.length; i++) {
+      const accId = accList[i];
+      const slots = (perAccountSlotLists[accId] || []).filter((s) => slotHasMedia(s));
+      if (slots.length === 0) continue;
+      const accItems: StoryScriptItem[] = [];
+      for (let j = 0; j < slots.length; j++) {
+        uploadProgressText.value = `Đang xuất & tải media acc ${i + 1}/${accList.length}${slots.length > 1 ? ` (Story ${j + 1}/${slots.length})` : ''}...`;
+        const uploaded = await uploadSlotIfNeeded(slots[j], dedupCache);
+        if (!firstMedia) firstMedia = uploaded;
+        accItems.push({
+          id: slots[j].id,
+          label: slots[j].label.trim() || undefined,
+          media: uploaded,
+          captionHtml: slots[j].captionHtml || '',
+          ctaUrl: slots[j].ctaUrl.trim() || null,
+        });
+      }
       overrides[accId] = {
-        media: uploaded,
-        captionHtml: slot.captionHtml.trim() ? slot.captionHtml : sharedSlot.captionHtml,
-        ctaUrl: slot.ctaUrl.trim() || sharedSlot.ctaUrl.trim() || null,
+        media: accItems[0].media,
+        captionHtml: accItems[0].captionHtml || '',
+        ctaUrl: accItems[0].ctaUrl || null,
+        ...(accItems.length > 1 ? { scriptItems: accItems } : {}),
       };
     }
 
     return {
       contentMode: 'per_account',
-      media: firstMedia!,
+      media: firstMedia,
+      scriptItems: [],
+      scriptRotationMode: scriptRotationMode.value,
       perAccountContent: overrides,
-      captionHtml: sharedSlot.captionHtml,
-      ctaUrl: sharedSlot.ctaUrl.trim() || null,
+      captionHtml: sharedSlots.value[0]?.captionHtml || '',
+      ctaUrl: sharedSlots.value[0]?.ctaUrl.trim() || null,
     };
   } finally {
     uploadingMedia.value = false;
@@ -1117,13 +1612,413 @@ async function prepareStoryContentPayload(): Promise<{
   }
 }
 
+// Saved Story Scripts (Kịch bản đăng Story)
+function snapshotScheduleConfig(): StoryScriptScheduleConfig {
+  const endDaysSpan =
+    scheduleConfig.mode !== 'once' && scheduleEndDate.value && scheduleStartDate.value
+      ? Math.max(1, diffDaysInclusive(scheduleStartDate.value, scheduleEndDate.value))
+      : null;
+  return {
+    mode: scheduleConfig.mode,
+    slotMode: scheduleConfig.slotMode,
+    timeOfDay: scheduleConfig.timeOfDay,
+    multiTimes: [...scheduleConfig.multiTimes],
+    slotStartTime: scheduleConfig.slotStartTime,
+    slotEndTime: scheduleConfig.slotEndTime,
+    slotRepeatValue: scheduleConfig.slotRepeatValue,
+    slotRepeatUnit: scheduleConfig.slotRepeatUnit,
+    daysOfWeek: [...scheduleConfig.daysOfWeek],
+    intervalValue: scheduleConfig.intervalValue,
+    intervalUnit: scheduleConfig.intervalUnit,
+    intervalStartTime: scheduleConfig.intervalStartTime || '',
+    endDaysSpan,
+  };
+}
+
+function openSaveStoryScriptDrawer() {
+  showSaveStoryScript.value = !showSaveStoryScript.value;
+  if (showSaveStoryScript.value) {
+    newStoryScriptAccountScope.value =
+      selectedAccountIds.value.length === 1 && focusedAccountId.value ? 'current' : 'all';
+    if (!newStoryScriptName.value.trim()) {
+      const nickPrefix =
+        newStoryScriptAccountScope.value === 'current' && focusedAccountDoc.value
+          ? `${focusedAccountDoc.value.nick} - `
+          : '';
+      const countHint =
+        selectedAccountIds.value.length > 0
+          ? `${selectedAccountIds.value.length} acc`
+          : 'Kịch bản Story';
+      newStoryScriptName.value = batchName.value.trim() || `${nickPrefix}Story ${countHint}`;
+    }
+  }
+}
+
+async function buildCurrentStoryScriptPayload(
+  name: string,
+  accountId: string | null
+): Promise<Omit<StoryScriptDoc, 'id' | 'kind' | 'updatedAt'>> {
+  const content = await prepareStoryContentPayload(true);
+  const accIds =
+    accountId && selectedAccountIds.value.length === 0
+      ? [accountId]
+      : [...selectedAccountIds.value];
+  return {
+    name: name.trim(),
+    accountId,
+    accountIds: accIds,
+    contentMode: content.contentMode,
+    scriptItems: content.scriptItems,
+    scriptRotationMode: content.scriptRotationMode,
+    ...(content.mediaPool && content.mediaPool.length > 0
+      ? { mediaPool: content.mediaPool, poolStrategy: content.poolStrategy }
+      : {}),
+    ...(content.perAccountContent && Object.keys(content.perAccountContent).length > 0
+      ? { perAccountContent: content.perAccountContent }
+      : {}),
+    captionHtml: content.captionHtml,
+    ctaUrl: content.ctaUrl,
+    privacyMode: privacyMode.value,
+    periodHours: periodHours.value,
+    pinned: pinned.value,
+    noforwards: noforwards.value,
+    delayMinSec: Math.max(5, Number(delayMinSec.value) || 30),
+    delayMaxSec: Math.max(Number(delayMinSec.value) || 30, Number(delayMaxSec.value) || 75),
+    shuffleAccounts: shuffleAccounts.value,
+    scheduleConfig: snapshotScheduleConfig(),
+  };
+}
+
+async function saveNewStoryScript() {
+  const name = newStoryScriptName.value.trim();
+  if (!name) {
+    toast.error('Hãy nhập tên cho kịch bản đăng Story.');
+    return;
+  }
+  const hasAnyMedia =
+    sharedSlots.value.some((s) => slotHasMedia(s)) ||
+    poolSlots.value.some((s) => slotHasMedia(s)) ||
+    Object.values(perAccountSlotLists).some((list) => list.some((s) => slotHasMedia(s)));
+  if (selectedAccountIds.value.length === 0 && !hasAnyMedia) {
+    toast.error('Hãy chọn tài khoản hoặc thêm ảnh/video Story trước khi lưu kịch bản.');
+    return;
+  }
+  savingStoryScript.value = true;
+  try {
+    const accId =
+      newStoryScriptAccountScope.value === 'current' && focusedAccountId.value
+        ? focusedAccountId.value
+        : null;
+    const payload = await buildCurrentStoryScriptPayload(name, accId);
+    const id = await schedulesStore.saveStoryScript(payload);
+    activeStoryScriptId.value = id;
+    newStoryScriptName.value = '';
+    showSaveStoryScript.value = false;
+    toast.success(
+      `Đã lưu kịch bản Story "${name}" (${payload.accountIds.length} acc + lịch đăng)!`
+    );
+  } catch (err) {
+    toast.error((err as Error).message);
+  } finally {
+    savingStoryScript.value = false;
+  }
+}
+
+async function updateActiveStoryScript() {
+  const cur = activeStoryScript.value;
+  if (!cur) return;
+  savingStoryScript.value = true;
+  try {
+    const payload = await buildCurrentStoryScriptPayload(cur.name, cur.accountId ?? null);
+    await schedulesStore.saveStoryScript(payload, cur.id);
+    toast.success(`Đã cập nhật kịch bản Story "${cur.name}"!`);
+  } catch (err) {
+    toast.error((err as Error).message);
+  } finally {
+    savingStoryScript.value = false;
+  }
+}
+
+function hydrateScheduleConfigFromSnapshot(cfg?: StoryScriptScheduleConfig | null) {
+  const base = createDefaultStoryScheduleConfig(cfg || undefined);
+  Object.assign(scheduleConfig, base);
+  const today = todayLocalDateInput();
+  scheduleStartDate.value = today;
+  scheduleEndDate.value =
+    base.endDaysSpan && base.endDaysSpan >= 1
+      ? addDaysToYmd(today, base.endDaysSpan - 1)
+      : '';
+}
+
+function applyStoryScript(script: StoryScriptDoc, scheduleAndAccountsOnly = false) {
+  // 1. Restore selected accounts
+  const validKnownIds = new Set(accountsStore.orderedAccounts.map((a) => a.id));
+  const restoredIds = (script.accountIds || []).filter((id) =>
+    validKnownIds.size > 0 ? validKnownIds.has(id) : true
+  );
+  if (restoredIds.length > 0) {
+    selectedAccountIds.value = restoredIds;
+  } else if (script.accountId && validKnownIds.has(script.accountId)) {
+    selectedAccountIds.value = [script.accountId];
+  }
+
+  // 2. Restore Story options & schedule settings
+  privacyMode.value = script.privacyMode || 'all';
+  periodHours.value = script.periodHours || 24;
+  pinned.value = Boolean(script.pinned);
+  noforwards.value = Boolean(script.noforwards);
+  delayMinSec.value = script.delayMinSec || 30;
+  delayMaxSec.value = script.delayMaxSec || 75;
+  shuffleAccounts.value = script.shuffleAccounts !== false;
+  scriptRotationMode.value = script.scriptRotationMode || 'round_robin';
+  hydrateScheduleConfigFromSnapshot(script.scheduleConfig);
+
+  // 3. Optionally restore Story media + captions + CTA
+  if (!scheduleAndAccountsOnly) {
+    contentMode.value = script.contentMode || 'shared';
+    poolStrategy.value = script.poolStrategy || 'round_robin';
+    batchName.value = script.name;
+
+    if (script.contentMode === 'pool') {
+      for (const s of poolSlots.value) clearSlotMedia(s);
+      poolSlots.value = (script.mediaPool || []).map((m) => {
+        const slot = createDraftSlot('pool');
+        loadUploadedMediaIntoSlot(slot, m);
+        return slot;
+      });
+      activePoolIdx.value = 0;
+      poolCaptionHtml.value = script.captionHtml || '';
+      poolCtaUrl.value = script.ctaUrl || '';
+    } else if (script.contentMode === 'per_account' && script.perAccountContent) {
+      for (const list of Object.values(perAccountSlotLists)) {
+        for (const s of list) clearSlotMedia(s);
+      }
+      for (const key of Object.keys(perAccountSlotLists)) {
+        delete perAccountSlotLists[key];
+        delete perAccountActiveIdx[key];
+      }
+      for (const [accId, ov] of Object.entries(script.perAccountContent)) {
+        const items = Array.isArray(ov.scriptItems) && ov.scriptItems.length > 0
+          ? ov.scriptItems
+          : ov.media
+            ? [
+                {
+                  id: `acc_${accId}_1`,
+                  media: ov.media,
+                  captionHtml: ov.captionHtml || '',
+                  ctaUrl: ov.ctaUrl || null,
+                },
+              ]
+            : [];
+        perAccountSlotLists[accId] =
+          items.length > 0
+            ? items.map((it) => {
+                const slot = createDraftSlot(`acc_${accId}`, it.label || '');
+                loadUploadedMediaIntoSlot(slot, it.media, {
+                  label: it.label || '',
+                  captionHtml: it.captionHtml || '',
+                  ctaUrl: it.ctaUrl || '',
+                });
+                return slot;
+              })
+            : [createDraftSlot(`acc_${accId}`)];
+        perAccountActiveIdx[accId] = 0;
+      }
+      for (const accId of selectedAccountIds.value) {
+        ensureAccountSlots(accId);
+      }
+      if (selectedAccountIds.value.length > 0) {
+        editingAccountId.value = selectedAccountIds.value[0];
+      }
+    } else {
+      for (const s of sharedSlots.value) clearSlotMedia(s);
+      const items = Array.isArray(script.scriptItems) ? script.scriptItems : [];
+      if (items.length > 0) {
+        sharedSlots.value = items.map((it) => {
+          const slot = createDraftSlot('shared', it.label || '');
+          loadUploadedMediaIntoSlot(slot, it.media, {
+            label: it.label || '',
+            captionHtml: it.captionHtml || '',
+            ctaUrl: it.ctaUrl || '',
+          });
+          return slot;
+        });
+      } else {
+        const emptySlot = createDraftSlot('shared');
+        emptySlot.captionHtml = script.captionHtml || '';
+        emptySlot.ctaUrl = script.ctaUrl || '';
+        sharedSlots.value = [emptySlot];
+      }
+      activeSharedIdx.value = 0;
+    }
+  }
+
+  activeStoryScriptId.value = script.id;
+  editingScheduleId.value = null;
+  toast.success(
+    scheduleAndAccountsOnly
+      ? `Đã áp ${selectedAccountIds.value.length} tài khoản & lịch từ kịch bản "${script.name}" (giữ nguyên Story đang soạn).`
+      : `Đã nạp kịch bản "${script.name}" (${selectedAccountIds.value.length} acc + lịch + nội dung Story)!`
+  );
+}
+
+async function removeStoryScript(script: StoryScriptDoc) {
+  const ok = await confirmModal.ask({
+    title: 'Xoá kịch bản đăng Story',
+    message: `Xoá kịch bản "${script.name}"? Các lịch hẹn đang chạy vẫn giữ nguyên.`,
+    confirmText: 'Xoá kịch bản',
+    variant: 'danger',
+  });
+  if (!ok) return;
+  await schedulesStore.deleteStoryScript(script.id);
+  if (activeStoryScriptId.value === script.id) {
+    activeStoryScriptId.value = null;
+  }
+  toast.info(`Đã xoá kịch bản "${script.name}".`);
+}
+
+function loadScheduleIntoEditor(sc: StoryScheduleDoc) {
+  editingScheduleId.value = sc.id;
+  activeStoryScriptId.value = null;
+  batchName.value = sc.name;
+  selectedAccountIds.value = [...(sc.accountIds || [])];
+  privacyMode.value = sc.privacyMode || 'all';
+  periodHours.value = sc.periodHours || 24;
+  pinned.value = Boolean(sc.pinned);
+  noforwards.value = Boolean(sc.noforwards);
+  delayMinSec.value = sc.delayMinSec || 35;
+  delayMaxSec.value = sc.delayMaxSec || 80;
+  shuffleAccounts.value = sc.shuffleAccounts !== false;
+  scriptRotationMode.value = sc.scriptRotationMode || 'round_robin';
+  contentMode.value = sc.contentMode || 'shared';
+  poolStrategy.value = sc.poolStrategy || 'round_robin';
+
+  // Hydrate schedule settings
+  scheduleConfig.mode = sc.mode || 'daily';
+  if (sc.mode === 'daily' || sc.mode === 'weekly') {
+    if (Array.isArray(sc.timeSlots) && sc.timeSlots.length > 1) {
+      scheduleConfig.slotMode = 'multi';
+      scheduleConfig.multiTimes = [...sc.timeSlots];
+      scheduleConfig.timeOfDay = sc.timeSlots[0];
+    } else {
+      scheduleConfig.slotMode = 'single';
+      scheduleConfig.timeOfDay = sc.timeSlots?.[0] || sc.timeOfDay || '09:00';
+    }
+    if (Array.isArray(sc.daysOfWeek) && sc.daysOfWeek.length > 0) {
+      scheduleConfig.daysOfWeek = [...sc.daysOfWeek];
+    }
+  } else if (sc.mode === 'interval') {
+    const mins = Math.max(15, Number(sc.intervalMinutes || 360));
+    if (mins % 60 === 0) {
+      scheduleConfig.intervalValue = mins / 60;
+      scheduleConfig.intervalUnit = 'hours';
+    } else {
+      scheduleConfig.intervalValue = mins;
+      scheduleConfig.intervalUnit = 'minutes';
+    }
+    scheduleConfig.intervalStartTime = sc.timeOfDay || '';
+  } else if (sc.mode === 'once' && sc.nextRunAt) {
+    const d = new Date(sc.nextRunAt);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    scheduleOnceAt.value = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+  scheduleStartDate.value = sc.startDate || todayLocalDateInput();
+  scheduleEndDate.value = sc.endDate || '';
+
+  // Hydrate media & story items
+  if (sc.contentMode === 'pool') {
+    for (const s of poolSlots.value) clearSlotMedia(s);
+    poolSlots.value = (sc.mediaPool && sc.mediaPool.length > 0 ? sc.mediaPool : [sc.media]).map(
+      (m) => {
+        const slot = createDraftSlot('pool');
+        loadUploadedMediaIntoSlot(slot, m);
+        return slot;
+      }
+    );
+    activePoolIdx.value = 0;
+    poolCaptionHtml.value = sc.captionHtml || '';
+    poolCtaUrl.value = sc.ctaUrl || '';
+  } else if (sc.contentMode === 'per_account' && sc.perAccountContent) {
+    for (const list of Object.values(perAccountSlotLists)) {
+      for (const s of list) clearSlotMedia(s);
+    }
+    for (const key of Object.keys(perAccountSlotLists)) {
+      delete perAccountSlotLists[key];
+      delete perAccountActiveIdx[key];
+    }
+    for (const [accId, ov] of Object.entries(sc.perAccountContent)) {
+      const items =
+        Array.isArray(ov.scriptItems) && ov.scriptItems.length > 0
+          ? ov.scriptItems
+          : ov.media
+            ? [
+                {
+                  id: `acc_${accId}_1`,
+                  media: ov.media,
+                  captionHtml: ov.captionHtml || '',
+                  ctaUrl: ov.ctaUrl || null,
+                },
+              ]
+            : [];
+      perAccountSlotLists[accId] =
+        items.length > 0
+          ? items.map((it) => {
+              const slot = createDraftSlot(`acc_${accId}`, it.label || '');
+              loadUploadedMediaIntoSlot(slot, it.media, {
+                label: it.label || '',
+                captionHtml: it.captionHtml || '',
+                ctaUrl: it.ctaUrl || '',
+              });
+              return slot;
+            })
+          : [createDraftSlot(`acc_${accId}`)];
+      perAccountActiveIdx[accId] = 0;
+    }
+    if (selectedAccountIds.value.length > 0) {
+      editingAccountId.value = selectedAccountIds.value[0];
+    }
+  } else {
+    for (const s of sharedSlots.value) clearSlotMedia(s);
+    const items =
+      Array.isArray(sc.scriptItems) && sc.scriptItems.length > 0
+        ? sc.scriptItems
+        : [
+            {
+              id: 'shared_1',
+              media: sc.media,
+              captionHtml: sc.captionHtml || '',
+              ctaUrl: sc.ctaUrl || null,
+            },
+          ];
+    sharedSlots.value = items.map((it) => {
+      const slot = createDraftSlot('shared', it.label || '');
+      loadUploadedMediaIntoSlot(slot, it.media, {
+        label: it.label || '',
+        captionHtml: it.captionHtml || '',
+        ctaUrl: it.ctaUrl || '',
+      });
+      return slot;
+    });
+    activeSharedIdx.value = 0;
+  }
+
+  activeTab.value = 'post';
+  toast.info(`Đang sửa lịch hẹn "${sc.name}". Sửa xong bấm "Cập nhật lịch hẹn".`);
+}
+
+async function handleRunScheduleNow(sc: StoryScheduleDoc) {
+  try {
+    await storiesStore.runScheduleNow(sc.id);
+    toast.success(`Đã khởi chạy ngay 1 đợt đăng Story từ lịch "${sc.name}"!`);
+    activeTab.value = 'post';
+  } catch (err) {
+    toast.error((err as Error).message);
+  }
+}
+
 onMounted(async () => {
   storiesStore.start();
-  try {
-    idToken.value = await getAuthIdToken(false);
-  } catch {
-    // ignore
-  }
+  await ensureAuthToken();
   const firstOnline = accountsStore.onlineAccounts[0] || accountsStore.orderedAccounts[0];
   if (firstOnline) {
     inspectAccountId.value = firstOnline.id;
@@ -1137,9 +2032,11 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   if (tickTimer) window.clearInterval(tickTimer);
   window.removeEventListener('paste', handleWindowPaste);
-  clearSlotMedia(sharedSlot);
+  for (const s of sharedSlots.value) clearSlotMedia(s);
   for (const s of poolSlots.value) clearSlotMedia(s);
-  for (const s of Object.values(perAccountSlots)) clearSlotMedia(s);
+  for (const list of Object.values(perAccountSlotLists)) {
+    for (const s of list) clearSlotMedia(s);
+  }
 });
 
 function toggleAccountSelection(accountId: string) {
@@ -1182,6 +2079,9 @@ async function handlePostNow() {
   submitting.value = true;
   try {
     const content = await prepareStoryContentPayload();
+    if (!content.media) {
+      throw new Error('Hãy tải lên ảnh hoặc video cho Story.');
+    }
     await storiesStore.createBatch({
       name: batchName.value.trim() || undefined,
       accountIds: selectedAccountIds.value,
@@ -1190,6 +2090,12 @@ async function handlePostNow() {
       mediaPool: content.mediaPool,
       poolStrategy: content.poolStrategy,
       perAccountContent: content.perAccountContent,
+      ...(content.scriptItems.length > 0
+        ? {
+            scriptItems: content.scriptItems,
+            scriptRotationMode: content.scriptRotationMode,
+          }
+        : {}),
       captionHtml: content.captionHtml,
       privacyMode: privacyMode.value,
       periodHours: periodHours.value,
@@ -1215,27 +2121,71 @@ async function handleSaveSchedule() {
     toast.error('Hãy chọn ít nhất 1 tài khoản cho lịch hẹn Story.');
     return;
   }
+  const isDW = scheduleConfig.mode === 'daily' || scheduleConfig.mode === 'weekly';
+  const effectiveSlots = isDW ? scheduleEffectiveTimeSlots.value : undefined;
+  if (isDW && (!effectiveSlots || effectiveSlots.length === 0)) {
+    toast.error('Hãy chọn ít nhất 1 khung giờ đăng hợp lệ trong ngày.');
+    return;
+  }
+  if (scheduleConfig.mode === 'weekly' && scheduleConfig.daysOfWeek.length === 0) {
+    toast.error('Hãy chọn ít nhất 1 thứ trong tuần.');
+    return;
+  }
+  if (
+    scheduleConfig.mode !== 'once' &&
+    scheduleStartDate.value &&
+    scheduleEndDate.value &&
+    scheduleEndDate.value < scheduleStartDate.value
+  ) {
+    toast.error('Tới ngày phải lớn hơn hoặc bằng Từ ngày.');
+    return;
+  }
+
   savingSchedule.value = true;
   try {
     let nextRunAt: number | null = null;
-    if (scheduleMode.value === 'once') {
+    if (scheduleConfig.mode === 'once') {
       if (!scheduleOnceAt.value) {
         toast.error('Hãy chọn ngày giờ chạy cho lịch 1 lần.');
         return;
       }
       nextRunAt = new Date(scheduleOnceAt.value).getTime();
+      if (!Number.isFinite(nextRunAt) || nextRunAt <= Date.now() + 15_000) {
+        toast.error('Thời gian chạy lịch 1 lần phải lớn hơn hiện tại.');
+        return;
+      }
     }
     const content = await prepareStoryContentPayload();
+    if (!content.media) {
+      throw new Error('Hãy tải lên ảnh hoặc video cho lịch hẹn Story.');
+    }
+    const effectiveTimeOfDay = isDW
+      ? effectiveSlots?.[0] || scheduleConfig.timeOfDay
+      : scheduleConfig.mode === 'interval'
+        ? scheduleConfig.intervalStartTime || undefined
+        : undefined;
+    const effectiveIntervalMin = getStoryIntervalMinutes(scheduleConfig);
+
     await storiesStore.saveSchedule({
+      ...(editingScheduleId.value ? { id: editingScheduleId.value } : {}),
       name: batchName.value.trim() || `Lịch Story (${selectedAccountIds.value.length} acc)`,
       enabled: true,
-      mode: scheduleMode.value,
+      mode: scheduleConfig.mode,
       accountIds: selectedAccountIds.value,
       contentMode: content.contentMode,
       media: content.media,
       mediaPool: content.mediaPool,
       poolStrategy: content.poolStrategy,
       perAccountContent: content.perAccountContent,
+      ...(content.scriptItems.length > 0
+        ? {
+            scriptItems: content.scriptItems,
+            scriptRotationMode: content.scriptRotationMode,
+          }
+        : {}),
+      ...(content.contentMode === 'per_account'
+        ? { scriptRotationMode: content.scriptRotationMode }
+        : {}),
       captionHtml: content.captionHtml,
       privacyMode: privacyMode.value,
       periodHours: periodHours.value,
@@ -1245,13 +2195,21 @@ async function handleSaveSchedule() {
       delayMinSec: Math.max(5, Number(delayMinSec.value) || 35),
       delayMaxSec: Math.max(Number(delayMinSec.value) || 35, Number(delayMaxSec.value) || 80),
       shuffleAccounts: shuffleAccounts.value,
-      timeOfDay: scheduleTime.value,
-      daysOfWeek: scheduleDays.value,
-      intervalMinutes: scheduleIntervalMins.value,
+      timeOfDay: effectiveTimeOfDay,
+      ...(effectiveSlots && effectiveSlots.length > 0 ? { timeSlots: effectiveSlots } : {}),
+      daysOfWeek: [...scheduleConfig.daysOfWeek],
+      intervalMinutes: effectiveIntervalMin,
+      startDate: scheduleConfig.mode !== 'once' ? scheduleStartDate.value || null : null,
+      endDate: scheduleConfig.mode !== 'once' ? scheduleEndDate.value || null : null,
       timezone: 'Asia/Ho_Chi_Minh',
       nextRunAt,
     });
-    toast.success('Đã lưu lịch hẹn đăng Story định kỳ!');
+    toast.success(
+      editingScheduleId.value
+        ? 'Đã cập nhật lịch hẹn đăng Story!'
+        : 'Đã lưu lịch hẹn đăng Story định kỳ!'
+    );
+    editingScheduleId.value = null;
     activeTab.value = 'schedules';
   } catch (err) {
     toast.error((err as Error).message);
@@ -1261,13 +2219,58 @@ async function handleSaveSchedule() {
 }
 
 function toggleScheduleDay(dayVal: number) {
-  if (scheduleDays.value.includes(dayVal)) {
-    if (scheduleDays.value.length > 1) {
-      scheduleDays.value = scheduleDays.value.filter((d) => d !== dayVal);
+  if (scheduleConfig.daysOfWeek.includes(dayVal)) {
+    if (scheduleConfig.daysOfWeek.length > 1) {
+      scheduleConfig.daysOfWeek = scheduleConfig.daysOfWeek.filter((d) => d !== dayVal);
     }
   } else {
-    scheduleDays.value = [...scheduleDays.value, dayVal];
+    scheduleConfig.daysOfWeek = [...scheduleConfig.daysOfWeek, dayVal];
   }
+}
+
+function toggleScheduleMultiTime(t: string) {
+  if (scheduleConfig.multiTimes.includes(t)) {
+    scheduleConfig.multiTimes = scheduleConfig.multiTimes.filter((x) => x !== t);
+  } else {
+    scheduleConfig.multiTimes = [...scheduleConfig.multiTimes, t].sort();
+  }
+}
+
+function addCustomScheduleTime() {
+  const clean = customScheduleTime.value.trim();
+  if (!/^\d{2}:\d{2}$/.test(clean)) return;
+  if (!scheduleConfig.multiTimes.includes(clean)) {
+    scheduleConfig.multiTimes = [...scheduleConfig.multiTimes, clean].sort();
+  }
+}
+
+function onScheduleStartDateChange(newStart: string) {
+  scheduleStartDate.value = newStart;
+  if (newStart && scheduleEndDate.value && scheduleEndDate.value < newStart) {
+    scheduleEndDate.value = newStart;
+  }
+}
+
+function onScheduleEndDateChange(newEnd: string) {
+  if (!newEnd) {
+    scheduleEndDate.value = '';
+    return;
+  }
+  if (scheduleStartDate.value && newEnd < scheduleStartDate.value) {
+    scheduleEndDate.value = scheduleStartDate.value;
+    return;
+  }
+  scheduleEndDate.value = newEnd;
+}
+
+function applyScheduleEndDaysPreset(days: number | null) {
+  if (days === null) {
+    scheduleEndDate.value = '';
+    return;
+  }
+  const base = scheduleStartDate.value || todayLocalDateInput();
+  if (!scheduleStartDate.value) scheduleStartDate.value = base;
+  scheduleEndDate.value = addDaysToYmd(base, Math.max(1, days) - 1);
 }
 
 async function loadStoriesForSelectedAccount(accId?: string) {
@@ -1363,7 +2366,7 @@ function formatDateTime(ts?: number | null): string {
     <!-- Header -->
     <header class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 bg-slate-900/90 px-4 py-3 sm:px-6">
       <div class="min-w-0">
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2">
           <Sparkles class="h-5 w-5 text-fuchsia-400" />
           <h2 class="truncate text-base font-bold text-white">Đăng Story đa tài khoản</h2>
           <span
@@ -1372,13 +2375,34 @@ function formatDateTime(ts?: number | null): string {
           >
             {{ storiesStore.runningCount }} đợt đang chạy
           </span>
+          <span
+            v-if="activeStoryList.length > 1"
+            class="rounded-full bg-fuchsia-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-fuchsia-300 ring-1 ring-fuchsia-500/30"
+          >
+            Xoay vòng {{ activeStoryList.length }} Story
+          </span>
+          <span
+            v-if="activeStoryScript"
+            class="rounded-full bg-violet-500/20 px-2 py-0.5 text-[10.5px] font-semibold text-violet-200 ring-1 ring-violet-500/35"
+          >
+            Đang dùng: {{ activeStoryScript.name }}
+          </span>
         </div>
         <p class="mt-0.5 text-xs text-slate-400">
-          Đăng chung 1 nội dung, xoay vòng kho nhiều ảnh hoặc gắn Story riêng từng acc — luôn giãn cách chống ban.
+          Lưu kịch bản đăng Story, xoay vòng nhiều Story theo giờ hoặc gắn Story riêng từng acc — luôn giãn cách chống ban.
         </p>
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          class="rounded-xl border border-slate-700 bg-slate-800/90 p-1.5 text-slate-300 transition hover:border-rose-500/50 hover:text-rose-300"
+          title="Làm mới nháp Story hiện tại"
+          @click="resetStoryDraft"
+        >
+          <RotateCcw class="h-3.5 w-3.5" />
+        </button>
+
         <button
           type="button"
           :disabled="storiesStore.checkingCapabilities"
@@ -1425,6 +2449,203 @@ function formatDateTime(ts?: number | null): string {
       <div v-if="activeTab === 'post'" class="mx-auto grid max-w-7xl grid-cols-1 gap-5 xl:grid-cols-12">
         <!-- Left: Story Composer -->
         <div class="space-y-4 xl:col-span-7">
+          <!-- Saved Story Scripts Bar (Kịch bản đăng Story: Acc + Lịch + Nội dung Story) -->
+          <section class="space-y-2.5 rounded-2xl border border-violet-500/25 bg-slate-900/80 p-3.5 text-xs">
+            <div class="flex flex-wrap items-start justify-between gap-2">
+              <div class="space-y-0.5">
+                <div class="flex flex-wrap items-center gap-2">
+                  <div class="flex items-center gap-1.5 font-bold text-white">
+                    <BookmarkCheck class="h-4 w-4 text-violet-400" />
+                    <span>Kịch bản Story đã lưu (Acc + Lịch)</span>
+                  </div>
+                  <div class="inline-flex rounded-lg bg-slate-950 p-0.5 text-[10.5px] font-semibold ring-1 ring-slate-800">
+                    <button
+                      type="button"
+                      class="rounded-md px-2 py-0.5 transition"
+                      :class="
+                        storyScriptFilter === 'account'
+                          ? 'bg-violet-500/25 text-violet-200'
+                          : 'text-slate-400 hover:text-slate-200'
+                      "
+                      @click="storyScriptFilter = 'account'"
+                    >
+                      {{ focusedAccountDoc ? `Của ${focusedAccountDoc.nick}` : 'Nick này' }} ({{ currentNickStoryScriptsCount }})
+                    </button>
+                    <button
+                      type="button"
+                      class="rounded-md px-2 py-0.5 transition"
+                      :class="
+                        storyScriptFilter === 'all'
+                          ? 'bg-slate-800 text-white'
+                          : 'text-slate-400 hover:text-slate-200'
+                      "
+                      @click="storyScriptFilter = 'all'"
+                    >
+                      Tất cả ({{ schedulesStore.storyScripts.length }})
+                    </button>
+                  </div>
+                </div>
+                <p class="text-[11px] text-slate-400">
+                  Lưu sẵn <b class="text-slate-300">danh sách acc + bộ Story + giờ hẹn &amp; giãn cách</b> để lần sau bấm 1 cái là điền sẵn, không phải chọn lại từ đầu.
+                </p>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-1.5">
+                <button
+                  v-if="activeStoryScript"
+                  type="button"
+                  :disabled="savingStoryScript || uploadingMedia"
+                  class="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 ring-1 ring-emerald-500/35 transition hover:bg-emerald-500/25 disabled:opacity-50"
+                  :title="`Ghi đè tài khoản, lịch & Story hiện tại vào kịch bản '${activeStoryScript.name}'`"
+                  @click="updateActiveStoryScript"
+                >
+                  <Loader2 v-if="savingStoryScript" class="h-3 w-3 animate-spin" />
+                  <Save v-else class="h-3 w-3" />
+                  <span>Lưu đè "{{ activeStoryScript.name }}"</span>
+                </button>
+                <button
+                  type="button"
+                  class="inline-flex items-center gap-1 rounded-lg bg-violet-500/20 px-2.5 py-1 text-[11px] font-semibold text-violet-200 ring-1 ring-violet-500/40 transition hover:bg-violet-500/30"
+                  @click="openSaveStoryScriptDrawer"
+                >
+                  <Plus class="h-3 w-3" />
+                  <span>Lưu cấu hình hiện tại</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Inline Save New Story Script Box -->
+            <div
+              v-if="showSaveStoryScript"
+              class="space-y-2 rounded-xl border border-violet-500/35 bg-slate-950/90 p-2.5"
+            >
+              <p class="text-[10.5px] text-violet-200/90">
+                Sẽ lưu lại: <b>{{ selectedAccountIds.length }} tài khoản</b> đang tích + <b>bộ Story đang soạn</b> (tự tải media lên Worker) + <b>quyền xem, giãn cách &amp; lịch hẹn</b> bên dưới.
+              </p>
+              <div class="flex flex-wrap items-center gap-2">
+                <input
+                  v-model="newStoryScriptName"
+                  type="text"
+                  placeholder="Đặt tên dễ nhớ (VD: Story ưu đãi sáng - 11 acc, mỗi 4h)..."
+                  class="min-w-52 flex-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-100 outline-none focus:border-violet-500"
+                  @keydown.enter.prevent="saveNewStoryScript"
+                />
+                <select
+                  v-model="newStoryScriptAccountScope"
+                  class="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] text-slate-200 outline-none focus:border-violet-500"
+                >
+                  <option v-if="focusedAccountDoc" value="current">
+                    Lưu riêng cho nick {{ focusedAccountDoc.nick }}
+                  </option>
+                  <option value="all">Lưu chung (nhiều nick)</option>
+                </select>
+                <button
+                  type="button"
+                  :disabled="savingStoryScript || uploadingMedia"
+                  class="inline-flex items-center gap-1 rounded-lg bg-violet-500 px-3 py-1.5 text-xs font-bold text-white hover:bg-violet-400 disabled:opacity-50"
+                  @click="saveNewStoryScript"
+                >
+                  <Loader2 v-if="savingStoryScript || uploadingMedia" class="h-3.5 w-3.5 animate-spin" />
+                  <Save v-else class="h-3.5 w-3.5" />
+                  <span>{{ uploadingMedia ? 'Đang tải media...' : 'Lưu lại' }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="rounded-lg p-1 text-slate-400 hover:text-white"
+                  @click="showSaveStoryScript = false"
+                >
+                  <X class="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            <!-- Saved Story Scripts List -->
+            <div
+              v-if="visibleStoryScripts.length === 0"
+              class="rounded-xl border border-dashed border-slate-800 bg-slate-950/40 px-3 py-2 text-[11px] leading-relaxed text-slate-400"
+            >
+              Chưa có kịch bản Story nào{{ storyScriptFilter === 'account' && focusedAccountDoc ? ` cho nick ${focusedAccountDoc.nick}` : '' }}.
+              <span class="text-slate-300">Cách dùng:</span>
+              <b>(1)</b> Tích chọn các tài khoản bên dưới → <b>(2)</b> Soạn Story (1 hoặc nhiều Story xoay vòng) &amp; chọn lịch hẹn → <b>(3)</b> Bấm <b class="text-violet-300">Lưu cấu hình hiện tại</b>.
+              Lần sau chỉ cần bấm 1 cái là điền sẵn!
+            </div>
+
+            <div v-else class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div
+                v-for="sc in visibleStoryScripts"
+                :key="sc.id"
+                class="flex flex-col justify-between gap-2 rounded-xl border p-2.5 transition"
+                :class="
+                  activeStoryScriptId === sc.id
+                    ? 'border-violet-400/70 bg-violet-500/12 ring-1 ring-inset ring-violet-400/25'
+                    : 'border-slate-800 bg-slate-950/75 hover:border-slate-700'
+                "
+              >
+                <div class="flex items-start justify-between gap-2">
+                  <div class="min-w-0 flex-1">
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      <p class="truncate text-xs font-bold text-white">{{ sc.name }}</p>
+                      <span
+                        v-if="sc.accountId"
+                        class="rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-emerald-300"
+                      >
+                        {{ accountsStore.getAccountById(sc.accountId)?.nick || sc.accountId }}
+                      </span>
+                      <span
+                        v-else
+                        class="rounded-full bg-sky-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-sky-300"
+                      >
+                        Nhiều nick
+                      </span>
+                    </div>
+                    <p class="mt-0.5 truncate text-[10.5px] text-slate-400">
+                      <b class="text-sky-300">{{ sc.accountIds?.length || 0 }} acc</b>
+                      <template v-if="sc.contentMode === 'pool'">
+                        · <b class="text-fuchsia-300">Xoay {{ sc.mediaPool?.length || 0 }} media</b>
+                      </template>
+                      <template v-else-if="sc.contentMode === 'per_account'">
+                        · <b class="text-emerald-300">Riêng từng acc</b>
+                      </template>
+                      <template v-else-if="sc.scriptItems && sc.scriptItems.length > 1">
+                        · <b class="text-fuchsia-300">{{ sc.scriptItems.length }} Story xoay vòng</b>
+                      </template>
+                      · {{ describeStoryScriptSchedule(sc) }}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    class="shrink-0 rounded-md p-1 text-slate-500 transition hover:bg-slate-800 hover:text-rose-400"
+                    title="Xoá kịch bản này"
+                    @click="removeStoryScript(sc)"
+                  >
+                    <Trash2 class="h-3.5 w-3.5" />
+                  </button>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    class="inline-flex flex-1 items-center justify-center gap-1 rounded-lg bg-violet-500/20 px-2.5 py-1 text-[10.5px] font-semibold text-violet-200 transition hover:bg-violet-500/30"
+                    title="Điền sẵn toàn bộ: Tài khoản + Lịch đăng + Bộ Story đã lưu"
+                    @click="applyStoryScript(sc, false)"
+                  >
+                    <Check class="h-3 w-3" />
+                    <span>Dùng hết (Acc + Lịch + Story)</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[10.5px] font-semibold text-sky-300 transition hover:border-sky-500/50 hover:bg-sky-500/10"
+                    title="Chỉ chọn lại danh sách Tài khoản & Giờ hẹn, giữ nguyên ảnh/caption mới bạn đang soạn"
+                    @click="applyStoryScript(sc, true)"
+                  >
+                    <CalendarClock class="h-3 w-3" />
+                    <span>Chỉ lấy Acc &amp; Lịch</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+
           <!-- Step 1: Account Picker -->
           <section class="rounded-2xl border border-slate-800 bg-slate-900/75 p-4">
             <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -1552,7 +2773,13 @@ function formatDateTime(ts?: number | null): string {
                 @click="contentMode = 'shared'"
               >
                 <Layers class="h-3.5 w-3.5 shrink-0" />
-                <span>Chung 1 nội dung</span>
+                <span>
+                  {{
+                    sharedSlots.length > 1
+                      ? `Chung / Xoay vòng (${sharedSlots.length})`
+                      : 'Chung 1 nội dung'
+                  }}
+                </span>
               </button>
               <button
                 type="button"
@@ -1587,7 +2814,7 @@ function formatDateTime(ts?: number | null): string {
               ref="fileInputRef"
               type="file"
               accept="image/*,video/*"
-              :multiple="contentMode !== 'shared'"
+              multiple
               class="hidden"
               @change="handleSingleOrReplacePick"
             />
@@ -1653,13 +2880,13 @@ function formatDateTime(ts?: number | null): string {
                 >
                   <video
                     v-if="slot.isVideo"
-                    :src="slot.objectUrl"
+                    :src="slotPreviewThumbUrl(slot)"
                     class="h-full w-full object-cover"
                     muted
                   />
                   <img
-                    v-else-if="slot.objectUrl"
-                    :src="slot.objectUrl"
+                    v-else-if="slotPreviewThumbUrl(slot)"
+                    :src="slotPreviewThumbUrl(slot)"
                     class="h-full w-full object-cover"
                     alt=""
                   />
@@ -1750,8 +2977,14 @@ function formatDateTime(ts?: number | null): string {
                   <span class="max-w-[115px] truncate">
                     {{ accountsStore.getAccountById(accId)?.nick || accId }}
                   </span>
+                  <span
+                    v-if="(perAccountSlotLists[accId]?.filter((s) => slotHasMedia(s)).length || 0) > 1"
+                    class="rounded bg-fuchsia-500/20 px-1 text-[9.5px] font-bold text-fuchsia-300"
+                  >
+                    {{ perAccountSlotLists[accId]?.filter((s) => slotHasMedia(s)).length }} Story
+                  </span>
                   <CheckCircle2
-                    v-if="perAccountSlots[accId]?.file || perAccountSlots[accId]?.uploadedMedia"
+                    v-if="(perAccountSlotLists[accId] || []).some((s) => slotHasMedia(s))"
                     class="h-3.5 w-3.5 shrink-0 text-emerald-400"
                   />
                   <span
@@ -1760,6 +2993,149 @@ function formatDateTime(ts?: number | null): string {
                     title="Chưa có ảnh/video"
                   />
                 </button>
+              </div>
+            </div>
+
+            <!-- Multi-Story Rotation Strip (Xoay vòng nhiều Story — giống Bài đăng trong Soạn bài) -->
+            <div
+              v-if="contentMode === 'shared' || (contentMode === 'per_account' && editingAccountId)"
+              class="space-y-2 rounded-xl border border-slate-800 bg-slate-950/75 px-3 py-2.5 text-xs"
+            >
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                  <span class="mr-0.5 text-[11px] font-bold text-slate-200">
+                    {{ contentMode === 'per_account' && editingAccountDoc ? `Story của ${editingAccountDoc.nick}:` : 'Story đăng:' }}
+                  </span>
+                  <button
+                    v-for="(st, idx) in activeStoryList"
+                    :key="st.id"
+                    type="button"
+                    class="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition"
+                    :class="
+                      activeStoryIdx === idx
+                        ? 'border-sky-400 bg-sky-500/20 text-white ring-1 ring-sky-400/30'
+                        : 'border-slate-800 bg-slate-900/80 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                    "
+                    @click="activeStoryIdx = idx"
+                  >
+                    <span
+                      class="h-1.5 w-1.5 rounded-full"
+                      :class="slotHasMedia(st) ? 'bg-emerald-400' : 'bg-slate-600'"
+                    />
+                    <span class="max-w-28 truncate">{{ st.label.trim() || `Story ${idx + 1}` }}</span>
+                    <span
+                      v-if="st.isVideo"
+                      class="rounded bg-slate-800 px-1 text-[9.5px] text-fuchsia-300"
+                    >
+                      Video
+                    </span>
+                    <span
+                      v-if="activeStoryList.length > 1"
+                      role="button"
+                      class="ml-0.5 rounded p-0.5 text-slate-500 hover:bg-slate-800 hover:text-rose-400"
+                      title="Xoá Story này"
+                      @click.stop="removeStoryFromScript(idx)"
+                    >
+                      <X class="h-3 w-3" />
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    class="inline-flex items-center gap-1 rounded-lg border border-dashed border-sky-500/50 bg-sky-500/10 px-2.5 py-1 text-[11px] font-semibold text-sky-300 transition hover:bg-sky-500/20"
+                    title="Thêm Story 2, Story 3... để mỗi khung giờ / tài khoản tự đổi sang ảnh + caption khác"
+                    @click="addStoryToScript"
+                  >
+                    <Plus class="h-3 w-3" />
+                    <span>Thêm Story xoay vòng</span>
+                  </button>
+
+                  <span
+                    v-if="activeStoryList.length === 1"
+                    class="hidden text-[10.5px] text-slate-500 sm:inline"
+                  >
+                    (Thêm nhiều Story nếu muốn mỗi giờ tự đổi ảnh &amp; caption khác nhau)
+                  </span>
+                </div>
+
+                <div class="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    class="inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-[10.5px] font-medium text-slate-300 hover:border-slate-700 hover:text-white"
+                    title="Tạo thêm 1 Story giống Story này để sửa nhanh thành phiên bản khác"
+                    @click="duplicateActiveStory"
+                  >
+                    <Copy class="h-3 w-3" />
+                    <span>Nhân bản</span>
+                  </button>
+                  <template v-if="activeStoryList.length > 1">
+                    <button
+                      type="button"
+                      class="rounded-lg border border-slate-800 bg-slate-900 p-1 text-slate-400 hover:text-white disabled:opacity-30"
+                      title="Đưa Story này lên trước"
+                      :disabled="activeStoryIdx === 0"
+                      @click="moveActiveStory(-1)"
+                    >
+                      <ArrowLeft class="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      class="rounded-lg border border-slate-800 bg-slate-900 p-1 text-slate-400 hover:text-white disabled:opacity-30"
+                      title="Đưa Story này ra sau"
+                      :disabled="activeStoryIdx >= activeStoryList.length - 1"
+                      @click="moveActiveStory(1)"
+                    >
+                      <ArrowRight class="h-3.5 w-3.5" />
+                    </button>
+                  </template>
+                </div>
+              </div>
+
+              <!-- Extra Script Rotation Controls when >= 2 stories -->
+              <div
+                v-if="activeStoryList.length > 1 && activeSlot"
+                class="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-2 text-[11px]"
+              >
+                <div class="flex flex-wrap items-center gap-2">
+                  <input
+                    v-model="activeSlot.label"
+                    type="text"
+                    :placeholder="`Đặt tên ngắn cho Story ${activeStoryIdx + 1} (vd: Story sáng, Story tối)...`"
+                    class="w-56 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1 text-[11px] text-slate-100 placeholder-slate-500 outline-none focus:border-sky-500"
+                  />
+                  <div class="inline-flex rounded-lg bg-slate-900 p-0.5 text-[10.5px] font-semibold ring-1 ring-slate-800">
+                    <button
+                      type="button"
+                      class="inline-flex items-center gap-1 rounded-md px-2 py-0.5 transition"
+                      :class="
+                        scriptRotationMode === 'round_robin'
+                          ? 'bg-sky-500/20 text-sky-200'
+                          : 'text-slate-400 hover:text-slate-200'
+                      "
+                      @click="scriptRotationMode = 'round_robin'"
+                    >
+                      <Repeat class="h-3 w-3" />
+                      <span>Đăng lần lượt (Story 1 → 2...)</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="inline-flex items-center gap-1 rounded-md px-2 py-0.5 transition"
+                      :class="
+                        scriptRotationMode === 'random'
+                          ? 'bg-fuchsia-500/20 text-fuchsia-200'
+                          : 'text-slate-400 hover:text-slate-200'
+                      "
+                      @click="scriptRotationMode = 'random'"
+                    >
+                      <Shuffle class="h-3 w-3" />
+                      <span>Chọn ngẫu nhiên</span>
+                    </button>
+                  </div>
+                </div>
+
+                <span class="text-[10.5px] text-slate-400">
+                  Lịch hẹn: mỗi đợt tự đổi sang Story kế tiếp · Đăng ngay: xoay vòng qua từng acc ({{ activeValidStoryCount }} Story có ảnh/video)
+                </span>
               </div>
             </div>
 
@@ -1772,9 +3148,23 @@ function formatDateTime(ts?: number | null): string {
                   v-if="contentMode === 'per_account' && editingAccountDoc"
                   class="mx-auto flex max-w-[260px] items-center justify-between rounded-lg bg-sky-500/10 px-2.5 py-1 text-[11px] font-semibold text-sky-300 ring-1 ring-sky-500/30"
                 >
-                  <span class="truncate">Đang soạn: {{ editingAccountDoc.nick }}</span>
+                  <span class="truncate">
+                    Đang soạn: {{ editingAccountDoc.nick }}
+                    <template v-if="activeStoryList.length > 1">
+                      · Story {{ activeStoryIdx + 1 }}/{{ activeStoryList.length }}
+                    </template>
+                  </span>
                   <span class="shrink-0 text-[10px] text-slate-400">
                     {{ editingAccountDoc.isPremium ? 'Premium' : 'Thường' }}
+                  </span>
+                </div>
+                <div
+                  v-else-if="contentMode === 'shared' && sharedSlots.length > 1"
+                  class="mx-auto flex max-w-[260px] items-center justify-between rounded-lg bg-sky-500/10 px-2.5 py-1 text-[11px] font-semibold text-sky-300 ring-1 ring-sky-500/30"
+                >
+                  <span>Story #{{ activeSharedIdx + 1 }} / {{ sharedSlots.length }}</span>
+                  <span class="max-w-[120px] truncate text-[10px] text-slate-400">
+                    {{ activeSlot?.label.trim() || activeSlot?.name || 'Chưa chọn ảnh' }}
                   </span>
                 </div>
                 <div
@@ -1826,8 +3216,14 @@ function formatDateTime(ts?: number | null): string {
                   <!-- Live Preview Content -->
                   <template v-else>
                     <!-- Image Live WYSIWYG Canvas (Direct Drag & Wheel Zoom) -->
+                    <img
+                      v-if="activeSlotHasImage && activeSlot && !activeSlot.file && activeSlot.remoteUrl && activeSlot.width === 0"
+                      :src="activeSlot.remoteUrl"
+                      class="h-full w-full bg-slate-950 object-contain"
+                      alt=""
+                    />
                     <canvas
-                      v-if="activeSlotHasImage"
+                      v-else-if="activeSlotHasImage"
                       ref="previewCanvasRef"
                       width="540"
                       height="960"
@@ -2256,49 +3652,247 @@ function formatDateTime(ts?: number | null): string {
               </label>
             </div>
 
-            <!-- Optional schedule quick settings -->
-            <div class="rounded-xl border border-slate-800/90 bg-slate-950/60 p-3">
-              <div class="mb-2 flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-300">
-                <CalendarClock class="h-3.5 w-3.5 text-sky-400" />
-                <span>Cấu hình nếu lưu thành Lịch hẹn định kỳ:</span>
-                <select
-                  v-model="scheduleMode"
-                  class="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white"
+            <!-- Upgraded Schedule Settings (matching ComposerView recurring schedule) -->
+            <div class="space-y-3 rounded-xl border border-slate-800/90 bg-slate-950/60 p-3.5 text-xs">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex flex-wrap items-center gap-2 font-semibold text-slate-200">
+                  <CalendarClock class="h-3.5 w-3.5 text-sky-400" />
+                  <span>Cấu hình nếu lưu thành Lịch hẹn định kỳ:</span>
+                </div>
+                <div
+                  v-if="editingScheduleId"
+                  class="flex items-center gap-2 rounded-lg bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-300 ring-1 ring-amber-500/35"
                 >
-                  <option value="daily">Hàng ngày</option>
-                  <option value="weekly">Theo thứ trong tuần</option>
-                  <option value="interval">Lặp mỗi X phút</option>
-                  <option value="once">Hẹn 1 lần</option>
-                </select>
-                <input
-                  v-if="scheduleMode === 'daily' || scheduleMode === 'weekly'"
-                  v-model="scheduleTime"
-                  type="time"
-                  class="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white"
-                />
-                <input
-                  v-if="scheduleMode === 'interval'"
-                  v-model.number="scheduleIntervalMins"
-                  type="number"
-                  min="15"
-                  class="w-24 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white"
-                  placeholder="Phút"
-                />
-                <input
-                  v-if="scheduleMode === 'once'"
-                  v-model="scheduleOnceAt"
-                  type="datetime-local"
-                  class="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white"
-                />
+                  <span>Đang sửa lịch hẹn</span>
+                  <button
+                    type="button"
+                    class="text-amber-200 underline hover:text-white"
+                    @click="editingScheduleId = null"
+                  >
+                    Huỷ sửa
+                  </button>
+                </div>
               </div>
-              <div v-if="scheduleMode === 'weekly'" class="flex flex-wrap gap-1.5">
+
+              <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <div>
+                  <label class="mb-1 block text-[11px] text-slate-400">Kiểu lịch hẹn</label>
+                  <select
+                    v-model="scheduleConfig.mode"
+                    class="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white outline-none focus:border-sky-500"
+                  >
+                    <option value="daily">Lặp hàng ngày theo khung giờ</option>
+                    <option value="weekly">Lặp theo thứ trong tuần</option>
+                    <option value="interval">Lặp định kỳ mỗi X phút / giờ</option>
+                    <option value="once">Hẹn 1 lần</option>
+                  </select>
+                </div>
+
+                <div v-if="scheduleConfig.mode === 'once'">
+                  <label class="mb-1 block text-[11px] text-slate-400">Ngày &amp; Giờ chạy</label>
+                  <input
+                    v-model="scheduleOnceAt"
+                    type="datetime-local"
+                    class="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white outline-none focus:border-sky-500"
+                  />
+                </div>
+              </div>
+
+              <!-- Daily / Weekly Time Slot Picker -->
+              <div
+                v-if="scheduleConfig.mode === 'daily' || scheduleConfig.mode === 'weekly'"
+                class="space-y-2.5 rounded-xl border border-slate-800 bg-slate-900/60 p-3"
+              >
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <label class="text-[11px] font-semibold text-slate-200">
+                    Khung giờ đăng trong ngày (VN UTC+7)
+                    <span v-if="scheduleEffectiveTimeSlots.length > 0" class="font-normal text-sky-300">
+                      ({{ scheduleEffectiveTimeSlots.length }} khung giờ/ngày)
+                    </span>
+                  </label>
+                  <div class="inline-flex rounded-lg bg-slate-950 p-0.5 text-[10.5px] font-semibold ring-1 ring-slate-800">
+                    <button
+                      type="button"
+                      class="rounded-md px-2 py-1 transition"
+                      :class="
+                        scheduleConfig.slotMode === 'single'
+                          ? 'bg-slate-800 text-white shadow'
+                          : 'text-slate-400 hover:text-slate-200'
+                      "
+                      @click="scheduleConfig.slotMode = 'single'"
+                    >
+                      1 khung giờ
+                    </button>
+                    <button
+                      type="button"
+                      class="inline-flex items-center gap-1 rounded-md px-2 py-1 transition"
+                      :class="
+                        scheduleConfig.slotMode === 'interval_slots'
+                          ? 'bg-sky-500/20 text-sky-200 ring-1 ring-inset ring-sky-500/40'
+                          : 'text-slate-400 hover:text-slate-200'
+                      "
+                      @click="scheduleConfig.slotMode = 'interval_slots'"
+                    >
+                      <Timer class="h-3 w-3" />
+                      <span>1 giờ gốc + Lặp định kỳ</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="rounded-md px-2 py-1 transition"
+                      :class="
+                        scheduleConfig.slotMode === 'multi'
+                          ? 'bg-sky-500/20 text-sky-200 ring-1 ring-inset ring-sky-500/40'
+                          : 'text-slate-400 hover:text-slate-200'
+                      "
+                      @click="scheduleConfig.slotMode = 'multi'"
+                    >
+                      Chọn nhiều giờ
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Slot Option 1: Single -->
+                <div v-if="scheduleConfig.slotMode === 'single'" class="max-w-xs">
+                  <input
+                    v-model="scheduleConfig.timeOfDay"
+                    type="time"
+                    class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100 outline-none focus:border-sky-500"
+                  />
+                </div>
+
+                <!-- Slot Option 2: 1 Start Time + Repeat Every X -->
+                <div v-else-if="scheduleConfig.slotMode === 'interval_slots'" class="space-y-2.5">
+                  <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                    <div>
+                      <label class="mb-1 block text-[11px] text-slate-400">Giờ bắt đầu</label>
+                      <input
+                        v-model="scheduleConfig.slotStartTime"
+                        type="time"
+                        class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100 outline-none focus:border-sky-500"
+                      />
+                    </div>
+                    <div>
+                      <label class="mb-1 block text-[11px] text-slate-400">Lặp sau mỗi</label>
+                      <div class="flex items-center gap-1.5">
+                        <input
+                          v-model.number="scheduleConfig.slotRepeatValue"
+                          type="number"
+                          :min="scheduleConfig.slotRepeatUnit === 'hours' ? 1 : 15"
+                          class="w-full min-w-0 rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-slate-100 outline-none focus:border-sky-500"
+                        />
+                        <select
+                          v-model="scheduleConfig.slotRepeatUnit"
+                          class="shrink-0 rounded-xl border border-slate-700 bg-slate-950 px-2 py-1.5 text-slate-100 outline-none focus:border-sky-500"
+                        >
+                          <option value="minutes">phút</option>
+                          <option value="hours">giờ</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div>
+                      <label class="mb-1 block text-[11px] text-slate-400">Đến giờ</label>
+                      <input
+                        v-model="scheduleConfig.slotEndTime"
+                        type="time"
+                        class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100 outline-none focus:border-sky-500"
+                      />
+                    </div>
+                  </div>
+
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <span class="text-[11px] text-slate-400">Lặp nhanh:</span>
+                    <button
+                      v-for="sp in STORY_INTERVAL_PRESETS"
+                      :key="sp.label"
+                      type="button"
+                      class="rounded-lg border px-2 py-0.5 text-[11px] font-medium transition"
+                      :class="
+                        scheduleConfig.slotRepeatValue === sp.value && scheduleConfig.slotRepeatUnit === sp.unit
+                          ? 'border-sky-400/70 bg-sky-500/20 text-sky-200'
+                          : 'border-slate-800 bg-slate-950 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                      "
+                      @click="scheduleConfig.slotRepeatValue = sp.value; scheduleConfig.slotRepeatUnit = sp.unit"
+                    >
+                      {{ sp.label }}
+                    </button>
+                  </div>
+
+                  <div class="border-t border-slate-800/80 pt-2">
+                    <p
+                      v-if="scheduleSlotGeneratedTimes.length === 0"
+                      class="flex items-center gap-1.5 text-[11px] text-amber-300"
+                    >
+                      <AlertCircle class="h-3.5 w-3.5 shrink-0" />
+                      <span>Giờ kết thúc phải lớn hơn hoặc bằng Giờ bắt đầu.</span>
+                    </p>
+                    <div v-else class="flex flex-wrap gap-1">
+                      <span
+                        v-for="tm in scheduleSlotGeneratedTimes"
+                        :key="tm"
+                        class="rounded-md border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-sky-200"
+                      >
+                        {{ tm }}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Slot Option 3: Manual Multi Times -->
+                <div v-else class="space-y-2">
+                  <div class="flex flex-wrap gap-1.5">
+                    <button
+                      v-for="t in STORY_PRESET_TIMES"
+                      :key="t"
+                      type="button"
+                      class="rounded-lg border px-2 py-1 text-[11px] font-semibold transition"
+                      :class="
+                        scheduleConfig.multiTimes.includes(t)
+                          ? 'border-sky-400/70 bg-sky-500/20 text-sky-200'
+                          : 'border-slate-800 bg-slate-950 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                      "
+                      @click="toggleScheduleMultiTime(t)"
+                    >
+                      {{ t }}
+                    </button>
+                    <button
+                      v-for="ct in scheduleConfig.multiTimes.filter((x) => !(STORY_PRESET_TIMES as readonly string[]).includes(x))"
+                      :key="ct"
+                      type="button"
+                      class="inline-flex items-center gap-1 rounded-lg border border-indigo-400/60 bg-indigo-500/20 px-2 py-1 text-[11px] font-semibold text-indigo-200"
+                      @click="toggleScheduleMultiTime(ct)"
+                    >
+                      <span>{{ ct }}</span>
+                      <X class="h-3 w-3" />
+                    </button>
+                  </div>
+                  <div class="flex items-center gap-1.5">
+                    <input
+                      v-model="customScheduleTime"
+                      type="time"
+                      class="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] text-slate-100 outline-none focus:border-sky-500"
+                    />
+                    <button
+                      type="button"
+                      class="inline-flex items-center gap-1 rounded-lg bg-sky-500/15 px-2.5 py-1 text-[11px] font-semibold text-sky-300 ring-1 ring-sky-500/30 transition hover:bg-sky-500/25"
+                      @click="addCustomScheduleTime"
+                    >
+                      <Plus class="h-3 w-3" />
+                      <span>Thêm giờ</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Weekly Days -->
+              <div v-if="scheduleConfig.mode === 'weekly'" class="flex flex-wrap items-center gap-1.5">
+                <span class="mr-1 text-[11px] text-slate-400">Các thứ:</span>
                 <button
                   v-for="d in DAY_LABELS"
                   :key="d.val"
                   type="button"
                   class="rounded-lg px-2.5 py-1 text-[11px] font-bold transition"
                   :class="
-                    scheduleDays.includes(d.val)
+                    scheduleConfig.daysOfWeek.includes(d.val)
                       ? 'bg-sky-500 text-white'
                       : 'bg-slate-800 text-slate-400 hover:text-white'
                   "
@@ -2306,6 +3900,152 @@ function formatDateTime(ts?: number | null): string {
                 >
                   {{ d.label }}
                 </button>
+              </div>
+
+              <!-- Interval Mode -->
+              <div
+                v-if="scheduleConfig.mode === 'interval'"
+                class="space-y-2 rounded-xl border border-slate-800 bg-slate-900/60 p-3"
+              >
+                <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div>
+                    <label class="mb-1 block text-[11px] text-slate-400">Giờ bắt đầu gốc (tuỳ chọn)</label>
+                    <div class="flex items-center gap-1.5">
+                      <input
+                        v-model="scheduleConfig.intervalStartTime"
+                        type="time"
+                        class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100 outline-none focus:border-sky-500"
+                      />
+                      <button
+                        v-if="scheduleConfig.intervalStartTime"
+                        type="button"
+                        class="rounded-lg border border-slate-700 px-2 py-1.5 text-[11px] text-slate-400 hover:text-white"
+                        @click="scheduleConfig.intervalStartTime = ''"
+                      >
+                        <X class="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  <div>
+                    <label class="mb-1 block text-[11px] text-slate-400">Lặp lại sau mỗi</label>
+                    <div class="flex items-center gap-1.5">
+                      <input
+                        v-model.number="scheduleConfig.intervalValue"
+                        type="number"
+                        :min="scheduleConfig.intervalUnit === 'hours' ? 1 : 15"
+                        class="w-full min-w-0 rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-slate-100 outline-none focus:border-sky-500"
+                      />
+                      <select
+                        v-model="scheduleConfig.intervalUnit"
+                        class="shrink-0 rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100 outline-none focus:border-sky-500"
+                      >
+                        <option value="minutes">phút</option>
+                        <option value="hours">giờ</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <span class="text-[11px] text-slate-400">Lặp nhanh:</span>
+                  <button
+                    v-for="sp in STORY_INTERVAL_PRESETS"
+                    :key="sp.label"
+                    type="button"
+                    class="rounded-lg border px-2 py-0.5 text-[11px] font-medium transition"
+                    :class="
+                      scheduleConfig.intervalValue === sp.value && scheduleConfig.intervalUnit === sp.unit
+                        ? 'border-sky-400/70 bg-sky-500/20 text-sky-200'
+                        : 'border-slate-800 bg-slate-950 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                    "
+                    @click="scheduleConfig.intervalValue = sp.value; scheduleConfig.intervalUnit = sp.unit"
+                  >
+                    {{ sp.label }}
+                  </button>
+                </div>
+              </div>
+
+              <!-- Date Range (Từ ngày -> Tới ngày) -->
+              <div
+                v-if="scheduleConfig.mode !== 'once'"
+                class="space-y-2 rounded-xl border border-slate-800 bg-slate-900/60 p-3"
+              >
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <label class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-200">
+                    <CalendarRange class="h-3.5 w-3.5 text-emerald-400" />
+                    <span>Khoảng ngày áp dụng (Từ ngày → Tới ngày)</span>
+                  </label>
+                  <span class="text-[10.5px] text-emerald-300/90">
+                    <template v-if="scheduleEndDate">
+                      {{ formatYmdVN(scheduleStartDate) }} → {{ formatYmdVN(scheduleEndDate) }}
+                      ({{ diffDaysInclusive(scheduleStartDate || todayLocalDateInput(), scheduleEndDate) }} ngày)
+                    </template>
+                    <template v-else>
+                      Từ {{ formatYmdVN(scheduleStartDate) || 'hôm nay' }} · Lặp liên tục
+                    </template>
+                  </span>
+                </div>
+                <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div>
+                    <label class="mb-1 block text-[11px] text-slate-400">Từ ngày</label>
+                    <input
+                      :value="scheduleStartDate"
+                      type="date"
+                      class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100 outline-none focus:border-emerald-500"
+                      @input="onScheduleStartDateChange(($event.target as HTMLInputElement).value)"
+                    />
+                  </div>
+                  <div>
+                    <label class="mb-1 block text-[11px] text-slate-400">Tới ngày (bỏ trống = lặp liên tục)</label>
+                    <div class="flex items-center gap-1.5">
+                      <input
+                        :value="scheduleEndDate"
+                        :min="scheduleStartDate || undefined"
+                        type="date"
+                        class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100 outline-none focus:border-emerald-500"
+                        @input="onScheduleEndDateChange(($event.target as HTMLInputElement).value)"
+                      />
+                      <button
+                        v-if="scheduleEndDate"
+                        type="button"
+                        class="rounded-lg border border-slate-700 px-2 py-1.5 text-[11px] text-slate-400 hover:text-white"
+                        title="Bỏ giới hạn ngày kết thúc"
+                        @click="scheduleEndDate = ''"
+                      >
+                        <X class="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <span class="text-[11px] text-slate-400">Chọn nhanh:</span>
+                  <button
+                    type="button"
+                    class="rounded-lg border px-2 py-0.5 text-[11px] font-medium transition"
+                    :class="
+                      !scheduleEndDate
+                        ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-300'
+                        : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
+                    "
+                    @click="applyScheduleEndDaysPreset(null)"
+                  >
+                    Không giới hạn
+                  </button>
+                  <button
+                    v-for="dp in STORY_DAY_PRESETS"
+                    :key="dp.days"
+                    type="button"
+                    class="rounded-lg border px-2 py-0.5 text-[11px] font-medium transition"
+                    :class="
+                      scheduleEndDate &&
+                      diffDaysInclusive(scheduleStartDate || todayLocalDateInput(), scheduleEndDate) === dp.days
+                        ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-300'
+                        : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
+                    "
+                    @click="applyScheduleEndDaysPreset(dp.days)"
+                  >
+                    {{ dp.label }}
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -2322,7 +4062,7 @@ function formatDateTime(ts?: number | null): string {
                   {{
                     uploadingMedia && uploadProgressText
                       ? uploadProgressText
-                      : `Đăng Story ngay (${selectedAccountIds.length} acc · nghỉ ${delayMinSec}–${delayMaxSec}s)`
+                      : `Đăng Story ngay (${selectedAccountIds.length} acc${activeValidStoryCount > 1 ? ` · ${activeValidStoryCount} Story` : ''} · nghỉ ${delayMinSec}–${delayMaxSec}s)`
                   }}
                 </span>
               </button>
@@ -2334,7 +4074,7 @@ function formatDateTime(ts?: number | null): string {
                 @click="handleSaveSchedule"
               >
                 <CalendarClock class="h-4 w-4" />
-                <span>Lưu thành Lịch hẹn</span>
+                <span>{{ editingScheduleId ? 'Cập nhật lịch hẹn' : 'Lưu thành Lịch hẹn' }}</span>
               </button>
             </div>
           </section>
@@ -2463,7 +4203,7 @@ function formatDateTime(ts?: number | null): string {
                     <span class="truncate font-semibold text-slate-100">{{ item.accountNick }}</span>
                     <span class="text-[10px] text-slate-500">{{ item.isPremium ? 'Premium' : 'Thường' }}</span>
                     <span
-                      v-if="item.usedMediaName && batch.contentMode && batch.contentMode !== 'shared'"
+                      v-if="item.usedMediaName && ((batch.contentMode && batch.contentMode !== 'shared') || (batch.scriptItems && batch.scriptItems.length > 1))"
                       class="max-w-[140px] truncate rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-sky-300"
                       :title="item.usedMediaName"
                     >
@@ -2525,12 +4265,15 @@ function formatDateTime(ts?: number | null): string {
               >
                 Riêng từng acc
               </span>
+              <span
+                v-else-if="sc.scriptItems && sc.scriptItems.length > 1"
+                class="rounded bg-fuchsia-500/20 px-2 py-0.5 text-[10px] font-semibold text-fuchsia-300"
+              >
+                Xoay {{ sc.scriptItems.length }} Story ({{ sc.scriptRotationMode === 'random' ? 'Ngẫu nhiên' : 'Lần lượt' }})
+              </span>
             </div>
             <p class="text-xs text-slate-400">
-              Chế độ: <strong>{{ sc.mode }}</strong>
-              <template v-if="sc.timeOfDay && (sc.mode === 'daily' || sc.mode === 'weekly')">
-                · {{ sc.timeOfDay }}
-              </template>
+              <strong class="text-slate-200">{{ describeStoryScheduleSummary(sc) }}</strong>
               · Lần chạy kế tiếp: <strong class="text-slate-200">{{ formatDateTime(sc.nextRunAt) }}</strong>
             </p>
             <p v-if="sc.lastRunSummary" class="text-[11px] text-slate-500">
@@ -2538,7 +4281,25 @@ function formatDateTime(ts?: number | null): string {
             </p>
           </div>
 
-          <div class="flex items-center gap-2">
+          <div class="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              class="inline-flex items-center gap-1 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25"
+              title="Chạy ngay 1 đợt đăng Story từ lịch hẹn này"
+              @click="handleRunScheduleNow(sc)"
+            >
+              <Play class="h-3.5 w-3.5" />
+              <span>Chạy ngay</span>
+            </button>
+            <button
+              type="button"
+              class="inline-flex items-center gap-1 rounded-xl border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-300 hover:bg-sky-500/25"
+              title="Nạp lịch hẹn này vào form để chỉnh sửa"
+              @click="loadScheduleIntoEditor(sc)"
+            >
+              <PenSquare class="h-3.5 w-3.5" />
+              <span>Sửa</span>
+            </button>
             <button
               type="button"
               class="rounded-xl border border-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-sky-500"
@@ -2762,7 +4523,7 @@ function formatDateTime(ts?: number | null): string {
     <!-- Story Photo Editor Toolkit Modal -->
     <ImageEditModal
       :open="imageEditorOpen"
-      :image-url="activeSlot?.objectUrl || ''"
+      :image-url="activeSlot ? slotPreviewThumbUrl(activeSlot) : ''"
       :file-name="activeSlot?.name || 'story.jpg'"
       @close="imageEditorOpen = false"
       @save="handleEditedImageSave"

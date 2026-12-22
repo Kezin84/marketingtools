@@ -10,6 +10,7 @@ import type {
   StoryPoolStrategy,
   StoryPrivacyMode,
   StoryScheduleDoc,
+  StoryScriptItem,
   StoryViewerItem,
 } from '@/types';
 import { dispatchWorkerCommand } from '@/utils/commands';
@@ -22,6 +23,8 @@ export interface CreateStoryBatchPayload {
   mediaPool?: MediaAttachment[];
   poolStrategy?: StoryPoolStrategy;
   perAccountContent?: Record<string, StoryAccountOverride>;
+  scriptItems?: StoryScriptItem[];
+  scriptRotationMode?: 'round_robin' | 'random';
   captionHtml?: string;
   privacyMode?: StoryPrivacyMode;
   periodHours?: 6 | 12 | 24 | 48;
@@ -167,6 +170,17 @@ export const useStoriesStore = defineStore('stories', () => {
     await refreshState(false);
   }
 
+  async function runScheduleNow(scheduleId: string): Promise<StoryBatchDoc> {
+    const res = await dispatchWorkerCommand<{ batch: StoryBatchDoc }>(
+      'run_story_schedule_now',
+      { scheduleId },
+      undefined,
+      20_000
+    );
+    await refreshState(false);
+    return res.batch;
+  }
+
   async function fetchActiveStories(accountId: string): Promise<ActiveStoryItem[]> {
     const res = await dispatchWorkerCommand<{ stories: ActiveStoryItem[] }>(
       'fetch_account_stories',
@@ -257,6 +271,7 @@ export const useStoriesStore = defineStore('stories', () => {
     controlBatch,
     saveSchedule,
     deleteSchedule,
+    runScheduleNow,
     fetchActiveStories,
     deleteActiveStory,
     togglePinStory,

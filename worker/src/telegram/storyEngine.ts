@@ -17,6 +17,7 @@ import type {
   StoryPoolStrategy,
   StoryPrivacyMode,
   StoryScheduleDoc,
+  StoryScriptItem,
   StoryViewerItem,
 } from '../types';
 import { accountManager, delay } from './accountManager';
@@ -428,6 +429,8 @@ export interface CreateStoryBatchInput {
   mediaPool?: MediaAttachment[];
   poolStrategy?: StoryPoolStrategy;
   perAccountContent?: Record<string, StoryAccountOverride>;
+  scriptItems?: StoryScriptItem[];
+  scriptRotationMode?: 'round_robin' | 'random';
   captionHtml?: string;
   privacyMode?: StoryPrivacyMode;
   periodHours?: 6 | 12 | 24 | 48;
@@ -452,6 +455,11 @@ export function createStoryBatch(input: CreateStoryBatchInput): StoryBatchDoc {
     : [];
   const poolStrategy: StoryPoolStrategy = input.poolStrategy || 'round_robin';
   const perAccountContent: Record<string, StoryAccountOverride> = input.perAccountContent || {};
+  const scriptRotationMode: 'round_robin' | 'random' =
+    input.scriptRotationMode === 'random' ? 'random' : 'round_robin';
+  const validScriptItems: StoryScriptItem[] = Array.isArray(input.scriptItems)
+    ? input.scriptItems.filter((s): s is StoryScriptItem => Boolean(s?.media?.filename))
+    : [];
 
   let primaryMedia: MediaAttachment | null = input.media?.filename ? input.media : null;
   if (contentMode === 'pool') {
@@ -462,11 +470,13 @@ export function createStoryBatch(input: CreateStoryBatchInput): StoryBatchDoc {
   } else if (contentMode === 'per_account') {
     const missingNicks: string[] = [];
     for (const accId of uniqueIds) {
-      const m = perAccountContent[accId]?.media;
+      const ov = perAccountContent[accId];
+      const m =
+        ov?.media?.filename
+          ? ov.media
+          : ov?.scriptItems?.find((s) => Boolean(s?.media?.filename))?.media || null;
       if (m?.filename) {
         if (!primaryMedia) primaryMedia = m;
-      } else if (!primaryMedia && !input.media?.filename) {
-        missingNicks.push(localVault.getById(accId)?.nick || accId);
       } else if (!input.media?.filename) {
         missingNicks.push(localVault.getById(accId)?.nick || accId);
       }
@@ -480,6 +490,9 @@ export function createStoryBatch(input: CreateStoryBatchInput): StoryBatchDoc {
       throw new Error('Hãy gắn ảnh/video Story cho các tài khoản đã chọn.');
     }
   } else {
+    if (!primaryMedia && validScriptItems.length > 0) {
+      primaryMedia = validScriptItems[0].media;
+    }
     if (!primaryMedia) {
       throw new Error('Hãy tải lên ảnh hoặc video cho Story.');
     }
@@ -491,6 +504,12 @@ export function createStoryBatch(input: CreateStoryBatchInput): StoryBatchDoc {
       ? poolStrategy === 'random'
         ? shuffleList(mediaPool)
         : mediaPool
+      : [];
+  const effectiveScriptDeck =
+    contentMode === 'shared' && validScriptItems.length > 0
+      ? scriptRotationMode === 'random'
+        ? shuffleList(validScriptItems)
+        : validScriptItems
       : [];
   const delayMinSec = Math.max(5, Math.min(3600, Number(input.delayMinSec) || 30));
   const delayMaxSec = Math.max(delayMinSec, Math.min(3600, Number(input.delayMaxSec) || 75));
@@ -508,13 +527,28 @@ export function createStoryBatch(input: CreateStoryBatchInput): StoryBatchDoc {
       assignedMedia = effectivePool[idx % effectivePool.length];
     } else if (contentMode === 'per_account') {
       const ov = perAccountContent[accId];
-      if (ov?.media?.filename) assignedMedia = ov.media;
+      const firstAccScript = ov?.scriptItems?.find((s) => Boolean(s?.media?.filename));
+      if (ov?.media?.filename) {
+        assignedMedia = ov.media;
+      } else if (firstAccScript?.media?.filename) {
+        assignedMedia = firstAccScript.media;
+      }
       if (typeof ov?.captionHtml === 'string' && ov.captionHtml.trim().length > 0) {
         assignedCaptionHtml = ov.captionHtml;
+      } else if (firstAccScript?.captionHtml?.trim()) {
+        assignedCaptionHtml = firstAccScript.captionHtml;
       }
       if (typeof ov?.ctaUrl === 'string' && ov.ctaUrl.trim().length > 0) {
         assignedCtaUrl = ov.ctaUrl.trim();
+      } else if (firstAccScript?.ctaUrl?.trim()) {
+        assignedCtaUrl = firstAccScript.ctaUrl.trim();
       }
+    } else if (effectiveScriptDeck.length > 0) {
+      const chosen = effectiveScriptDeck[idx % effectiveScriptDeck.length];
+      assignedMedia = chosen.media;
+      assignedCaptionHtml = chosen.captionHtml || input.captionHtml || '';
+      assignedCtaUrl =
+        chosen.ctaUrl && chosen.ctaUrl.trim() ? chosen.ctaUrl.trim() : input.ctaUrl || null;
     }
 
     return {
@@ -540,7 +574,9 @@ export function createStoryBatch(input: CreateStoryBatchInput): StoryBatchDoc {
       ? 'riêng từng acc'
       : contentMode === 'pool'
         ? `xoay ${mediaPool.length} media`
-        : '';
+        : validScriptItems.length > 1
+          ? `xoay ${validScriptItems.length} Story`
+          : '';
 
   const batch: StoryBatchDoc = {
     id: `story_${now}_${crypto.randomBytes(3).toString('hex')}`,
@@ -553,6 +589,7 @@ export function createStoryBatch(input: CreateStoryBatchInput): StoryBatchDoc {
     media: primaryMedia!,
     ...(mediaPool.length > 0 ? { mediaPool, poolStrategy } : {}),
     ...(contentMode === 'per_account' ? { perAccountContent } : {}),
+    ...(validScriptItems.length > 0 ? { scriptItems: validScriptItems, scriptRotationMode } : {}),
     captionHtml: input.captionHtml || '',
     privacyMode: input.privacyMode || 'all',
     periodHours: input.periodHours || 24,
@@ -788,53 +825,214 @@ function startStoryBatchRunner(batchId: string): void {
 
 /* ==================== STORY SCHEDULES ==================== */
 
+function isValidStoryYmd(v?: string | null): v is string {
+  return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
+}
+
+function parseStoryYmd(ymd: string): { year: number; month: number; day: number } | null {
+  if (!isValidStoryYmd(ymd)) return null;
+  const [year, month, day] = ymd.split('-').map(Number);
+  if (!year || !month || !day) return null;
+  return { year, month, day };
+}
+
+function formatStoryYmd(year: number, month: number, day: number): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${year}-${pad(month)}-${pad(day)}`;
+}
+
+function parseStoryHm(v?: string | null): { hh: number; mm: number } | null {
+  if (typeof v !== 'string' || !/^\d{2}:\d{2}$/.test(v)) return null;
+  const [hh, mm] = v.split(':').map(Number);
+  if (!Number.isFinite(hh) || !Number.isFinite(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) {
+    return null;
+  }
+  return { hh, mm };
+}
+
+function normalizeStoryTimeSlots(
+  timeSlots?: string[],
+  fallbackTimeOfDay?: string
+): Array<{ hh: number; mm: number }> {
+  const raw =
+    Array.isArray(timeSlots) && timeSlots.length > 0
+      ? timeSlots
+      : [fallbackTimeOfDay || '09:00'];
+  const map = new Map<number, { hh: number; mm: number }>();
+  for (const item of raw) {
+    const parsed = parseStoryHm(item);
+    if (parsed) {
+      map.set(parsed.hh * 60 + parsed.mm, parsed);
+    }
+  }
+  if (map.size === 0) {
+    map.set(9 * 60, { hh: 9, mm: 0 });
+  }
+  return [...map.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([, slot]) => slot);
+}
+
+function getStoryZonedParts(
+  date: Date,
+  timeZone: string
+): { year: number; month: number; day: number; weekday: number } {
+  const fmt = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    weekday: 'short',
+  });
+  const map = Object.fromEntries(fmt.formatToParts(date).map((p) => [p.type, p.value]));
+  const weekdayMap: Record<string, number> = {
+    Sun: 0,
+    Mon: 1,
+    Tue: 2,
+    Wed: 3,
+    Thu: 4,
+    Fri: 5,
+    Sat: 6,
+  };
+  return {
+    year: Number(map.year),
+    month: Number(map.month),
+    day: Number(map.day),
+    weekday: weekdayMap[map.weekday] ?? 0,
+  };
+}
+
+function storyZonedDateTimeToUtcMs(
+  year: number,
+  month: number,
+  day: number,
+  hour: number,
+  minute: number,
+  timeZone: string
+): number {
+  const utcGuess = Date.UTC(year, month - 1, day, hour, minute, 0, 0);
+  const dtf = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    hour12: false,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+  const parts = Object.fromEntries(dtf.formatToParts(new Date(utcGuess)).map((p) => [p.type, p.value]));
+  const asUtc = Date.UTC(
+    Number(parts.year),
+    Number(parts.month) - 1,
+    Number(parts.day),
+    Number(parts.hour) % 24,
+    Number(parts.minute),
+    Number(parts.second)
+  );
+  const offset = asUtc - utcGuess;
+  return utcGuess - offset;
+}
+
+function storyYmdToEndOfDayMs(ymd: string, timeZone: string): number | null {
+  const parsed = parseStoryYmd(ymd);
+  if (!parsed) return null;
+  return storyZonedDateTimeToUtcMs(parsed.year, parsed.month, parsed.day, 23, 59, timeZone) + 59_999;
+}
+
 function computeNextStoryRunAt(sched: StoryScheduleDoc, fromMs: number): number | null {
   if (!sched.enabled) return null;
   if (sched.mode === 'once') {
     return sched.nextRunAt && sched.nextRunAt > fromMs ? sched.nextRunAt : null;
   }
+
+  const tz = sched.timezone || 'Asia/Ho_Chi_Minh';
+  const validStartYmd = isValidStoryYmd(sched.startDate) ? sched.startDate : null;
+  const validEndYmd = isValidStoryYmd(sched.endDate) ? sched.endDate : null;
+  const endLimitMs = validEndYmd ? storyYmdToEndOfDayMs(validEndYmd, tz) : null;
+
   if (sched.mode === 'interval') {
     const mins = Math.max(15, Number(sched.intervalMinutes) || 180);
-    return fromMs + mins * 60_000;
-  }
+    const stepMs = mins * 60_000;
+    const hm = parseStoryHm(sched.timeOfDay);
+    let candidate = fromMs + stepMs;
 
-  const [hhStr, mmStr] = String(sched.timeOfDay || '09:00').split(':');
-  const targetH = Math.max(0, Math.min(23, Number(hhStr) || 9));
-  const targetM = Math.max(0, Math.min(59, Number(mmStr) || 0));
-
-  // Compute in Asia/Ho_Chi_Minh (+07:00)
-  const tzOffsetMs = 7 * 60 * 60 * 1000;
-  const localNow = new Date(fromMs + tzOffsetMs);
-  for (let addDay = 0; addDay <= 8; addDay++) {
-    const candLocal = new Date(
-      Date.UTC(
-        localNow.getUTCFullYear(),
-        localNow.getUTCMonth(),
-        localNow.getUTCDate() + addDay,
-        targetH,
-        targetM,
-        0,
-        0
-      )
-    );
-    const candUtcMs = candLocal.getTime() - tzOffsetMs;
-    if (candUtcMs <= fromMs + 5000) continue;
-
-    if (sched.mode === 'weekly') {
-      const days = sched.daysOfWeek && sched.daysOfWeek.length > 0 ? sched.daysOfWeek : [1, 2, 3, 4, 5];
-      const dow = candLocal.getUTCDay(); // 0=Sun..6=Sat
-      if (!days.includes(dow)) continue;
+    if (validStartYmd || hm) {
+      const todayParts = getStoryZonedParts(new Date(fromMs), tz);
+      const sp = validStartYmd ? parseStoryYmd(validStartYmd)! : todayParts;
+      const anchorMs = storyZonedDateTimeToUtcMs(
+        sp.year,
+        sp.month,
+        sp.day,
+        hm?.hh ?? 0,
+        hm?.mm ?? 0,
+        tz
+      );
+      if (anchorMs > fromMs + 15_000) {
+        candidate = anchorMs;
+      } else if (hm) {
+        const steps = Math.ceil((fromMs + 15_000 - anchorMs) / stepMs);
+        candidate = anchorMs + steps * stepMs;
+      }
     }
-    return candUtcMs;
+
+    if (endLimitMs !== null && candidate > endLimitMs) {
+      return null;
+    }
+    return candidate;
   }
-  return fromMs + 24 * 60 * 60 * 1000;
+
+  const slots = normalizeStoryTimeSlots(sched.timeSlots, sched.timeOfDay);
+  const allowedDays =
+    sched.mode === 'weekly' && Array.isArray(sched.daysOfWeek) && sched.daysOfWeek.length > 0
+      ? new Set(sched.daysOfWeek.map(Number))
+      : null;
+
+  const todayParts = getStoryZonedParts(new Date(fromMs), tz);
+  const todayYmd = formatStoryYmd(todayParts.year, todayParts.month, todayParts.day);
+  const scanStartYmd =
+    validStartYmd && validStartYmd > todayYmd ? validStartYmd : todayYmd;
+
+  if (validEndYmd && scanStartYmd > validEndYmd) {
+    return null;
+  }
+
+  const baseParts = parseStoryYmd(scanStartYmd)!;
+  for (let dayOffset = 0; dayOffset <= 14; dayOffset++) {
+    const probe = new Date(
+      Date.UTC(baseParts.year, baseParts.month - 1, baseParts.day + dayOffset, 12, 0, 0)
+    );
+    const parts = getStoryZonedParts(probe, tz);
+    const probeYmd = formatStoryYmd(parts.year, parts.month, parts.day);
+    if (validEndYmd && probeYmd > validEndYmd) {
+      return null;
+    }
+    if (allowedDays && !allowedDays.has(parts.weekday)) continue;
+    for (const slot of slots) {
+      const candidateMs = storyZonedDateTimeToUtcMs(
+        parts.year,
+        parts.month,
+        parts.day,
+        slot.hh,
+        slot.mm,
+        tz
+      );
+      if (candidateMs > fromMs + 15_000) {
+        if (endLimitMs !== null && candidateMs > endLimitMs) {
+          return null;
+        }
+        return candidateMs;
+      }
+    }
+  }
+  return null;
 }
 
 export function saveStorySchedule(
   input: Partial<StoryScheduleDoc> & {
     name: string;
     accountIds: string[];
-    media: MediaAttachment;
+    media?: MediaAttachment;
   }
 ): StoryScheduleDoc {
   const now = Date.now();
@@ -844,11 +1042,58 @@ export function saveStorySchedule(
   const existingIdx = input.id ? storeData.schedules.findIndex((s) => s.id === input.id) : -1;
   const existing = existingIdx >= 0 ? storeData.schedules[existingIdx] : null;
 
-  const contentMode: StoryContentMode = input.contentMode || 'shared';
+  const contentMode: StoryContentMode = input.contentMode || existing?.contentMode || 'shared';
   const mediaPool = Array.isArray(input.mediaPool)
     ? input.mediaPool.filter((m): m is MediaAttachment => Boolean(m?.filename))
     : [];
   const perAccountContent = input.perAccountContent || undefined;
+  const scriptRotationMode: 'round_robin' | 'random' =
+    input.scriptRotationMode === 'random' ? 'random' : 'round_robin';
+  const validScriptItems: StoryScriptItem[] = Array.isArray(input.scriptItems)
+    ? input.scriptItems.filter((s): s is StoryScriptItem => Boolean(s?.media?.filename))
+    : [];
+
+  let resolvedMedia: MediaAttachment | undefined = input.media?.filename ? input.media : undefined;
+  if (!resolvedMedia && validScriptItems.length > 0) {
+    resolvedMedia = validScriptItems[0].media;
+  }
+  if (!resolvedMedia && mediaPool.length > 0) {
+    resolvedMedia = mediaPool[0];
+  }
+  if (!resolvedMedia && perAccountContent) {
+    for (const ov of Object.values(perAccountContent)) {
+      if (ov?.media?.filename) {
+        resolvedMedia = ov.media;
+        break;
+      }
+      const firstSc = ov?.scriptItems?.find((s) => Boolean(s?.media?.filename));
+      if (firstSc?.media?.filename) {
+        resolvedMedia = firstSc.media;
+        break;
+      }
+    }
+  }
+  if (!resolvedMedia) {
+    resolvedMedia = existing?.media;
+  }
+  if (!resolvedMedia?.filename) {
+    throw new Error('Thiếu ảnh hoặc video cho lịch hẹn Story.');
+  }
+
+  const cleanTimeSlots = Array.isArray(input.timeSlots)
+    ? Array.from(new Set(input.timeSlots.filter((t) => Boolean(parseStoryHm(t))))).sort()
+    : undefined;
+  const effectiveTimeOfDay =
+    input.mode === 'interval'
+      ? input.timeOfDay && parseStoryHm(input.timeOfDay)
+        ? input.timeOfDay
+        : undefined
+      : cleanTimeSlots && cleanTimeSlots.length > 0
+        ? cleanTimeSlots[0]
+        : input.timeOfDay || '09:00';
+
+  const startDate = isValidStoryYmd(input.startDate) ? input.startDate : null;
+  const endDate = isValidStoryYmd(input.endDate) ? input.endDate : null;
 
   const doc: StoryScheduleDoc = {
     id: existing?.id || `ssched_${now}_${crypto.randomBytes(3).toString('hex')}`,
@@ -857,9 +1102,15 @@ export function saveStorySchedule(
     mode: input.mode || 'daily',
     accountIds: Array.from(new Set((input.accountIds || []).filter(Boolean))),
     contentMode,
-    media: input.media,
+    media: resolvedMedia,
     ...(mediaPool.length > 0 ? { mediaPool, poolStrategy: input.poolStrategy || 'round_robin' } : {}),
     ...(contentMode === 'per_account' && perAccountContent ? { perAccountContent } : {}),
+    ...(validScriptItems.length > 0 ? { scriptItems: validScriptItems, scriptRotationMode } : {}),
+    ...(contentMode === 'per_account' ? { scriptRotationMode } : {}),
+    scriptNextIndex:
+      typeof input.scriptNextIndex === 'number'
+        ? input.scriptNextIndex
+        : existing?.scriptNextIndex ?? 0,
     captionHtml: input.captionHtml || '',
     privacyMode: input.privacyMode || 'all',
     periodHours: input.periodHours || 24,
@@ -869,9 +1120,12 @@ export function saveStorySchedule(
     delayMinSec,
     delayMaxSec,
     shuffleAccounts: input.shuffleAccounts !== false,
-    timeOfDay: input.timeOfDay || '09:00',
+    ...(effectiveTimeOfDay ? { timeOfDay: effectiveTimeOfDay } : {}),
+    ...(cleanTimeSlots && cleanTimeSlots.length > 0 ? { timeSlots: cleanTimeSlots } : {}),
     daysOfWeek: input.daysOfWeek || [1, 2, 3, 4, 5, 6],
     intervalMinutes: input.intervalMinutes || 360,
+    startDate,
+    endDate,
     timezone: input.timezone || 'Asia/Ho_Chi_Minh',
     nextRunAt: input.nextRunAt ?? null,
     lastRunAt: existing?.lastRunAt ?? null,
@@ -883,6 +1137,9 @@ export function saveStorySchedule(
   if (doc.enabled) {
     if (doc.mode !== 'once' || !doc.nextRunAt) {
       doc.nextRunAt = computeNextStoryRunAt(doc, now);
+    }
+    if (!doc.nextRunAt) {
+      throw new Error('Không có thời điểm chạy hợp lệ trong khoảng Từ ngày → Tới ngày.');
     }
   } else {
     doc.nextRunAt = null;
@@ -903,43 +1160,147 @@ export function deleteStorySchedule(scheduleId: string): { ok: true } {
   return { ok: true };
 }
 
-async function checkDueStorySchedules(): Promise<void> {
+function executeStorySchedule(sched: StoryScheduleDoc, manualTrigger: boolean): StoryBatchDoc | null {
   const now = Date.now();
-  for (const sched of storeData.schedules) {
-    if (!sched.enabled || !sched.nextRunAt || sched.nextRunAt > now) continue;
-    sched.lastRunAt = now;
+  const tz = sched.timezone || 'Asia/Ho_Chi_Minh';
+
+  if (!manualTrigger && sched.endDate) {
+    const endLimitMs = storyYmdToEndOfDayMs(sched.endDate, tz);
+    if (endLimitMs !== null && now > endLimitMs) {
+      sched.enabled = false;
+      sched.nextRunAt = null;
+      sched.lastRunSummary = `Đã kết thúc theo ngày dừng (${sched.endDate})`;
+      sched.updatedAt = now;
+      scheduleSaveToDisk();
+      return null;
+    }
+  }
+
+  sched.lastRunAt = now;
+  if (!manualTrigger) {
     if (sched.mode === 'once') {
       sched.enabled = false;
       sched.nextRunAt = null;
     } else {
       sched.nextRunAt = computeNextStoryRunAt(sched, now);
+      if (!sched.nextRunAt) {
+        sched.enabled = false;
+      }
     }
-    try {
-      const batch = createStoryBatch({
-        name: `[Lịch hẹn] ${sched.name}`,
-        accountIds: sched.accountIds,
-        contentMode: sched.contentMode || 'shared',
-        media: sched.media,
-        mediaPool: sched.mediaPool,
-        poolStrategy: sched.poolStrategy,
-        perAccountContent: sched.perAccountContent,
-        captionHtml: sched.captionHtml,
-        privacyMode: sched.privacyMode,
-        periodHours: sched.periodHours,
-        pinned: sched.pinned,
-        noforwards: sched.noforwards,
-        ctaUrl: sched.ctaUrl,
-        delayMinSec: sched.delayMinSec,
-        delayMaxSec: sched.delayMaxSec,
-        shuffleAccounts: sched.shuffleAccounts,
-        autoStart: true,
-      });
-      sched.lastRunSummary = `Đã khởi chạy đợt ${batch.id} cho ${sched.accountIds.length} acc.`;
-    } catch (err) {
-      sched.lastRunSummary = `Lỗi: ${(err as Error).message}`;
+  }
+
+  let scriptTag = '';
+  let batchMedia = sched.media;
+  let batchCaptionHtml = sched.captionHtml;
+  let batchCtaUrl = sched.ctaUrl;
+  let batchPerAccountContent = sched.perAccountContent;
+
+  const contentMode: StoryContentMode = sched.contentMode || 'shared';
+  const curCursor = Math.max(0, Math.floor(Number(sched.scriptNextIndex || 0)));
+
+  if (contentMode === 'shared' && Array.isArray(sched.scriptItems)) {
+    const validItems = sched.scriptItems.filter((s) => Boolean(s?.media?.filename));
+    if (validItems.length > 0) {
+      let pickedIdx = 0;
+      if (sched.scriptRotationMode === 'random' && validItems.length > 1) {
+        const lastIdx = (curCursor + validItems.length - 1) % validItems.length;
+        let rnd = Math.floor(Math.random() * validItems.length);
+        if (rnd === lastIdx) rnd = (rnd + 1) % validItems.length;
+        pickedIdx = rnd;
+      } else {
+        pickedIdx = curCursor % validItems.length;
+      }
+      const chosen = validItems[pickedIdx];
+      batchMedia = chosen.media;
+      batchCaptionHtml = chosen.captionHtml || '';
+      batchCtaUrl = chosen.ctaUrl || null;
+      sched.scriptNextIndex = (pickedIdx + 1) % validItems.length;
+      if (validItems.length > 1) {
+        scriptTag = `[Story ${pickedIdx + 1}/${validItems.length}${chosen.label ? ` · ${chosen.label}` : ''}] `;
+      }
     }
+  } else if (contentMode === 'per_account' && sched.perAccountContent) {
+    let anyMulti = false;
+    const resolvedOverrides: Record<string, StoryAccountOverride> = {};
+    for (const [accId, ov] of Object.entries(sched.perAccountContent)) {
+      const accScripts = Array.isArray(ov?.scriptItems)
+        ? ov.scriptItems.filter((s) => Boolean(s?.media?.filename))
+        : [];
+      if (accScripts.length > 0) {
+        if (accScripts.length > 1) anyMulti = true;
+        let idx = 0;
+        if (sched.scriptRotationMode === 'random' && accScripts.length > 1) {
+          idx = Math.floor(Math.random() * accScripts.length);
+        } else {
+          idx = curCursor % accScripts.length;
+        }
+        const chosen = accScripts[idx];
+        resolvedOverrides[accId] = {
+          media: chosen.media,
+          captionHtml: chosen.captionHtml || ov.captionHtml || '',
+          ctaUrl: chosen.ctaUrl || ov.ctaUrl || null,
+        };
+      } else {
+        resolvedOverrides[accId] = ov;
+      }
+    }
+    batchPerAccountContent = resolvedOverrides;
+    if (anyMulti) {
+      sched.scriptNextIndex = curCursor + 1;
+      scriptTag = `[Lượt #${curCursor + 1}] `;
+    }
+  }
+
+  try {
+    const batch = createStoryBatch({
+      name: `[Lịch hẹn] ${scriptTag}${sched.name}`,
+      accountIds: sched.accountIds,
+      contentMode,
+      media: batchMedia,
+      mediaPool: sched.mediaPool,
+      poolStrategy: sched.poolStrategy,
+      perAccountContent: batchPerAccountContent,
+      captionHtml: batchCaptionHtml,
+      privacyMode: sched.privacyMode,
+      periodHours: sched.periodHours,
+      pinned: sched.pinned,
+      noforwards: sched.noforwards,
+      ctaUrl: batchCtaUrl,
+      delayMinSec: sched.delayMinSec,
+      delayMaxSec: sched.delayMaxSec,
+      shuffleAccounts: sched.shuffleAccounts,
+      autoStart: true,
+    });
+    sched.lastRunSummary = `${scriptTag}Đã khởi chạy đợt ${batch.id} cho ${sched.accountIds.length} acc.`;
     sched.updatedAt = Date.now();
     scheduleSaveToDisk();
+    return batch;
+  } catch (err) {
+    sched.lastRunSummary = `${scriptTag}Lỗi: ${(err as Error).message}`;
+    sched.updatedAt = Date.now();
+    scheduleSaveToDisk();
+    if (manualTrigger) throw err;
+    return null;
+  }
+}
+
+export function runStoryScheduleNow(scheduleId: string): StoryBatchDoc {
+  const sched = storeData.schedules.find((s) => s.id === scheduleId);
+  if (!sched) {
+    throw new Error('Không tìm thấy lịch hẹn Story này.');
+  }
+  const batch = executeStorySchedule(sched, true);
+  if (!batch) {
+    throw new Error('Không thể khởi chạy lịch hẹn Story này.');
+  }
+  return batch;
+}
+
+async function checkDueStorySchedules(): Promise<void> {
+  const now = Date.now();
+  for (const sched of storeData.schedules) {
+    if (!sched.enabled || !sched.nextRunAt || sched.nextRunAt > now) continue;
+    executeStorySchedule(sched, false);
   }
 }
 

@@ -19,6 +19,7 @@ import type {
   PostingScriptDoc,
   PostTemplateDoc,
   ScheduledCampaignDoc,
+  StoryScriptDoc,
 } from '@/types';
 
 function stripUndefinedDeep<T>(value: T): T {
@@ -41,6 +42,7 @@ export const useSchedulesStore = defineStore('schedules', () => {
   const campaigns = ref<ScheduledCampaignDoc[]>([]);
   const templates = ref<PostTemplateDoc[]>([]);
   const postingScripts = ref<PostingScriptDoc[]>([]);
+  const storyScripts = ref<StoryScriptDoc[]>([]);
   const logsByCampaign = ref<Record<string, CampaignLogDoc[]>>({});
 
   let unsubCampaigns: Unsubscribe | null = null;
@@ -65,12 +67,18 @@ export const useSchedulesStore = defineStore('schedules', () => {
         (snap) => {
           const nextTemplates: PostTemplateDoc[] = [];
           const nextScripts: PostingScriptDoc[] = [];
+          const nextStoryScripts: StoryScriptDoc[] = [];
           for (const d of snap.docs) {
             const raw = d.data() as Record<string, unknown>;
             if (raw.kind === 'posting_script') {
               nextScripts.push({
                 id: d.id,
                 ...(raw as Omit<PostingScriptDoc, 'id'>),
+              });
+            } else if (raw.kind === 'story_script') {
+              nextStoryScripts.push({
+                id: d.id,
+                ...(raw as Omit<StoryScriptDoc, 'id'>),
               });
             } else {
               nextTemplates.push({
@@ -81,6 +89,7 @@ export const useSchedulesStore = defineStore('schedules', () => {
           }
           templates.value = nextTemplates;
           postingScripts.value = nextScripts;
+          storyScripts.value = nextStoryScripts;
         }
       );
     }
@@ -188,10 +197,32 @@ export const useSchedulesStore = defineStore('schedules', () => {
     await deleteDoc(doc(db, 'post_templates', id));
   }
 
+  async function saveStoryScript(
+    data: Omit<StoryScriptDoc, 'id' | 'kind' | 'updatedAt'>,
+    id?: string
+  ): Promise<string> {
+    const payload = stripUndefinedDeep({
+      ...data,
+      kind: 'story_script' as const,
+      updatedAt: Date.now(),
+    });
+    if (id) {
+      await updateDoc(doc(db, 'post_templates', id), payload);
+      return id;
+    }
+    const ref = await addDoc(collection(db, 'post_templates'), payload);
+    return ref.id;
+  }
+
+  async function deleteStoryScript(id: string): Promise<void> {
+    await deleteDoc(doc(db, 'post_templates', id));
+  }
+
   return {
     campaigns,
     templates,
     postingScripts,
+    storyScripts,
     logsByCampaign,
     start,
     stop,
@@ -203,6 +234,8 @@ export const useSchedulesStore = defineStore('schedules', () => {
     deleteTemplate,
     savePostingScript,
     deletePostingScript,
+    saveStoryScript,
+    deleteStoryScript,
   };
 });
 

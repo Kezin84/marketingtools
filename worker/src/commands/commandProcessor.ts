@@ -34,6 +34,7 @@ import {
   fetchAccountStories,
   fetchStoryViews,
   getStoriesStateSnapshot,
+  runStoryScheduleNow,
   saveStorySchedule,
   togglePinAccountStory,
   type CreateStoryBatchInput,
@@ -955,6 +956,11 @@ async function dispatchCommand(cmd: CommandDoc): Promise<Record<string, unknown>
 
     case 'delete_story_schedule': {
       return deleteStorySchedule(String(payload.scheduleId || ''));
+    }
+
+    case 'run_story_schedule_now': {
+      const batch = runStoryScheduleNow(String(payload.scheduleId || ''));
+      return { ok: true, batch };
     }
 
     case 'fetch_account_stories': {
