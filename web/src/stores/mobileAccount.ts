@@ -4,6 +4,7 @@ import { ref } from 'vue';
 export const useMobileAccountStore = defineStore('mobileAccount', () => {
   // Shared selected account state across desktop rails, mobile views, and MobileBottomNav
   const inboxAccountId = ref<string>('all');
+  const outreachAccountId = ref<string>('');
   const composerAccountId = ref<string>('');
   const schedulerAccountId = ref<string>('');
   const schedulerMode = ref<'native' | 'recurring'>('native');
@@ -18,6 +19,11 @@ export const useMobileAccountStore = defineStore('mobileAccount', () => {
 
   function pickInboxAccount(accountId: string): void {
     inboxAccountId.value = accountId;
+    sheetPickTick.value += 1;
+  }
+
+  function pickOutreachAccount(accountId: string): void {
+    outreachAccountId.value = accountId;
     sheetPickTick.value += 1;
   }
 
@@ -36,6 +42,7 @@ export const useMobileAccountStore = defineStore('mobileAccount', () => {
 
   return {
     inboxAccountId,
+    outreachAccountId,
     composerAccountId,
     schedulerAccountId,
     schedulerMode,
@@ -44,6 +51,7 @@ export const useMobileAccountStore = defineStore('mobileAccount', () => {
     sheetOpen,
     sheetPickTick,
     pickInboxAccount,
+    pickOutreachAccount,
     pickComposerAccount,
     pickSchedulerAccount,
   };

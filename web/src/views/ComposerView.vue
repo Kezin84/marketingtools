@@ -1,16 +1,23 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import {
   AlertCircle,
+  ArrowLeft,
   ArrowRight,
+  BookmarkCheck,
   BookmarkPlus,
   CalendarClock,
+  CalendarRange,
   Check,
+  ChevronDown,
+  ChevronUp,
   Clock,
+  Copy,
   Eye,
   FileText,
   Hash,
+  HelpCircle,
   Info,
   Layers,
   Loader2,
@@ -21,11 +28,15 @@ import {
   Plus,
   Repeat,
   RotateCcw,
+  Save,
   Search,
   Send,
   Shield,
+  Shuffle,
   StopCircle,
+  Timer,
   Trash2,
+  UserCheck,
   Users,
   X,
 } from 'lucide-vue-next';
@@ -41,8 +52,43 @@ import { LAYOUT_DEFAULTS, useLayoutStore } from '@/stores/layout';
 import { useMobileAccountStore } from '@/stores/mobileAccount';
 import { computeClientNextRunAt, useSchedulesStore } from '@/stores/schedules';
 import { useToastStore } from '@/stores/toast';
-import type { CampaignTarget, MediaAttachment, PostTemplateDoc } from '@/types';
+import type {
+  CampaignTarget,
+  MediaAttachment,
+  PostingScriptAccountData,
+  PostingScriptDoc,
+  PostScriptItem,
+  PostTemplateDoc,
+} from '@/types';
 import { dispatchWorkerCommand } from '@/utils/commands';
+import {
+  addDaysToYmd,
+  buildSchedulePreviewLabel,
+  cloneComposerDraft,
+  cloneScriptPost,
+  copyScheduleSettings,
+  createDefaultComposerDraft,
+  createEmptyScriptPost,
+  describePostingScriptSchedule,
+  diffDaysInclusive,
+  draftHasContent,
+  draftToPostingScriptData,
+  formatYmdVN,
+  generateNativeBatchSlotsForDraft,
+  getDraftBatchIntervalDailyTimes,
+  getDraftBatchRepeatStepMinutes,
+  getDraftRecurringEffectiveTimeSlots,
+  getDraftRecurringIntervalMinutes,
+  getDraftRecurringSlotGeneratedTimes,
+  getValidDraftPosts,
+  parseLocalYmd,
+  pickScriptPostForIndex,
+  postItemHasContent,
+  postingScriptDataToDraft,
+  todayLocalDateInput,
+  type ComposerDraftConfig,
+  type NativeBatchSlot,
+} from '@/utils/composerDraft';
 import { extractPlainText, getTelegramCharLimit } from '@/utils/telegramFormat';
 import { toLocalDateTimeInput } from '@/utils/time';
 
@@ -62,29 +108,546 @@ const selectedAccountId = computed({
   },
 });
 
-// Post content state
-const html = ref('');
-const attachments = ref<MediaAttachment[]>([]);
-const linkPreview = ref(true);
-const silent = ref(false);
-const invertMedia = ref(false);
-
 // Multi-account selected targets
 const targets = ref<CampaignTarget[]>([]);
 
-function todayLocalDateInput(): string {
-  const d = new Date();
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+// Shared vs Per-Account Drafts (each nick can have its own multi-post script & schedule!)
+const contentScope = ref<'shared' | 'per_account'>('shared');
+const perAccountFallback = ref<'shared' | 'skip'>('shared');
+const sharedDraft = reactive<ComposerDraftConfig>(createDefaultComposerDraft());
+const accountDrafts = reactive<Record<string, ComposerDraftConfig>>({});
+
+function ensureAccountDraft(accId: string): ComposerDraftConfig {
+  if (!accountDrafts[accId]) {
+    accountDrafts[accId] = createDefaultComposerDraft();
+  }
+  return accountDrafts[accId];
 }
 
-// Dispatch mode: now | native_schedule | recurring_campaign
-const dispatchMode = ref<'now' | 'native_schedule' | 'recurring_campaign'>('native_schedule');
-const nativeSubMode = ref<'single' | 'batch'>('single');
-const nativeDateTime = ref(toLocalDateTimeInput(new Date(Date.now() + 30 * 60_000)));
-const nativeRepeatSec = ref<number>(0);
+const targetedAccountIds = computed<string[]>(() => {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const t of targets.value) {
+    if (!seen.has(t.accountId)) {
+      seen.add(t.accountId);
+      out.push(t.accountId);
+    }
+  }
+  return out;
+});
 
-// Batch Multi-Slot Native Schedule state (pushes multiple slots directly to Telegram Scheduled Messages!)
+const editingAccountId = computed<string>(() => {
+  if (selectedAccountId.value && selectedAccountId.value !== '__selected__') {
+    return selectedAccountId.value;
+  }
+  return (
+    targetedAccountIds.value[0] ||
+    accountsStore.onlineAccounts[0]?.id ||
+    accountsStore.orderedAccounts[0]?.id ||
+    ''
+  );
+});
+
+const isEditingPerAccount = computed(
+  () => contentScope.value === 'per_account' && Boolean(editingAccountId.value)
+);
+
+const editingAccount = computed(() =>
+  editingAccountId.value ? accountsStore.getAccountById(editingAccountId.value) || null : null
+);
+
+const activeDraft = computed<ComposerDraftConfig>(() =>
+  isEditingPerAccount.value ? ensureAccountDraft(editingAccountId.value) : sharedDraft
+);
+
+const activePost = computed<PostScriptItem>(() => {
+  const d = activeDraft.value;
+  if (!d.posts || d.posts.length === 0) {
+    d.posts = [createEmptyScriptPost()];
+    d.activePostIndex = 0;
+  }
+  const idx = Math.max(0, Math.min(d.posts.length - 1, d.activePostIndex));
+  if (idx !== d.activePostIndex) d.activePostIndex = idx;
+  return d.posts[idx];
+});
+
+const activeValidPosts = computed<PostScriptItem[]>(() => getValidDraftPosts(activeDraft.value));
+
+const editorRenderKey = computed(
+  () =>
+    `${contentScope.value}__${isEditingPerAccount.value ? editingAccountId.value : 'shared'}__${activePost.value.id}`
+);
+
+const configuredAccountIds = computed<string[]>(() =>
+  Object.entries(accountDrafts)
+    .filter(([, d]) => draftHasContent(d))
+    .map(([id]) => id)
+);
+
+const scriptBadgeByAccount = computed<
+  Record<string, { postsCount: number; scriptsCount: number }>
+>(() => {
+  const map: Record<string, { postsCount: number; scriptsCount: number }> = {};
+  for (const s of schedulesStore.postingScripts) {
+    if (s.accountId) {
+      if (!map[s.accountId]) map[s.accountId] = { postsCount: 0, scriptsCount: 0 };
+      map[s.accountId].scriptsCount += 1;
+    }
+  }
+  if (contentScope.value === 'per_account') {
+    for (const [accId, d] of Object.entries(accountDrafts)) {
+      const validCount = getValidDraftPosts(d).length;
+      if (validCount > 0) {
+        if (!map[accId]) map[accId] = { postsCount: 0, scriptsCount: 0 };
+        map[accId].postsCount = validCount;
+      }
+    }
+  }
+  return map;
+});
+
+function accountHasCustomContent(accId: string): boolean {
+  return Boolean(accId && draftHasContent(accountDrafts[accId]));
+}
+
+// Active Post v-model proxies (seamless reactivity with TelegramEditor & TelegramPreview)
+const html = computed<string>({
+  get: () => activePost.value.html,
+  set: (v) => {
+    activePost.value.html = v;
+  },
+});
+const attachments = computed<MediaAttachment[]>({
+  get: () => activePost.value.attachments,
+  set: (v) => {
+    activePost.value.attachments = v;
+  },
+});
+const linkPreview = computed<boolean>({
+  get: () => activePost.value.linkPreview,
+  set: (v) => {
+    activePost.value.linkPreview = v;
+  },
+});
+const silent = computed<boolean>({
+  get: () => activePost.value.silent,
+  set: (v) => {
+    activePost.value.silent = v;
+  },
+});
+const invertMedia = computed<boolean>({
+  get: () => activePost.value.invertMedia,
+  set: (v) => {
+    activePost.value.invertMedia = v;
+  },
+});
+
+// Active Draft v-model proxies (mode, schedule, intervals, dates, playbook)
+const dispatchMode = computed({
+  get: () => activeDraft.value.dispatchMode,
+  set: (v) => {
+    activeDraft.value.dispatchMode = v;
+  },
+});
+const nativeSubMode = computed({
+  get: () => activeDraft.value.nativeSubMode,
+  set: (v) => {
+    activeDraft.value.nativeSubMode = v;
+  },
+});
+const nativeDateTime = computed({
+  get: () => activeDraft.value.nativeDateTime,
+  set: (v) => {
+    activeDraft.value.nativeDateTime = v;
+  },
+});
+const nativeRepeatSec = computed({
+  get: () => activeDraft.value.nativeRepeatSec,
+  set: (v) => {
+    activeDraft.value.nativeRepeatSec = v;
+  },
+});
+const batchTimeMode = computed({
+  get: () => activeDraft.value.batchTimeMode,
+  set: (v) => {
+    activeDraft.value.batchTimeMode = v;
+  },
+});
+const batchTimes = computed({
+  get: () => activeDraft.value.batchTimes,
+  set: (v) => {
+    activeDraft.value.batchTimes = v;
+  },
+});
+const batchIntervalStartTime = computed({
+  get: () => activeDraft.value.batchIntervalStartTime,
+  set: (v) => {
+    activeDraft.value.batchIntervalStartTime = v;
+  },
+});
+const batchIntervalEndTime = computed({
+  get: () => activeDraft.value.batchIntervalEndTime,
+  set: (v) => {
+    activeDraft.value.batchIntervalEndTime = v;
+  },
+});
+const batchRepeatValue = computed({
+  get: () => activeDraft.value.batchRepeatValue,
+  set: (v) => {
+    activeDraft.value.batchRepeatValue = v;
+  },
+});
+const batchRepeatUnit = computed({
+  get: () => activeDraft.value.batchRepeatUnit,
+  set: (v) => {
+    activeDraft.value.batchRepeatUnit = v;
+  },
+});
+const batchIntervalContinuous = computed({
+  get: () => activeDraft.value.batchIntervalContinuous,
+  set: (v) => {
+    activeDraft.value.batchIntervalContinuous = v;
+  },
+});
+const batchStartDate = computed({
+  get: () => activeDraft.value.batchStartDate,
+  set: (v) => {
+    activeDraft.value.batchStartDate = v;
+  },
+});
+const batchEndDate = computed({
+  get: () => activeDraft.value.batchEndDate,
+  set: (v) => {
+    activeDraft.value.batchEndDate = v;
+  },
+});
+const batchDaysCount = computed({
+  get: () => activeDraft.value.batchDaysCount,
+  set: (v) => {
+    activeDraft.value.batchDaysCount = v;
+  },
+});
+const batchJitterMin = computed({
+  get: () => activeDraft.value.batchJitterMin,
+  set: (v) => {
+    activeDraft.value.batchJitterMin = v;
+  },
+});
+const excludedSlotKeys = computed({
+  get: () => activeDraft.value.excludedSlotKeys,
+  set: (v) => {
+    activeDraft.value.excludedSlotKeys = v;
+  },
+});
+const campaignName = computed({
+  get: () => activeDraft.value.campaignName,
+  set: (v) => {
+    activeDraft.value.campaignName = v;
+  },
+});
+const recurringType = computed({
+  get: () => activeDraft.value.recurringType,
+  set: (v) => {
+    activeDraft.value.recurringType = v;
+  },
+});
+const recurringSlotMode = computed({
+  get: () => activeDraft.value.recurringSlotMode,
+  set: (v) => {
+    activeDraft.value.recurringSlotMode = v;
+  },
+});
+const timeOfDay = computed({
+  get: () => activeDraft.value.timeOfDay,
+  set: (v) => {
+    activeDraft.value.timeOfDay = v;
+  },
+});
+const recurringMultiTimes = computed({
+  get: () => activeDraft.value.recurringMultiTimes,
+  set: (v) => {
+    activeDraft.value.recurringMultiTimes = v;
+  },
+});
+const recurringSlotStartTime = computed({
+  get: () => activeDraft.value.recurringSlotStartTime,
+  set: (v) => {
+    activeDraft.value.recurringSlotStartTime = v;
+  },
+});
+const recurringSlotEndTime = computed({
+  get: () => activeDraft.value.recurringSlotEndTime,
+  set: (v) => {
+    activeDraft.value.recurringSlotEndTime = v;
+  },
+});
+const recurringSlotRepeatValue = computed({
+  get: () => activeDraft.value.recurringSlotRepeatValue,
+  set: (v) => {
+    activeDraft.value.recurringSlotRepeatValue = v;
+  },
+});
+const recurringSlotRepeatUnit = computed({
+  get: () => activeDraft.value.recurringSlotRepeatUnit,
+  set: (v) => {
+    activeDraft.value.recurringSlotRepeatUnit = v;
+  },
+});
+const daysOfWeek = computed({
+  get: () => activeDraft.value.daysOfWeek,
+  set: (v) => {
+    activeDraft.value.daysOfWeek = v;
+  },
+});
+const recurringIntervalValue = computed({
+  get: () => activeDraft.value.recurringIntervalValue,
+  set: (v) => {
+    activeDraft.value.recurringIntervalValue = v;
+  },
+});
+const recurringIntervalUnit = computed({
+  get: () => activeDraft.value.recurringIntervalUnit,
+  set: (v) => {
+    activeDraft.value.recurringIntervalUnit = v;
+  },
+});
+const recurringIntervalStartTime = computed({
+  get: () => activeDraft.value.recurringIntervalStartTime,
+  set: (v) => {
+    activeDraft.value.recurringIntervalStartTime = v;
+  },
+});
+const recurringStartDate = computed({
+  get: () => activeDraft.value.recurringStartDate,
+  set: (v) => {
+    activeDraft.value.recurringStartDate = v;
+  },
+});
+const recurringEndDate = computed({
+  get: () => activeDraft.value.recurringEndDate,
+  set: (v) => {
+    activeDraft.value.recurringEndDate = v;
+  },
+});
+const onceMultiDateTime = computed({
+  get: () => activeDraft.value.onceMultiDateTime,
+  set: (v) => {
+    activeDraft.value.onceMultiDateTime = v;
+  },
+});
+const delayMinSec = computed({
+  get: () => activeDraft.value.delayMinSec,
+  set: (v) => {
+    activeDraft.value.delayMinSec = v;
+  },
+});
+const delayMaxSec = computed({
+  get: () => activeDraft.value.delayMaxSec,
+  set: (v) => {
+    activeDraft.value.delayMaxSec = v;
+  },
+});
+const nowDelayMinSec = computed({
+  get: () => activeDraft.value.nowDelayMinSec,
+  set: (v) => {
+    activeDraft.value.nowDelayMinSec = v;
+  },
+});
+const nowDelayMaxSec = computed({
+  get: () => activeDraft.value.nowDelayMaxSec,
+  set: (v) => {
+    activeDraft.value.nowDelayMaxSec = v;
+  },
+});
+const showModeCompare = ref(false);
+const customBatchTime = ref('09:00');
+const customRecurringTime = ref('09:00');
+
+// Saved Posting Scripts (Kịch bản đăng bài: nhóm đích + lịch hẹn + bài viết theo từng nick)
+const activePostingScriptId = ref<string | null>(null);
+const postingScriptFilter = ref<'account' | 'all'>('account');
+const showSavePostingScript = ref(false);
+const newPostingScriptName = ref('');
+const newPostingScriptAccountScope = ref<'current' | 'all'>('current');
+const savingPostingScript = ref(false);
+
+const activePostingScript = computed<PostingScriptDoc | null>(() => {
+  if (!activePostingScriptId.value) return null;
+  return (
+    schedulesStore.postingScripts.find((s) => s.id === activePostingScriptId.value) || null
+  );
+});
+
+const currentNickPostingScriptsCount = computed(() => {
+  const accId = editingAccountId.value;
+  if (!accId) return 0;
+  return schedulesStore.postingScripts.filter(
+    (s) => s.accountId === accId || s.targets.some((t) => t.accountId === accId)
+  ).length;
+});
+
+const visiblePostingScripts = computed<PostingScriptDoc[]>(() => {
+  const all = schedulesStore.postingScripts;
+  if (postingScriptFilter.value === 'all' || !editingAccountId.value) return all;
+  const accId = editingAccountId.value;
+  return all.filter(
+    (s) =>
+      s.accountId === accId ||
+      (!s.accountId && s.targets.some((t) => t.accountId === accId))
+  );
+});
+
+function buildCurrentPostingScriptPayload(
+  name: string,
+  accountId: string | null
+): Omit<PostingScriptDoc, 'id' | 'kind' | 'updatedAt'> {
+  const scopedTargets =
+    accountId && contentScope.value === 'shared'
+      ? targets.value.filter((t) => t.accountId === accountId)
+      : [...targets.value];
+  const effectiveTargets = scopedTargets.length > 0 ? scopedTargets : [...targets.value];
+
+  const perAccData: Record<string, PostingScriptAccountData> = {};
+  if (contentScope.value === 'per_account') {
+    for (const [aid, d] of Object.entries(accountDrafts)) {
+      if (draftHasContent(d) || effectiveTargets.some((t) => t.accountId === aid)) {
+        perAccData[aid] = draftToPostingScriptData(d);
+      }
+    }
+  }
+
+  return {
+    name: name.trim(),
+    accountId,
+    contentScope: contentScope.value,
+    perAccountFallback: perAccountFallback.value,
+    targets: effectiveTargets,
+    sharedData: draftToPostingScriptData(
+      accountId && contentScope.value === 'per_account' && accountDrafts[accountId]
+        ? accountDrafts[accountId]
+        : sharedDraft
+    ),
+    ...(Object.keys(perAccData).length > 0 ? { perAccountData: perAccData } : {}),
+  };
+}
+
+function openSavePostingScriptDrawer() {
+  showSavePostingScript.value = !showSavePostingScript.value;
+  if (showSavePostingScript.value) {
+    newPostingScriptAccountScope.value =
+      uniqueAccountCount.value <= 1 && editingAccountId.value ? 'current' : 'all';
+    if (!newPostingScriptName.value.trim()) {
+      const nickPrefix =
+        newPostingScriptAccountScope.value === 'current' && editingAccount.value
+          ? `${editingAccount.value.nick} - `
+          : '';
+      const groupHint =
+        targets.value.length > 0 ? `${targets.value.length} nhóm` : 'Kịch bản đăng bài';
+      newPostingScriptName.value = `${nickPrefix}${groupHint}`;
+    }
+  }
+}
+
+async function saveNewPostingScript() {
+  const name = newPostingScriptName.value.trim();
+  if (!name) {
+    toast.error('Hãy nhập tên cho kịch bản đăng bài.');
+    return;
+  }
+  if (targets.value.length === 0 && !draftHasContent(activeDraft.value)) {
+    toast.error('Hãy chọn nhóm đích hoặc soạn bài trước khi lưu kịch bản.');
+    return;
+  }
+  savingPostingScript.value = true;
+  try {
+    const accId =
+      newPostingScriptAccountScope.value === 'current' && editingAccountId.value
+        ? editingAccountId.value
+        : null;
+    const payload = buildCurrentPostingScriptPayload(name, accId);
+    const id = await schedulesStore.savePostingScript(payload);
+    activePostingScriptId.value = id;
+    newPostingScriptName.value = '';
+    showSavePostingScript.value = false;
+    toast.success(
+      `Đã lưu kịch bản "${name}" (${payload.targets.length} nhóm đích + lịch đăng)!`
+    );
+  } catch (err) {
+    toast.error((err as Error).message);
+  } finally {
+    savingPostingScript.value = false;
+  }
+}
+
+async function updateActivePostingScript() {
+  const cur = activePostingScript.value;
+  if (!cur) return;
+  savingPostingScript.value = true;
+  try {
+    const payload = buildCurrentPostingScriptPayload(cur.name, cur.accountId ?? null);
+    await schedulesStore.savePostingScript(payload, cur.id);
+    toast.success(`Đã cập nhật kịch bản "${cur.name}" (${payload.targets.length} nhóm)!`);
+  } catch (err) {
+    toast.error((err as Error).message);
+  } finally {
+    savingPostingScript.value = false;
+  }
+}
+
+function applyPostingScript(script: PostingScriptDoc, scheduleAndTargetsOnly = false) {
+  // 1. Restore target groups / channels / topics
+  const restoredTargets = (script.targets || []).map((t) => ({ ...t }));
+  if (restoredTargets.length > 0) {
+    targets.value = restoredTargets;
+  }
+
+  // 2. Restore schedule (and posts unless scheduleAndTargetsOnly)
+  if (script.contentScope === 'per_account' && script.perAccountData) {
+    contentScope.value = 'per_account';
+    perAccountFallback.value = script.perAccountFallback || 'shared';
+    const keepSharedPosts = scheduleAndTargetsOnly ? sharedDraft.posts : undefined;
+    Object.assign(sharedDraft, postingScriptDataToDraft(script.sharedData, keepSharedPosts));
+    for (const [accId, data] of Object.entries(script.perAccountData)) {
+      const keepOwn =
+        scheduleAndTargetsOnly && accountDrafts[accId] ? accountDrafts[accId].posts : undefined;
+      accountDrafts[accId] = postingScriptDataToDraft(data, keepOwn);
+    }
+  } else {
+    contentScope.value = 'shared';
+    const keepPosts = scheduleAndTargetsOnly ? sharedDraft.posts : undefined;
+    Object.assign(sharedDraft, postingScriptDataToDraft(script.sharedData, keepPosts));
+  }
+
+  // Focus the script's account so dialogs list matches immediately
+  const focusAcc = script.accountId || restoredTargets[0]?.accountId;
+  if (focusAcc) {
+    selectedAccountId.value = focusAcc;
+    accountsStore.watchDialogs(focusAcc);
+  }
+
+  activePostingScriptId.value = script.id;
+  toast.success(
+    scheduleAndTargetsOnly
+      ? `Đã áp nhóm đích (${restoredTargets.length}) & lịch từ kịch bản "${script.name}" (giữ nguyên bài đang soạn).`
+      : `Đã nạp kịch bản "${script.name}" (${restoredTargets.length} nhóm đích + lịch + nội dung)!`
+  );
+}
+
+async function removePostingScript(script: PostingScriptDoc) {
+  const ok = await confirmModal.ask({
+    title: 'Xoá kịch bản đăng bài',
+    message: `Xoá kịch bản "${script.name}"? Các lịch hẹn đã đẩy trước đó vẫn giữ nguyên.`,
+    confirmText: 'Xoá kịch bản',
+    variant: 'danger',
+  });
+  if (!ok) return;
+  await schedulesStore.deletePostingScript(script.id);
+  if (activePostingScriptId.value === script.id) {
+    activePostingScriptId.value = null;
+  }
+  toast.info(`Đã xoá kịch bản "${script.name}".`);
+}
+
 const batchPresetTimes = [
   '07:30',
   '08:30',
@@ -97,33 +660,48 @@ const batchPresetTimes = [
   '20:00',
   '21:30',
 ] as const;
+const intervalStepPresets = [
+  { label: '15 phút', value: 15, unit: 'minutes' as const },
+  { label: '30 phút', value: 30, unit: 'minutes' as const },
+  { label: '45 phút', value: 45, unit: 'minutes' as const },
+  { label: '1 giờ', value: 1, unit: 'hours' as const },
+  { label: '2 giờ', value: 2, unit: 'hours' as const },
+  { label: '3 giờ', value: 3, unit: 'hours' as const },
+  { label: '4 giờ', value: 4, unit: 'hours' as const },
+  { label: '6 giờ', value: 6, unit: 'hours' as const },
+] as const;
 const batchDayPresets = [
   { days: 1, label: 'Hôm nay (1 ngày)' },
   { days: 3, label: '3 ngày' },
   { days: 5, label: '5 ngày' },
   { days: 7, label: '7 ngày' },
   { days: 14, label: '14 ngày' },
+  { days: 30, label: '30 ngày' },
 ] as const;
-const batchTimes = ref<string[]>(['08:30', '12:00', '18:00', '20:00']);
-const customBatchTime = ref('09:00');
-const batchStartDate = ref(todayLocalDateInput());
-const batchDaysCount = ref<number>(3);
-const batchJitterMin = ref<number>(0);
-const excludedSlotKeys = ref<string[]>([]);
+
 const batchProgress = ref<{ done: number; total: number; ok: number; failed: number } | null>(null);
 const batchCancelRequested = ref(false);
 
-// Recurring campaign fields
-const campaignName = ref('');
-const recurringType = ref<'daily' | 'weekly' | 'interval' | 'once_multi'>('daily');
-const timeOfDay = ref('08:30');
-const daysOfWeek = ref<number[]>([1, 2, 3, 4, 5]);
-const intervalMinutes = ref(120);
-const onceMultiDateTime = ref(toLocalDateTimeInput(new Date(Date.now() + 60 * 60_000)));
-const delayMinSec = ref(15);
-const delayMaxSec = ref(45);
+const batchRepeatStepMinutes = computed(() => getDraftBatchRepeatStepMinutes(activeDraft.value));
 
-// Immediate send anti-spam pacing state (random delay between targets to prevent FloodWait/Spam)
+const batchRepeatIntervalLabel = computed(() => {
+  const mins = batchRepeatStepMinutes.value;
+  return mins >= 60 && mins % 60 === 0 ? `${mins / 60} giờ` : `${mins} phút`;
+});
+
+const batchIntervalDailyTimes = computed<string[]>(() =>
+  getDraftBatchIntervalDailyTimes(activeDraft.value)
+);
+
+const recurringSlotGeneratedTimes = computed<string[]>(() =>
+  getDraftRecurringSlotGeneratedTimes(activeDraft.value)
+);
+
+const recurringEffectiveTimeSlots = computed<string[]>(() =>
+  getDraftRecurringEffectiveTimeSlots(activeDraft.value)
+);
+
+// Immediate send anti-spam pacing state
 const nowDelayPresets = [
   { label: 'Gửi liền (0s)', min: 0, max: 0 },
   { label: 'Nhanh (3–6s)', min: 3, max: 6 },
@@ -131,8 +709,6 @@ const nowDelayPresets = [
   { label: 'Chậm sạch (20–40s)', min: 20, max: 40 },
   { label: 'Cực chậm (45–90s)', min: 45, max: 90 },
 ] as const;
-const nowDelayMinSec = ref(8);
-const nowDelayMaxSec = ref(15);
 const nowSendProgress = ref<{
   done: number;
   total: number;
@@ -143,8 +719,15 @@ const nowSendProgress = ref<{
 } | null>(null);
 const nowCancelRequested = ref(false);
 
+const activeTargetCountForEstimate = computed(() => {
+  if (isEditingPerAccount.value) {
+    return targets.value.filter((t) => t.accountId === editingAccountId.value).length;
+  }
+  return targets.value.length;
+});
+
 const nowEstimatedDurationLabel = computed(() => {
-  const n = targets.value.length;
+  const n = activeTargetCountForEstimate.value;
   if (n <= 1) return '';
   const minS = Math.max(0, Number(nowDelayMinSec.value) || 0);
   const maxS = Math.max(minS, Number(nowDelayMaxSec.value) || minS);
@@ -161,6 +744,8 @@ const nowEstimatedDurationLabel = computed(() => {
 // Templates & Inspector UI state
 const templateTitle = ref('');
 const templateCategory = ref('Menu / Giới thiệu');
+const templateSaveForAccount = ref(false);
+const templateFilterScope = ref<'all' | 'account'>('all');
 const templateSearch = ref('');
 const showSaveTemplate = ref(false);
 const inspectorOpen = computed({
@@ -252,7 +837,6 @@ function applyComposerRoutePreset() {
         topMsgId: firstTopic?.id ?? null,
         topicTitle: firstTopic?.title ?? null,
       };
-      // Replace targets cleanly with the deep-linked group if not already present
       const alreadyHas = targets.value.some(
         (t) => t.accountId === qAcc && t.chatId === qChat
       );
@@ -354,16 +938,24 @@ function clearAllTargets() {
   targets.value = [];
 }
 
-const uniqueAccountCount = computed(() => {
-  return new Set(targets.value.map((t) => t.accountId)).size;
+const uniqueAccountCount = computed(() => targetedAccountIds.value.length);
+
+const primaryTarget = computed(() => {
+  if (isEditingPerAccount.value) {
+    return (
+      targets.value.find((t) => t.accountId === editingAccountId.value) ||
+      targets.value[0] ||
+      null
+    );
+  }
+  return targets.value[0] || null;
 });
 
-const primaryTarget = computed(() => targets.value[0] || null);
-
 const previewSender = computed(() => {
-  const accId =
-    primaryTarget.value?.accountId ||
-    (selectedAccountId.value !== '__selected__' ? selectedAccountId.value : '');
+  const accId = isEditingPerAccount.value
+    ? editingAccountId.value
+    : primaryTarget.value?.accountId ||
+      (selectedAccountId.value !== '__selected__' ? selectedAccountId.value : '');
   return (
     accountsStore.getAccountById(accId) ||
     accountsStore.onlineAccounts[0] ||
@@ -378,45 +970,147 @@ const charLimit = computed(() =>
 );
 const isOverLimit = computed(() => plainLength.value > charLimit.value);
 
-interface NativeBatchSlot {
-  key: string;
-  dateMs: number;
-  label: string;
+// Multi-Post Script Actions
+function addPostToScript() {
+  const d = activeDraft.value;
+  d.posts.push(createEmptyScriptPost());
+  d.activePostIndex = d.posts.length - 1;
 }
 
-const generatedBatchSlots = computed<NativeBatchSlot[]>(() => {
-  if (!batchStartDate.value || batchTimes.value.length === 0) return [];
-  const [yr, mo, dy] = batchStartDate.value.split('-').map(Number);
-  if (!yr || !mo || !dy) return [];
-  const days = Math.min(30, Math.max(1, Number(batchDaysCount.value || 1)));
-  const minFutureMs = Date.now() + 2 * 60_000;
-  const sortedTimes = [...new Set(batchTimes.value)].sort();
-  const excluded = new Set(excludedSlotKeys.value);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  const slots: NativeBatchSlot[] = [];
+function duplicateActiveScriptPost() {
+  const d = activeDraft.value;
+  const copy = cloneScriptPost(activePost.value, true);
+  if (copy.label) copy.label = `${copy.label} (bản sao)`;
+  d.posts.splice(d.activePostIndex + 1, 0, copy);
+  d.activePostIndex += 1;
+  toast.info(`Đã nhân bản thành Bài ${d.activePostIndex + 1}.`);
+}
 
-  for (let offset = 0; offset < days; offset++) {
-    for (const timeStr of sortedTimes) {
-      const [hh, mm] = timeStr.split(':').map(Number);
-      if (!Number.isFinite(hh) || !Number.isFinite(mm)) continue;
-      const d = new Date(yr, mo - 1, dy + offset, hh, mm, 0, 0);
-      const ms = d.getTime();
-      if (ms < minFutureMs) continue;
-      const key = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(hh)}:${pad(mm)}`;
-      if (excluded.has(key)) continue;
-      slots.push({
-        key,
-        dateMs: ms,
-        label: `${pad(d.getDate())}/${pad(d.getMonth() + 1)} ${pad(hh)}:${pad(mm)}`,
-      });
-    }
+function moveActiveScriptPost(delta: -1 | 1) {
+  const d = activeDraft.value;
+  const idx = d.activePostIndex;
+  const nextIdx = idx + delta;
+  if (nextIdx < 0 || nextIdx >= d.posts.length) return;
+  const [item] = d.posts.splice(idx, 1);
+  d.posts.splice(nextIdx, 0, item);
+  d.activePostIndex = nextIdx;
+}
+
+function removeScriptPost(idx: number) {
+  const d = activeDraft.value;
+  if (d.posts.length <= 1) return;
+  d.posts.splice(idx, 1);
+  d.activePostIndex = Math.max(0, Math.min(d.posts.length - 1, d.activePostIndex));
+}
+
+// Per-Account Draft Helpers
+function copySharedToEditingAccount() {
+  if (!editingAccountId.value) return;
+  accountDrafts[editingAccountId.value] = cloneComposerDraft(sharedDraft);
+  toast.info(
+    `Đã chép nội dung & lịch từ bản Chung sang nick ${editingAccount.value?.nick || editingAccountId.value}.`
+  );
+}
+
+function applyScheduleToAllTargetedAccounts() {
+  const src = activeDraft.value;
+  const ids = targetedAccountIds.value.filter((id) => id !== editingAccountId.value);
+  if (ids.length === 0) {
+    toast.info('Hãy chọn nhóm đích của các nick khác trước để áp lịch.');
+    return;
   }
-  return slots;
-});
+  for (const id of ids) {
+    const dst = ensureAccountDraft(id);
+    copyScheduleSettings(src, dst);
+  }
+  toast.success(`Đã áp chế độ & lịch hẹn cho ${ids.length} nick khác!`);
+}
+
+function clearEditingAccountDraft() {
+  if (!editingAccountId.value) return;
+  accountDrafts[editingAccountId.value] = createDefaultComposerDraft();
+  toast.info(`Đã xoá bản soạn riêng của nick ${editingAccount.value?.nick || editingAccountId.value}.`);
+}
+
+// Native Batch Slots Preview
+const generatedBatchSlotsResult = computed(() =>
+  generateNativeBatchSlotsForDraft(activeDraft.value)
+);
+
+const generatedBatchSlots = computed<NativeBatchSlot[]>(
+  () => generatedBatchSlotsResult.value.slots
+);
+
+const batchSlotsTruncated = computed(() => generatedBatchSlotsResult.value.truncated);
 
 const totalBatchNativeJobs = computed(
-  () => generatedBatchSlots.value.length * targets.value.length
+  () => generatedBatchSlots.value.length * activeTargetCountForEstimate.value
 );
+
+function onBatchStartDateChange(newStart: string) {
+  if (!newStart || !parseLocalYmd(newStart)) return;
+  batchStartDate.value = newStart;
+  if (batchEndDate.value && batchEndDate.value >= newStart) {
+    const diff = diffDaysInclusive(newStart, batchEndDate.value);
+    if (diff > 100) {
+      batchDaysCount.value = 100;
+      batchEndDate.value = addDaysToYmd(newStart, 99);
+    } else {
+      batchDaysCount.value = Math.max(1, diff);
+    }
+  } else {
+    const keepDays = Math.min(100, Math.max(1, Number(batchDaysCount.value || 1)));
+    batchDaysCount.value = keepDays;
+    batchEndDate.value = addDaysToYmd(newStart, keepDays - 1);
+  }
+}
+
+function onBatchEndDateChange(newEnd: string) {
+  if (!newEnd || !parseLocalYmd(newEnd)) return;
+  if (batchStartDate.value && newEnd < batchStartDate.value) {
+    batchEndDate.value = batchStartDate.value;
+    batchDaysCount.value = 1;
+    return;
+  }
+  const diff = diffDaysInclusive(batchStartDate.value, newEnd);
+  if (diff > 100) {
+    batchDaysCount.value = 100;
+    batchEndDate.value = addDaysToYmd(batchStartDate.value, 99);
+    toast.info('Giới hạn tối đa 100 ngày cho mỗi đợt đẩy lịch Native Telegram.');
+  } else {
+    batchEndDate.value = newEnd;
+    batchDaysCount.value = Math.max(1, diff);
+  }
+}
+
+function applyBatchDaysCount(days: number) {
+  const clamped = Math.min(100, Math.max(1, Math.floor(Number(days) || 1)));
+  batchDaysCount.value = clamped;
+  if (batchStartDate.value) {
+    batchEndDate.value = addDaysToYmd(batchStartDate.value, clamped - 1);
+  }
+}
+
+function switchToNativeIntervalBatch() {
+  if (nativeDateTime.value && nativeDateTime.value.includes('T')) {
+    const [datePart, timePart] = nativeDateTime.value.split('T');
+    if (parseLocalYmd(datePart)) {
+      onBatchStartDateChange(datePart);
+    }
+    if (timePart && /^\d{2}:\d{2}/.test(timePart)) {
+      batchIntervalStartTime.value = timePart.slice(0, 5);
+    }
+  }
+  nativeSubMode.value = 'batch';
+  batchTimeMode.value = 'interval';
+}
+
+function copyBatchIntervalTimesToManual() {
+  if (batchIntervalDailyTimes.value.length === 0) return;
+  batchTimes.value = [...batchIntervalDailyTimes.value];
+  batchTimeMode.value = 'manual';
+  toast.info(`Đã chuyển ${batchTimes.value.length} khung giờ sang chế độ chỉnh tay.`);
+}
 
 function toggleBatchTime(t: string) {
   if (batchTimes.value.includes(t)) {
@@ -434,6 +1128,51 @@ function addCustomBatchTime() {
   }
 }
 
+function toggleRecurringMultiTime(t: string) {
+  if (recurringMultiTimes.value.includes(t)) {
+    recurringMultiTimes.value = recurringMultiTimes.value.filter((x) => x !== t);
+  } else {
+    recurringMultiTimes.value = [...recurringMultiTimes.value, t].sort();
+  }
+}
+
+function addCustomRecurringTime() {
+  const clean = customRecurringTime.value.trim();
+  if (!/^\d{2}:\d{2}$/.test(clean)) return;
+  if (!recurringMultiTimes.value.includes(clean)) {
+    recurringMultiTimes.value = [...recurringMultiTimes.value, clean].sort();
+  }
+}
+
+function onRecurringStartDateChange(newStart: string) {
+  recurringStartDate.value = newStart;
+  if (newStart && recurringEndDate.value && recurringEndDate.value < newStart) {
+    recurringEndDate.value = newStart;
+  }
+}
+
+function onRecurringEndDateChange(newEnd: string) {
+  if (!newEnd) {
+    recurringEndDate.value = '';
+    return;
+  }
+  if (recurringStartDate.value && newEnd < recurringStartDate.value) {
+    recurringEndDate.value = recurringStartDate.value;
+    return;
+  }
+  recurringEndDate.value = newEnd;
+}
+
+function applyRecurringEndDaysPreset(days: number | null) {
+  if (days === null) {
+    recurringEndDate.value = '';
+    return;
+  }
+  const base = recurringStartDate.value || todayLocalDateInput();
+  if (!recurringStartDate.value) recurringStartDate.value = base;
+  recurringEndDate.value = addDaysToYmd(base, Math.max(1, days) - 1);
+}
+
 function excludeBatchSlot(key: string) {
   if (!excludedSlotKeys.value.includes(key)) {
     excludedSlotKeys.value = [...excludedSlotKeys.value, key];
@@ -444,42 +1183,18 @@ function restoreExcludedSlots() {
   excludedSlotKeys.value = [];
 }
 
-const previewScheduleLabel = computed(() => {
-  if (dispatchMode.value === 'native_schedule') {
-    if (nativeSubMode.value === 'batch') {
-      const count = generatedBatchSlots.value.length;
-      if (count === 0) return 'Chưa có khung giờ hợp lệ trong tương lai';
-      const first = generatedBatchSlots.value[0].label;
-      const last = generatedBatchSlots.value[count - 1].label;
-      const jitterText = batchJitterMin.value > 0 ? ` · ±${batchJitterMin.value}p` : '';
-      return count === 1
-        ? `${first} (Telegram Native${jitterText})`
-        : `${count} khung giờ (${first} → ${last}${jitterText})`;
-    }
-    if (nativeDateTime.value) {
-      const repeatText =
-        nativeRepeatSec.value === 86400
-          ? ' · lặp 24h'
-          : nativeRepeatSec.value === 604800
-            ? ' · lặp 7 ngày'
-            : '';
-      return `${nativeDateTime.value.replace('T', ' ')} (Telegram Native${repeatText})`;
-    }
-  }
-  if (dispatchMode.value === 'recurring_campaign') {
-    if (recurringType.value === 'daily') return `Hàng ngày lúc ${timeOfDay.value}`;
-    if (recurringType.value === 'weekly') return `Theo tuần lúc ${timeOfDay.value}`;
-    if (recurringType.value === 'interval') return `Mỗi ${intervalMinutes.value} phút`;
-    return `${onceMultiDateTime.value.replace('T', ' ')} (Đa nhóm)`;
-  }
-  return null;
-});
+const previewScheduleLabel = computed(() => buildSchedulePreviewLabel(activeDraft.value));
 
 const filteredTemplates = computed(() => {
   const q = templateSearch.value.trim().toLowerCase();
-  if (!q) return schedulesStore.templates;
+  const focusAcc = editingAccountId.value;
   return schedulesStore.templates.filter((tpl) => {
-    const hay = `${tpl.title} ${tpl.category} ${extractPlainText(tpl.html)}`.toLowerCase();
+    if (templateFilterScope.value === 'account' && focusAcc) {
+      if (tpl.accountId !== focusAcc) return false;
+    }
+    if (!q) return true;
+    const scriptHay = (tpl.scriptPosts || []).map((p) => extractPlainText(p.html)).join(' ');
+    const hay = `${tpl.title} ${tpl.category} ${extractPlainText(tpl.html)} ${scriptHay}`.toLowerCase();
     return hay.includes(q);
   });
 });
@@ -531,104 +1246,307 @@ function toggleInspector() {
 }
 
 async function resetDraft() {
-  if (!html.value.trim() && attachments.value.length === 0) return;
+  if (!draftHasContent(activeDraft.value)) return;
   const ok = await confirmModal.ask({
     title: 'Xoá bản nháp đang soạn',
-    message: 'Xoá toàn bộ nội dung văn bản và ảnh/video đính kèm trong khung soạn hiện tại?',
+    message: isEditingPerAccount.value
+      ? `Xoá toàn bộ bài đang soạn cho nick "${editingAccount.value?.nick || editingAccountId.value}"?`
+      : 'Xoá toàn bộ nội dung văn bản và ảnh/video trong kịch bản bài đang soạn?',
     confirmText: 'Xoá nháp',
     variant: 'warning',
   });
   if (!ok) return;
-  html.value = '';
-  attachments.value = [];
+  activeDraft.value.posts = [createEmptyScriptPost()];
+  activeDraft.value.activePostIndex = 0;
   toast.info('Đã làm mới khung soạn bài.');
 }
+
+interface ResolvedDispatchUnit {
+  accountId: string | null;
+  accountNick: string;
+  draft: ComposerDraftConfig;
+  posts: PostScriptItem[];
+  targets: CampaignTarget[];
+}
+
+function resolveDispatchUnits(): { units: ResolvedDispatchUnit[]; skippedNicks: string[] } {
+  const skippedNicks: string[] = [];
+
+  if (contentScope.value === 'shared') {
+    const validShared = getValidDraftPosts(sharedDraft);
+    return {
+      units: [
+        {
+          accountId: null,
+          accountNick: 'Tất cả nick',
+          draft: sharedDraft,
+          posts: validShared,
+          targets: [...targets.value],
+        },
+      ],
+      skippedNicks,
+    };
+  }
+
+  // Per-account mode: resolve each targeted account's own draft (or fallback)
+  const units: ResolvedDispatchUnit[] = [];
+  for (const accId of targetedAccountIds.value) {
+    const accTargets = targets.value.filter((t) => t.accountId === accId);
+    const accNick = accountsStore.getAccountById(accId)?.nick || accId;
+    const own = accountDrafts[accId];
+    if (own && draftHasContent(own)) {
+      units.push({
+        accountId: accId,
+        accountNick: accNick,
+        draft: own,
+        posts: getValidDraftPosts(own),
+        targets: accTargets,
+      });
+    } else if (perAccountFallback.value === 'shared' && draftHasContent(sharedDraft)) {
+      units.push({
+        accountId: accId,
+        accountNick: accNick,
+        draft: sharedDraft,
+        posts: getValidDraftPosts(sharedDraft),
+        targets: accTargets,
+      });
+    } else {
+      skippedNicks.push(accNick);
+    }
+  }
+  return { units, skippedNicks };
+}
+
+const submitButtonMode = computed<'mixed' | 'recurring' | 'native_batch' | 'native_single' | 'now'>(() => {
+  if (contentScope.value === 'per_account' && targetedAccountIds.value.length > 1) {
+    const { units } = resolveDispatchUnits();
+    if (units.length > 1) {
+      const modes = new Set(
+        units.map((u) =>
+          u.draft.dispatchMode === 'native_schedule'
+            ? `native_${u.draft.nativeSubMode}`
+            : u.draft.dispatchMode
+        )
+      );
+      if (modes.size > 1) return 'mixed';
+    }
+  }
+  if (dispatchMode.value === 'recurring_campaign') return 'recurring';
+  if (dispatchMode.value === 'native_schedule' && nativeSubMode.value === 'batch') return 'native_batch';
+  if (dispatchMode.value === 'native_schedule') return 'native_single';
+  return 'now';
+});
 
 async function handleSubmit() {
   if (targets.value.length === 0) {
     toast.error('Hãy tích chọn ít nhất 1 nhóm/kênh ở cột danh sách bên trái.');
     return;
   }
-  if (!html.value.trim() && attachments.value.length === 0) {
-    toast.error('Hãy nhập nội dung bài viết hoặc đính kèm ảnh/video.');
-    return;
-  }
-  if (isOverLimit.value) {
-    toast.error(`Nội dung vượt quá giới hạn ${charLimit.value} ký tự của Telegram.`);
+
+  const { units, skippedNicks } = resolveDispatchUnits();
+  if (units.length === 0) {
+    toast.error(
+      contentScope.value === 'per_account'
+        ? 'Chưa có nick nào trong danh sách đích được soạn nội dung bài viết.'
+        : 'Hãy nhập nội dung bài viết hoặc đính kèm ảnh/video.'
+    );
     return;
   }
 
-  const effectiveTargets = [...targets.value];
-  submitting.value = true;
-  try {
-    if (dispatchMode.value === 'recurring_campaign') {
-      const nextRunAt = computeClientNextRunAt({
-        mode: recurringType.value,
-        onceDateTimeIso: onceMultiDateTime.value,
-        timeOfDay: timeOfDay.value,
-        daysOfWeek: daysOfWeek.value,
-        intervalMinutes: intervalMinutes.value,
-      });
-
-      await schedulesStore.saveCampaign({
-        name:
-          campaignName.value.trim() ||
-          `Lịch ${effectiveTargets[0].chatTitle}${effectiveTargets.length > 1 ? ` (+${effectiveTargets.length - 1})` : ''}`,
-        mode: recurringType.value,
-        enabled: true,
-        html: html.value,
-        attachments: attachments.value,
-        linkPreview: linkPreview.value,
-        silent: silent.value,
-        invertMedia: invertMedia.value,
-        targets: effectiveTargets,
-        timeOfDay: timeOfDay.value,
-        daysOfWeek: daysOfWeek.value,
-        intervalMinutes: intervalMinutes.value,
-        timezone: 'Asia/Ho_Chi_Minh',
-        delayMinSec: Math.max(2, Number(delayMinSec.value || 10)),
-        delayMaxSec: Math.max(Number(delayMinSec.value || 10), Number(delayMaxSec.value || 30)),
-        nextRunAt,
-      });
-      toast.success('Đã tạo lịch định kỳ / đa nhóm thành công! Quản lý trong mục Lịch hẹn bài.');
-      html.value = '';
-      attachments.value = [];
-      campaignName.value = '';
+  // Pre-validate every unit before executing any command
+  for (const unit of units) {
+    if (unit.posts.length === 0) {
+      toast.error(`Nick "${unit.accountNick}" chưa có nội dung bài viết hoặc ảnh/video.`);
       return;
     }
+    const acc = unit.accountId
+      ? accountsStore.getAccountById(unit.accountId)
+      : previewSender.value;
+    const isPrem = Boolean(acc?.isPremium);
+    for (let pi = 0; pi < unit.posts.length; pi++) {
+      const p = unit.posts[pi];
+      const len = extractPlainText(p.html).length;
+      const limit = getTelegramCharLimit(p.attachments.length > 0, isPrem);
+      if (len > limit) {
+        toast.error(
+          `${unit.accountNick} — Bài ${pi + 1} vượt quá giới hạn ${limit} ký tự (${len}/${limit}).`
+        );
+        return;
+      }
+    }
 
-    // Batch Multi-Slot Native Schedule (pushes multiple slots directly to Telegram Scheduled Messages!)
-    if (dispatchMode.value === 'native_schedule' && nativeSubMode.value === 'batch') {
-      const slots = [...generatedBatchSlots.value];
+    const d = unit.draft;
+    if (d.dispatchMode === 'recurring_campaign') {
+      const isDW = d.recurringType === 'daily' || d.recurringType === 'weekly';
+      if (isDW && getDraftRecurringEffectiveTimeSlots(d).length === 0) {
+        toast.error(`${unit.accountNick}: hãy chọn ít nhất 1 khung giờ đăng hợp lệ trong ngày.`);
+        return;
+      }
+      if (d.recurringType === 'weekly' && d.daysOfWeek.length === 0) {
+        toast.error(`${unit.accountNick}: hãy chọn ít nhất 1 thứ trong tuần.`);
+        return;
+      }
+      if (
+        d.recurringType !== 'once_multi' &&
+        d.recurringStartDate &&
+        d.recurringEndDate &&
+        d.recurringEndDate < d.recurringStartDate
+      ) {
+        toast.error(`${unit.accountNick}: Tới ngày phải lớn hơn hoặc bằng Từ ngày.`);
+        return;
+      }
+    } else if (d.dispatchMode === 'native_schedule' && d.nativeSubMode === 'batch') {
+      const { slots, truncated } = generateNativeBatchSlotsForDraft(d);
       if (slots.length === 0) {
-        toast.error('Chưa có khung giờ hợp lệ trong tương lai. Hãy chọn thêm khung giờ hoặc ngày.');
+        toast.error(
+          `${unit.accountNick}: chưa có khung giờ Native Telegram hợp lệ trong tương lai.`
+        );
         return;
       }
-      if (slots.length > 100) {
-        toast.error('Telegram giới hạn tối đa 100 bài hẹn giờ trên mỗi nhóm. Hãy giảm số ngày hoặc số khung giờ.');
+      if (slots.length > 100 || truncated) {
+        toast.error(
+          `${unit.accountNick}: Telegram giới hạn tối đa 100 bài hẹn giờ trên mỗi nhóm (đang tạo ${slots.length}${truncated ? '+' : ''}).`
+        );
         return;
+      }
+    } else if (d.dispatchMode === 'native_schedule') {
+      const ms = new Date(d.nativeDateTime).getTime();
+      if (!Number.isFinite(ms) || ms <= Date.now() + 20_000) {
+        toast.error(
+          `${unit.accountNick}: thời gian hẹn giờ Telegram Native phải lớn hơn hiện tại ít nhất 1 phút.`
+        );
+        return;
+      }
+    }
+  }
+
+  submitting.value = true;
+  try {
+    const directUnits = units;
+    const summaryParts: string[] = [];
+    const errors: string[] = [];
+    let anyCancelled = false;
+
+    // 1. Direct Recurring Campaigns
+    const recurringUnits = directUnits.filter((u) => u.draft.dispatchMode === 'recurring_campaign');
+    let savedRecurringCount = 0;
+    for (const unit of recurringUnits) {
+      const d = unit.draft;
+      const isDW = d.recurringType === 'daily' || d.recurringType === 'weekly';
+      const effectiveSlots = isDW ? getDraftRecurringEffectiveTimeSlots(d) : undefined;
+      const effectiveTimeOfDay = isDW
+        ? effectiveSlots?.[0] || d.timeOfDay
+        : d.recurringType === 'interval'
+          ? d.recurringIntervalStartTime || undefined
+          : undefined;
+      const effectiveIntervalMin = getDraftRecurringIntervalMinutes(d);
+      const startDateVal = d.recurringType !== 'once_multi' ? d.recurringStartDate || null : null;
+      const endDateVal = d.recurringType !== 'once_multi' ? d.recurringEndDate || null : null;
+
+      const nextRunAt = computeClientNextRunAt({
+        mode: d.recurringType,
+        onceDateTimeIso: d.onceMultiDateTime,
+        timeOfDay: effectiveTimeOfDay,
+        timeSlots: effectiveSlots,
+        daysOfWeek: d.daysOfWeek,
+        intervalMinutes: effectiveIntervalMin,
+        startDate: startDateVal,
+        endDate: endDateVal,
+      });
+
+      if (nextRunAt === null) {
+        errors.push(
+          `${unit.accountNick}: không có thời điểm chạy hợp lệ trong khoảng Từ ngày → Tới ngày.`
+        );
+        continue;
       }
 
-      const jobs: Array<{ target: CampaignTarget; slot: NativeBatchSlot }> = [];
-      for (const slot of slots) {
-        for (const target of effectiveTargets) {
-          jobs.push({ target, slot });
+      const firstPost = unit.posts[0];
+      const defaultName =
+        contentScope.value === 'per_account'
+          ? `[${unit.accountNick}] ${unit.targets[0].chatTitle}${unit.targets.length > 1 ? ` (+${unit.targets.length - 1})` : ''}`
+          : `Lịch ${unit.targets[0].chatTitle}${unit.targets.length > 1 ? ` (+${unit.targets.length - 1})` : ''}`;
+
+      await schedulesStore.saveCampaign({
+        name: d.campaignName.trim() || defaultName,
+        mode: d.recurringType,
+        enabled: true,
+        html: firstPost.html,
+        attachments: firstPost.attachments,
+        linkPreview: firstPost.linkPreview,
+        silent: firstPost.silent,
+        invertMedia: firstPost.invertMedia,
+        ...(unit.posts.length > 1
+          ? {
+              scriptPosts: unit.posts.map((p) => cloneScriptPost(p)),
+              scriptRotationMode: d.scriptRotationMode,
+              scriptNextIndex: 0,
+            }
+          : {}),
+        targets: unit.targets,
+        ...(effectiveTimeOfDay ? { timeOfDay: effectiveTimeOfDay } : {}),
+        ...(effectiveSlots && effectiveSlots.length > 0 ? { timeSlots: effectiveSlots } : {}),
+        daysOfWeek: d.daysOfWeek,
+        intervalMinutes: effectiveIntervalMin,
+        startDate: startDateVal,
+        endDate: endDateVal,
+        timezone: 'Asia/Ho_Chi_Minh',
+        delayMinSec: Math.max(2, Number(d.delayMinSec || 10)),
+        delayMaxSec: Math.max(Number(d.delayMinSec || 10), Number(d.delayMaxSec || 30)),
+        nextRunAt,
+      });
+      savedRecurringCount++;
+    }
+    if (savedRecurringCount > 0) {
+      summaryParts.push(`đã tạo ${savedRecurringCount} lịch định kỳ / đa nhóm`);
+    }
+
+    // 3. Direct Native Batch Schedule (with Multi-Post Script rotation per slot!)
+    const batchUnits = directUnits.filter(
+      (u) => u.draft.dispatchMode === 'native_schedule' && u.draft.nativeSubMode === 'batch'
+    );
+    if (batchUnits.length > 0) {
+      const jobs: Array<{
+        target: CampaignTarget;
+        slot: NativeBatchSlot;
+        post: PostScriptItem;
+        jitterMin: number;
+      }> = [];
+      for (const unit of batchUnits) {
+        const { slots } = generateNativeBatchSlotsForDraft(unit.draft);
+        for (let slotIdx = 0; slotIdx < slots.length; slotIdx++) {
+          const slot = slots[slotIdx];
+          const { post } = pickScriptPostForIndex(
+            unit.posts,
+            slotIdx,
+            unit.draft.scriptRotationMode
+          );
+          for (const target of unit.targets) {
+            jobs.push({
+              target,
+              slot,
+              post,
+              jitterMin: Math.max(0, Number(unit.draft.batchJitterMin || 0)),
+            });
+          }
         }
       }
 
       batchCancelRequested.value = false;
       batchProgress.value = { done: 0, total: jobs.length, ok: 0, failed: 0 };
-      const errors: string[] = [];
-      const jitterRangeMs = Math.max(0, Number(batchJitterMin.value || 0)) * 60_000;
       const minAllowedUnix = Math.floor((Date.now() + 60_000) / 1000);
+      const uniqueRefreshPairs = new Map<string, CampaignTarget>();
 
       for (let i = 0; i < jobs.length; i++) {
-        if (batchCancelRequested.value) break;
-        const { target, slot } = jobs[i];
+        if (batchCancelRequested.value) {
+          anyCancelled = true;
+          break;
+        }
+        const { target, slot, post, jitterMin } = jobs[i];
+        uniqueRefreshPairs.set(`${target.accountId}__${target.chatId}`, target);
+        const jitterRangeMs = jitterMin * 60_000;
         const jitterOffset =
-          jitterRangeMs > 0
-            ? Math.round((Math.random() * 2 - 1) * jitterRangeMs)
-            : 0;
+          jitterRangeMs > 0 ? Math.round((Math.random() * 2 - 1) * jitterRangeMs) : 0;
         const scheduleUnix = Math.max(
           minAllowedUnix,
           Math.floor((slot.dateMs + jitterOffset) / 1000)
@@ -640,11 +1558,11 @@ async function handleSubmit() {
             {
               chatId: target.chatId,
               chatTitle: target.chatTitle,
-              html: html.value,
-              attachments: attachments.value,
-              linkPreview: linkPreview.value,
-              silent: silent.value,
-              invertMedia: invertMedia.value,
+              html: post.html,
+              attachments: post.attachments,
+              linkPreview: post.linkPreview,
+              silent: post.silent,
+              invertMedia: post.invertMedia,
               topMsgId: target.topMsgId ?? null,
               scheduleDate: scheduleUnix,
               scheduleRepeatPeriod: null,
@@ -661,18 +1579,12 @@ async function handleSubmit() {
         }
         batchProgress.value.done = i + 1;
 
-        // Gentle pacing between Telegram RPCs to avoid FloodWait
         if (i < jobs.length - 1 && !batchCancelRequested.value) {
           await new Promise((r) => setTimeout(r, 850));
         }
       }
 
-      // Single refresh per unique target chat at the end
-      const uniquePairs = new Map<string, CampaignTarget>();
-      for (const t of effectiveTargets) {
-        uniquePairs.set(`${t.accountId}__${t.chatId}`, t);
-      }
-      for (const t of uniquePairs.values()) {
+      for (const t of uniqueRefreshPairs.values()) {
         dispatchWorkerCommand(
           'fetch_native_scheduled',
           { chatId: t.chatId, chatTitle: t.chatTitle },
@@ -680,128 +1592,160 @@ async function handleSubmit() {
         ).catch(() => undefined);
       }
 
-      const { ok, total, failed } = batchProgress.value;
-      if (ok > 0) {
-        toast.success(
-          batchCancelRequested.value
-            ? `Đã dừng giữa chừng — đã đẩy ${ok}/${total} lịch hẹn vào Scheduled Messages của Telegram.`
-            : `Đã đẩy thành công ${ok}/${total} lịch hẹn trực tiếp vào Scheduled Messages của Telegram! Tắt máy bài vẫn tự đăng.`
+      if (batchProgress.value.ok > 0) {
+        summaryParts.push(
+          `đã đẩy ${batchProgress.value.ok}/${batchProgress.value.total} lịch hẹn vào Telegram Scheduled Messages`
         );
       }
-      if (failed === 0 && ok > 0 && !batchCancelRequested.value) {
-        html.value = '';
-        attachments.value = [];
-      }
-      if (failed > 0 && errors.length > 0) {
-        toast.error(
-          `${failed} lịch lỗi: ${errors.join(' | ')}${failed > errors.length ? ' ...' : ''}`
-        );
-      }
-      return;
     }
 
-    // Immediate send OR Single Native Telegram Schedule
-    let scheduleUnix: number | null = null;
-    if (dispatchMode.value === 'native_schedule') {
-      const ms = new Date(nativeDateTime.value).getTime();
-      if (!Number.isFinite(ms) || ms <= Date.now() + 20_000) {
-        toast.error('Thời gian hẹn giờ phải lớn hơn hiện tại ít nhất 1 phút.');
-        return;
-      }
-      scheduleUnix = Math.floor(ms / 1000);
-    }
-
-    let okCount = 0;
-    const errors: string[] = [];
-    const useNowPacing = dispatchMode.value === 'now' && effectiveTargets.length > 1;
-    const pacingMin = Math.max(0, Math.min(600, Math.floor(Number(nowDelayMinSec.value) || 0)));
-    const pacingMax = Math.max(
-      pacingMin,
-      Math.min(900, Math.floor(Number(nowDelayMaxSec.value) || pacingMin))
+    // 4. Direct Native Single Schedule OR Immediate Send (with multi-post rotation across targets)
+    const singleOrNowUnits = directUnits.filter(
+      (u) =>
+        u.draft.dispatchMode === 'now' ||
+        (u.draft.dispatchMode === 'native_schedule' && u.draft.nativeSubMode === 'single')
     );
 
-    if (useNowPacing) {
-      nowCancelRequested.value = false;
-      nowSendProgress.value = {
-        done: 0,
-        total: effectiveTargets.length,
-        ok: 0,
-        failed: 0,
-        currentTitle: effectiveTargets[0]?.chatTitle || '',
-        waitingSec: 0,
-      };
-    }
+    if (singleOrNowUnits.length > 0) {
+      const sendJobs: Array<{
+        target: CampaignTarget;
+        post: PostScriptItem;
+        scheduleUnix: number | null;
+        repeatSec: number | null;
+        pacingMin: number;
+        pacingMax: number;
+      }> = [];
 
-    for (let i = 0; i < effectiveTargets.length; i++) {
-      if (useNowPacing && nowCancelRequested.value) break;
-      const target = effectiveTargets[i];
-      if (nowSendProgress.value) {
-        nowSendProgress.value.currentTitle = target.chatTitle;
-        nowSendProgress.value.waitingSec = 0;
-      }
-
-      try {
-        await dispatchWorkerCommand(
-          'send_post',
-          {
-            chatId: target.chatId,
-            chatTitle: target.chatTitle,
-            html: html.value,
-            attachments: attachments.value,
-            linkPreview: linkPreview.value,
-            silent: silent.value,
-            invertMedia: invertMedia.value,
-            topMsgId: target.topMsgId ?? null,
-            scheduleDate: scheduleUnix,
-            scheduleRepeatPeriod:
-              scheduleUnix && nativeRepeatSec.value > 0 ? nativeRepeatSec.value : null,
-          },
-          target.accountId
+      for (const unit of singleOrNowUnits) {
+        const d = unit.draft;
+        const scheduleUnix =
+          d.dispatchMode === 'native_schedule'
+            ? Math.floor(new Date(d.nativeDateTime).getTime() / 1000)
+            : null;
+        const repeatSec =
+          scheduleUnix && d.nativeRepeatSec > 0 ? d.nativeRepeatSec : null;
+        const pacingMin = Math.max(0, Math.min(600, Math.floor(Number(d.nowDelayMinSec) || 0)));
+        const pacingMax = Math.max(
+          pacingMin,
+          Math.min(900, Math.floor(Number(d.nowDelayMaxSec) || pacingMin))
         );
-        okCount++;
-        if (nowSendProgress.value) nowSendProgress.value.ok = okCount;
-      } catch (err) {
-        errors.push(`${target.chatTitle}: ${(err as Error).message}`);
-        if (nowSendProgress.value) nowSendProgress.value.failed = errors.length;
-      }
 
-      if (nowSendProgress.value) {
-        nowSendProgress.value.done = i + 1;
-      }
-
-      // Natural randomized anti-spam countdown between targets (immediate send mode)
-      if (useNowPacing && i < effectiveTargets.length - 1 && !nowCancelRequested.value) {
-        const waitSec =
-          pacingMax > pacingMin
-            ? pacingMin + Math.floor(Math.random() * (pacingMax - pacingMin + 1))
-            : pacingMin;
-        for (let remain = waitSec; remain > 0; remain--) {
-          if (nowCancelRequested.value) break;
-          if (nowSendProgress.value) {
-            nowSendProgress.value.waitingSec = remain;
-            nowSendProgress.value.currentTitle = effectiveTargets[i + 1]?.chatTitle || '';
-          }
-          await new Promise((r) => setTimeout(r, 1000));
+        for (let ti = 0; ti < unit.targets.length; ti++) {
+          const { post } = pickScriptPostForIndex(unit.posts, ti, d.scriptRotationMode);
+          sendJobs.push({
+            target: unit.targets[ti],
+            post,
+            scheduleUnix,
+            repeatSec,
+            pacingMin,
+            pacingMax,
+          });
         }
       }
+
+      const hasImmediateMulti =
+        sendJobs.some((j) => j.scheduleUnix === null) && sendJobs.length > 1;
+      if (hasImmediateMulti) {
+        nowCancelRequested.value = false;
+        nowSendProgress.value = {
+          done: 0,
+          total: sendJobs.length,
+          ok: 0,
+          failed: 0,
+          currentTitle: sendJobs[0]?.target.chatTitle || '',
+          waitingSec: 0,
+        };
+      }
+
+      let okSingleNow = 0;
+      for (let i = 0; i < sendJobs.length; i++) {
+        if (hasImmediateMulti && nowCancelRequested.value) {
+          anyCancelled = true;
+          break;
+        }
+        const job = sendJobs[i];
+        if (nowSendProgress.value) {
+          nowSendProgress.value.currentTitle = job.target.chatTitle;
+          nowSendProgress.value.waitingSec = 0;
+        }
+
+        try {
+          await dispatchWorkerCommand(
+            'send_post',
+            {
+              chatId: job.target.chatId,
+              chatTitle: job.target.chatTitle,
+              html: job.post.html,
+              attachments: job.post.attachments,
+              linkPreview: job.post.linkPreview,
+              silent: job.post.silent,
+              invertMedia: job.post.invertMedia,
+              topMsgId: job.target.topMsgId ?? null,
+              scheduleDate: job.scheduleUnix,
+              scheduleRepeatPeriod: job.repeatSec,
+            },
+            job.target.accountId
+          );
+          okSingleNow++;
+          if (nowSendProgress.value) nowSendProgress.value.ok = okSingleNow;
+        } catch (err) {
+          if (errors.length < 6) {
+            errors.push(`${job.target.chatTitle}: ${(err as Error).message}`);
+          }
+          if (nowSendProgress.value) nowSendProgress.value.failed += 1;
+        }
+
+        if (nowSendProgress.value) {
+          nowSendProgress.value.done = i + 1;
+        }
+
+        if (hasImmediateMulti && job.scheduleUnix === null && i < sendJobs.length - 1 && !nowCancelRequested.value) {
+          const waitSec =
+            job.pacingMax > job.pacingMin
+              ? job.pacingMin + Math.floor(Math.random() * (job.pacingMax - job.pacingMin + 1))
+              : job.pacingMin;
+          for (let remain = waitSec; remain > 0; remain--) {
+            if (nowCancelRequested.value) break;
+            if (nowSendProgress.value) {
+              nowSendProgress.value.waitingSec = remain;
+              nowSendProgress.value.currentTitle = sendJobs[i + 1]?.target.chatTitle || '';
+            }
+            await new Promise((r) => setTimeout(r, 1000));
+          }
+        }
+      }
+
+      if (okSingleNow > 0) {
+        const allScheduled = sendJobs.every((j) => j.scheduleUnix !== null);
+        summaryParts.push(
+          allScheduled
+            ? `đã đẩy ${okSingleNow}/${sendJobs.length} bài hẹn giờ lên server Telegram`
+            : `đã đăng ${okSingleNow}/${sendJobs.length} bài thành công`
+        );
+      }
     }
 
-    if (okCount > 0) {
+    if (summaryParts.length > 0) {
+      const skippedText =
+        skippedNicks.length > 0 ? ` (bỏ qua ${skippedNicks.length} nick chưa soạn riêng)` : '';
       toast.success(
-        nowCancelRequested.value
-          ? `Đã dừng giữa chừng — đã đăng thành công ${okCount}/${effectiveTargets.length} bài.`
-          : scheduleUnix
-            ? `Đã đẩy ${okCount}/${effectiveTargets.length} bài hẹn giờ trực tiếp lên server Telegram!`
-            : `Đã đăng thành công ${okCount}/${effectiveTargets.length} bài!`
+        `${anyCancelled ? 'Đã dừng giữa chừng — ' : 'Hoàn tất: '}${summaryParts.join('; ')}${skippedText}!`
       );
     }
-    if (okCount > 0 && errors.length === 0 && !nowCancelRequested.value) {
-      html.value = '';
-      attachments.value = [];
+
+    if (errors.length === 0 && !anyCancelled && summaryParts.length > 0) {
+      if (contentScope.value === 'shared') {
+        sharedDraft.posts = [createEmptyScriptPost()];
+        sharedDraft.activePostIndex = 0;
+        sharedDraft.campaignName = '';
+      }
     }
+
     if (errors.length > 0) {
       toast.error(errors.join(' | '));
     }
+  } catch (err) {
+    toast.error((err as Error).message);
   } finally {
     submitting.value = false;
     batchProgress.value = null;
@@ -816,31 +1760,69 @@ async function saveAsTemplate() {
     toast.error('Hãy nhập tên mẫu bài.');
     return;
   }
+  const validPosts = activeValidPosts.value;
+  const firstPost = validPosts[0] || activePost.value;
   await schedulesStore.saveTemplate({
     title: templateTitle.value.trim(),
     category: templateCategory.value.trim() || 'Chung',
-    html: html.value,
-    attachments: attachments.value,
-    linkPreview: linkPreview.value,
-    silent: silent.value,
-    invertMedia: invertMedia.value,
+    accountId: templateSaveForAccount.value && editingAccountId.value ? editingAccountId.value : null,
+    html: firstPost.html,
+    attachments: firstPost.attachments,
+    linkPreview: firstPost.linkPreview,
+    silent: firstPost.silent,
+    invertMedia: firstPost.invertMedia,
+    ...(validPosts.length > 1
+      ? {
+          scriptPosts: validPosts.map((p) => cloneScriptPost(p)),
+          scriptRotationMode: activeDraft.value.scriptRotationMode,
+        }
+      : {}),
   });
   templateTitle.value = '';
   showSaveTemplate.value = false;
-  toast.success('Đã lưu mẫu bài viết.');
+  toast.success(
+    validPosts.length > 1
+      ? `Đã lưu mẫu kịch bản (${validPosts.length} bài).`
+      : 'Đã lưu mẫu bài viết.'
+  );
 }
 
-function loadTemplate(tpl: PostTemplateDoc) {
-  html.value = tpl.html;
-  attachments.value = [...(tpl.attachments || [])];
-  linkPreview.value = tpl.linkPreview !== false;
-  silent.value = Boolean(tpl.silent);
-  invertMedia.value = Boolean(tpl.invertMedia);
+function loadTemplate(tpl: PostTemplateDoc, appendAsNewPost = false) {
+  const d = activeDraft.value;
+  if (appendAsNewPost) {
+    const incoming: PostScriptItem[] =
+      Array.isArray(tpl.scriptPosts) && tpl.scriptPosts.length > 0
+        ? tpl.scriptPosts.map((p) => cloneScriptPost(p, true))
+        : [
+            {
+              ...createEmptyScriptPost(tpl.title),
+              html: tpl.html,
+              attachments: [...(tpl.attachments || [])],
+              linkPreview: tpl.linkPreview !== false,
+              silent: Boolean(tpl.silent),
+              invertMedia: Boolean(tpl.invertMedia),
+            },
+          ];
+    d.posts.push(...incoming);
+    d.activePostIndex = d.posts.length - 1;
+    toast.info(`Đã thêm ${incoming.length} bài từ mẫu "${tpl.title}" vào kịch bản.`);
+  } else if (Array.isArray(tpl.scriptPosts) && tpl.scriptPosts.length > 0) {
+    d.posts = tpl.scriptPosts.map((p) => cloneScriptPost(p, true));
+    d.activePostIndex = 0;
+    if (tpl.scriptRotationMode) d.scriptRotationMode = tpl.scriptRotationMode;
+    toast.info(`Đã nạp trọn kịch bản "${tpl.title}" (${d.posts.length} bài).`);
+  } else {
+    activePost.value.html = tpl.html;
+    activePost.value.attachments = [...(tpl.attachments || [])];
+    activePost.value.linkPreview = tpl.linkPreview !== false;
+    activePost.value.silent = Boolean(tpl.silent);
+    activePost.value.invertMedia = Boolean(tpl.invertMedia);
+    toast.info(`Đã nạp mẫu "${tpl.title}"`);
+  }
   mobileInspectorOpen.value = false;
   if (mobileTab.value === 'preview') {
     mobileTab.value = 'compose';
   }
-  toast.info(`Đã nạp mẫu "${tpl.title}"`);
 }
 </script>
 
@@ -900,6 +1882,7 @@ function loadTemplate(tpl: PostTemplateDoc) {
       class="hidden lg:flex"
       :selected-account-id="selectedAccountId"
       :targets="targets"
+      :script-badge-by-account="scriptBadgeByAccount"
       @select="handleSelectAccount"
       @clear-targets="clearAllTargets"
     />
@@ -1031,6 +2014,27 @@ function loadTemplate(tpl: PostTemplateDoc) {
               </button>
 
               <span
+                v-if="contentScope === 'per_account'"
+                class="hidden shrink-0 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 ring-1 ring-emerald-500/30 sm:inline-flex"
+              >
+                Riêng từng nick ({{ configuredAccountIds.length }})
+              </span>
+
+              <span
+                v-if="activeDraft.posts.length > 1"
+                class="hidden shrink-0 rounded-full bg-fuchsia-500/15 px-2 py-0.5 text-[10px] font-semibold text-fuchsia-300 sm:inline-flex"
+              >
+                Xoay vòng {{ activeDraft.posts.length }} bài
+              </span>
+
+              <span
+                v-if="activePostingScript"
+                class="hidden shrink-0 rounded-full bg-violet-500/20 px-2 py-0.5 text-[10px] font-semibold text-violet-200 ring-1 ring-violet-500/35 sm:inline-flex"
+              >
+                Đang dùng: {{ activePostingScript.name }}
+              </span>
+
+              <span
                 class="hidden shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold sm:inline-flex"
                 :class="
                   dispatchMode === 'native_schedule'
@@ -1093,7 +2097,7 @@ function loadTemplate(tpl: PostTemplateDoc) {
             type="button"
             class="rounded-lg border border-slate-700/80 p-1.5 text-slate-300 transition hover:bg-slate-800 hover:text-rose-300 disabled:opacity-35"
             title="Xoá nháp hiện tại"
-            :disabled="!html.trim() && attachments.length === 0"
+            :disabled="!draftHasContent(activeDraft)"
             @click="resetDraft"
           >
             <RotateCcw class="h-4 w-4" />
@@ -1126,7 +2130,11 @@ function loadTemplate(tpl: PostTemplateDoc) {
         <input
           v-model="templateTitle"
           type="text"
-          placeholder="Tên mẫu bài (VD: Menu trưa SA Kitchen)..."
+          :placeholder="
+            activeValidPosts.length > 1
+              ? `Tên bộ kịch bản ${activeValidPosts.length} bài (VD: Kịch bản sáng-trưa-tối)...`
+              : 'Tên mẫu bài (VD: Menu trưa SA Kitchen)...'
+          "
           class="min-w-52 flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100 outline-none focus:border-sky-500"
           @keydown.enter.prevent="saveAsTemplate"
         />
@@ -1134,9 +2142,27 @@ function loadTemplate(tpl: PostTemplateDoc) {
           v-model="templateCategory"
           type="text"
           placeholder="Danh mục"
-          class="w-40 rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100 outline-none focus:border-sky-500"
+          class="w-36 rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100 outline-none focus:border-sky-500"
           @keydown.enter.prevent="saveAsTemplate"
         />
+        <label
+          v-if="editingAccount"
+          class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-[11px] text-slate-300"
+          title="Gắn mẫu này riêng cho tài khoản đang chọn"
+        >
+          <input
+            v-model="templateSaveForAccount"
+            type="checkbox"
+            class="h-3.5 w-3.5 accent-emerald-500"
+          />
+          <span>Riêng nick {{ editingAccount.nick }}</span>
+        </label>
+        <span
+          v-if="activeValidPosts.length > 1"
+          class="rounded-full bg-fuchsia-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-fuchsia-300"
+        >
+          Lưu trọn {{ activeValidPosts.length }} bài
+        </span>
         <button
           type="button"
           class="rounded-xl bg-sky-500 px-3.5 py-1.5 font-semibold text-white hover:bg-sky-400"
@@ -1322,8 +2348,508 @@ function loadTemplate(tpl: PostTemplateDoc) {
           :class="mobileTab === 'preview' ? 'hidden lg:block' : 'block'"
         >
           <div class="mx-auto max-w-4xl space-y-4">
+            <!-- Saved Posting Scripts Bar (Kịch bản đã lưu: Nhóm đích + Lịch đăng + Bài theo nick) -->
+            <div class="space-y-2.5 rounded-2xl border border-violet-500/25 bg-slate-900/80 p-3.5 text-xs">
+              <div class="flex flex-wrap items-start justify-between gap-2">
+                <div class="space-y-0.5">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <div class="flex items-center gap-1.5 font-bold text-white">
+                      <BookmarkCheck class="h-4 w-4 text-violet-400" />
+                      <span>Kịch bản đã lưu (Nhóm + Lịch)</span>
+                    </div>
+                    <div class="inline-flex rounded-lg bg-slate-950 p-0.5 text-[10.5px] font-semibold ring-1 ring-slate-800">
+                      <button
+                        type="button"
+                        class="rounded-md px-2 py-0.5 transition"
+                        :class="
+                          postingScriptFilter === 'account'
+                            ? 'bg-violet-500/25 text-violet-200'
+                            : 'text-slate-400 hover:text-slate-200'
+                        "
+                        @click="postingScriptFilter = 'account'"
+                      >
+                        {{ editingAccount ? `Của ${editingAccount.nick}` : 'Nick này' }} ({{ currentNickPostingScriptsCount }})
+                      </button>
+                      <button
+                        type="button"
+                        class="rounded-md px-2 py-0.5 transition"
+                        :class="
+                          postingScriptFilter === 'all'
+                            ? 'bg-slate-800 text-white'
+                            : 'text-slate-400 hover:text-slate-200'
+                        "
+                        @click="postingScriptFilter = 'all'"
+                      >
+                        Tất cả ({{ schedulesStore.postingScripts.length }})
+                      </button>
+                    </div>
+                  </div>
+                  <p class="text-[11px] text-slate-400">
+                    Lưu sẵn <b class="text-slate-300">danh sách nhóm hay đăng + giờ hẹn</b> của nick để lần sau bấm 1 cái là điền sẵn, không phải chọn lại từ đầu.
+                  </p>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <button
+                    v-if="activePostingScript"
+                    type="button"
+                    :disabled="savingPostingScript"
+                    class="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 ring-1 ring-emerald-500/35 transition hover:bg-emerald-500/25 disabled:opacity-50"
+                    :title="`Ghi đè nhóm đích, lịch & bài hiện tại vào kịch bản '${activePostingScript.name}'`"
+                    @click="updateActivePostingScript"
+                  >
+                    <Loader2 v-if="savingPostingScript" class="h-3 w-3 animate-spin" />
+                    <Save v-else class="h-3 w-3" />
+                    <span>Lưu đè "{{ activePostingScript.name }}"</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="inline-flex items-center gap-1 rounded-lg bg-violet-500/20 px-2.5 py-1 text-[11px] font-semibold text-violet-200 ring-1 ring-violet-500/40 transition hover:bg-violet-500/30"
+                    @click="openSavePostingScriptDrawer"
+                  >
+                    <Plus class="h-3 w-3" />
+                    <span>Lưu cấu hình hiện tại</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- Inline Save New Posting Script Box -->
+              <div
+                v-if="showSavePostingScript"
+                class="space-y-2 rounded-xl border border-violet-500/35 bg-slate-950/90 p-2.5"
+              >
+                <p class="text-[10.5px] text-violet-200/90">
+                  Sẽ lưu lại: <b>{{ targets.length }} nhóm đích</b> đang tích + <b>chế độ &amp; giờ hẹn</b> bên dưới + <b>nội dung bài</b> đang soạn.
+                </p>
+                <div class="flex flex-wrap items-center gap-2">
+                  <input
+                    v-model="newPostingScriptName"
+                    type="text"
+                    placeholder="Đặt tên dễ nhớ (VD: SA Kitchen - 15 nhóm chợ, đăng mỗi 2h)..."
+                    class="min-w-52 flex-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-100 outline-none focus:border-violet-500"
+                    @keydown.enter.prevent="saveNewPostingScript"
+                  />
+                  <select
+                    v-model="newPostingScriptAccountScope"
+                    class="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] text-slate-200 outline-none focus:border-violet-500"
+                  >
+                    <option v-if="editingAccount" value="current">
+                      Lưu riêng cho nick {{ editingAccount.nick }}
+                    </option>
+                    <option value="all">Lưu chung (nhiều nick)</option>
+                  </select>
+                  <button
+                    type="button"
+                    :disabled="savingPostingScript"
+                    class="inline-flex items-center gap-1 rounded-lg bg-violet-500 px-3 py-1.5 text-xs font-bold text-white hover:bg-violet-400 disabled:opacity-50"
+                    @click="saveNewPostingScript"
+                  >
+                    <Loader2 v-if="savingPostingScript" class="h-3.5 w-3.5 animate-spin" />
+                    <Save v-else class="h-3.5 w-3.5" />
+                    <span>Lưu lại</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="rounded-lg p-1 text-slate-400 hover:text-white"
+                    @click="showSavePostingScript = false"
+                  >
+                    <X class="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+
+              <!-- Saved Posting Scripts List -->
+              <div
+                v-if="visiblePostingScripts.length === 0"
+                class="rounded-xl border border-dashed border-slate-800 bg-slate-950/40 px-3 py-2 text-[11px] leading-relaxed text-slate-400"
+              >
+                Chưa có kịch bản nào{{ postingScriptFilter === 'account' && editingAccount ? ` cho nick ${editingAccount.nick}` : '' }}.
+                <span class="text-slate-300">Cách dùng:</span>
+                <b>(1)</b> Tích chọn các nhóm bên trái → <b>(2)</b> Chọn lịch đăng bên dưới → <b>(3)</b> Bấm <b class="text-violet-300">Lưu cấu hình hiện tại</b>.
+                Lần sau chỉ cần bấm 1 cái là điền sẵn đúng nhóm &amp; đúng giờ!
+              </div>
+
+              <div v-else class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div
+                  v-for="sc in visiblePostingScripts"
+                  :key="sc.id"
+                  class="flex flex-col justify-between gap-2 rounded-xl border p-2.5 transition"
+                  :class="
+                    activePostingScriptId === sc.id
+                      ? 'border-violet-400/70 bg-violet-500/12 ring-1 ring-inset ring-violet-400/25'
+                      : 'border-slate-800 bg-slate-950/75 hover:border-slate-700'
+                  "
+                >
+                  <div class="flex items-start justify-between gap-2">
+                    <div class="min-w-0 flex-1">
+                      <div class="flex flex-wrap items-center gap-1.5">
+                        <p class="truncate text-xs font-bold text-white">{{ sc.name }}</p>
+                        <span
+                          v-if="sc.accountId"
+                          class="rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-emerald-300"
+                        >
+                          {{ accountsStore.getAccountById(sc.accountId)?.nick || sc.accountId }}
+                        </span>
+                        <span
+                          v-else
+                          class="rounded-full bg-sky-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-sky-300"
+                        >
+                          Nhiều nick
+                        </span>
+                      </div>
+                      <p class="mt-0.5 truncate text-[10.5px] text-slate-400">
+                        <b class="text-sky-300">{{ sc.targets?.length || 0 }} nhóm</b>
+                        <template v-if="sc.sharedData?.posts && sc.sharedData.posts.length > 1">
+                          · <b class="text-fuchsia-300">{{ sc.sharedData.posts.length }} bài xoay vòng</b>
+                        </template>
+                        <template v-if="sc.contentScope === 'per_account'">
+                          · <b class="text-emerald-300">Mỗi nick 1 bài</b>
+                        </template>
+                        · {{ describePostingScriptSchedule(sc) }}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      class="shrink-0 rounded-md p-1 text-slate-500 transition hover:bg-slate-800 hover:text-rose-400"
+                      title="Xoá kịch bản này"
+                      @click="removePostingScript(sc)"
+                    >
+                      <Trash2 class="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      class="inline-flex flex-1 items-center justify-center gap-1 rounded-lg bg-violet-500/20 px-2.5 py-1 text-[10.5px] font-semibold text-violet-200 transition hover:bg-violet-500/30"
+                      title="Điền sẵn toàn bộ: Nhóm đích + Lịch đăng + Nội dung bài đã lưu"
+                      @click="applyPostingScript(sc, false)"
+                    >
+                      <Check class="h-3 w-3" />
+                      <span>Dùng hết (Nhóm + Lịch + Bài)</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[10.5px] font-semibold text-sky-300 transition hover:border-sky-500/50 hover:bg-sky-500/10"
+                      title="Chỉ chọn lại danh sách Nhóm & Giờ hẹn, giữ nguyên bài mới bạn đang viết"
+                      @click="applyPostingScript(sc, true)"
+                    >
+                      <CalendarClock class="h-3 w-3" />
+                      <span>Chỉ lấy Nhóm &amp; Lịch</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Scope Bar: Chung 1 bài vs Riêng từng nick -->
+            <div class="space-y-2.5 rounded-2xl border border-slate-800 bg-slate-900/75 p-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="inline-flex rounded-xl border border-slate-800 bg-slate-950 p-0.5 text-[11px] font-semibold">
+                  <button
+                    type="button"
+                    class="flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition"
+                    :class="
+                      contentScope === 'shared'
+                        ? 'bg-sky-500 text-white shadow'
+                        : 'text-slate-400 hover:text-white'
+                    "
+                    @click="contentScope = 'shared'"
+                  >
+                    <Layers class="h-3.5 w-3.5" />
+                    <span>Chung 1 bài</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition"
+                    :class="
+                      contentScope === 'per_account'
+                        ? 'bg-emerald-500 text-slate-950 shadow'
+                        : 'text-slate-400 hover:text-white'
+                    "
+                    @click="contentScope = 'per_account'"
+                  >
+                    <UserCheck class="h-3.5 w-3.5" />
+                    <span>Riêng từng nick ({{ configuredAccountIds.length }})</span>
+                  </button>
+                </div>
+
+                <div
+                  v-if="contentScope === 'per_account'"
+                  class="flex flex-wrap items-center gap-1.5 text-[11px]"
+                >
+                  <button
+                    type="button"
+                    class="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 font-semibold text-sky-300 transition hover:border-sky-500/60"
+                    title="Sao chép toàn bộ bài & lịch từ bản Chung vào nick đang chọn"
+                    @click="copySharedToEditingAccount"
+                  >
+                    <Copy class="h-3 w-3" />
+                    <span>Chép từ bài chung</span>
+                  </button>
+                  <button
+                    v-if="targetedAccountIds.length > 1"
+                    type="button"
+                    class="inline-flex items-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1 font-semibold text-emerald-300 transition hover:bg-emerald-500/20"
+                    title="Sao chép chế độ & giờ hẹn của nick này cho các nick khác đang chọn nhóm"
+                    @click="applyScheduleToAllTargetedAccounts"
+                  >
+                    <CalendarClock class="h-3 w-3" />
+                    <span>Áp lịch cho {{ targetedAccountIds.length - 1 }} nick khác</span>
+                  </button>
+                  <button
+                    v-if="accountHasCustomContent(editingAccountId)"
+                    type="button"
+                    class="inline-flex items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/10 px-2 py-1 font-semibold text-rose-300 hover:bg-rose-500/20"
+                    @click="clearEditingAccountDraft"
+                  >
+                    <Trash2 class="h-3 w-3" />
+                    <span>Xoá bản riêng</span>
+                  </button>
+                  <select
+                    v-model="perAccountFallback"
+                    class="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-[10.5px] text-slate-200 outline-none focus:border-emerald-500"
+                    title="Cách xử lý nick đã chọn nhóm nhưng chưa soạn bài riêng"
+                  >
+                    <option value="shared">Nick chưa soạn riêng: Dùng bài chung</option>
+                    <option value="skip">Nick chưa soạn riêng: Tự bỏ qua</option>
+                  </select>
+                </div>
+
+                <span v-else class="text-[11px] text-slate-400">
+                  Mọi nick đang chọn nhóm sẽ đăng cùng bài &amp; lịch này. Bấm <b class="text-emerald-300">Riêng từng nick</b> nếu muốn mỗi nick đăng khác nhau.
+                </span>
+              </div>
+
+              <!-- Active Per-Account Editing Strip & Quick Nick Switcher -->
+              <div
+                v-if="isEditingPerAccount"
+                class="space-y-2 rounded-xl border border-emerald-500/30 bg-emerald-950/20 px-3 py-2 text-[11px]"
+              >
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex min-w-0 items-center gap-2">
+                    <TelegramAvatar
+                      :account-id="editingAccountId"
+                      entity-id="me"
+                      :has-photo="editingAccount?.hasPhoto"
+                      :name="editingAccount?.nick || editingAccountId"
+                      :fallback-color="editingAccount?.color"
+                      size="xs"
+                    />
+                    <span class="truncate text-emerald-200">
+                      Đang soạn bài &amp; lịch riêng cho nick
+                      <strong class="text-white">{{ editingAccount?.nick || editingAccountId }}</strong>
+                    </span>
+                    <span
+                      class="rounded-full px-2 py-0.5 text-[10px] font-bold"
+                      :class="
+                        accountHasCustomContent(editingAccountId)
+                          ? 'bg-emerald-500/20 text-emerald-300'
+                          : 'bg-slate-800 text-slate-400'
+                      "
+                    >
+                      {{
+                        accountHasCustomContent(editingAccountId)
+                          ? `Đã soạn (${activeValidPosts.length} bài)`
+                          : 'Chưa soạn riêng'
+                      }}
+                    </span>
+                  </div>
+                  <span class="text-[10.5px] text-slate-400">
+                    Bấm nick bên dưới hoặc ở cột trái để chuyển nhanh
+                  </span>
+                </div>
+
+                <!-- Quick Nick Switcher Pills (Targeted accounts + configured accounts) -->
+                <div
+                  v-if="targetedAccountIds.length > 0 || configuredAccountIds.length > 0"
+                  class="flex flex-wrap items-center gap-1.5"
+                >
+                  <button
+                    v-for="accId in [...new Set([...targetedAccountIds, ...configuredAccountIds, editingAccountId].filter(Boolean))]"
+                    :key="accId"
+                    type="button"
+                    class="inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[10.5px] font-semibold transition"
+                    :class="
+                      editingAccountId === accId
+                        ? 'border-emerald-400 bg-emerald-500/20 text-white ring-1 ring-emerald-400/30'
+                        : 'border-slate-800 bg-slate-950/80 text-slate-300 hover:border-slate-700 hover:text-white'
+                    "
+                    @click="handleSelectAccount(accId)"
+                  >
+                    <span
+                      class="h-2 w-2 rounded-full"
+                      :class="accountHasCustomContent(accId) ? 'bg-emerald-400' : 'bg-slate-600'"
+                    />
+                    <span class="max-w-28 truncate">{{ accountsStore.getAccountById(accId)?.nick || accId }}</span>
+                    <span
+                      v-if="selectedCountByAccount[accId]"
+                      class="rounded bg-sky-500/20 px-1 text-[9.5px] text-sky-300"
+                    >
+                      {{ selectedCountByAccount[accId] }} nhóm
+                    </span>
+                    <span
+                      v-if="accountDrafts[accId] && getValidDraftPosts(accountDrafts[accId]).length > 1"
+                      class="rounded bg-fuchsia-500/20 px-1 text-[9.5px] text-fuchsia-300"
+                    >
+                      {{ getValidDraftPosts(accountDrafts[accId]).length }} bài
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Multi-Post Rotation Strip (Xoay vòng nhiều bài) -->
+            <div class="space-y-2 rounded-2xl border border-slate-800 bg-slate-900/70 px-3.5 py-2.5 text-xs">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                  <span class="mr-0.5 text-[11px] font-bold text-slate-200">
+                    Bài đăng:
+                  </span>
+                  <button
+                    v-for="(post, idx) in activeDraft.posts"
+                    :key="post.id"
+                    type="button"
+                    class="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition"
+                    :class="
+                      activeDraft.activePostIndex === idx
+                        ? 'border-sky-400 bg-sky-500/20 text-white ring-1 ring-sky-400/30'
+                        : 'border-slate-800 bg-slate-950/70 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                    "
+                    @click="activeDraft.activePostIndex = idx"
+                  >
+                    <span
+                      class="h-1.5 w-1.5 rounded-full"
+                      :class="postItemHasContent(post) ? 'bg-emerald-400' : 'bg-slate-600'"
+                    />
+                    <span class="max-w-28 truncate">{{ post.label?.trim() || `Bài ${idx + 1}` }}</span>
+                    <span
+                      v-if="post.attachments.length > 0"
+                      class="rounded bg-slate-800 px-1 text-[9.5px] text-sky-300"
+                    >
+                      {{ post.attachments.length }} tệp
+                    </span>
+                    <span
+                      v-if="activeDraft.posts.length > 1"
+                      role="button"
+                      class="ml-0.5 rounded p-0.5 text-slate-500 hover:bg-slate-800 hover:text-rose-400"
+                      title="Xoá bài này"
+                      @click.stop="removeScriptPost(idx)"
+                    >
+                      <X class="h-3 w-3" />
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    class="inline-flex items-center gap-1 rounded-lg border border-dashed border-sky-500/50 bg-sky-500/10 px-2.5 py-1 text-[11px] font-semibold text-sky-300 transition hover:bg-sky-500/20"
+                    title="Thêm Bài 2, Bài 3... để mỗi khung giờ / nhóm tự đổi sang nội dung khác"
+                    @click="addPostToScript"
+                  >
+                    <Plus class="h-3 w-3" />
+                    <span>Thêm bài xoay vòng</span>
+                  </button>
+
+                  <span
+                    v-if="activeDraft.posts.length === 1"
+                    class="hidden text-[10.5px] text-slate-500 xl:inline"
+                  >
+                    (Thêm nhiều bài nếu muốn mỗi giờ tự đổi nội dung khác nhau)
+                  </span>
+                </div>
+
+                <div class="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    class="inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-950/80 px-2 py-1 text-[10.5px] font-medium text-slate-300 hover:border-slate-700 hover:text-white"
+                    title="Tạo thêm 1 bài giống bài này để sửa nhanh thành phiên bản khác"
+                    @click="duplicateActiveScriptPost"
+                  >
+                    <Copy class="h-3 w-3" />
+                    <span>Nhân bản</span>
+                  </button>
+                  <template v-if="activeDraft.posts.length > 1">
+                    <button
+                      type="button"
+                      class="rounded-lg border border-slate-800 bg-slate-950/80 p-1 text-slate-400 hover:text-white disabled:opacity-30"
+                      title="Đưa bài này lên trước"
+                      :disabled="activeDraft.activePostIndex === 0"
+                      @click="moveActiveScriptPost(-1)"
+                    >
+                      <ArrowLeft class="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      class="rounded-lg border border-slate-800 bg-slate-950/80 p-1 text-slate-400 hover:text-white disabled:opacity-30"
+                      title="Đưa bài này ra sau"
+                      :disabled="activeDraft.activePostIndex >= activeDraft.posts.length - 1"
+                      @click="moveActiveScriptPost(1)"
+                    >
+                      <ArrowRight class="h-3.5 w-3.5" />
+                    </button>
+                  </template>
+                </div>
+              </div>
+
+              <!-- Extra Script Rotation Controls when >= 2 posts -->
+              <div
+                v-if="activeDraft.posts.length > 1"
+                class="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-2 text-[11px]"
+              >
+                <div class="flex flex-wrap items-center gap-2">
+                  <input
+                    v-model="activePost.label"
+                    type="text"
+                    :placeholder="`Đặt tên ngắn cho Bài ${activeDraft.activePostIndex + 1} (vd: Bài sáng, Bài trưa)...`"
+                    class="w-60 rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1 text-[11px] text-slate-100 placeholder-slate-500 outline-none focus:border-sky-500"
+                  />
+                  <div class="inline-flex rounded-lg bg-slate-950 p-0.5 text-[10.5px] font-semibold ring-1 ring-slate-800">
+                    <button
+                      type="button"
+                      class="inline-flex items-center gap-1 rounded-md px-2 py-0.5 transition"
+                      :class="
+                        activeDraft.scriptRotationMode === 'round_robin'
+                          ? 'bg-sky-500/20 text-sky-200'
+                          : 'text-slate-400 hover:text-slate-200'
+                      "
+                      @click="activeDraft.scriptRotationMode = 'round_robin'"
+                    >
+                      <Repeat class="h-3 w-3" />
+                      <span>Đăng lần lượt (Bài 1 → Bài 2...)</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="inline-flex items-center gap-1 rounded-md px-2 py-0.5 transition"
+                      :class="
+                        activeDraft.scriptRotationMode === 'random'
+                          ? 'bg-fuchsia-500/20 text-fuchsia-200'
+                          : 'text-slate-400 hover:text-slate-200'
+                      "
+                      @click="activeDraft.scriptRotationMode = 'random'"
+                    >
+                      <Shuffle class="h-3 w-3" />
+                      <span>Chọn ngẫu nhiên</span>
+                    </button>
+                  </div>
+                </div>
+
+                <span class="text-[10.5px] text-slate-400">
+                  <template v-if="dispatchMode === 'native_schedule' && nativeSubMode === 'batch'">
+                    Khung giờ 1 đăng Bài 1, khung giờ 2 đăng Bài 2... ({{ activeValidPosts.length }} bài có nội dung)
+                  </template>
+                  <template v-else-if="dispatchMode === 'recurring_campaign'">
+                    Mỗi đợt chạy tự đổi sang bài tiếp theo ({{ activeValidPosts.length }} bài)
+                  </template>
+                  <template v-else>
+                    Nhóm 1 đăng Bài 1, nhóm 2 đăng Bài 2... để tránh đăng giống hệt nhau
+                  </template>
+                </span>
+              </div>
+            </div>
+
             <!-- Rich Telegram Editor -->
             <TelegramEditor
+              :key="editorRenderKey"
               v-model="html"
               v-model:attachments="attachments"
               v-model:link-preview="linkPreview"
@@ -1335,20 +2861,32 @@ function loadTemplate(tpl: PostTemplateDoc) {
             <!-- Mode & Schedule Card -->
             <div class="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
               <div class="flex flex-wrap items-center justify-between gap-2">
-                <h2 class="text-xs font-bold tracking-wide text-slate-200 uppercase">
-                  Chế độ đăng & Hẹn giờ
-                </h2>
+                <div class="flex flex-wrap items-center gap-2">
+                  <h2 class="text-xs font-bold tracking-wide text-slate-200 uppercase">
+                    Chế độ đăng & Hẹn giờ
+                  </h2>
+                  <button
+                    type="button"
+                    class="inline-flex items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-950/70 px-2 py-0.5 text-[10.5px] font-medium text-slate-300 transition hover:border-sky-500/40 hover:text-sky-300"
+                    @click="showModeCompare = !showModeCompare"
+                  >
+                    <HelpCircle class="h-3 w-3 text-sky-400" />
+                    <span>So sánh 3 chế độ</span>
+                    <ChevronUp v-if="showModeCompare" class="h-3 w-3" />
+                    <ChevronDown v-else class="h-3 w-3" />
+                  </button>
+                </div>
                 <span v-if="previewScheduleLabel" class="inline-flex items-center gap-1 text-[11px] font-medium text-sky-300">
                   <Clock class="h-3 w-3 shrink-0" />
                   <span>{{ previewScheduleLabel }}</span>
                 </span>
               </div>
 
-              <!-- 3-Mode Selector -->
-              <div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <!-- 3-Mode Selector with clear descriptions -->
+              <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                 <button
                   type="button"
-                  class="flex items-center gap-2.5 rounded-xl border p-3 text-left text-xs transition"
+                  class="flex flex-col gap-2 rounded-xl border p-3 text-left text-xs transition"
                   :class="
                     dispatchMode === 'native_schedule'
                       ? 'border-sky-500 bg-sky-500/15 text-white ring-1 ring-inset ring-sky-500/30'
@@ -1356,18 +2894,25 @@ function loadTemplate(tpl: PostTemplateDoc) {
                   "
                   @click="dispatchMode = 'native_schedule'"
                 >
-                  <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-sky-500/15 text-sky-400">
-                    <Clock class="h-4 w-4" />
+                  <div class="flex items-center justify-between gap-2">
+                    <div class="flex min-w-0 items-center gap-2">
+                      <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-sky-500/15 text-sky-400">
+                        <Clock class="h-4 w-4" />
+                      </div>
+                      <p class="truncate font-semibold">Telegram Native</p>
+                    </div>
+                    <span class="shrink-0 rounded-full bg-sky-500/15 px-2 py-0.5 text-[9.5px] font-semibold text-sky-300">
+                      Tắt máy vẫn lên
+                    </span>
                   </div>
-                  <div class="min-w-0">
-                    <p class="truncate font-semibold">Telegram Native</p>
-                    <p class="truncate text-[10px] opacity-80">Tắt máy bài vẫn tự lên</p>
-                  </div>
+                  <p class="text-[11px] leading-relaxed opacity-85">
+                    Đẩy lịch trực tiếp lên server Telegram. Không cần treo máy hay bật Worker khi tới giờ đăng.
+                  </p>
                 </button>
 
                 <button
                   type="button"
-                  class="flex items-center gap-2.5 rounded-xl border p-3 text-left text-xs transition"
+                  class="flex flex-col gap-2 rounded-xl border p-3 text-left text-xs transition"
                   :class="
                     dispatchMode === 'recurring_campaign'
                       ? 'border-emerald-500 bg-emerald-500/15 text-white ring-1 ring-inset ring-emerald-500/30'
@@ -1375,18 +2920,25 @@ function loadTemplate(tpl: PostTemplateDoc) {
                   "
                   @click="dispatchMode = 'recurring_campaign'"
                 >
-                  <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-400">
-                    <Repeat class="h-4 w-4" />
+                  <div class="flex items-center justify-between gap-2">
+                    <div class="flex min-w-0 items-center gap-2">
+                      <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-400">
+                        <Repeat class="h-4 w-4" />
+                      </div>
+                      <p class="truncate font-semibold">Lịch lặp / Đa nhóm</p>
+                    </div>
+                    <span class="shrink-0 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[9.5px] font-semibold text-emerald-300">
+                      Cần bật Worker
+                    </span>
                   </div>
-                  <div class="min-w-0">
-                    <p class="truncate font-semibold">Lịch lặp / Đa nhóm</p>
-                    <p class="truncate text-[10px] opacity-80">Hàng ngày, tuần, giãn cách</p>
-                  </div>
+                  <p class="text-[11px] leading-relaxed opacity-85">
+                    Hệ thống tự lặp hàng ngày/tuần/định kỳ, chọn từ ngày → tới ngày & giãn cách chống spam giữa nhiều nhóm.
+                  </p>
                 </button>
 
                 <button
                   type="button"
-                  class="flex items-center gap-2.5 rounded-xl border p-3 text-left text-xs transition"
+                  class="flex flex-col gap-2 rounded-xl border p-3 text-left text-xs transition"
                   :class="
                     dispatchMode === 'now'
                       ? 'border-amber-500 bg-amber-500/15 text-white ring-1 ring-inset ring-amber-500/30'
@@ -1394,14 +2946,115 @@ function loadTemplate(tpl: PostTemplateDoc) {
                   "
                   @click="dispatchMode = 'now'"
                 >
-                  <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-400">
-                    <Send class="h-4 w-4" />
+                  <div class="flex items-center justify-between gap-2">
+                    <div class="flex min-w-0 items-center gap-2">
+                      <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-400">
+                        <Send class="h-4 w-4" />
+                      </div>
+                      <p class="truncate font-semibold">Đăng ngay</p>
+                    </div>
+                    <span class="shrink-0 rounded-full bg-amber-500/15 px-2 py-0.5 text-[9.5px] font-semibold text-amber-300">
+                      Gửi tức thì
+                    </span>
                   </div>
-                  <div class="min-w-0">
-                    <p class="truncate font-semibold">Đăng ngay</p>
-                    <p class="truncate text-[10px] opacity-80">Gửi tức thì ngay lập tức</p>
-                  </div>
+                  <p class="text-[11px] leading-relaxed opacity-85">
+                    Gửi bài ngay lập tức tới các đích đã chọn, tự chờ giãn cách ngẫu nhiên từng nhóm để tránh FloodWait.
+                  </p>
                 </button>
+              </div>
+
+              <!-- Optional Quick Comparison Table for all 3 Modes -->
+              <div
+                v-if="showModeCompare"
+                class="overflow-x-auto rounded-xl border border-slate-800 bg-slate-950/80 text-[11px]"
+              >
+                <table class="w-full min-w-[560px] border-collapse text-left">
+                  <thead>
+                    <tr class="border-b border-slate-800 bg-slate-900/80 text-[10.5px] text-slate-400">
+                      <th class="px-3 py-2 font-semibold">Chế độ</th>
+                      <th class="px-3 py-2 font-semibold">Cần bật máy / Worker?</th>
+                      <th class="px-3 py-2 font-semibold">Cách chạy &amp; Giới hạn</th>
+                      <th class="px-3 py-2 font-semibold">Nên dùng khi nào</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-slate-800/70 text-slate-300">
+                    <tr :class="dispatchMode === 'native_schedule' ? 'bg-sky-500/8' : ''">
+                      <td class="px-3 py-2 font-semibold text-sky-300">Telegram Native</td>
+                      <td class="px-3 py-2"><b class="text-emerald-300">Không</b> — tắt máy bài vẫn tự đăng</td>
+                      <td class="px-3 py-2">Đẩy sẵn vào <i>Scheduled Messages</i> của Telegram (1 giờ hoặc nhiều khung giờ × nhiều ngày; tối đa 100 bài/nhóm).</td>
+                      <td class="px-3 py-2">Hẹn trước nhiều ngày / qua đêm, không muốn treo máy tính hay server.</td>
+                    </tr>
+                    <tr :class="dispatchMode === 'recurring_campaign' ? 'bg-emerald-500/8' : ''">
+                      <td class="px-3 py-2 font-semibold text-emerald-300">Lịch lặp / Đa nhóm</td>
+                      <td class="px-3 py-2"><b class="text-amber-300">Cần bật Worker</b> lúc tới giờ</td>
+                      <td class="px-3 py-2">Worker tự đăng lặp dài hạn (hàng ngày / tuần / mỗi X phút-giờ), không giới hạn 100 bài, có giãn cách ngẫu nhiên + log.</td>
+                      <td class="px-3 py-2">Chạy chiến dịch định kỳ lâu dài, gửi nhiều nhóm cần giãn cách tự nhiên chống spam.</td>
+                    </tr>
+                    <tr :class="dispatchMode === 'now' ? 'bg-amber-500/8' : ''">
+                      <td class="px-3 py-2 font-semibold text-amber-300">Đăng ngay</td>
+                      <td class="px-3 py-2"><b class="text-amber-300">Giữ tab mở</b> tới khi gửi xong</td>
+                      <td class="px-3 py-2">Gửi tức thì từng nhóm theo thứ tự với đếm ngược ngẫu nhiên, cho phép bấm <b>Dừng</b> giữa chừng.</td>
+                      <td class="px-3 py-2">Cần phát tin gấp, thông báo nóng hoặc test đăng bài ngay lập tức.</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <!-- Detailed Contextual Note for Active Mode -->
+              <div
+                class="rounded-xl border px-3.5 py-2.5 text-[11px] leading-relaxed"
+                :class="
+                  dispatchMode === 'native_schedule'
+                    ? 'border-sky-500/25 bg-sky-500/8 text-slate-300'
+                    : dispatchMode === 'recurring_campaign'
+                      ? 'border-emerald-500/25 bg-emerald-500/8 text-slate-300'
+                      : 'border-amber-500/25 bg-amber-500/8 text-slate-300'
+                "
+              >
+                <div class="flex items-start gap-2">
+                  <Info
+                    class="mt-0.5 h-3.5 w-3.5 shrink-0"
+                    :class="
+                      dispatchMode === 'native_schedule'
+                        ? 'text-sky-400'
+                        : dispatchMode === 'recurring_campaign'
+                          ? 'text-emerald-400'
+                          : 'text-amber-400'
+                    "
+                  />
+                  <div v-if="dispatchMode === 'native_schedule'" class="space-y-1">
+                    <p class="font-semibold text-sky-200">
+                      Ghi chú chế độ Telegram Native (Hẹn giờ trực tiếp trên server Telegram)
+                    </p>
+                    <ul class="list-disc space-y-0.5 pl-4 text-slate-300/95">
+                      <li><b>Tắt máy / đóng tool vẫn tự đăng:</b> bài nằm sẵn trong <i>Scheduled Messages</i> của Telegram.</li>
+                      <li><b>2 kiểu hẹn:</b> <b>1 khung giờ</b> (lặp Native 24h/7 ngày chỉ nick Premium) hoặc <b>Nhiều khung giờ (Nhiều ngày)</b> — chọn tay hoặc chọn 1 giờ gốc lặp mỗi X phút/giờ từ ngày → tới ngày (<b>không cần Premium</b>).</li>
+                      <li>Telegram giới hạn tối đa <b>100 bài hẹn giờ / nhóm</b>. Quản lý, gửi sớm hoặc xoá tại <b>Lịch hẹn bài → Telegram Native</b>.</li>
+                    </ul>
+                  </div>
+
+                  <div v-else-if="dispatchMode === 'recurring_campaign'" class="space-y-1">
+                    <p class="font-semibold text-emerald-200">
+                      Ghi chú chế độ Lịch lặp / Đa nhóm (Chạy tự động qua Worker)
+                    </p>
+                    <ul class="list-disc space-y-0.5 pl-4 text-slate-300/95">
+                      <li><b>Lặp tự động lâu dài:</b> hỗ trợ Hàng ngày, Theo thứ trong tuần, Định kỳ mỗi X phút/giờ hoặc Hẹn 1 lần đa nhóm; có thể chọn <b>1 giờ gốc + lặp định kỳ</b> và giới hạn <b>Từ ngày → Tới ngày</b> để tự dừng.</li>
+                      <li><b>An toàn đa nhóm:</b> Worker tự chờ giãn cách ngẫu nhiên giữa từng nhóm/nick để tránh FloodWait và lưu log chi tiết mỗi lần chạy.</li>
+                      <li><b>Lưu ý:</b> cần giữ <b>Worker đang hoạt động</b> lúc tới lịch. Bật/tắt, chạy tay &amp; xem log tại <b>Lịch hẹn bài → Lịch lặp</b>.</li>
+                    </ul>
+                  </div>
+
+                  <div v-else class="space-y-1">
+                    <p class="font-semibold text-amber-200">
+                      Ghi chú chế độ Đăng ngay (Gửi trực tiếp ngay lập tức)
+                    </p>
+                    <ul class="list-disc space-y-0.5 pl-4 text-slate-300/95">
+                      <li><b>Gửi tức thì:</b> phát bài ngay sau khi bấm nút tới toàn bộ nhóm / kênh / topic đã chọn.</li>
+                      <li><b>Chống spam khi gửi nhiều nhóm:</b> hệ thống tự động đếm ngược chờ ngẫu nhiên giữa các đích và có nút <b>Dừng</b> giữa chừng.</li>
+                      <li><b>Lưu ý:</b> giữ tab trình duyệt mở cho tới khi thanh tiến trình gửi báo hoàn tất.</li>
+                    </ul>
+                  </div>
+                </div>
               </div>
 
               <!-- Sub-form: Native Schedule (Single OR Batch Multi-Slot) -->
@@ -1463,7 +3116,7 @@ function loadTemplate(tpl: PostTemplateDoc) {
                   <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div>
                       <label class="mb-1 block text-[11px] text-slate-400">
-                        Ngày & Giờ đăng (giờ máy tính của bạn)
+                        Ngày &amp; Giờ đăng (giờ máy tính của bạn)
                       </label>
                       <input
                         v-model="nativeDateTime"
@@ -1485,127 +3138,339 @@ function loadTemplate(tpl: PostTemplateDoc) {
                       </select>
                     </div>
                   </div>
+
+                  <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed border-slate-800 bg-slate-950/50 px-3 py-2 text-[11px] text-slate-400">
+                    <span>
+                      Muốn chọn <b class="text-slate-200">1 khung giờ gốc rồi lặp sau mỗi 30p / 1h / 2h...</b> và chọn <b class="text-slate-200">Từ ngày → Tới ngày</b> (không cần Premium)?
+                    </span>
+                    <button
+                      type="button"
+                      class="inline-flex shrink-0 items-center gap-1 rounded-lg bg-sky-500/15 px-2.5 py-1 text-[11px] font-semibold text-sky-300 ring-1 ring-sky-500/30 transition hover:bg-sky-500/25"
+                      @click="switchToNativeIntervalBatch"
+                    >
+                      <Timer class="h-3.5 w-3.5" />
+                      <span>Mở lịch lặp theo khung giờ</span>
+                    </button>
+                  </div>
                 </template>
 
                 <!-- Native Mode B: Batch Multi-Slot / Multi-Day -->
-                <div v-else class="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-3.5">
-                  <!-- Step 1: Daily Time Slots -->
-                  <div class="space-y-2">
+                <div v-else class="space-y-3.5 rounded-xl border border-slate-800 bg-slate-950/60 p-3.5">
+                  <!-- Step 1: Time Slot Mode (Manual OR 1 Starting Time + Repeat Interval) -->
+                  <div class="space-y-2.5">
                     <div class="flex flex-wrap items-center justify-between gap-2">
-                      <label class="text-[11px] font-semibold text-slate-300">
-                        1. Chọn các khung giờ trong ngày ({{ batchTimes.length }} giờ/ngày)
+                      <label class="text-[11px] font-semibold text-slate-200">
+                        1. Thiết lập khung giờ đăng
+                        <span v-if="batchTimeMode === 'manual'" class="font-normal text-sky-300">
+                          ({{ batchTimes.length }} giờ/ngày)
+                        </span>
+                        <span v-else-if="!batchIntervalContinuous" class="font-normal text-sky-300">
+                          ({{ batchIntervalDailyTimes.length }} giờ/ngày · mỗi {{ batchRepeatIntervalLabel }})
+                        </span>
+                        <span v-else class="font-normal text-sky-300">
+                          (Lặp liên tục 24/24 · mỗi {{ batchRepeatIntervalLabel }})
+                        </span>
                       </label>
-                      <div class="flex items-center gap-1.5">
-                        <input
-                          v-model="customBatchTime"
-                          type="time"
-                          class="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-100 outline-none focus:border-sky-500"
-                        />
+
+                      <div class="inline-flex rounded-lg bg-slate-900 p-0.5 text-[10.5px] font-semibold ring-1 ring-slate-800">
                         <button
                           type="button"
-                          class="inline-flex items-center gap-1 rounded-lg bg-sky-500/15 px-2.5 py-1 text-[11px] font-semibold text-sky-300 ring-1 ring-sky-500/30 transition hover:bg-sky-500/25"
-                          @click="addCustomBatchTime"
+                          class="rounded-md px-2.5 py-1 transition"
+                          :class="
+                            batchTimeMode === 'manual'
+                              ? 'bg-slate-800 text-white shadow'
+                              : 'text-slate-400 hover:text-slate-200'
+                          "
+                          @click="batchTimeMode = 'manual'"
                         >
-                          <Plus class="h-3 w-3" />
-                          <span>Thêm giờ</span>
+                          Chọn nhiều giờ
+                        </button>
+                        <button
+                          type="button"
+                          class="inline-flex items-center gap-1 rounded-md px-2.5 py-1 transition"
+                          :class="
+                            batchTimeMode === 'interval'
+                              ? 'bg-sky-500/20 text-sky-200 ring-1 ring-inset ring-sky-500/40'
+                              : 'text-slate-400 hover:text-slate-200'
+                          "
+                          @click="batchTimeMode = 'interval'"
+                        >
+                          <Timer class="h-3 w-3" />
+                          <span>1 giờ gốc + Lặp định kỳ</span>
                         </button>
                       </div>
                     </div>
 
-                    <div class="flex flex-wrap gap-1.5">
-                      <button
-                        v-for="t in batchPresetTimes"
-                        :key="t"
-                        type="button"
-                        class="rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition"
-                        :class="
-                          batchTimes.includes(t)
-                            ? 'border-sky-400/70 bg-sky-500/20 text-sky-200'
-                            : 'border-slate-800 bg-slate-900 text-slate-400 hover:border-slate-700 hover:text-slate-200'
-                        "
-                        @click="toggleBatchTime(t)"
-                      >
-                        {{ t }}
-                      </button>
+                    <!-- Time Mode 1A: Manual Preset + Custom Times -->
+                    <template v-if="batchTimeMode === 'manual'">
+                      <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div class="flex flex-wrap gap-1.5">
+                          <button
+                            v-for="t in batchPresetTimes"
+                            :key="t"
+                            type="button"
+                            class="rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition"
+                            :class="
+                              batchTimes.includes(t)
+                                ? 'border-sky-400/70 bg-sky-500/20 text-sky-200'
+                                : 'border-slate-800 bg-slate-900 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                            "
+                            @click="toggleBatchTime(t)"
+                          >
+                            {{ t }}
+                          </button>
 
-                      <!-- Extra custom times not in preset list -->
-                      <button
-                        v-for="ct in batchTimes.filter((x) => !(batchPresetTimes as readonly string[]).includes(x))"
-                        :key="ct"
-                        type="button"
-                        class="inline-flex items-center gap-1 rounded-lg border border-indigo-400/60 bg-indigo-500/20 px-2.5 py-1 text-[11px] font-semibold text-indigo-200"
-                        title="Bấm để bỏ khung giờ tuỳ chỉnh này"
-                        @click="toggleBatchTime(ct)"
-                      >
-                        <span>{{ ct }}</span>
-                        <X class="h-3 w-3" />
-                      </button>
-                    </div>
-                  </div>
+                          <!-- Extra custom times not in preset list -->
+                          <button
+                            v-for="ct in batchTimes.filter((x) => !(batchPresetTimes as readonly string[]).includes(x))"
+                            :key="ct"
+                            type="button"
+                            class="inline-flex items-center gap-1 rounded-lg border border-indigo-400/60 bg-indigo-500/20 px-2.5 py-1 text-[11px] font-semibold text-indigo-200"
+                            title="Bấm để bỏ khung giờ tuỳ chỉnh này"
+                            @click="toggleBatchTime(ct)"
+                          >
+                            <span>{{ ct }}</span>
+                            <X class="h-3 w-3" />
+                          </button>
+                        </div>
 
-                  <!-- Step 2: Date Range & Jitter -->
-                  <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                    <div>
-                      <label class="mb-1 block text-[11px] text-slate-400">Từ ngày</label>
-                      <input
-                        v-model="batchStartDate"
-                        type="date"
-                        class="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-slate-100 outline-none focus:border-sky-500"
-                      />
-                    </div>
+                        <div class="flex items-center gap-1.5">
+                          <input
+                            v-model="customBatchTime"
+                            type="time"
+                            class="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-100 outline-none focus:border-sky-500"
+                          />
+                          <button
+                            type="button"
+                            class="inline-flex items-center gap-1 rounded-lg bg-sky-500/15 px-2.5 py-1 text-[11px] font-semibold text-sky-300 ring-1 ring-sky-500/30 transition hover:bg-sky-500/25"
+                            @click="addCustomBatchTime"
+                          >
+                            <Plus class="h-3 w-3" />
+                            <span>Thêm giờ</span>
+                          </button>
+                        </div>
+                      </div>
+                    </template>
 
-                    <div>
-                      <label class="mb-1 block text-[11px] text-slate-400">Số ngày đẩy trước</label>
-                      <input
-                        v-model.number="batchDaysCount"
-                        type="number"
-                        min="1"
-                        max="30"
-                        class="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-slate-100 outline-none focus:border-sky-500"
-                      />
-                    </div>
-
-                    <div>
-                      <label class="mb-1 block text-[11px] text-slate-400">Lệch giờ tự nhiên</label>
-                      <select
-                        v-model.number="batchJitterMin"
-                        class="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-slate-100 outline-none focus:border-sky-500"
-                      >
-                        <option :value="0">Đúng giờ chính xác (0 phút)</option>
-                        <option :value="2">Ngẫu nhiên ± 2 phút</option>
-                        <option :value="5">Ngẫu nhiên ± 5 phút</option>
-                        <option :value="10">Ngẫu nhiên ± 10 phút</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  <!-- Quick Day Count Presets -->
-                  <div class="flex flex-wrap items-center gap-1.5">
-                    <span class="mr-1 text-[11px] text-slate-400">Nhanh:</span>
-                    <button
-                      v-for="dp in batchDayPresets"
-                      :key="dp.days"
-                      type="button"
-                      class="rounded-lg border px-2.5 py-1 text-[11px] font-medium transition"
-                      :class="
-                        batchDaysCount === dp.days
-                          ? 'border-sky-500/60 bg-sky-500/15 text-sky-300'
-                          : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200'
-                      "
-                      @click="batchDaysCount = dp.days"
+                    <!-- Time Mode 1B: Pick 1 Starting Time + Repeat Every X Minutes/Hours -->
+                    <div
+                      v-else
+                      class="space-y-2.5 rounded-xl border border-sky-500/20 bg-slate-900/60 p-3"
                     >
-                      {{ dp.label }}
-                    </button>
+                      <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                        <div>
+                          <label class="mb-1 block text-[11px] text-slate-400">
+                            Khung giờ bắt đầu
+                          </label>
+                          <input
+                            v-model="batchIntervalStartTime"
+                            type="time"
+                            class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100 outline-none focus:border-sky-500"
+                          />
+                        </div>
+
+                        <div>
+                          <label class="mb-1 block text-[11px] text-slate-400">
+                            Lặp lại sau mỗi
+                          </label>
+                          <div class="flex items-center gap-1.5">
+                            <input
+                              v-model.number="batchRepeatValue"
+                              type="number"
+                              :min="batchRepeatUnit === 'hours' ? 1 : 5"
+                              :max="batchRepeatUnit === 'hours' ? 24 : 1440"
+                              class="w-full min-w-0 rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-slate-100 outline-none focus:border-sky-500"
+                            />
+                            <select
+                              v-model="batchRepeatUnit"
+                              class="shrink-0 rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100 outline-none focus:border-sky-500"
+                            >
+                              <option value="minutes">phút</option>
+                              <option value="hours">giờ</option>
+                            </select>
+                          </div>
+                        </div>
+
+                        <div>
+                          <label class="mb-1 block text-[11px] text-slate-400">
+                            Đến giờ (trong ngày)
+                          </label>
+                          <input
+                            v-model="batchIntervalEndTime"
+                            type="time"
+                            :disabled="batchIntervalContinuous"
+                            class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100 outline-none focus:border-sky-500 disabled:cursor-not-allowed disabled:opacity-45"
+                          />
+                        </div>
+                      </div>
+
+                      <!-- Quick Repeat Interval Presets -->
+                      <div class="flex flex-wrap items-center gap-1.5">
+                        <span class="mr-0.5 text-[11px] text-slate-400">Lặp nhanh:</span>
+                        <button
+                          v-for="sp in intervalStepPresets"
+                          :key="sp.label"
+                          type="button"
+                          class="rounded-lg border px-2 py-0.5 text-[11px] font-medium transition"
+                          :class="
+                            batchRepeatValue === sp.value && batchRepeatUnit === sp.unit
+                              ? 'border-sky-400/70 bg-sky-500/20 text-sky-200'
+                              : 'border-slate-800 bg-slate-950 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                          "
+                          @click="batchRepeatValue = sp.value; batchRepeatUnit = sp.unit"
+                        >
+                          {{ sp.label }}
+                        </button>
+                      </div>
+
+                      <!-- Continuous 24/24 Overnight Toggle -->
+                      <label class="flex cursor-pointer items-center gap-2 text-[11px] text-slate-300">
+                        <input
+                          v-model="batchIntervalContinuous"
+                          type="checkbox"
+                          class="h-3.5 w-3.5 rounded border-slate-600 bg-slate-950 text-sky-500 accent-sky-500"
+                        />
+                        <span>
+                          Lặp liên tục 24/24 xuyên ngày (tính từ giờ bắt đầu của <b>Từ ngày</b> lặp đều tới hết <b>Tới ngày</b>, không ngắt ban đêm)
+                        </span>
+                      </label>
+
+                      <!-- Generated Daily Times Preview -->
+                      <div v-if="!batchIntervalContinuous" class="space-y-1.5 border-t border-slate-800/80 pt-2">
+                        <p
+                          v-if="batchIntervalDailyTimes.length === 0"
+                          class="flex items-center gap-1.5 text-[11px] text-amber-300"
+                        >
+                          <AlertCircle class="h-3.5 w-3.5 shrink-0" />
+                          <span>Giờ kết thúc phải lớn hơn hoặc bằng Khung giờ bắt đầu (hoặc bật <b>Lặp liên tục 24/24</b>).</span>
+                        </p>
+                        <template v-else>
+                          <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                            <span class="text-slate-400">
+                              Khung giờ tự tạo mỗi ngày (<b class="text-sky-300">{{ batchIntervalDailyTimes.length }} mốc</b>):
+                            </span>
+                            <button
+                              type="button"
+                              class="text-[10.5px] font-medium text-sky-400 hover:underline"
+                              @click="copyBatchIntervalTimesToManual"
+                            >
+                              Chuyển sang chỉnh tay từng giờ →
+                            </button>
+                          </div>
+                          <div class="flex flex-wrap gap-1">
+                            <span
+                              v-for="tm in batchIntervalDailyTimes"
+                              :key="tm"
+                              class="rounded-md border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-sky-200"
+                            >
+                              {{ tm }}
+                            </span>
+                          </div>
+                        </template>
+                      </div>
+
+                      <p
+                        v-else
+                        class="border-t border-slate-800/80 pt-2 text-[11px] text-sky-300/90"
+                      >
+                        Sẽ tự sinh mốc mỗi <b>{{ batchRepeatIntervalLabel }}</b> liên tục từ
+                        <b>{{ formatYmdVN(batchStartDate) }} {{ batchIntervalStartTime }}</b> đến hết
+                        <b>{{ formatYmdVN(batchEndDate) }} 23:59</b>.
+                      </p>
+                    </div>
+                  </div>
+
+                  <!-- Step 2: Date Range (Từ ngày -> Tới ngày + Số ngày) & Jitter -->
+                  <div class="space-y-2.5 border-t border-slate-800/80 pt-3">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                      <label class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-200">
+                        <CalendarRange class="h-3.5 w-3.5 text-sky-400" />
+                        <span>2. Chọn khoảng ngày áp dụng (Từ ngày → Tới ngày)</span>
+                      </label>
+                      <span
+                        v-if="batchStartDate && batchEndDate"
+                        class="rounded-full bg-sky-500/10 px-2.5 py-0.5 text-[10.5px] font-medium text-sky-300 ring-1 ring-sky-500/25"
+                      >
+                        {{ formatYmdVN(batchStartDate) }} → {{ formatYmdVN(batchEndDate) }} ({{ batchDaysCount }} ngày)
+                      </span>
+                    </div>
+
+                    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                      <div>
+                        <label class="mb-1 block text-[11px] text-slate-400">Từ ngày</label>
+                        <input
+                          :value="batchStartDate"
+                          type="date"
+                          class="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-slate-100 outline-none focus:border-sky-500"
+                          @input="onBatchStartDateChange(($event.target as HTMLInputElement).value)"
+                        />
+                      </div>
+
+                      <div>
+                        <label class="mb-1 block text-[11px] text-slate-400">Tới ngày</label>
+                        <input
+                          :value="batchEndDate"
+                          :min="batchStartDate"
+                          type="date"
+                          class="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-slate-100 outline-none focus:border-sky-500"
+                          @input="onBatchEndDateChange(($event.target as HTMLInputElement).value)"
+                        />
+                      </div>
+
+                      <div>
+                        <label class="mb-1 block text-[11px] text-slate-400">Số ngày</label>
+                        <input
+                          :value="batchDaysCount"
+                          type="number"
+                          min="1"
+                          max="100"
+                          class="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-slate-100 outline-none focus:border-sky-500"
+                          @input="applyBatchDaysCount(Number(($event.target as HTMLInputElement).value))"
+                        />
+                      </div>
+
+                      <div>
+                        <label class="mb-1 block text-[11px] text-slate-400">Lệch giờ tự nhiên</label>
+                        <select
+                          v-model.number="batchJitterMin"
+                          class="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-slate-100 outline-none focus:border-sky-500"
+                        >
+                          <option :value="0">Đúng giờ chính xác (0 phút)</option>
+                          <option :value="2">Ngẫu nhiên ± 2 phút</option>
+                          <option :value="5">Ngẫu nhiên ± 5 phút</option>
+                          <option :value="10">Ngẫu nhiên ± 10 phút</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <!-- Quick Day Count Presets -->
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      <span class="mr-1 text-[11px] text-slate-400">Chọn nhanh:</span>
+                      <button
+                        v-for="dp in batchDayPresets"
+                        :key="dp.days"
+                        type="button"
+                        class="rounded-lg border px-2.5 py-1 text-[11px] font-medium transition"
+                        :class="
+                          batchDaysCount === dp.days
+                            ? 'border-sky-500/60 bg-sky-500/15 text-sky-300'
+                            : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200'
+                        "
+                        @click="applyBatchDaysCount(dp.days)"
+                      >
+                        {{ dp.label }}
+                      </button>
+                    </div>
                   </div>
 
                   <!-- Step 3: Live Generated Slots Preview -->
                   <div class="space-y-2 border-t border-slate-800/80 pt-2.5">
                     <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                       <span class="text-slate-300">
-                        Sẽ đẩy <b class="text-sky-300">{{ generatedBatchSlots.length }} khung giờ</b>
-                        <template v-if="targets.length > 0">
-                          × <b class="text-white">{{ targets.length }} nhóm</b> =
-                          <b class="text-emerald-300">{{ totalBatchNativeJobs }} bài</b> lên Scheduled Messages
+                        Sẽ đẩy <b class="text-sky-300">{{ generatedBatchSlots.length }}{{ batchSlotsTruncated ? '+' : '' }} khung giờ</b>
+                        <template v-if="activeTargetCountForEstimate > 0">
+                          × <b class="text-white">{{ activeTargetCountForEstimate }} nhóm</b> =
+                          <b class="text-emerald-300">{{ totalBatchNativeJobs }}{{ batchSlotsTruncated ? '+' : '' }} bài</b> lên Scheduled Messages
                         </template>
                       </span>
                       <button
@@ -1619,11 +3484,14 @@ function loadTemplate(tpl: PostTemplateDoc) {
                     </div>
 
                     <p
-                      v-if="generatedBatchSlots.length > 90"
+                      v-if="generatedBatchSlots.length > 90 || batchSlotsTruncated"
                       class="flex items-start gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-300"
                     >
                       <AlertCircle class="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                      <span>Telegram giới hạn tối đa <b>100 bài hẹn giờ</b> trên mỗi nhóm. Bạn đang chọn {{ generatedBatchSlots.length }} khung giờ/nhóm.</span>
+                      <span>
+                        Telegram giới hạn tối đa <b>100 bài hẹn giờ</b> trên mỗi nhóm. Bạn đang tạo
+                        <b>{{ generatedBatchSlots.length }}{{ batchSlotsTruncated ? '+' : '' }} khung giờ/nhóm</b> — hãy tăng khoảng lặp hoặc rút ngắn <b>Tới ngày</b>.
+                      </span>
                     </p>
 
                     <div
@@ -1640,6 +3508,13 @@ function loadTemplate(tpl: PostTemplateDoc) {
                         class="inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-900/90 px-2 py-0.5 font-mono text-[10.5px] text-slate-200"
                       >
                         <span>{{ slot.label }}</span>
+                        <span
+                          v-if="activeValidPosts.length > 1"
+                          class="rounded bg-fuchsia-500/20 px-1 font-sans text-[9.5px] font-bold text-fuchsia-300"
+                          :title="`Khung giờ này sẽ đăng ${slot.postTag}`"
+                        >
+                          {{ slot.postTag }}
+                        </span>
                         <button
                           type="button"
                           class="text-slate-500 hover:text-rose-400"
@@ -1683,7 +3558,7 @@ function loadTemplate(tpl: PostTemplateDoc) {
               </div>
 
               <!-- Sub-form: Recurring / Multi-group Campaign -->
-              <div v-if="dispatchMode === 'recurring_campaign'" class="space-y-3 text-xs">
+              <div v-if="dispatchMode === 'recurring_campaign'" class="space-y-3.5 text-xs">
                 <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
                     <label class="mb-1 block text-[11px] text-slate-400">Tên lịch hẹn</label>
@@ -1691,70 +3566,210 @@ function loadTemplate(tpl: PostTemplateDoc) {
                       v-model="campaignName"
                       type="text"
                       placeholder="VD: Đăng menu sáng các nhóm chợ"
-                      class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-sky-500"
+                      class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-emerald-500"
                     />
                   </div>
                   <div>
                     <label class="mb-1 block text-[11px] text-slate-400">Kiểu lịch</label>
                     <select
                       v-model="recurringType"
-                      class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-sky-500"
+                      class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-emerald-500"
                     >
                       <option value="daily">Lặp hàng ngày theo khung giờ</option>
                       <option value="weekly">Lặp theo thứ trong tuần</option>
-                      <option value="interval">Lặp định kỳ mỗi X phút</option>
+                      <option value="interval">Lặp định kỳ mỗi X phút / giờ</option>
                       <option value="once_multi">Hẹn 1 lần (nhiều nhóm có giãn cách)</option>
                     </select>
                   </div>
                 </div>
 
-                <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                  <div v-if="recurringType === 'daily' || recurringType === 'weekly'">
-                    <label class="mb-1 block text-[11px] text-slate-400">Giờ đăng (VN UTC+7)</label>
+                <!-- Time Slot Configuration for Daily / Weekly -->
+                <div
+                  v-if="recurringType === 'daily' || recurringType === 'weekly'"
+                  class="space-y-2.5 rounded-xl border border-slate-800 bg-slate-950/60 p-3.5"
+                >
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <label class="text-[11px] font-semibold text-slate-200">
+                      Khung giờ đăng trong ngày (VN UTC+7)
+                      <span v-if="recurringEffectiveTimeSlots.length > 0" class="font-normal text-emerald-300">
+                        ({{ recurringEffectiveTimeSlots.length }} khung giờ/ngày)
+                      </span>
+                    </label>
+                    <div class="inline-flex rounded-lg bg-slate-900 p-0.5 text-[10.5px] font-semibold ring-1 ring-slate-800">
+                      <button
+                        type="button"
+                        class="rounded-md px-2.5 py-1 transition"
+                        :class="
+                          recurringSlotMode === 'single'
+                            ? 'bg-slate-800 text-white shadow'
+                            : 'text-slate-400 hover:text-slate-200'
+                        "
+                        @click="recurringSlotMode = 'single'"
+                      >
+                        1 khung giờ
+                      </button>
+                      <button
+                        type="button"
+                        class="inline-flex items-center gap-1 rounded-md px-2.5 py-1 transition"
+                        :class="
+                          recurringSlotMode === 'interval_slots'
+                            ? 'bg-emerald-500/20 text-emerald-200 ring-1 ring-inset ring-emerald-500/40'
+                            : 'text-slate-400 hover:text-slate-200'
+                        "
+                        @click="recurringSlotMode = 'interval_slots'"
+                      >
+                        <Timer class="h-3 w-3" />
+                        <span>1 giờ gốc + Lặp định kỳ</span>
+                      </button>
+                      <button
+                        type="button"
+                        class="rounded-md px-2.5 py-1 transition"
+                        :class="
+                          recurringSlotMode === 'multi'
+                            ? 'bg-emerald-500/20 text-emerald-200 ring-1 ring-inset ring-emerald-500/40'
+                            : 'text-slate-400 hover:text-slate-200'
+                        "
+                        @click="recurringSlotMode = 'multi'"
+                      >
+                        Chọn nhiều giờ
+                      </button>
+                    </div>
+                  </div>
+
+                  <!-- Daily/Weekly Slot Option 1: Single Time -->
+                  <div v-if="recurringSlotMode === 'single'" class="max-w-xs">
                     <input
                       v-model="timeOfDay"
                       type="time"
-                      class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-sky-500"
-                    />
-                  </div>
-                  <div v-else-if="recurringType === 'interval'">
-                    <label class="mb-1 block text-[11px] text-slate-400">Lặp lại mỗi (phút)</label>
-                    <input
-                      v-model.number="intervalMinutes"
-                      type="number"
-                      min="5"
-                      class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-sky-500"
-                    />
-                  </div>
-                  <div v-else>
-                    <label class="mb-1 block text-[11px] text-slate-400">Ngày & Giờ chạy</label>
-                    <input
-                      v-model="onceMultiDateTime"
-                      type="datetime-local"
-                      class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-sky-500"
+                      class="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-slate-100 outline-none focus:border-emerald-500"
                     />
                   </div>
 
-                  <div>
-                    <label class="mb-1 block text-[11px] text-slate-400">Giãn cách tối thiểu (giây)</label>
-                    <input
-                      v-model.number="delayMinSec"
-                      type="number"
-                      min="2"
-                      class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-sky-500"
-                    />
+                  <!-- Daily/Weekly Slot Option 2: 1 Start Time + Repeat Every X -->
+                  <div v-else-if="recurringSlotMode === 'interval_slots'" class="space-y-2.5">
+                    <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                      <div>
+                        <label class="mb-1 block text-[11px] text-slate-400">Khung giờ bắt đầu</label>
+                        <input
+                          v-model="recurringSlotStartTime"
+                          type="time"
+                          class="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-slate-100 outline-none focus:border-emerald-500"
+                        />
+                      </div>
+                      <div>
+                        <label class="mb-1 block text-[11px] text-slate-400">Lặp lại sau mỗi</label>
+                        <div class="flex items-center gap-1.5">
+                          <input
+                            v-model.number="recurringSlotRepeatValue"
+                            type="number"
+                            :min="recurringSlotRepeatUnit === 'hours' ? 1 : 5"
+                            :max="recurringSlotRepeatUnit === 'hours' ? 24 : 1440"
+                            class="w-full min-w-0 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 font-mono text-slate-100 outline-none focus:border-emerald-500"
+                          />
+                          <select
+                            v-model="recurringSlotRepeatUnit"
+                            class="shrink-0 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-100 outline-none focus:border-emerald-500"
+                          >
+                            <option value="minutes">phút</option>
+                            <option value="hours">giờ</option>
+                          </select>
+                        </div>
+                      </div>
+                      <div>
+                        <label class="mb-1 block text-[11px] text-slate-400">Đến giờ (trong ngày)</label>
+                        <input
+                          v-model="recurringSlotEndTime"
+                          type="time"
+                          class="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-slate-100 outline-none focus:border-emerald-500"
+                        />
+                      </div>
+                    </div>
+
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      <span class="mr-0.5 text-[11px] text-slate-400">Lặp nhanh:</span>
+                      <button
+                        v-for="sp in intervalStepPresets"
+                        :key="sp.label"
+                        type="button"
+                        class="rounded-lg border px-2 py-0.5 text-[11px] font-medium transition"
+                        :class="
+                          recurringSlotRepeatValue === sp.value && recurringSlotRepeatUnit === sp.unit
+                            ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-200'
+                            : 'border-slate-800 bg-slate-900 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                        "
+                        @click="recurringSlotRepeatValue = sp.value; recurringSlotRepeatUnit = sp.unit"
+                      >
+                        {{ sp.label }}
+                      </button>
+                    </div>
+
+                    <div class="border-t border-slate-800/80 pt-2">
+                      <p
+                        v-if="recurringSlotGeneratedTimes.length === 0"
+                        class="flex items-center gap-1.5 text-[11px] text-amber-300"
+                      >
+                        <AlertCircle class="h-3.5 w-3.5 shrink-0" />
+                        <span>Giờ kết thúc phải lớn hơn hoặc bằng Khung giờ bắt đầu.</span>
+                      </p>
+                      <div v-else class="flex flex-wrap gap-1">
+                        <span
+                          v-for="tm in recurringSlotGeneratedTimes"
+                          :key="tm"
+                          class="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-emerald-200"
+                        >
+                          {{ tm }}
+                        </span>
+                      </div>
+                    </div>
                   </div>
-                  <div>
-                    <label class="mb-1 block text-[11px] text-slate-400">Giãn cách tối đa (giây)</label>
-                    <input
-                      v-model.number="delayMaxSec"
-                      type="number"
-                      min="2"
-                      class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-sky-500"
-                    />
+
+                  <!-- Daily/Weekly Slot Option 3: Manual Multi Times -->
+                  <div v-else class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex flex-wrap gap-1.5">
+                      <button
+                        v-for="t in batchPresetTimes"
+                        :key="t"
+                        type="button"
+                        class="rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition"
+                        :class="
+                          recurringMultiTimes.includes(t)
+                            ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-200'
+                            : 'border-slate-800 bg-slate-900 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                        "
+                        @click="toggleRecurringMultiTime(t)"
+                      >
+                        {{ t }}
+                      </button>
+                      <button
+                        v-for="ct in recurringMultiTimes.filter((x) => !(batchPresetTimes as readonly string[]).includes(x))"
+                        :key="ct"
+                        type="button"
+                        class="inline-flex items-center gap-1 rounded-lg border border-indigo-400/60 bg-indigo-500/20 px-2.5 py-1 text-[11px] font-semibold text-indigo-200"
+                        @click="toggleRecurringMultiTime(ct)"
+                      >
+                        <span>{{ ct }}</span>
+                        <X class="h-3 w-3" />
+                      </button>
+                    </div>
+                    <div class="flex items-center gap-1.5">
+                      <input
+                        v-model="customRecurringTime"
+                        type="time"
+                        class="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-100 outline-none focus:border-emerald-500"
+                      />
+                      <button
+                        type="button"
+                        class="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 ring-1 ring-emerald-500/30 transition hover:bg-emerald-500/25"
+                        @click="addCustomRecurringTime"
+                      >
+                        <Plus class="h-3 w-3" />
+                        <span>Thêm giờ</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
 
+                <!-- Weekly Day Selector -->
                 <div v-if="recurringType === 'weekly'">
                   <label class="mb-1.5 block text-[11px] text-slate-400">Chọn các ngày trong tuần</label>
                   <div class="flex flex-wrap gap-1.5">
@@ -1765,13 +3780,198 @@ function loadTemplate(tpl: PostTemplateDoc) {
                       class="rounded-lg px-3 py-1.5 font-semibold transition"
                       :class="
                         daysOfWeek.includes(d.val)
-                          ? 'bg-sky-500 text-white shadow-sm shadow-sky-500/20'
+                          ? 'bg-emerald-500 text-white shadow-sm shadow-emerald-500/20'
                           : 'bg-slate-800 text-slate-400 hover:text-white'
                       "
                       @click="toggleDay(d.val)"
                     >
                       {{ d.label }}
                     </button>
+                  </div>
+                </div>
+
+                <!-- Interval Mode Config -->
+                <div
+                  v-if="recurringType === 'interval'"
+                  class="space-y-2.5 rounded-xl border border-slate-800 bg-slate-950/60 p-3.5"
+                >
+                  <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label class="mb-1 block text-[11px] text-slate-400">
+                        Khung giờ bắt đầu gốc (tuỳ chọn — bỏ trống = chạy ngay sau 1 chu kỳ)
+                      </label>
+                      <div class="flex items-center gap-1.5">
+                        <input
+                          v-model="recurringIntervalStartTime"
+                          type="time"
+                          class="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-slate-100 outline-none focus:border-emerald-500"
+                        />
+                        <button
+                          v-if="recurringIntervalStartTime"
+                          type="button"
+                          class="rounded-lg border border-slate-700 px-2 py-1.5 text-[11px] text-slate-400 hover:text-white"
+                          title="Xoá giờ bắt đầu"
+                          @click="recurringIntervalStartTime = ''"
+                        >
+                          <X class="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                    <div>
+                      <label class="mb-1 block text-[11px] text-slate-400">Lặp lại sau mỗi</label>
+                      <div class="flex items-center gap-1.5">
+                        <input
+                          v-model.number="recurringIntervalValue"
+                          type="number"
+                          :min="recurringIntervalUnit === 'hours' ? 1 : 5"
+                          class="w-full min-w-0 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 font-mono text-slate-100 outline-none focus:border-emerald-500"
+                        />
+                        <select
+                          v-model="recurringIntervalUnit"
+                          class="shrink-0 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-100 outline-none focus:border-emerald-500"
+                        >
+                          <option value="minutes">phút</option>
+                          <option value="hours">giờ</option>
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <span class="mr-0.5 text-[11px] text-slate-400">Lặp nhanh:</span>
+                    <button
+                      v-for="sp in intervalStepPresets"
+                      :key="sp.label"
+                      type="button"
+                      class="rounded-lg border px-2 py-0.5 text-[11px] font-medium transition"
+                      :class="
+                        recurringIntervalValue === sp.value && recurringIntervalUnit === sp.unit
+                          ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-200'
+                          : 'border-slate-800 bg-slate-900 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                      "
+                      @click="recurringIntervalValue = sp.value; recurringIntervalUnit = sp.unit"
+                    >
+                      {{ sp.label }}
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Once Multi DateTime -->
+                <div v-if="recurringType === 'once_multi'">
+                  <label class="mb-1 block text-[11px] text-slate-400">Ngày &amp; Giờ chạy</label>
+                  <input
+                    v-model="onceMultiDateTime"
+                    type="datetime-local"
+                    class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-emerald-500"
+                  />
+                </div>
+
+                <!-- Date Range (Từ ngày -> Tới ngày) for Recurring Modes -->
+                <div
+                  v-if="recurringType !== 'once_multi'"
+                  class="space-y-2.5 rounded-xl border border-slate-800 bg-slate-950/60 p-3.5"
+                >
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <label class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-200">
+                      <CalendarRange class="h-3.5 w-3.5 text-emerald-400" />
+                      <span>Khoảng ngày áp dụng (Từ ngày → Tới ngày)</span>
+                    </label>
+                    <span class="text-[10.5px] text-emerald-300/90">
+                      <template v-if="recurringEndDate">
+                        {{ formatYmdVN(recurringStartDate) }} → {{ formatYmdVN(recurringEndDate) }}
+                        ({{ diffDaysInclusive(recurringStartDate || todayLocalDateInput(), recurringEndDate) }} ngày)
+                      </template>
+                      <template v-else>
+                        Từ {{ formatYmdVN(recurringStartDate) || 'hôm nay' }} · Lặp liên tục
+                      </template>
+                    </span>
+                  </div>
+
+                  <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label class="mb-1 block text-[11px] text-slate-400">Từ ngày</label>
+                      <input
+                        :value="recurringStartDate"
+                        type="date"
+                        class="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-slate-100 outline-none focus:border-emerald-500"
+                        @input="onRecurringStartDateChange(($event.target as HTMLInputElement).value)"
+                      />
+                    </div>
+                    <div>
+                      <label class="mb-1 block text-[11px] text-slate-400">
+                        Tới ngày (bỏ trống = lặp không giới hạn)
+                      </label>
+                      <div class="flex items-center gap-1.5">
+                        <input
+                          :value="recurringEndDate"
+                          :min="recurringStartDate || undefined"
+                          type="date"
+                          class="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-slate-100 outline-none focus:border-emerald-500"
+                          @input="onRecurringEndDateChange(($event.target as HTMLInputElement).value)"
+                        />
+                        <button
+                          v-if="recurringEndDate"
+                          type="button"
+                          class="rounded-lg border border-slate-700 px-2 py-1.5 text-[11px] text-slate-400 hover:text-white"
+                          title="Bỏ giới hạn ngày kết thúc"
+                          @click="recurringEndDate = ''"
+                        >
+                          <X class="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <span class="mr-0.5 text-[11px] text-slate-400">Chọn nhanh:</span>
+                    <button
+                      type="button"
+                      class="rounded-lg border px-2.5 py-1 text-[11px] font-medium transition"
+                      :class="
+                        !recurringEndDate
+                          ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-300'
+                          : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200'
+                      "
+                      @click="applyRecurringEndDaysPreset(null)"
+                    >
+                      Không giới hạn
+                    </button>
+                    <button
+                      v-for="dp in batchDayPresets.slice(1)"
+                      :key="dp.days"
+                      type="button"
+                      class="rounded-lg border px-2.5 py-1 text-[11px] font-medium transition"
+                      :class="
+                        recurringEndDate &&
+                        diffDaysInclusive(recurringStartDate || todayLocalDateInput(), recurringEndDate) === dp.days
+                          ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-300'
+                          : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200'
+                      "
+                      @click="applyRecurringEndDaysPreset(dp.days)"
+                    >
+                      {{ dp.label }}
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Multi-group Delay Pacing -->
+                <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label class="mb-1 block text-[11px] text-slate-400">Giãn cách giữa các nhóm — tối thiểu (giây)</label>
+                    <input
+                      v-model.number="delayMinSec"
+                      type="number"
+                      min="2"
+                      class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                  <div>
+                    <label class="mb-1 block text-[11px] text-slate-400">Giãn cách giữa các nhóm — tối đa (giây)</label>
+                    <input
+                      v-model.number="delayMaxSec"
+                      type="number"
+                      min="2"
+                      class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-emerald-500"
+                    />
                   </div>
                 </div>
               </div>
@@ -1844,7 +4044,7 @@ function loadTemplate(tpl: PostTemplateDoc) {
                 <p class="flex items-start gap-1.5 text-[11px] leading-relaxed text-slate-400">
                   <Info class="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-400" />
                   <span>
-                    Khi đăng tới <b class="text-slate-200">{{ targets.length }} đích</b>, hệ thống sẽ chờ ngẫu nhiên từ
+                    Khi đăng tới <b class="text-slate-200">{{ activeTargetCountForEstimate }} đích</b>, hệ thống sẽ chờ ngẫu nhiên từ
                     <b class="text-amber-300">{{ nowDelayMinSec }}–{{ Math.max(nowDelayMinSec, nowDelayMaxSec) }} giây</b> sau mỗi nhóm để tránh bị Telegram đánh dấu spam.
                   </span>
                 </p>
@@ -1964,15 +4164,41 @@ function loadTemplate(tpl: PostTemplateDoc) {
 
           <!-- Tab 2: Templates Library -->
           <div v-else class="flex min-h-0 flex-1 flex-col">
-            <div class="border-b border-slate-800 p-3">
+            <div class="space-y-2 border-b border-slate-800 p-3">
               <div class="relative">
                 <Search class="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
                 <input
                   v-model="templateSearch"
                   type="text"
-                  placeholder="Tìm kiếm bài mẫu..."
+                  placeholder="Tìm kiếm bài mẫu / kịch bản..."
                   class="w-full rounded-xl border border-slate-800 bg-slate-950/90 py-2 pr-3 pl-8 text-xs text-slate-100 placeholder-slate-500 outline-none focus:border-sky-500"
                 />
+              </div>
+              <div v-if="editingAccount" class="flex items-center gap-1 text-[10.5px] font-semibold">
+                <button
+                  type="button"
+                  class="rounded-lg px-2 py-1 transition"
+                  :class="
+                    templateFilterScope === 'all'
+                      ? 'bg-slate-800 text-white'
+                      : 'text-slate-400 hover:text-slate-200'
+                  "
+                  @click="templateFilterScope = 'all'"
+                >
+                  Tất cả
+                </button>
+                <button
+                  type="button"
+                  class="rounded-lg px-2 py-1 transition"
+                  :class="
+                    templateFilterScope === 'account'
+                      ? 'bg-emerald-500/20 text-emerald-300'
+                      : 'text-slate-400 hover:text-slate-200'
+                  "
+                  @click="templateFilterScope = 'account'"
+                >
+                  Riêng {{ editingAccount.nick }}
+                </button>
               </div>
             </div>
 
@@ -1983,7 +4209,7 @@ function loadTemplate(tpl: PostTemplateDoc) {
               >
                 <FileText class="mx-auto mb-2 h-7 w-7 opacity-40" />
                 <p class="font-medium text-slate-400">Chưa có bài mẫu nào</p>
-                <p class="mt-1">Bấm <b>Lưu mẫu</b> ở thanh trên để lưu bài dùng lại nhiều lần.</p>
+                <p class="mt-1">Bấm <b>Lưu mẫu</b> ở thanh trên để lưu bài hoặc bộ kịch bản dùng lại.</p>
               </div>
 
               <div
@@ -1993,7 +4219,21 @@ function loadTemplate(tpl: PostTemplateDoc) {
               >
                 <div class="flex items-start justify-between gap-2">
                   <div class="min-w-0 flex-1">
-                    <p class="truncate font-semibold text-slate-100">{{ tpl.title }}</p>
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      <p class="truncate font-semibold text-slate-100">{{ tpl.title }}</p>
+                      <span
+                        v-if="tpl.scriptPosts && tpl.scriptPosts.length > 1"
+                        class="rounded-full bg-fuchsia-500/15 px-1.5 py-0.5 text-[9.5px] font-bold text-fuchsia-300"
+                      >
+                        {{ tpl.scriptPosts.length }} bài
+                      </span>
+                      <span
+                        v-if="tpl.accountId"
+                        class="rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-emerald-300"
+                      >
+                        {{ accountsStore.getAccountById(tpl.accountId)?.nick || tpl.accountId }}
+                      </span>
+                    </div>
                     <p class="mt-0.5 text-[10px] text-slate-400">
                       {{ tpl.category }} · {{ tpl.attachments?.length || 0 }} media
                     </p>
@@ -2001,11 +4241,20 @@ function loadTemplate(tpl: PostTemplateDoc) {
                   <div class="flex shrink-0 items-center gap-1">
                     <button
                       type="button"
-                      class="flex items-center gap-1 rounded-lg bg-sky-500/15 px-2.5 py-1 text-[11px] font-semibold text-sky-300 transition hover:bg-sky-500/25"
-                      @click="loadTemplate(tpl)"
+                      class="flex items-center gap-1 rounded-lg bg-sky-500/15 px-2 py-1 text-[11px] font-semibold text-sky-300 transition hover:bg-sky-500/25"
+                      title="Nạp thay thế khung soạn hiện tại"
+                      @click="loadTemplate(tpl, false)"
                     >
                       <Check class="h-3 w-3" />
                       <span>Dùng</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="rounded-lg border border-slate-800 bg-slate-900 p-1 text-slate-300 transition hover:border-fuchsia-500/50 hover:text-fuchsia-300"
+                      title="Thêm mẫu này thành bài mới trong kịch bản hiện tại"
+                      @click="loadTemplate(tpl, true)"
+                    >
+                      <Plus class="h-3.5 w-3.5" />
                     </button>
                     <button
                       type="button"
@@ -2185,18 +4434,23 @@ function loadTemplate(tpl: PostTemplateDoc) {
           :disabled="submitting || isOverLimit"
           class="flex items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-bold text-white shadow-lg transition disabled:opacity-45"
           :class="
-            dispatchMode === 'recurring_campaign'
-              ? 'bg-emerald-500 shadow-emerald-500/20 hover:bg-emerald-400'
-              : dispatchMode === 'now'
-                ? 'bg-amber-500 text-slate-950 shadow-amber-500/20 hover:bg-amber-400'
-                : 'bg-sky-500 shadow-sky-500/20 hover:bg-sky-400'
+            submitButtonMode === 'mixed'
+              ? 'bg-indigo-500 shadow-indigo-500/20 hover:bg-indigo-400'
+              : submitButtonMode === 'recurring'
+                ? 'bg-emerald-500 shadow-emerald-500/20 hover:bg-emerald-400'
+                : submitButtonMode === 'now'
+                  ? 'bg-amber-500 text-slate-950 shadow-amber-500/20 hover:bg-amber-400'
+                  : 'bg-sky-500 shadow-sky-500/20 hover:bg-sky-400'
           "
           @click="handleSubmit"
         >
           <Loader2 v-if="submitting" class="h-4 w-4 animate-spin" />
-          <CalendarClock v-else-if="dispatchMode !== 'now'" class="h-4 w-4" />
+          <CalendarClock v-else-if="submitButtonMode !== 'now'" class="h-4 w-4" />
           <Send v-else class="h-4 w-4" />
-          <span v-if="dispatchMode === 'now'">
+          <span v-if="submitButtonMode === 'mixed'">
+            Thực thi theo kịch bản từng nick ({{ uniqueAccountCount }} nick)
+          </span>
+          <span v-else-if="submitButtonMode === 'now'">
             {{
               nowSendProgress
                 ? nowSendProgress.waitingSec > 0
@@ -2205,18 +4459,18 @@ function loadTemplate(tpl: PostTemplateDoc) {
                 : `Đăng ngay${targets.length > 0 ? ` (${targets.length})` : ''}`
             }}
           </span>
-          <span v-else-if="dispatchMode === 'native_schedule' && nativeSubMode === 'batch'">
+          <span v-else-if="submitButtonMode === 'native_batch'">
             {{
               batchProgress
                 ? `Đang đẩy ${batchProgress.done}/${batchProgress.total}...`
                 : `Đẩy ${totalBatchNativeJobs || generatedBatchSlots.length} lịch lên Telegram`
             }}
           </span>
-          <span v-else-if="dispatchMode === 'native_schedule'">
+          <span v-else-if="submitButtonMode === 'native_single'">
             Đẩy lịch lên Telegram{{ targets.length > 0 ? ` (${targets.length})` : '' }}
           </span>
           <span v-else>
-            Lưu & Kích hoạt lịch{{ targets.length > 0 ? ` (${targets.length})` : '' }}
+            Lưu &amp; Kích hoạt lịch{{ targets.length > 0 ? ` (${targets.length})` : '' }}
           </span>
         </button>
       </footer>

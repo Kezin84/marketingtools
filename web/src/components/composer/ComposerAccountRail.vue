@@ -17,6 +17,10 @@ import type { CampaignTarget } from '@/types';
 const props = defineProps<{
   selectedAccountId: string;
   targets: CampaignTarget[];
+  scriptBadgeByAccount?: Record<
+    string,
+    { postsCount: number; scriptsCount: number }
+  >;
 }>();
 
 const emit = defineEmits<{
@@ -275,9 +279,33 @@ function handleDragEnd() {
 
         <template v-if="!compact">
           <div class="min-w-0 flex-1">
-            <p class="truncate text-xs font-semibold leading-tight">
-              {{ acc.nick }}
-            </p>
+            <div class="flex items-center gap-1.5">
+              <p class="truncate text-xs font-semibold leading-tight">
+                {{ acc.nick }}
+              </p>
+              <span
+                v-if="scriptBadgeByAccount?.[acc.id]"
+                class="shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-bold"
+                :class="
+                  scriptBadgeByAccount[acc.id].scriptsCount > 0
+                    ? 'bg-violet-500/20 text-violet-300'
+                    : 'bg-emerald-500/20 text-emerald-300'
+                "
+                :title="
+                  scriptBadgeByAccount[acc.id].scriptsCount > 0
+                    ? `${scriptBadgeByAccount[acc.id].scriptsCount} kịch bản (nhóm + lịch) đã lưu cho nick này`
+                    : `Đã soạn riêng (${scriptBadgeByAccount[acc.id].postsCount} bài)`
+                "
+              >
+                {{
+                  scriptBadgeByAccount[acc.id].scriptsCount > 0
+                    ? `${scriptBadgeByAccount[acc.id].scriptsCount} KB`
+                    : scriptBadgeByAccount[acc.id].postsCount > 1
+                      ? `${scriptBadgeByAccount[acc.id].postsCount} bài`
+                      : 'Riêng'
+                }}
+              </span>
+            </div>
             <p class="mt-0.5 truncate text-[10px] text-slate-400">
               <span v-if="acc.username">@{{ acc.username }}</span>
               <span v-else>{{ acc.status === 'online' ? 'Online' : 'Offline' }}</span>

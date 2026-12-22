@@ -1,43 +1,60 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
   CalendarClock,
   Check,
+  Heart,
   Inbox,
   Layers,
+  LayoutGrid,
   PenSquare,
   Radar,
   Repeat,
+  Send,
   Settings,
+  Sparkles,
   Users,
+  Workflow,
   X,
 } from 'lucide-vue-next';
 import TelegramAvatar from '@/components/common/TelegramAvatar.vue';
 import { useAccountsStore } from '@/stores/accounts';
+import { useBulkDmStore } from '@/stores/bulkDm';
 import { useInboxStore } from '@/stores/inbox';
 import { useMobileAccountStore } from '@/stores/mobileAccount';
 import { useMonitorStore } from '@/stores/monitor';
+import { usePlaybooksStore } from '@/stores/playbooks';
 import { useSchedulesStore } from '@/stores/schedules';
+import { useSeedingStore } from '@/stores/seeding';
+import { useStoriesStore } from '@/stores/stories';
 
 const route = useRoute();
 const router = useRouter();
 const accountsStore = useAccountsStore();
+const bulkDmStore = useBulkDmStore();
 const inboxStore = useInboxStore();
 const monitorStore = useMonitorStore();
+const playbooksStore = usePlaybooksStore();
 const schedulesStore = useSchedulesStore();
+const seedingStore = useSeedingStore();
+const storiesStore = useStoriesStore();
 const mobileAcc = useMobileAccountStore();
 
-type SwitcherContext = 'inbox' | 'composer' | 'scheduler' | 'other';
+const moreSheetOpen = ref(false);
+
+type SwitcherContext = 'inbox' | 'outreach' | 'composer' | 'scheduler' | 'other';
 
 const currentContext = computed<SwitcherContext>(() => {
   if (route.path.startsWith('/inbox')) return 'inbox';
+  if (route.path.startsWith('/outreach')) return 'outreach';
   if (route.path.startsWith('/composer')) return 'composer';
   if (route.path.startsWith('/scheduler')) return 'scheduler';
   return 'other';
 });
 
 const activeAccountId = computed<string>(() => {
+  if (currentContext.value === 'outreach') return mobileAcc.outreachAccountId || '__multi__';
   if (currentContext.value === 'composer') return mobileAcc.composerAccountId;
   if (currentContext.value === 'scheduler') return mobileAcc.schedulerAccountId;
   return mobileAcc.inboxAccountId || 'all';
@@ -45,7 +62,7 @@ const activeAccountId = computed<string>(() => {
 
 const activeAccount = computed(() => {
   const id = activeAccountId.value;
-  if (!id || id === 'all' || id === '__selected__') return null;
+  if (!id || id === 'all' || id === '__selected__' || id === '__multi__') return null;
   return accountsStore.getAccountById(id) || null;
 });
 
@@ -59,6 +76,7 @@ const nativeCountByAccount = computed<Record<string, number>>(() => {
 
 const switcherLabel = computed(() => {
   if (activeAccount.value) return activeAccount.value.nick;
+  if (currentContext.value === 'outreach') return 'Đa nick';
   if (currentContext.value === 'composer') return 'Đã chọn';
   if (currentContext.value === 'scheduler') return 'Lịch lặp';
   return 'Tất cả';
@@ -66,6 +84,10 @@ const switcherLabel = computed(() => {
 
 const switcherBadge = computed<number | null>(() => {
   const id = activeAccountId.value;
+  if (currentContext.value === 'outreach') {
+    if (!id || id === '__multi__') return bulkDmStore.runningCount || null;
+    return bulkDmStore.runningCountByAccount[id] || null;
+  }
   if (currentContext.value === 'composer') {
     if (id === '__selected__') return mobileAcc.composerTargetCountTotal || null;
     return id ? mobileAcc.composerTargetCountByAccount[id] || null : null;
@@ -79,6 +101,7 @@ const switcherBadge = computed<number | null>(() => {
 });
 
 const switcherBadgeColor = computed(() => {
+  if (currentContext.value === 'outreach') return 'bg-emerald-500';
   if (currentContext.value === 'composer') return 'bg-sky-500';
   if (currentContext.value === 'scheduler') {
     return activeAccountId.value === 'all' ? 'bg-emerald-500' : 'bg-sky-500';
@@ -87,6 +110,7 @@ const switcherBadgeColor = computed(() => {
 });
 
 const sheetTitle = computed(() => {
+  if (currentContext.value === 'outreach') return 'Chọn tài khoản · Chào khách DM';
   if (currentContext.value === 'composer') return 'Chọn tài khoản · Soạn bài';
   if (currentContext.value === 'scheduler') return 'Chọn tài khoản · Lịch hẹn';
   if (currentContext.value === 'inbox') return 'Chọn tài khoản · Hộp thư';
@@ -94,6 +118,9 @@ const sheetTitle = computed(() => {
 });
 
 const sheetSubtitle = computed(() => {
+  if (currentContext.value === 'outreach') {
+    return `${bulkDmStore.runningCount} chiến dịch đang chạy · ${accountsStore.onlineAccounts.length}/${accountsStore.orderedAccounts.length} nick online`;
+  }
   if (currentContext.value === 'composer') {
     return `Đã tích chọn ${mobileAcc.composerTargetCountTotal} nhóm đích`;
   }
@@ -103,36 +130,80 @@ const sheetSubtitle = computed(() => {
   return `${accountsStore.onlineAccounts.length}/${accountsStore.orderedAccounts.length} nick online · ${inboxStore.totalUnread} tin chưa đọc`;
 });
 
-const navItems = computed(() => [
+const primaryNavItems = computed(() => [
   {
     to: '/inbox',
     label: 'Hộp thư',
     icon: Inbox,
     badge: inboxStore.totalUnread > 0 ? inboxStore.totalUnread : null,
+    badgeColor: 'bg-red-500 text-white',
+  },
+  {
+    to: '/outreach',
+    label: 'DM list',
+    icon: Send,
+    badge: bulkDmStore.runningCount > 0 ? bulkDmStore.runningCount : null,
+    badgeColor: 'bg-emerald-500 text-slate-950',
+  },
+  {
+    to: '/stories',
+    label: 'Story',
+    icon: Sparkles,
+    badge: storiesStore.runningCount > 0 ? storiesStore.runningCount : null,
+    badgeColor: 'bg-emerald-500 text-slate-950',
+  },
+  {
+    to: '/playbooks',
+    label: 'Kịch bản',
+    icon: Workflow,
+    badge: playbooksStore.attentionCount > 0 ? playbooksStore.attentionCount : null,
+    badgeColor:
+      playbooksStore.awaitingApprovalCount > 0
+        ? 'bg-amber-400 text-slate-950'
+        : 'bg-emerald-500 text-slate-950',
+  },
+]);
+
+const moreNavItems = computed(() => [
+  {
+    to: '/seeding',
+    label: 'Tương tác link',
+    desc: 'Reaction & Comment vào link Telegram',
+    icon: Heart,
+    badge: seedingStore.runningCount > 0 ? seedingStore.runningCount : null,
+    badgeColor: 'bg-emerald-500 text-slate-950',
   },
   {
     to: '/monitor',
-    label: 'Lọc KW',
+    label: 'Lọc từ khoá',
+    desc: 'Bắt khách tìm sản phẩm trong nhóm',
     icon: Radar,
     badge: monitorStore.unreadCount > 0 ? monitorStore.unreadCount : null,
+    badgeColor: 'bg-red-500 text-white',
   },
   {
     to: '/composer',
-    label: 'Soạn bài',
+    label: 'Soạn & Đăng bài',
+    desc: 'Đăng đồng loạt vào nhiều nhóm',
     icon: PenSquare,
     badge: null,
+    badgeColor: '',
   },
   {
     to: '/scheduler',
-    label: 'Lịch hẹn',
+    label: 'Lịch hẹn bài',
+    desc: 'Lịch đăng tự động lặp lại',
     icon: CalendarClock,
     badge: null,
+    badgeColor: '',
   },
   {
     to: '/accounts',
     label: 'Tài khoản',
+    desc: `${accountsStore.onlineAccounts.length}/${accountsStore.accounts.length} nick online`,
     icon: Users,
     badge: null,
+    badgeColor: '',
     statusDot: accountsStore.firestoreQuotaExceeded
       ? 'bg-rose-500'
       : accountsStore.isWorkerOnline
@@ -142,13 +213,32 @@ const navItems = computed(() => [
   {
     to: '/settings',
     label: 'Cài đặt',
+    desc: 'Âm thanh, giao diện & cấu hình',
     icon: Settings,
     badge: null,
+    badgeColor: '',
   },
 ]);
 
+const isMoreRouteActive = computed(() =>
+  moreNavItems.value.some((item) => route.path.startsWith(item.to))
+);
+
+const moreBadgeTotal = computed(
+  () => monitorStore.unreadCount + seedingStore.runningCount
+);
+
+function navigateFromMore(to: string) {
+  moreSheetOpen.value = false;
+  void router.push(to);
+}
+
 function handlePickSpecialTop() {
   mobileAcc.sheetOpen = false;
+  if (currentContext.value === 'outreach') {
+    mobileAcc.pickOutreachAccount('__multi__');
+    return;
+  }
   if (currentContext.value === 'composer') {
     mobileAcc.pickComposerAccount('__selected__');
     return;
@@ -165,6 +255,10 @@ function handlePickSpecialTop() {
 
 function handlePickAccount(accountId: string) {
   mobileAcc.sheetOpen = false;
+  if (currentContext.value === 'outreach') {
+    mobileAcc.pickOutreachAccount(accountId);
+    return;
+  }
   if (currentContext.value === 'composer') {
     mobileAcc.pickComposerAccount(accountId);
     return;
@@ -180,6 +274,10 @@ function handlePickAccount(accountId: string) {
 }
 
 function getRowBadge(accountId: string): { value: number; colorClass: string } | null {
+  if (currentContext.value === 'outreach') {
+    const c = bulkDmStore.runningCountByAccount[accountId] || 0;
+    return c > 0 ? { value: c, colorClass: 'bg-emerald-500 text-slate-950' } : null;
+  }
   if (currentContext.value === 'composer') {
     const c = mobileAcc.composerTargetCountByAccount[accountId] || 0;
     return c > 0 ? { value: c, colorClass: 'bg-sky-500 text-white' } : null;
@@ -199,11 +297,11 @@ function getRowBadge(accountId: string): { value: number; colorClass: string } |
     class="z-30 shrink-0 border-t border-slate-800/90 bg-slate-900/95 backdrop-blur-md lg:hidden"
     style="padding-bottom: env(safe-area-inset-bottom)"
   >
-    <div class="grid h-15 grid-cols-7 items-center px-0.5">
+    <div class="grid h-15 grid-cols-6 items-center px-1">
       <!-- Slot #1 (First): Active Account Avatar Switcher -->
       <button
         type="button"
-        class="relative flex h-full min-w-0 flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[10px] font-semibold transition active:bg-slate-800/70"
+        class="relative flex h-full min-w-0 flex-col items-center justify-center gap-0.5 rounded-xl px-0.5 text-[10px] font-semibold transition active:bg-slate-800/70"
         :class="mobileAcc.sheetOpen ? 'text-sky-300' : 'text-sky-300'"
         :title="`Đang chọn: ${switcherLabel} — Nhấn để đổi tài khoản`"
         @click="mobileAcc.sheetOpen = true"
@@ -237,12 +335,13 @@ function getRowBadge(accountId: string): { value: number; colorClass: string } |
             v-else
             class="flex h-7 w-7 items-center justify-center rounded-full text-white shadow ring-2 ring-offset-1 ring-offset-slate-900"
             :class="
-              currentContext === 'scheduler'
+              currentContext === 'scheduler' || currentContext === 'outreach'
                 ? 'bg-gradient-to-br from-emerald-500 to-teal-600 ring-emerald-400/80'
                 : 'bg-gradient-to-br from-sky-500 to-indigo-600 ring-sky-400/80'
             "
           >
-            <Check v-if="currentContext === 'composer'" class="h-3.5 w-3.5" />
+            <Send v-if="currentContext === 'outreach'" class="h-3.5 w-3.5" />
+            <Check v-else-if="currentContext === 'composer'" class="h-3.5 w-3.5" />
             <Repeat v-else-if="currentContext === 'scheduler'" class="h-3.5 w-3.5" />
             <Layers v-else class="h-3.5 w-3.5" />
           </span>
@@ -259,9 +358,9 @@ function getRowBadge(accountId: string): { value: number; colorClass: string } |
         <span class="w-full truncate text-center leading-tight">{{ switcherLabel }}</span>
       </button>
 
-      <!-- Slots #2..#6: 5 Main App Tabs -->
+      <!-- Primary App Tabs -->
       <RouterLink
-        v-for="item in navItems"
+        v-for="item in primaryNavItems"
         :key="item.to"
         :to="item.to"
         class="relative flex h-full min-w-0 flex-col items-center justify-center gap-0.5 rounded-xl px-0.5 text-[10px] font-medium transition-colors"
@@ -272,23 +371,130 @@ function getRowBadge(accountId: string): { value: number; colorClass: string } |
         "
       >
         <span class="relative flex items-center justify-center">
-          <component :is="item.icon" class="h-5 w-5" />
+          <component :is="item.icon" class="h-4.5 w-4.5" />
           <span
             v-if="item.badge"
-            class="absolute -top-1.5 -right-2.5 flex min-w-[17px] items-center justify-center rounded-full bg-red-500 px-1 py-[1px] text-[9px] font-bold leading-none text-white ring-2 ring-slate-900"
+            class="absolute -top-1.5 -right-2 flex min-w-[16px] items-center justify-center rounded-full px-1 py-[1px] text-[8.5px] font-bold leading-none ring-2 ring-slate-900"
+            :class="item.badgeColor || 'bg-red-500 text-white'"
           >
             {{ item.badge > 99 ? '99+' : item.badge }}
           </span>
-          <span
-            v-else-if="item.statusDot"
-            class="absolute -top-0.5 -right-1 h-2 w-2 rounded-full ring-2 ring-slate-900"
-            :class="item.statusDot"
-          />
         </span>
         <span class="w-full truncate text-center leading-tight">{{ item.label }}</span>
       </RouterLink>
+
+      <!-- More Drawer Trigger -->
+      <button
+        type="button"
+        class="relative flex h-full min-w-0 flex-col items-center justify-center gap-0.5 rounded-xl px-0.5 text-[10px] font-medium transition-colors"
+        :class="
+          moreSheetOpen || isMoreRouteActive
+            ? 'text-sky-400'
+            : 'text-slate-400 active:bg-slate-800/60 active:text-slate-200'
+        "
+        @click="moreSheetOpen = true"
+      >
+        <span class="relative flex items-center justify-center">
+          <LayoutGrid class="h-4.5 w-4.5" />
+          <span
+            v-if="moreBadgeTotal > 0"
+            class="absolute -top-1.5 -right-2 flex min-w-[16px] items-center justify-center rounded-full bg-red-500 px-1 py-[1px] text-[8.5px] font-bold leading-none text-white ring-2 ring-slate-900"
+          >
+            {{ moreBadgeTotal > 99 ? '99+' : moreBadgeTotal }}
+          </span>
+          <span
+            v-else
+            class="absolute -top-0.5 -right-1 h-2 w-2 rounded-full ring-2 ring-slate-900"
+            :class="
+              accountsStore.firestoreQuotaExceeded
+                ? 'bg-rose-500'
+                : accountsStore.isWorkerOnline
+                  ? 'bg-emerald-400'
+                  : 'bg-amber-400'
+            "
+          />
+        </span>
+        <span class="w-full truncate text-center leading-tight">Thêm</span>
+      </button>
     </div>
   </nav>
+
+  <!-- More Navigation Bottom Sheet -->
+  <Teleport to="body">
+    <div
+      v-if="moreSheetOpen"
+      class="fixed inset-0 z-50 flex items-end bg-black/65 backdrop-blur-xs lg:hidden"
+      @click.self="moreSheetOpen = false"
+    >
+      <div
+        class="flex max-h-[82dvh] w-full flex-col rounded-t-3xl border-t border-slate-700/80 bg-slate-900 shadow-2xl"
+        style="padding-bottom: max(0.85rem, env(safe-area-inset-bottom))"
+      >
+        <div class="mx-auto mt-2.5 mb-2 h-1 w-10 shrink-0 rounded-full bg-slate-700" />
+        <div class="flex shrink-0 items-center justify-between gap-2 border-b border-slate-800 px-4 pb-3">
+          <div>
+            <h3 class="text-sm font-bold text-white">Công cụ khác</h3>
+            <p class="mt-0.5 text-[11px] text-slate-400">
+              Worker {{ accountsStore.isWorkerOnline ? 'Online' : 'Offline' }} ·
+              {{ accountsStore.onlineAccounts.length }}/{{ accountsStore.accounts.length }} nick online
+            </p>
+          </div>
+          <button
+            type="button"
+            class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-800 text-slate-300 active:bg-slate-700"
+            @click="moreSheetOpen = false"
+          >
+            <X class="h-4 w-4" />
+          </button>
+        </div>
+        <div class="grid grid-cols-2 gap-2 overflow-y-auto p-3.5">
+          <button
+            v-for="item in moreNavItems"
+            :key="item.to"
+            type="button"
+            class="relative flex items-start gap-2.5 rounded-2xl border p-3 text-left transition active:scale-[0.98]"
+            :class="
+              route.path.startsWith(item.to)
+                ? 'border-sky-500/40 bg-sky-500/15 text-sky-200'
+                : 'border-slate-800 bg-slate-950/70 text-slate-200 active:bg-slate-800/80'
+            "
+            @click="navigateFromMore(item.to)"
+          >
+            <span
+              class="relative mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl"
+              :class="
+                route.path.startsWith(item.to)
+                  ? 'bg-sky-500/20 text-sky-300'
+                  : 'bg-slate-800 text-slate-300'
+              "
+            >
+              <component :is="item.icon" class="h-4 w-4" />
+              <span
+                v-if="item.statusDot"
+                class="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-slate-900"
+                :class="item.statusDot"
+              />
+            </span>
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center justify-between gap-1">
+                <p class="truncate text-xs font-bold">{{ item.label }}</p>
+                <span
+                  v-if="item.badge"
+                  class="shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none"
+                  :class="item.badgeColor || 'bg-red-500 text-white'"
+                >
+                  {{ item.badge > 99 ? '99+' : item.badge }}
+                </span>
+              </div>
+              <p class="mt-0.5 line-clamp-2 text-[10.5px] leading-snug text-slate-400">
+                {{ item.desc }}
+              </p>
+            </div>
+          </button>
+        </div>
+      </div>
+    </div>
+  </Teleport>
 
   <!-- Account Picker Bottom Sheet (Teleported to body to avoid nav stacking context clipping) -->
   <Teleport to="body">
@@ -321,11 +527,12 @@ function getRowBadge(accountId: string): { value: number; colorClass: string } |
 
         <!-- Scrollable Account List -->
         <div class="flex-1 space-y-1 overflow-y-auto px-3 py-2.5">
-          <!-- Special Top Option (All / Selected / Recurring) -->
+          <!-- Special Top Option (All / Selected / Recurring / Multi-nick Outreach) -->
           <button
             type="button"
             class="flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition"
             :class="
+              (currentContext === 'outreach' && activeAccountId === '__multi__') ||
               (currentContext === 'composer' && activeAccountId === '__selected__') ||
               (currentContext === 'scheduler' && activeAccountId === 'all') ||
               ((currentContext === 'inbox' || currentContext === 'other') &&
@@ -338,12 +545,13 @@ function getRowBadge(accountId: string): { value: number; colorClass: string } |
             <div
               class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white shadow"
               :class="
-                currentContext === 'scheduler'
+                currentContext === 'scheduler' || currentContext === 'outreach'
                   ? 'bg-gradient-to-br from-emerald-500 to-teal-600'
                   : 'bg-gradient-to-br from-sky-500 to-indigo-600'
               "
             >
-              <Check v-if="currentContext === 'composer'" class="h-5 w-5" />
+              <Send v-if="currentContext === 'outreach'" class="h-5 w-5" />
+              <Check v-else-if="currentContext === 'composer'" class="h-5 w-5" />
               <Repeat v-else-if="currentContext === 'scheduler'" class="h-5 w-5" />
               <Layers v-else class="h-5 w-5" />
             </div>
@@ -351,27 +559,37 @@ function getRowBadge(accountId: string): { value: number; colorClass: string } |
             <div class="min-w-0 flex-1">
               <p class="truncate text-sm font-bold text-white">
                 {{
-                  currentContext === 'composer'
-                    ? 'Đích đã chọn'
-                    : currentContext === 'scheduler'
-                      ? 'Tất cả lịch lặp'
-                      : 'Tất cả tài khoản'
+                  currentContext === 'outreach'
+                    ? 'Tổng quan & Chia đa nick'
+                    : currentContext === 'composer'
+                      ? 'Đích đã chọn'
+                      : currentContext === 'scheduler'
+                        ? 'Tất cả lịch lặp'
+                        : 'Tất cả tài khoản'
                 }}
               </p>
               <p class="truncate text-xs text-slate-400">
                 {{
-                  currentContext === 'composer'
-                    ? 'Xem toàn bộ nhóm/kênh đã tích chọn'
-                    : currentContext === 'scheduler'
-                      ? 'Chiến dịch lặp hàng ngày, tuần, đa nhóm'
-                      : `${accountsStore.orderedAccounts.length} tài khoản Telegram`
+                  currentContext === 'outreach'
+                    ? 'Xem mọi chiến dịch hoặc chia 1 list cho nhiều nick'
+                    : currentContext === 'composer'
+                      ? 'Xem toàn bộ nhóm/kênh đã tích chọn'
+                      : currentContext === 'scheduler'
+                        ? 'Chiến dịch lặp hàng ngày, tuần, đa nhóm'
+                        : `${accountsStore.orderedAccounts.length} tài khoản Telegram`
                 }}
               </p>
             </div>
 
             <div class="flex shrink-0 items-center gap-2">
               <span
-                v-if="currentContext === 'composer' && mobileAcc.composerTargetCountTotal > 0"
+                v-if="currentContext === 'outreach' && bulkDmStore.runningCount > 0"
+                class="rounded-full bg-emerald-500 px-2 py-0.5 text-[11px] font-bold text-slate-950"
+              >
+                {{ bulkDmStore.runningCount }}
+              </span>
+              <span
+                v-else-if="currentContext === 'composer' && mobileAcc.composerTargetCountTotal > 0"
                 class="rounded-full bg-sky-500 px-2 py-0.5 text-[11px] font-bold text-white"
               >
                 {{ mobileAcc.composerTargetCountTotal }}
@@ -394,6 +612,7 @@ function getRowBadge(accountId: string): { value: number; colorClass: string } |
 
               <Check
                 v-if="
+                  (currentContext === 'outreach' && activeAccountId === '__multi__') ||
                   (currentContext === 'composer' && activeAccountId === '__selected__') ||
                   (currentContext === 'scheduler' && activeAccountId === 'all') ||
                   ((currentContext === 'inbox' || currentContext === 'other') &&

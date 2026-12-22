@@ -140,6 +140,46 @@ export function attachInboxListener(accountId: string, client: TelegramClient): 
     },
     new Raw({ types: [Api.UpdateMessageReactions] })
   );
+
+  // Realtime Telegram Channel post views listener for non-archived (Main) chats
+  client.addEventHandler(
+    async (update: Api.TypeUpdate) => {
+      try {
+        if (
+          !(update instanceof Api.UpdateChannelMessageViews) ||
+          !update.channelId ||
+          !update.id ||
+          typeof update.views !== 'number'
+        ) {
+          return;
+        }
+        const chatId = `-100${update.channelId.toString()}`;
+        const meta = getCachedDialogMeta(accountId, chatId);
+        if (meta?.archived || isFirestoreQuotaExceeded()) return;
+        // Only persist live view ticks if this chat was opened recently or is watched (keeps Firestore writes lean)
+        if (!meta?.watchInbox && !isChatRecentlyOpened(accountId, chatId)) return;
+
+        const convId = `${accountId}__${chatId}`;
+        await getDb()
+          .collection('conversations')
+          .doc(convId)
+          .collection('messages')
+          .doc(String(update.id))
+          .set({ views: update.views }, { merge: true });
+      } catch (err) {
+        if (isQuotaError(err)) markFirestoreQuotaExceeded();
+      }
+    },
+    new Raw({ types: [Api.UpdateChannelMessageViews] })
+  );
+}
+
+function extractMessageViews(msg: Api.Message): number | null {
+  return typeof msg.views === 'number' && msg.views > 0 ? msg.views : null;
+}
+
+function extractMessageForwards(msg: Api.Message): number | null {
+  return typeof msg.forwards === 'number' && msg.forwards > 0 ? msg.forwards : null;
 }
 
 async function handleIncomingMessage(
@@ -332,6 +372,8 @@ async function handleIncomingMessage(
         replyToMsgId,
         replyPreview,
         reactions: extractMessageReactions(msg.reactions),
+        ...(extractMessageViews(msg) !== null ? { views: extractMessageViews(msg) } : {}),
+        ...(extractMessageForwards(msg) !== null ? { forwards: extractMessageForwards(msg) } : {}),
         triggerReason,
         createdAt: timestampMs,
       },
@@ -519,6 +561,8 @@ export async function fetchChatHistoryToFirestore(
       };
     }
 
+    const views = extractMessageViews(m);
+    const forwards = extractMessageForwards(m);
     const msgDoc = {
       id: String(m.id),
       telegramMsgId: m.id,
@@ -537,6 +581,8 @@ export async function fetchChatHistoryToFirestore(
       replyToMsgId,
       replyPreview: null,
       reactions: extractMessageReactions(m.reactions),
+      ...(views !== null ? { views } : {}),
+      ...(forwards !== null ? { forwards } : {}),
       createdAt,
     };
     collectedMessages.push(msgDoc);
@@ -651,6 +697,8 @@ export async function fetchOlderChatMessages(
     const replyToMsgId =
       m.replyTo instanceof Api.MessageReplyHeader ? m.replyTo.replyToMsgId ?? null : null;
 
+    const views = extractMessageViews(m);
+    const forwards = extractMessageForwards(m);
     collectedMessages.push({
       id: String(m.id),
       telegramMsgId: m.id,
@@ -669,6 +717,8 @@ export async function fetchOlderChatMessages(
       replyToMsgId,
       replyPreview: null,
       reactions: extractMessageReactions(m.reactions),
+      ...(views !== null ? { views } : {}),
+      ...(forwards !== null ? { forwards } : {}),
       createdAt,
     });
   }
@@ -693,6 +743,14 @@ export async function recordOutgoingMessagesToFirestore(params: {
   replyToMsgId?: number | null;
   replyPreview?: string | null;
   createdAtMs?: number;
+  chatMeta?: {
+    chatTitle?: string;
+    chatUsername?: string | null;
+    chatType?: 'private' | 'group' | 'supergroup' | 'channel';
+    category?: 'dm' | 'mention_reply' | 'group';
+    hasPhoto?: boolean;
+    archived?: boolean;
+  };
 }): Promise<void> {
   const { accountId, chatId, messageIds, text, html } = params;
   if (!messageIds || messageIds.length === 0) return;
@@ -733,6 +791,7 @@ export async function recordOutgoingMessagesToFirestore(params: {
         groupedId: params.groupedId ?? null,
         replyToMsgId: isPrimary ? params.replyToMsgId ?? null : null,
         replyPreview: isPrimary ? params.replyPreview ?? null : null,
+        ...(params.chatMeta?.chatType === 'channel' ? { views: 1 } : {}),
         triggerReason: 'outgoing',
         createdAt: createdAt + idx,
       },
@@ -754,6 +813,7 @@ export async function recordOutgoingMessagesToFirestore(params: {
 
   if (isFirestoreQuotaExceeded()) return;
 
+  const chatMeta = params.chatMeta;
   batch.set(
     convRef,
     {
@@ -762,6 +822,12 @@ export async function recordOutgoingMessagesToFirestore(params: {
       accountNick,
       accountColor,
       chatId,
+      ...(chatMeta?.chatTitle ? { chatTitle: chatMeta.chatTitle } : {}),
+      ...(chatMeta?.chatUsername !== undefined ? { chatUsername: chatMeta.chatUsername } : {}),
+      ...(chatMeta?.chatType ? { chatType: chatMeta.chatType } : {}),
+      ...(chatMeta?.category ? { category: chatMeta.category } : {}),
+      ...(chatMeta?.hasPhoto !== undefined ? { hasPhoto: chatMeta.hasPhoto } : {}),
+      ...(chatMeta?.archived !== undefined ? { archived: chatMeta.archived } : {}),
       lastMessageText: snippet,
       lastMessageSender: accountNick,
       lastMessageOut: true,

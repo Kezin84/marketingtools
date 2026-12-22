@@ -1,19 +1,24 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import {
+  AlertTriangle,
   Archive,
   ArrowLeft,
   Check,
   CheckCheck,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Clock,
   Hash,
+  ListPlus,
+  Loader2,
   PanelLeftClose,
   Pin,
   RefreshCw,
   Search,
   Trash2,
+  Upload,
   Users,
   X,
 } from 'lucide-vue-next';
@@ -24,10 +29,12 @@ import { useLayoutStore } from '@/stores/layout';
 import { useToastStore } from '@/stores/toast';
 import type { CampaignTarget, DialogDoc, ForumTopicInfo } from '@/types';
 import { dispatchWorkerCommand } from '@/utils/commands';
+import { parseBulkTargetText } from '@/utils/targetParser';
 
 const props = defineProps<{
   selectedAccountId: string;
   targets: CampaignTarget[];
+  embedded?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -47,6 +54,117 @@ const folderView = ref<'main' | 'archived' | 'all'>('main');
 const typeFilter = ref<'all' | 'selected' | 'group' | 'channel' | 'forum' | 'private'>('all');
 const expandedForumIds = ref<Record<string, boolean>>({});
 const syncing = ref(false);
+
+// Paste list of @username / t.me links directly into Composer targets
+const showPasteListModal = ref(false);
+const pasteListText = ref('');
+const pasteFileInputRef = ref<HTMLInputElement | null>(null);
+const resolvingPasteList = ref(false);
+const pasteResolveFailures = ref<Array<{ raw: string; error: string }>>([]);
+
+const parsedPasteList = computed(() =>
+  parseBulkTargetText(pasteListText.value, { allowTopics: true })
+);
+
+function openPasteListModal() {
+  pasteResolveFailures.value = [];
+  showPasteListModal.value = true;
+}
+
+async function handlePasteFileUpload(ev: Event) {
+  const input = ev.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+  try {
+    const content = (await file.text()).replace(/^\uFEFF/, '').trim();
+    if (!content) return;
+    pasteListText.value = pasteListText.value.trim()
+      ? `${pasteListText.value.trim()}\n${content}`
+      : content;
+  } catch (err) {
+    toast.error(`Không đọc được file: ${(err as Error).message}`);
+  }
+}
+
+async function handleResolveAndAddPasteList() {
+  if (!activeAccount.value) return;
+  const items = parsedPasteList.value.valid;
+  if (items.length === 0) {
+    toast.error('Chưa có @username hoặc link công khai hợp lệ nào.');
+    return;
+  }
+
+  resolvingPasteList.value = true;
+  pasteResolveFailures.value = [];
+  try {
+    const accId = activeAccount.value.id;
+    const dialogByUsername = new Map<string, DialogDoc>();
+    for (const d of rawAccountDialogs.value) {
+      if (d.username) {
+        dialogByUsername.set(d.username.replace(/^@+/, '').toLowerCase(), d);
+      }
+    }
+
+    const toAdd: CampaignTarget[] = [];
+    const needRemote: Array<{ raw: string; username: string; topMsgId: number | null }> = [];
+
+    for (const entry of items) {
+      const localMatch = dialogByUsername.get(entry.username.toLowerCase());
+      if (localMatch) {
+        const matchedTopic =
+          entry.topMsgId && localMatch.isForum
+            ? localMatch.topics.find((t) => t.id === entry.topMsgId)
+            : null;
+        toAdd.push({
+          accountId: accId,
+          chatId: localMatch.id,
+          chatTitle: localMatch.title,
+          topMsgId: entry.topMsgId ?? null,
+          topicTitle: matchedTopic?.title || (entry.topMsgId ? `Topic #${entry.topMsgId}` : null),
+        });
+      } else {
+        needRemote.push({
+          raw: entry.rawInput,
+          username: entry.username,
+          topMsgId: entry.topMsgId,
+        });
+      }
+    }
+
+    if (needRemote.length > 0) {
+      const res = await dispatchWorkerCommand<{
+        resolved?: CampaignTarget[];
+        failed?: Array<{ raw: string; error: string }>;
+      }>(
+        'resolve_composer_targets',
+        { items: needRemote },
+        accId,
+        Math.max(30_000, needRemote.length * 3000)
+      );
+      if (Array.isArray(res.resolved)) {
+        toAdd.push(...res.resolved);
+      }
+      if (Array.isArray(res.failed)) {
+        pasteResolveFailures.value = res.failed;
+      }
+    }
+
+    if (toAdd.length > 0) {
+      emit('add-targets', toAdd);
+      toast.success(`Đã thêm ${toAdd.length} đích từ danh sách vào bài đăng.`);
+    }
+
+    if (pasteResolveFailures.value.length === 0) {
+      pasteListText.value = '';
+      showPasteListModal.value = false;
+    }
+  } catch (err) {
+    toast.error((err as Error).message);
+  } finally {
+    resolvingPasteList.value = false;
+  }
+}
 
 const isSelectedOverview = computed(() => props.selectedAccountId === '__selected__');
 
@@ -256,7 +374,7 @@ async function syncCurrentAccountDialogs() {
       <div class="flex items-center justify-between gap-1.5">
         <div class="flex min-w-0 items-center gap-1.5">
           <button
-            v-if="layoutStore.accountRailHidden"
+            v-if="!embedded && layoutStore.accountRailHidden"
             type="button"
             class="hidden h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-slate-700/80 bg-slate-900 text-slate-300 transition hover:border-sky-500/40 hover:bg-sky-500/15 hover:text-sky-300 lg:inline-flex"
             title="Mở lại cột tài khoản"
@@ -300,6 +418,16 @@ async function syncCurrentAccountDialogs() {
           </template>
           <template v-else>
             <button
+              v-if="activeAccount"
+              type="button"
+              class="flex items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-900 px-2 py-1 text-[11px] font-medium text-slate-300 transition hover:border-emerald-500/40 hover:bg-emerald-500/10 hover:text-emerald-300"
+              title="Dán danh sách @username hoặc link t.me để thêm nhanh vào đích gửi"
+              @click="openPasteListModal"
+            >
+              <ListPlus class="h-3.5 w-3.5" />
+              <span>Dán list</span>
+            </button>
+            <button
               v-if="filteredDialogs.length > 0"
               type="button"
               class="flex items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-900 px-2 py-1 text-[11px] font-medium text-slate-300 transition hover:border-sky-500/40 hover:bg-sky-500/10 hover:text-sky-300"
@@ -329,6 +457,7 @@ async function syncCurrentAccountDialogs() {
             </button>
           </template>
           <button
+            v-if="!embedded"
             type="button"
             class="hidden h-7 w-7 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-800 hover:text-white lg:inline-flex"
             title="Đóng cột chọn nhóm đích để mở rộng khung soạn"
@@ -693,5 +822,133 @@ async function syncCurrentAccountDialogs() {
         </div>
       </div>
     </div>
+
+    <!-- Modal: Paste list of @username / t.me links into Composer targets -->
+    <Teleport to="body">
+      <div
+        v-if="showPasteListModal && activeAccount"
+        class="fixed inset-0 z-[65] flex items-end justify-center bg-black/70 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+        @click.self="!resolvingPasteList && (showPasteListModal = false)"
+      >
+        <div class="flex max-h-[88dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl border border-slate-700/90 bg-slate-900 shadow-2xl sm:rounded-2xl">
+          <div class="flex shrink-0 items-center justify-between gap-2 border-b border-slate-800 px-4 py-3">
+            <div class="flex min-w-0 items-center gap-2">
+              <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400 ring-1 ring-emerald-500/30">
+                <ListPlus class="h-4 w-4" />
+              </div>
+              <div class="min-w-0">
+                <h3 class="truncate text-sm font-bold text-white">
+                  Dán danh sách Username / Link
+                </h3>
+                <p class="truncate text-[11px] text-slate-400">
+                  Thêm đích cho tài khoản {{ activeAccount.nick }}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              :disabled="resolvingPasteList"
+              class="flex h-8 w-8 items-center justify-center rounded-xl text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-40"
+              @click="showPasteListModal = false"
+            >
+              <X class="h-4 w-4" />
+            </button>
+          </div>
+
+          <div class="flex-1 space-y-3 overflow-y-auto p-4 text-xs">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[11px] font-semibold text-slate-300">
+                Hỗ trợ @username, t.me/username, t.me/nhom/topicId
+              </span>
+              <input
+                ref="pasteFileInputRef"
+                type="file"
+                accept=".txt,.csv,text/plain,text/csv"
+                class="hidden"
+                @change="handlePasteFileUpload"
+              />
+              <button
+                type="button"
+                :disabled="resolvingPasteList"
+                class="inline-flex items-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/10 px-2.5 py-1 text-[11px] font-semibold text-sky-300 hover:bg-sky-500/20 disabled:opacity-40"
+                @click="pasteFileInputRef?.click()"
+              >
+                <Upload class="h-3.5 w-3.5" />
+                <span>Tải .txt/.csv</span>
+              </button>
+            </div>
+
+            <textarea
+              v-model="pasteListText"
+              :disabled="resolvingPasteList"
+              rows="6"
+              placeholder="Mỗi dòng 1 mục:&#10;@username_khach&#10;https://t.me/nhom_cong_khai&#10;https://t.me/forum_abc/12"
+              class="w-full resize-y rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs leading-relaxed text-slate-100 placeholder-slate-500 outline-none focus:border-sky-500"
+            />
+
+            <div v-if="pasteListText.trim()" class="flex flex-wrap items-center gap-2 text-[11px]">
+              <span class="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 font-semibold text-emerald-300">
+                <CheckCircle2 class="h-3 w-3" />
+                <span>Hợp lệ: {{ parsedPasteList.valid.length }}</span>
+              </span>
+              <span
+                v-if="parsedPasteList.duplicates.length > 0"
+                class="rounded-full bg-slate-800 px-2.5 py-0.5 text-slate-300"
+              >
+                Lọc trùng: {{ parsedPasteList.duplicates.length }}
+              </span>
+              <span
+                v-if="parsedPasteList.invalid.length > 0"
+                class="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2.5 py-0.5 font-semibold text-rose-300"
+              >
+                <AlertTriangle class="h-3 w-3" />
+                <span>Không hợp lệ: {{ parsedPasteList.invalid.length }}</span>
+              </span>
+            </div>
+
+            <div
+              v-if="pasteResolveFailures.length > 0"
+              class="max-h-36 space-y-1 overflow-y-auto rounded-xl border border-rose-500/30 bg-rose-500/10 p-2.5 text-[11px]"
+            >
+              <p class="font-semibold text-rose-200">
+                Một số dòng không tra cứu được ({{ pasteResolveFailures.length }}):
+              </p>
+              <div
+                v-for="(fail, idx) in pasteResolveFailures"
+                :key="idx"
+                class="flex items-start justify-between gap-2 text-rose-200/90"
+              >
+                <span class="truncate font-mono">{{ fail.raw }}</span>
+                <span class="shrink-0 text-[10.5px]">{{ fail.error }}</span>
+              </div>
+            </div>
+          </div>
+
+          <div
+            class="flex shrink-0 items-center justify-end gap-2 border-t border-slate-800 bg-slate-900/95 px-4 py-3"
+            style="padding-bottom: max(0.75rem, env(safe-area-inset-bottom))"
+          >
+            <button
+              type="button"
+              :disabled="resolvingPasteList"
+              class="rounded-xl border border-slate-700 px-3.5 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800 disabled:opacity-40"
+              @click="showPasteListModal = false"
+            >
+              Đóng
+            </button>
+            <button
+              type="button"
+              :disabled="resolvingPasteList || parsedPasteList.valid.length === 0"
+              class="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 shadow transition hover:bg-emerald-400 disabled:opacity-45"
+              @click="handleResolveAndAddPasteList"
+            >
+              <Loader2 v-if="resolvingPasteList" class="h-3.5 w-3.5 animate-spin" />
+              <Check v-else class="h-3.5 w-3.5" />
+              <span>Thêm {{ parsedPasteList.valid.length }} đích</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>

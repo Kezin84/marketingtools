@@ -134,6 +134,16 @@ export interface CampaignTarget {
   topicTitle?: string | null;
 }
 
+export interface PostScriptItem {
+  id: string;
+  label?: string;
+  html: string;
+  attachments: MediaAttachment[];
+  linkPreview: boolean;
+  silent: boolean;
+  invertMedia: boolean;
+}
+
 export interface ScheduledCampaignDoc {
   id: string;
   name: string;
@@ -144,13 +154,24 @@ export interface ScheduledCampaignDoc {
   linkPreview: boolean;
   silent: boolean;
   invertMedia: boolean;
+  /** Optional multi-post content script rotated across runs */
+  scriptPosts?: PostScriptItem[];
+  scriptRotationMode?: 'round_robin' | 'random';
+  /** Cursor index for round_robin rotation */
+  scriptNextIndex?: number;
   targets: CampaignTarget[];
   /** HH:mm in timezone (default Asia/Ho_Chi_Minh) for daily/weekly */
   timeOfDay?: string;
+  /** Multiple daily HH:mm slots for daily/weekly (falls back to [timeOfDay]) */
+  timeSlots?: string[];
   /** 0 (Sun) - 6 (Sat) for weekly */
   daysOfWeek?: number[];
   /** Interval minutes for interval mode */
   intervalMinutes?: number;
+  /** Optional inclusive start date YYYY-MM-DD in campaign timezone */
+  startDate?: string | null;
+  /** Optional inclusive end date YYYY-MM-DD in campaign timezone (auto-stops after endDate) */
+  endDate?: string | null;
   /** Timezone IANA string, default Asia/Ho_Chi_Minh */
   timezone: string;
   /** Random natural delay range between multiple targets */
@@ -362,6 +383,530 @@ export interface CrmReminderDoc {
   updatedAt: number;
 }
 
+export type BulkDmRecipientStatus =
+  | 'pending'
+  | 'sending'
+  | 'sent'
+  | 'failed'
+  | 'skipped';
+
+export type BulkDmErrorCode =
+  | 'PEER_FLOOD'
+  | 'FLOOD_WAIT'
+  | 'PRIVACY_RESTRICTED'
+  | 'PAYMENT_REQUIRED'
+  | 'NOT_FOUND'
+  | 'USER_DEACTIVATED'
+  | 'NOT_A_USER'
+  | 'ACCOUNT_OFFLINE'
+  | 'FORBIDDEN'
+  | 'VALIDATION'
+  | 'UNKNOWN';
+
+export interface BulkDmMessageVariant {
+  id: string;
+  label: string;
+  html: string;
+  attachments: MediaAttachment[];
+  linkPreview: boolean;
+  silent: boolean;
+  invertMedia: boolean;
+}
+
+export interface BulkDmRecipientItem {
+  id: string;
+  rawInput: string;
+  normalizedTarget: string;
+  username: string;
+  customName?: string | null;
+  resolvedChatId?: string | null;
+  resolvedName?: string | null;
+  resolvedUsername?: string | null;
+  resolvedHasPhoto?: boolean;
+  sentAccountId?: string | null;
+  sentAccountNick?: string | null;
+  sentAccountColor?: string | null;
+  variantIndex?: number | null;
+  messageIds?: number[];
+  convId?: string | null;
+  status: BulkDmRecipientStatus;
+  errorCode?: BulkDmErrorCode | null;
+  errorMessage?: string | null;
+  skipReason?: string | null;
+  sentAt?: number | null;
+  updatedAt: number;
+}
+
+export interface BulkDmAccountState {
+  accountId: string;
+  status: 'ready' | 'flood_wait' | 'peer_flood' | 'offline' | 'capped';
+  sentCount: number;
+  failedCount: number;
+  floodWaitUntil?: number | null;
+  lastError?: string | null;
+}
+
+export interface BulkDmCampaignDoc {
+  id: string;
+  name: string;
+  mode: 'single' | 'multi';
+  ownerAccountId: string;
+  accountIds: string[];
+  status: 'running' | 'paused' | 'completed' | 'stopped';
+  variants: BulkDmMessageVariant[];
+  variantStrategy: 'round_robin' | 'random';
+  delayMinSec: number;
+  delayMaxSec: number;
+  maxPerAccount: number;
+  simulateTyping: boolean;
+  skipExistingInbox: boolean;
+  skipPreviouslySent: boolean;
+  skipBlacklist: boolean;
+  autoCrmTagIds: string[];
+  recipients: BulkDmRecipientItem[];
+  accountStates: Record<string, BulkDmAccountState>;
+  activeRecipientId?: string | null;
+  waitingUntil?: number | null;
+  waitingReason?: string | null;
+  lastEventText?: string | null;
+  createdAt: number;
+  startedAt?: number | null;
+  finishedAt?: number | null;
+  updatedAt: number;
+}
+
+export interface BulkDmSentRecord {
+  targetKey: string;
+  username: string;
+  chatId?: string | null;
+  accountId: string;
+  campaignId: string;
+  sentAt: number;
+}
+
+/* ==================== STORIES ==================== */
+
+export type StoryPrivacyMode = 'all' | 'contacts' | 'close_friends';
+export type StoryContentMode = 'shared' | 'pool' | 'per_account';
+export type StoryPoolStrategy = 'round_robin' | 'random';
+
+export interface StoryAccountOverride {
+  media?: MediaAttachment | null;
+  captionHtml?: string | null;
+  ctaUrl?: string | null;
+}
+
+export interface StoryCapabilityInfo {
+  accountId: string;
+  isPremium: boolean;
+  canSend: boolean;
+  countRemains: number;
+  maxCaptionLength: number;
+  error?: string | null;
+  checkedAt: number;
+}
+
+export interface ActiveStoryItem {
+  accountId: string;
+  storyId: number;
+  date: number;
+  expireDate: number;
+  caption: string;
+  html: string;
+  pinned: boolean;
+  noforwards: boolean;
+  privacyMode: StoryPrivacyMode;
+  mediaKind: 'photo' | 'video' | 'other';
+  viewsCount: number;
+  reactionsCount: number;
+  forwardsCount: number;
+}
+
+export interface StoryViewerItem {
+  userId: string;
+  name: string;
+  username: string | null;
+  hasPhoto: boolean;
+  viewedAt: number;
+  reaction?: string | null;
+}
+
+export interface StoryBatchAccountItem {
+  accountId: string;
+  accountNick: string;
+  accountColor: string;
+  isPremium: boolean;
+  status: 'pending' | 'sending' | 'sent' | 'failed' | 'skipped';
+  storyId?: number | null;
+  assignedMedia?: MediaAttachment | null;
+  assignedCaptionHtml?: string | null;
+  assignedCtaUrl?: string | null;
+  usedMediaName?: string | null;
+  renderedCaption?: string | null;
+  error?: string | null;
+  sentAt?: number | null;
+  updatedAt: number;
+}
+
+export interface StoryBatchDoc {
+  id: string;
+  name: string;
+  status: 'running' | 'paused' | 'completed' | 'stopped';
+  accountIds: string[];
+  contentMode?: StoryContentMode;
+  media: MediaAttachment;
+  mediaPool?: MediaAttachment[];
+  poolStrategy?: StoryPoolStrategy;
+  perAccountContent?: Record<string, StoryAccountOverride>;
+  captionHtml: string;
+  privacyMode: StoryPrivacyMode;
+  periodHours: 6 | 12 | 24 | 48;
+  pinned: boolean;
+  noforwards: boolean;
+  ctaUrl?: string | null;
+  delayMinSec: number;
+  delayMaxSec: number;
+  shuffleAccounts: boolean;
+  items: StoryBatchAccountItem[];
+  activeAccountId?: string | null;
+  waitingUntil?: number | null;
+  waitingReason?: string | null;
+  lastEventText?: string | null;
+  createdAt: number;
+  startedAt?: number | null;
+  finishedAt?: number | null;
+  updatedAt: number;
+}
+
+export interface StoryScheduleDoc {
+  id: string;
+  name: string;
+  enabled: boolean;
+  mode: 'once' | 'daily' | 'weekly' | 'interval';
+  accountIds: string[];
+  contentMode?: StoryContentMode;
+  media: MediaAttachment;
+  mediaPool?: MediaAttachment[];
+  poolStrategy?: StoryPoolStrategy;
+  perAccountContent?: Record<string, StoryAccountOverride>;
+  captionHtml: string;
+  privacyMode: StoryPrivacyMode;
+  periodHours: 6 | 12 | 24 | 48;
+  pinned: boolean;
+  noforwards: boolean;
+  ctaUrl?: string | null;
+  delayMinSec: number;
+  delayMaxSec: number;
+  shuffleAccounts: boolean;
+  timeOfDay?: string;
+  daysOfWeek?: number[];
+  intervalMinutes?: number;
+  timezone: string;
+  nextRunAt: number | null;
+  lastRunAt?: number | null;
+  lastRunSummary?: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/* ==================== SEEDING / LINK INTERACTION ==================== */
+
+export type SeedingActionMode = 'react' | 'comment' | 'both';
+export type SeedingReactionStrategy = 'fixed' | 'random' | 'round_robin';
+export type SeedingCommentStrategy = 'unique_round_robin' | 'random';
+
+export interface ParsedTelegramLink {
+  rawUrl: string;
+  kind: 'public_post' | 'private_post' | 'public_latest' | 'invite_latest' | 'story';
+  username?: string;
+  channelId?: string;
+  inviteHash?: string;
+  topicId?: number | null;
+  msgId?: number;
+  storyId?: number;
+  label: string;
+}
+
+export interface SeedingAccountItem {
+  accountId: string;
+  accountNick: string;
+  accountColor: string;
+  status: 'pending' | 'running' | 'done' | 'failed' | 'skipped';
+  joinedChat?: boolean;
+  reactedEmoji?: string | null;
+  commentText?: string | null;
+  commentMsgId?: number | null;
+  error?: string | null;
+  doneAt?: number | null;
+  updatedAt: number;
+}
+
+export interface SeedingCampaignDoc {
+  id: string;
+  name: string;
+  status: 'running' | 'paused' | 'completed' | 'stopped';
+  linkUrl: string;
+  inviteLink?: string | null;
+  parsedLink: ParsedTelegramLink;
+  accountIds: string[];
+  actionMode: SeedingActionMode;
+  reactionEmojis: string[];
+  reactionStrategy: SeedingReactionStrategy;
+  comments: string[];
+  commentStrategy: SeedingCommentStrategy;
+  autoJoin: boolean;
+  simulateTyping: boolean;
+  delayMinSec: number;
+  delayMaxSec: number;
+  shuffleAccounts: boolean;
+  items: SeedingAccountItem[];
+  activeAccountId?: string | null;
+  waitingUntil?: number | null;
+  waitingReason?: string | null;
+  lastEventText?: string | null;
+  createdAt: number;
+  startedAt?: number | null;
+  finishedAt?: number | null;
+  updatedAt: number;
+}
+
+/* ==================== PLAYBOOKS / WORKFLOWS ==================== */
+
+export type PlaybookStepType =
+  | 'health_check'
+  | 'update_profile'
+  | 'post_story'
+  | 'post_group'
+  | 'seeding_link'
+  | 'warm_up'
+  | 'wait'
+  | 'manual_sop';
+
+export type PlaybookStepExecutionMode = 'auto' | 'manual';
+
+export type PlaybookStepAccountScopeMode = 'all' | 'include' | 'exclude';
+
+export type PostContentMode = 'shared' | 'per_account';
+
+export interface PostAccountOverride {
+  html?: string;
+  attachments?: MediaAttachment[];
+  linkPreview?: boolean;
+  silent?: boolean;
+  invertMedia?: boolean;
+  scriptPosts?: PostScriptItem[];
+  scriptRotationMode?: 'round_robin' | 'random';
+  dispatchMode?: 'now' | 'native_schedule' | 'recurring_campaign';
+  nativeSubMode?: 'single' | 'batch';
+  nativeDateTime?: string;
+  nativeRepeatSec?: number;
+  batchTimeMode?: 'manual' | 'interval';
+  batchTimes?: string[];
+  batchIntervalStartTime?: string;
+  batchIntervalEndTime?: string;
+  batchRepeatStepMinutes?: number;
+  batchIntervalContinuous?: boolean;
+  batchStartDate?: string;
+  batchEndDate?: string;
+  batchDaysCount?: number;
+  batchJitterMin?: number;
+  excludedSlotKeys?: string[];
+  campaignName?: string;
+  recurringType?: 'daily' | 'weekly' | 'interval' | 'once_multi';
+  timeOfDay?: string;
+  timeSlots?: string[];
+  daysOfWeek?: number[];
+  intervalMinutes?: number;
+  startDate?: string | null;
+  endDate?: string | null;
+  onceMultiDateTime?: string;
+  delayMinSec?: number;
+  delayMaxSec?: number;
+  targetChats?: string[];
+}
+
+export interface PlaybookPublishedPostRef {
+  stepId: string;
+  stepTitle: string;
+  accountId: string;
+  accountNick: string;
+  chatId: string;
+  chatTitle: string;
+  chatUsername?: string | null;
+  messageId: number;
+  linkUrl: string;
+  createdAt: number;
+}
+
+export interface PlaybookBatchContext {
+  batchId: string;
+  templateId: string;
+  publishedPosts: PlaybookPublishedPostRef[];
+  updatedAt: number;
+}
+
+export interface PlaybookPostTarget {
+  accountId?: string;
+  chatId: string;
+  chatTitle?: string;
+  topMsgId?: number | null;
+  topicTitle?: string | null;
+}
+
+export interface PlaybookStepConfig {
+  // health_check
+  autoPauseOnRestrict?: boolean;
+  // update_profile
+  firstName?: string;
+  lastName?: string;
+  username?: string;
+  bio?: string;
+  avatarMedia?: MediaAttachment | null;
+  // post_story (full StoriesView parity)
+  storyContentMode?: StoryContentMode;
+  storyMedia?: MediaAttachment | null;
+  storyMediaPool?: MediaAttachment[];
+  storyPoolStrategy?: StoryPoolStrategy;
+  storyPerAccountContent?: Record<string, StoryAccountOverride>;
+  storyCaptionHtml?: string;
+  storyPrivacy?: StoryPrivacyMode;
+  storyPeriodHours?: 6 | 12 | 24 | 48;
+  storyPinned?: boolean;
+  storyNoforwards?: boolean;
+  storyCtaUrl?: string;
+  // post_group (full ComposerView parity + shared/per_account mode)
+  postContentMode?: PostContentMode;
+  postPerAccountContent?: Record<string, PostAccountOverride>;
+  postPerAccountFallback?: 'shared' | 'skip';
+  postHtml?: string;
+  postAttachments?: MediaAttachment[];
+  postScriptPosts?: PostScriptItem[];
+  postScriptRotationMode?: 'round_robin' | 'random';
+  postTargets?: PlaybookPostTarget[];
+  postTargetsApplyToAllAccounts?: boolean;
+  postTargetChats?: string[]; // manual @username or chatId lines
+  postLinkPreview?: boolean;
+  postSilent?: boolean;
+  postInvertMedia?: boolean;
+  postDelayMinSec?: number;
+  postDelayMaxSec?: number;
+  // Post Dispatch Mode & Scheduling (exact ComposerView 3-mode parity)
+  postDispatchMode?: 'now' | 'native_schedule' | 'recurring_campaign';
+  postNativeSubMode?: 'single' | 'batch';
+  postNativeDateTime?: string;
+  postNativeRepeatSec?: number;
+  postBatchTimeMode?: 'manual' | 'interval';
+  postBatchTimes?: string[];
+  postBatchIntervalStartTime?: string;
+  postBatchIntervalEndTime?: string;
+  postBatchRepeatStepMinutes?: number;
+  postBatchIntervalContinuous?: boolean;
+  postBatchStartDate?: string;
+  postBatchEndDate?: string;
+  postBatchDaysCount?: number;
+  postBatchJitterMin?: number;
+  postExcludedSlotKeys?: string[];
+  postCampaignName?: string;
+  postRecurringType?: 'daily' | 'weekly' | 'interval' | 'once_multi';
+  postTimeOfDay?: string;
+  postTimeSlots?: string[];
+  postDaysOfWeek?: number[];
+  postIntervalMinutes?: number;
+  postStartDate?: string | null;
+  postEndDate?: string | null;
+  postOnceMultiDateTime?: string;
+  // seeding_link (full SeedingView parity + Auto-Chain from previous post_group)
+  seedingLinkSource?: 'fixed' | 'from_batch_post';
+  seedingSourceStepId?: string;
+  seedingWaitForSourceMaxMin?: number;
+  seedingLinkUrl?: string;
+  seedingInviteLink?: string;
+  seedingActionMode?: SeedingActionMode;
+  seedingReactionEmojis?: string[];
+  seedingReactionStrategy?: SeedingReactionStrategy;
+  seedingComments?: string[];
+  seedingCommentStrategy?: SeedingCommentStrategy;
+  seedingAutoJoin?: boolean;
+  seedingSimulateTyping?: boolean;
+  // warm_up
+  warmUpReadDialogsCount?: number;
+  warmUpViewStoriesCount?: number;
+  warmUpReactStories?: boolean;
+  // wait
+  waitMinutes?: number;
+  waitMinMinutes?: number;
+  waitMaxMinutes?: number;
+  waitUntilTime?: string; // HH:mm next occurrence
+  // manual_sop
+  sopChecklist?: string[];
+  sopCheckedIndices?: number[];
+}
+
+export interface PlaybookStepDef {
+  id: string;
+  title: string;
+  description?: string;
+  type: PlaybookStepType;
+  executionMode: PlaybookStepExecutionMode;
+  accountScopeMode?: PlaybookStepAccountScopeMode;
+  accountScopeIds?: string[];
+  dayOffset?: number;
+  delayAfterMinSec?: number;
+  delayAfterMaxSec?: number;
+  config: PlaybookStepConfig;
+}
+
+export interface PlaybookTemplateDoc {
+  id: string;
+  name: string;
+  description: string;
+  category: 'warmup' | 'daily' | 'campaign' | 'custom';
+  isBuiltIn?: boolean;
+  defaultAccountStaggerMinSec: number;
+  defaultAccountStaggerMaxSec: number;
+  activeHourStart: number; // 0-23 (Asia/Ho_Chi_Minh)
+  activeHourEnd: number;   // 1-24
+  steps: PlaybookStepDef[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface PlaybookStepLog {
+  id: string;
+  stepIndex: number;
+  stepId: string;
+  stepTitle: string;
+  stepType: PlaybookStepType;
+  status: 'done' | 'failed' | 'skipped' | 'awaiting_approval';
+  message: string;
+  at: number;
+}
+
+export interface PlaybookRunDoc {
+  id: string;
+  batchId?: string | null;
+  templateId: string;
+  templateName: string;
+  accountId: string;
+  accountNick: string;
+  accountColor: string;
+  status: 'running' | 'awaiting_approval' | 'paused' | 'completed' | 'failed' | 'cancelled';
+  stepsSnapshot: PlaybookStepDef[];
+  currentStepIndex: number;
+  accountIndex?: number;
+  approvedStepIndex?: number | null;
+  activeHourStart: number;
+  activeHourEnd: number;
+  nextStepAt: number | null;
+  waitingReason?: string | null;
+  lastError?: string | null;
+  logs: PlaybookStepLog[];
+  createdAt: number;
+  startedAt?: number | null;
+  finishedAt?: number | null;
+  updatedAt: number;
+}
+
 export interface CommandDoc {
   id: string;
   type:
@@ -395,6 +940,7 @@ export interface CommandDoc {
     | 'block_user'
     | 'fetch_native_scheduled'
     | 'delete_native_scheduled'
+    | 'delete_all_native_scheduled'
     | 'send_native_now'
     | 'run_campaign_now'
     | 'check_spambot'
@@ -416,7 +962,38 @@ export interface CommandDoc {
     | 'save_crm_tags'
     | 'create_crm_reminder'
     | 'update_crm_reminder'
-    | 'delete_crm_reminder';
+    | 'delete_crm_reminder'
+    | 'get_bulk_dm_state'
+    | 'create_bulk_dm_campaign'
+    | 'control_bulk_dm_campaign'
+    | 'clear_bulk_dm_history'
+    | 'open_chat_by_target'
+    | 'resolve_composer_targets'
+    | 'get_stories_state'
+    | 'check_stories_capability'
+    | 'create_story_batch'
+    | 'control_story_batch'
+    | 'save_story_schedule'
+    | 'delete_story_schedule'
+    | 'fetch_account_stories'
+    | 'delete_account_story'
+    | 'toggle_pin_story'
+    | 'fetch_story_views'
+    | 'clear_story_batches'
+    | 'get_seeding_state'
+    | 'create_seeding_campaign'
+    | 'control_seeding_campaign'
+    | 'clear_seeding_history'
+    | 'get_playbooks_state'
+    | 'save_playbook_template'
+    | 'delete_playbook_template'
+    | 'reset_builtin_playbooks'
+    | 'launch_playbook_runs'
+    | 'launch_composer_playbook'
+    | 'control_playbook_run'
+    | 'update_playbook_run_step'
+    | 'bulk_control_playbook_runs'
+    | 'clear_playbook_runs';
   accountId?: string;
   payload?: Record<string, unknown>;
   status: 'pending' | 'processing' | 'done' | 'error';

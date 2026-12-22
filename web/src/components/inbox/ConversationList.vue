@@ -32,6 +32,7 @@ import {
   Tag,
   Trash2,
   User,
+  UserPlus,
   Users,
   X,
 } from 'lucide-vue-next';
@@ -49,6 +50,7 @@ import { useLayoutStore } from '@/stores/layout';
 import { useToastStore } from '@/stores/toast';
 import type { ConversationDoc, CrmReminderDoc, MessageReaderItem, OutboxReadStatusItem } from '@/types';
 import { dispatchWorkerCommand } from '@/utils/commands';
+import { parseSingleTargetInput } from '@/utils/targetParser';
 import { formatDateTimeVN, formatShortTime } from '@/utils/time';
 
 const props = withDefaults(
@@ -126,12 +128,15 @@ function toggleTagFilterPill(tagId: string) {
   activeTagFilter.value = activeTagFilter.value === tagId ? 'all' : tagId;
 }
 
-// On-demand open any dialog from synced dialogs
+// On-demand open any dialog from synced dialogs (or direct @username / t.me link)
 const showOpenDialogModal = ref(false);
 const pickerAccountId = ref('');
 const pickerSearch = ref('');
 const openingDialogId = ref<string | null>(null);
+const openingDirectTarget = ref(false);
 const markingAllRead = ref(false);
+
+const directTargetMatch = computed(() => parseSingleTargetInput(pickerSearch.value));
 
 // Native Telegram Conversation Context Menu (PC floating menu + Mobile Bottom Sheet)
 const activeMenuConv = ref<ConversationDoc | null>(null);
@@ -915,17 +920,51 @@ async function openDialogInInbox(chatId: string) {
   if (!pickerAccountId.value) return;
   openingDialogId.value = chatId;
   try {
-    const res = await dispatchWorkerCommand<{ conversationId: string }>(
+    const res = await dispatchWorkerCommand<{
+      conversationId: string;
+      conversation?: ConversationDoc;
+    }>(
       'fetch_history',
       { chatId, limit: 25 },
       pickerAccountId.value
     );
+    if (res.conversation) {
+      inboxStore.upsertLocalConversation(res.conversation);
+    }
     inboxStore.selectConversation(res.conversationId || `${pickerAccountId.value}__${chatId}`);
     showOpenDialogModal.value = false;
   } catch (err) {
     toast.error((err as Error).message);
   } finally {
     openingDialogId.value = null;
+  }
+}
+
+async function openDirectTargetInInbox() {
+  if (!pickerAccountId.value || !directTargetMatch.value) return;
+  openingDirectTarget.value = true;
+  try {
+    const res = await dispatchWorkerCommand<{
+      conversationId: string;
+      conversation?: ConversationDoc;
+    }>(
+      'open_chat_by_target',
+      { target: directTargetMatch.value.normalizedTarget, limit: 25 },
+      pickerAccountId.value,
+      25_000
+    );
+    if (res.conversation) {
+      inboxStore.upsertLocalConversation(res.conversation);
+    }
+    if (res.conversationId) {
+      inboxStore.selectConversation(res.conversationId);
+    }
+    showOpenDialogModal.value = false;
+    toast.success(`Đã mở hội thoại với ${directTargetMatch.value.normalizedTarget}.`);
+  } catch (err) {
+    toast.error((err as Error).message);
+  } finally {
+    openingDirectTarget.value = false;
   }
 }
 </script>
@@ -1942,14 +1981,31 @@ async function openDialogInInbox(chatId: string) {
           <input
             v-model="pickerSearch"
             type="text"
-            placeholder="Lọc tên nhóm / người dùng..."
+            placeholder="Lọc tên nhóm / người dùng hoặc nhập @username, link t.me/..."
             class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-sky-500"
+            @keydown.enter.prevent="directTargetMatch && openDirectTargetInInbox()"
           />
+          <button
+            v-if="directTargetMatch"
+            type="button"
+            :disabled="!pickerAccountId || openingDirectTarget"
+            class="flex w-full items-center justify-between gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/12 px-3 py-2 text-left text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/20 disabled:opacity-50"
+            @click="openDirectTargetInInbox"
+          >
+            <span class="flex min-w-0 items-center gap-2">
+              <UserPlus class="h-4 w-4 shrink-0 text-emerald-400" />
+              <span class="truncate">
+                Mở hội thoại trực tiếp với <b class="font-mono text-white">{{ directTargetMatch.normalizedTarget }}</b>
+              </span>
+            </span>
+            <Loader2 v-if="openingDirectTarget" class="h-4 w-4 shrink-0 animate-spin text-emerald-300" />
+            <span v-else class="shrink-0 text-[11px] text-emerald-300">Mở ngay</span>
+          </button>
         </div>
 
         <div class="flex-1 overflow-y-auto p-2">
-          <p v-if="pickerDialogs.length === 0" class="py-8 text-center text-xs text-slate-500">
-            Chưa có danh sách nhóm cho tài khoản này. Vào mục <b>Tài khoản</b> bấm <b>Đồng bộ nhóm</b> trước nhé.
+          <p v-if="pickerDialogs.length === 0 && !directTargetMatch" class="py-8 text-center text-xs text-slate-500">
+            Chưa có danh sách nhóm khớp từ khoá. Bạn có thể nhập <b>@username</b> hoặc dán link <b>t.me/...</b> ở trên để mở chat mới ngay.
           </p>
           <button
             v-for="dlg in pickerDialogs"

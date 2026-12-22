@@ -12,7 +12,7 @@ import {
 } from '../db/firebase';
 import { localVault } from '../db/localStore';
 import type { DialogDoc, ForumTopicInfo } from '../types';
-import { accountManager } from './accountManager';
+import { accountManager, delay } from './accountManager';
 import { buildSnippet, entitiesToTelegramHtml } from './formatHelper';
 
 export interface CachedDialogMeta {
@@ -817,12 +817,21 @@ export async function deleteNativeScheduledMessages(
 ): Promise<void> {
   const client = accountManager.requireOnlineClient(accountId);
   const peer = await accountManager.resolveInputPeer(client, chatId);
-  await client.invoke(
-    new Api.messages.DeleteScheduledMessages({
-      peer,
-      id: messageIds,
-    })
-  );
+  const uniqueIds = Array.from(new Set(messageIds.map(Number).filter((n) => n > 0)));
+  if (uniqueIds.length === 0) return;
+
+  for (let offset = 0; offset < uniqueIds.length; offset += 100) {
+    const chunk = uniqueIds.slice(offset, offset + 100);
+    await client.invoke(
+      new Api.messages.DeleteScheduledMessages({
+        peer,
+        id: chunk,
+      })
+    );
+    if (offset + 100 < uniqueIds.length) {
+      await delay(500);
+    }
+  }
 
   if (isFirestoreQuotaExceeded()) return;
   try {
@@ -831,19 +840,65 @@ export async function deleteNativeScheduledMessages(
       .collection('accounts')
       .doc(accountId)
       .collection('native_scheduled');
-    const batch = db.batch();
-    for (const msgId of messageIds) {
-      batch.delete(colRef.doc(`${chatId}__${msgId}`));
+    for (let offset = 0; offset < uniqueIds.length; offset += 400) {
+      const chunk = uniqueIds.slice(offset, offset + 400);
+      const batch = db.batch();
+      for (const msgId of chunk) {
+        batch.delete(colRef.doc(`${chatId}__${msgId}`));
+      }
+      await Promise.race([
+        batch.commit(),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('deleteNativeScheduled write timeout')), 5_000)
+        ),
+      ]);
     }
-    await Promise.race([
-      batch.commit(),
-      new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error('deleteNativeScheduled write timeout')), 5_000)
-      ),
-    ]);
   } catch (err) {
     if (isQuotaError(err)) markFirestoreQuotaExceeded();
   }
+}
+
+export async function deleteBulkNativeScheduledMessages(
+  accountId: string,
+  groups: Array<{ chatId: string; messageIds: number[] }>
+): Promise<{
+  deletedCount: number;
+  deletedChatIds: string[];
+  deletedKeys: string[];
+  failedChats: Array<{ chatId: string; error: string }>;
+}> {
+  accountManager.requireOnlineClient(accountId);
+  const deletedChatIds: string[] = [];
+  const deletedKeys: string[] = [];
+  const failedChats: Array<{ chatId: string; error: string }> = [];
+  let deletedCount = 0;
+
+  for (let i = 0; i < groups.length; i++) {
+    const g = groups[i];
+    const uniqueIds = Array.from(new Set((g.messageIds || []).map(Number).filter((n) => n > 0)));
+    if (!g.chatId || uniqueIds.length === 0) continue;
+
+    try {
+      await deleteNativeScheduledMessages(accountId, g.chatId, uniqueIds);
+      for (const msgId of uniqueIds) {
+        deletedKeys.push(`${g.chatId}__${msgId}`);
+      }
+      deletedCount += uniqueIds.length;
+      deletedChatIds.push(g.chatId);
+    } catch (err) {
+      failedChats.push({
+        chatId: g.chatId,
+        error: (err as Error)?.message || String(err),
+      });
+    }
+
+    // Safe pacing between chats to avoid Telegram FloodWait
+    if (i < groups.length - 1) {
+      await delay(700);
+    }
+  }
+
+  return { deletedCount, deletedChatIds, deletedKeys, failedChats };
 }
 
 export async function sendNativeScheduledNow(

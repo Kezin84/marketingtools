@@ -8,11 +8,15 @@ import MobileBottomNav from '@/components/layout/MobileBottomNav.vue';
 import ToastContainer from '@/components/layout/ToastContainer.vue';
 import { useAccountsStore } from '@/stores/accounts';
 import { useAuthStore } from '@/stores/auth';
+import { useBulkDmStore } from '@/stores/bulkDm';
 import { useCrmStore } from '@/stores/crm';
 import { useInboxStore } from '@/stores/inbox';
 import { useMonitorStore } from '@/stores/monitor';
+import { usePlaybooksStore } from '@/stores/playbooks';
 import { useRingtonesStore } from '@/stores/ringtones';
 import { useSchedulesStore } from '@/stores/schedules';
+import { useSeedingStore } from '@/stores/seeding';
+import { useStoriesStore } from '@/stores/stories';
 import { initPwaListeners, syncAppBadge } from '@/utils/pwa';
 import { initAudioUnlock } from '@/utils/sound';
 
@@ -20,11 +24,15 @@ const route = useRoute();
 const router = useRouter();
 const authStore = useAuthStore();
 const accountsStore = useAccountsStore();
+const bulkDmStore = useBulkDmStore();
 const crmStore = useCrmStore();
 const inboxStore = useInboxStore();
 const monitorStore = useMonitorStore();
+const playbooksStore = usePlaybooksStore();
 const ringtonesStore = useRingtonesStore();
 const schedulesStore = useSchedulesStore();
+const seedingStore = useSeedingStore();
+const storiesStore = useStoriesStore();
 
 // On mobile (< lg), hide bottom tab bar when inside an active Telegram chat conversation
 const hideMobileNav = computed(
@@ -36,18 +44,26 @@ watch(
   (u) => {
     if (u) {
       accountsStore.start();
+      bulkDmStore.start();
       crmStore.start();
       inboxStore.start();
       monitorStore.start();
+      playbooksStore.start();
       ringtonesStore.start();
       schedulesStore.start();
+      seedingStore.start();
+      storiesStore.start();
     } else {
       accountsStore.stop();
+      bulkDmStore.stop();
       crmStore.stop();
       inboxStore.stop();
       monitorStore.stop();
+      playbooksStore.stop();
       ringtonesStore.stop();
       schedulesStore.stop();
+      seedingStore.stop();
+      storiesStore.stop();
     }
   },
   { immediate: true }

@@ -285,9 +285,29 @@ interface DisplayChatEntry {
   isFailed: boolean;
   allIds: number[];
   reactions: MessageReactionItem[];
+  views: number | null;
+  forwards: number | null;
   mediaItems: MediaGridItem[];
   renderedHtml: string;
   useFloatingTimestamp: boolean;
+}
+
+function formatViewCount(views: number): string {
+  if (views >= 1_000_000) {
+    return `${(views / 1_000_000).toFixed(views >= 10_000_000 ? 0 : 1).replace(/\.0$/, '')}M`;
+  }
+  if (views >= 1_000) {
+    return `${(views / 1_000).toFixed(views >= 100_000 ? 0 : 1).replace(/\.0$/, '')}K`;
+  }
+  return String(views);
+}
+
+function formatViewsTooltip(views: number, forwards: number | null): string {
+  const vText = `${views.toLocaleString('vi-VN')} lượt xem`;
+  if (forwards && forwards > 0) {
+    return `${vText} · ${forwards.toLocaleString('vi-VN')} lượt chuyển tiếp`;
+  }
+  return vText;
 }
 
 function canGroupIntoAlbum(group: MessageDoc[], next: MessageDoc): boolean {
@@ -329,6 +349,10 @@ const displayEntries = computed<DisplayChatEntry[]>(() => {
     const lastMsg = msgs[msgs.length - 1];
     const reactionSource = msgs.find((x) => (x.reactions?.length || 0) > 0) || primaryMsg;
     const reactions = reactionSource.reactions || [];
+    const maxViews = msgs.reduce((max, x) => Math.max(max, Number(x.views || 0)), 0);
+    const maxForwards = msgs.reduce((max, x) => Math.max(max, Number(x.forwards || 0)), 0);
+    const views = maxViews > 0 ? maxViews : null;
+    const forwards = maxForwards > 0 ? maxForwards : null;
     const mediaItems: MediaGridItem[] = isVisual
       ? msgs.map((x) => ({
           id: x.id,
@@ -357,6 +381,8 @@ const displayEntries = computed<DisplayChatEntry[]>(() => {
       isFailed,
       allIds: msgs.map((x) => x.telegramMsgId),
       reactions,
+      views,
+      forwards,
       mediaItems,
       renderedHtml,
       useFloatingTimestamp,
@@ -2993,6 +3019,15 @@ async function deleteOrLeaveActiveChat() {
                 <div
                   class="pointer-events-none absolute right-2 bottom-2 flex items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-medium text-white backdrop-blur-xs"
                 >
+                  <span
+                    v-if="entry.views"
+                    class="inline-flex items-center gap-0.5"
+                    :title="formatViewsTooltip(entry.views, entry.forwards)"
+                  >
+                    <Eye class="h-3 w-3 opacity-90" />
+                    <span>{{ formatViewCount(entry.views) }}</span>
+                    <span class="opacity-65">·</span>
+                  </span>
                   <span v-if="entry.primaryMsg.editedAt" class="italic">đã sửa ·</span>
                   <span>{{ formatDateTimeVN(entry.lastMsg.createdAt) }}</span>
                   <template v-if="entry.primaryMsg.isOutgoing">
@@ -3094,6 +3129,15 @@ async function deleteOrLeaveActiveChat() {
 
               <!-- Standard Timestamp Footer -->
               <div class="mt-1 flex items-center justify-end gap-1 text-[10px] opacity-80">
+                <span
+                  v-if="entry.views"
+                  class="inline-flex items-center gap-0.5 font-medium"
+                  :title="formatViewsTooltip(entry.views, entry.forwards)"
+                >
+                  <Eye class="h-3 w-3 opacity-85" />
+                  <span>{{ formatViewCount(entry.views) }}</span>
+                  <span class="opacity-60">·</span>
+                </span>
                 <span v-if="entry.primaryMsg.editedAt" class="italic">đã sửa ·</span>
                 <span>{{ formatDateTimeVN(entry.lastMsg.createdAt) }}</span>
                 <template v-if="entry.primaryMsg.isOutgoing">
@@ -3107,6 +3151,15 @@ async function deleteOrLeaveActiveChat() {
                     class="h-3 w-3 text-rose-300"
                     title="Gửi thất bại"
                   />
+                  <button
+                    v-else-if="isOutgoingMsgRead(entry.lastMsg) && conv.chatType !== 'channel'"
+                    type="button"
+                    class="inline-flex items-center gap-0.5 rounded px-0.5 transition hover:bg-white/15"
+                    title="Đã xem — bấm để xem danh sách người đã xem"
+                    @click.stop="openReadersModal(entry.lastMsg, true)"
+                  >
+                    <CheckCheck class="h-3.5 w-3.5 text-sky-200" />
+                  </button>
                   <CheckCheck
                     v-else-if="isOutgoingMsgRead(entry.lastMsg)"
                     class="h-3.5 w-3.5 text-sky-200"

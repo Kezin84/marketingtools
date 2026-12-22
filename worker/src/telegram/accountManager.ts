@@ -602,6 +602,31 @@ class AccountManager {
     failed: number;
     profiles: Array<Record<string, unknown>>;
   }> {
+    return this.syncAllProfilesInternal(true);
+  }
+
+  private profileRefreshTimer: NodeJS.Timeout | null = null;
+
+  startPeriodicProfileSync(intervalMs = 4 * 60 * 60 * 1000): void {
+    if (this.profileRefreshTimer) return;
+    this.profileRefreshTimer = setInterval(() => {
+      void this.syncAllProfilesInternal(false).catch(() => undefined);
+    }, intervalMs);
+  }
+
+  stopPeriodicProfileSync(): void {
+    if (this.profileRefreshTimer) {
+      clearInterval(this.profileRefreshTimer);
+      this.profileRefreshTimer = null;
+    }
+  }
+
+  private async syncAllProfilesInternal(refreshAvatar: boolean): Promise<{
+    ok: true;
+    synced: number;
+    failed: number;
+    profiles: Array<Record<string, unknown>>;
+  }> {
     const accounts = localVault.getAll();
     let synced = 0;
     let failed = 0;
@@ -611,13 +636,13 @@ class AccountManager {
       const client = this.clients.get(acc.id);
       if (!client || !client.connected) continue;
       try {
-        const p = await this.syncProfileFromClient(acc.id, client, true);
+        const p = await this.syncProfileFromClient(acc.id, client, refreshAvatar);
         profiles.push({ accountId: acc.id, ...p });
         synced++;
       } catch {
         failed++;
       }
-      await delay(300);
+      await delay(refreshAvatar ? 400 : 1200);
     }
 
     return { ok: true, synced, failed, profiles };
@@ -730,9 +755,14 @@ class AccountManager {
     try {
       return await client.getInputEntity(idVal);
     } catch {
-      // Populate entity cache from dialogs once and retry
-      await client.getDialogs({ limit: 150 });
-      return await client.getInputEntity(idVal);
+      // Populate entity cache from Main dialogs first, then Archived dialogs
+      await client.getDialogs({ archived: false, limit: 250 });
+      try {
+        return await client.getInputEntity(idVal);
+      } catch {
+        await client.getDialogs({ archived: true, limit: 250 });
+        return await client.getInputEntity(idVal);
+      }
     }
   }
 
@@ -757,6 +787,7 @@ class AccountManager {
   }
 
   async shutdownAll(): Promise<void> {
+    this.stopPeriodicProfileSync();
     for (const id of Array.from(this.pendingAuth.keys())) {
       await this.cancelAuth(id);
     }

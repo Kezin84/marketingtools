@@ -5,6 +5,7 @@ import {
   Bell,
   BellOff,
   CheckCircle2,
+  Crown,
   FolderSync,
   Globe,
   KeyRound,
@@ -15,7 +16,6 @@ import {
   Power,
   RefreshCw,
   ShieldAlert,
-  Sparkles,
   Trash2,
   UserPen,
   Users,
@@ -88,7 +88,7 @@ async function syncAllAccountProfiles() {
         avatarUpdatedAt: p.avatarUpdatedAt ?? Date.now(),
       });
     }
-    toast.success(`Đã đồng bộ tên, @username & ảnh đại diện thật cho ${res.synced ?? 0} nick!`);
+    toast.success(`Đã đồng bộ tên, @username, gói Thường/Premium & ảnh đại diện thật cho ${res.synced ?? 0} nick!`);
   } catch (err) {
     toast.error((err as Error).message);
   } finally {
@@ -249,13 +249,23 @@ async function toggleDialogMute(accountId: string, chatId: string, nextMuted: bo
                   rounded="xl"
                 />
                 <div class="min-w-0">
-                  <div class="flex items-center gap-1.5">
+                  <div class="flex flex-wrap items-center gap-1.5">
                     <h3 class="truncate text-sm font-bold text-white">{{ acc.nick }}</h3>
-                    <Sparkles
+                    <span
                       v-if="acc.isPremium"
-                      class="h-3.5 w-3.5 shrink-0 text-amber-400"
-                      title="Telegram Premium"
-                    />
+                      class="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-300 ring-1 ring-amber-500/35"
+                      title="Tài khoản Telegram Premium — tự động đồng bộ mỗi 4 giờ và khi kết nối"
+                    >
+                      <Crown class="h-2.5 w-2.5" />
+                      Premium
+                    </span>
+                    <span
+                      v-else
+                      class="inline-flex shrink-0 items-center rounded-full bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-slate-300 ring-1 ring-slate-700/80"
+                      title="Tài khoản thường (Non-Premium) — tự động cập nhật khi nâng cấp"
+                    >
+                      Thường
+                    </span>
                   </div>
                   <p class="truncate text-xs text-slate-400">
                     {{ acc.phoneMasked }}

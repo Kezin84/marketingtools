@@ -440,6 +440,73 @@ async function deleteAllNativeInSelectedChat() {
   }
 }
 
+async function deleteAllSyncedNativeForAccount() {
+  if (
+    !selectedAccountId.value ||
+    selectedAccountId.value === 'all' ||
+    accountAllNativeItems.value.length === 0
+  ) {
+    return;
+  }
+  const accId = selectedAccountId.value;
+  const items = accountAllNativeItems.value;
+  const groupedMap = new Map<string, number[]>();
+  for (const item of items) {
+    const arr = groupedMap.get(item.chatId) || [];
+    arr.push(item.telegramMsgId);
+    groupedMap.set(item.chatId, arr);
+  }
+  const groups = Array.from(groupedMap.entries()).map(([chatId, messageIds]) => ({
+    chatId,
+    messageIds,
+  }));
+  const count = items.length;
+  const chatCount = groups.length;
+  const accName = activeAccount.value?.nick || accId;
+
+  const ok = await confirmModal.ask({
+    title: `Xoá tất cả ${count} bài đã đồng bộ?`,
+    message: `Toàn bộ ${count} bài đang hẹn giờ trên Telegram ở ${chatCount} nhóm của tài khoản "${accName}" sẽ bị xoá vĩnh viễn.`,
+    detail:
+      'Chỉ xoá các bài đã được đồng bộ hiển thị ở mục này (giãn cách an toàn giữa các nhóm để tránh FloodWait). Thao tác đồng bộ trực tiếp lên server Telegram và không thể hoàn tác.',
+    confirmText: `Xoá tất cả (${count})`,
+    variant: 'danger',
+  });
+  if (!ok) return;
+
+  deletingAllNative.value = true;
+  try {
+    const timeoutMs = Math.max(45_000, chatCount * 3_500);
+    const res = await dispatchWorkerCommand<{
+      deletedCount?: number;
+      deletedKeys?: string[];
+      failedChats?: Array<{ chatId: string; error: string }>;
+    }>('delete_all_native_scheduled', { groups }, accId, timeoutMs);
+
+    const deletedSet = new Set(res.deletedKeys || []);
+    accountsStore.nativeScheduledByAccount = {
+      ...accountsStore.nativeScheduledByAccount,
+      [accId]: (accountsStore.nativeScheduledByAccount[accId] || []).filter(
+        (x) => !deletedSet.has(`${x.chatId}__${x.telegramMsgId}`)
+      ),
+    };
+
+    const deletedCount = res.deletedCount ?? deletedSet.size;
+    const failedCount = res.failedChats?.length ?? 0;
+    if (failedCount > 0) {
+      toast.info(
+        `Đã xoá ${deletedCount}/${count} bài hẹn giờ (${failedCount} nhóm gặp lỗi, giữ lại trong danh sách).`
+      );
+    } else {
+      toast.success(`Đã xoá toàn bộ ${deletedCount} bài hẹn giờ đã đồng bộ ở ${chatCount} nhóm.`);
+    }
+  } catch (err) {
+    toast.error((err as Error).message);
+  } finally {
+    deletingAllNative.value = false;
+  }
+}
+
 // --- RECURRING CAMPAIGNS COMPUTEDS & ACTIONS ---
 const filteredCampaigns = computed<ScheduledCampaignDoc[]>(() => {
   const q = search.value.trim().toLowerCase();
@@ -469,8 +536,46 @@ const selectedCampaign = computed<ScheduledCampaignDoc | null>(
   () => schedulesStore.campaigns.find((c) => c.id === selectedCampaignId.value) || null
 );
 
+const previewScriptIndex = ref(0);
+
+watch(
+  () => selectedCampaignId.value,
+  () => {
+    previewScriptIndex.value = 0;
+  }
+);
+
+const selectedCampaignScriptPosts = computed(() => {
+  const c = selectedCampaign.value;
+  if (!c) return [];
+  if (Array.isArray(c.scriptPosts) && c.scriptPosts.length > 0) {
+    return c.scriptPosts;
+  }
+  return [];
+});
+
+const selectedCampaignActivePreviewPost = computed(() => {
+  const c = selectedCampaign.value;
+  if (!c) return null;
+  if (selectedCampaignScriptPosts.value.length > 0) {
+    const idx = Math.max(
+      0,
+      Math.min(selectedCampaignScriptPosts.value.length - 1, previewScriptIndex.value)
+    );
+    return selectedCampaignScriptPosts.value[idx];
+  }
+  return {
+    id: 'single',
+    html: c.html,
+    attachments: c.attachments || [],
+    linkPreview: c.linkPreview,
+    silent: c.silent,
+    invertMedia: c.invertMedia,
+  };
+});
+
 const selectedCampaignMediaItems = computed<MediaGridItem[]>(() =>
-  (selectedCampaign.value?.attachments || []).map((att) => ({
+  (selectedCampaignActivePreviewPost.value?.attachments || []).map((att) => ({
     id: att.id,
     src: buildUploadedMediaUrl(att.filename, authStore.idToken),
     kind: att.kind,
@@ -508,10 +613,21 @@ async function toggleCampaign(c: ScheduledCampaignDoc) {
     ? computeClientNextRunAt({
         mode: c.mode,
         timeOfDay: c.timeOfDay,
+        timeSlots: c.timeSlots,
         daysOfWeek: c.daysOfWeek,
         intervalMinutes: c.intervalMinutes,
+        startDate: c.startDate,
+        endDate: c.endDate,
       })
     : c.nextRunAt;
+  if (nextEnabled && nextRunAt === null) {
+    toast.error(
+      c.endDate
+        ? `Lịch "${c.name}" đã quá ngày kết thúc (${formatYmdVN(c.endDate)}).`
+        : `Không có khung giờ hợp lệ trong tương lai cho lịch "${c.name}".`
+    );
+    return;
+  }
   await schedulesStore.toggleCampaignEnabled(c.id, nextEnabled, nextRunAt);
   toast.info(nextEnabled ? `Đã kích hoạt lại "${c.name}"` : `Đã tạm dừng "${c.name}"`);
 }
@@ -578,8 +694,31 @@ function goToComposer() {
   void router.push({ path: '/composer', query });
 }
 
+function formatYmdVN(ymd?: string | null): string {
+  if (!ymd || !/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return '';
+  const [yr, mo, dy] = ymd.split('-');
+  return `${dy}/${mo}/${yr}`;
+}
+
+function formatCampaignDateRange(c: ScheduledCampaignDoc): string {
+  if (!c.startDate && !c.endDate) return '';
+  if (c.startDate && c.endDate) return `${formatYmdVN(c.startDate)} → ${formatYmdVN(c.endDate)}`;
+  if (c.startDate) return `Từ ${formatYmdVN(c.startDate)}`;
+  return `Tới ${formatYmdVN(c.endDate)}`;
+}
+
 function formatModeLabel(c: ScheduledCampaignDoc): string {
-  if (c.mode === 'daily') return `Hàng ngày lúc ${c.timeOfDay || '09:00'}`;
+  const slots =
+    Array.isArray(c.timeSlots) && c.timeSlots.length > 0
+      ? c.timeSlots
+      : [c.timeOfDay || '09:00'];
+  const slotText =
+    slots.length === 1
+      ? `lúc ${slots[0]}`
+      : slots.length <= 3
+        ? `lúc ${slots.join(', ')}`
+        : `${slots.length} khung giờ (${slots[0]}–${slots[slots.length - 1]})`;
+  if (c.mode === 'daily') return `Hàng ngày ${slotText}`;
   if (c.mode === 'weekly') {
     const map: Record<number, string> = {
       0: 'CN',
@@ -591,9 +730,13 @@ function formatModeLabel(c: ScheduledCampaignDoc): string {
       6: 'T7',
     };
     const days = (c.daysOfWeek || []).map((d) => map[d] || d).join(', ');
-    return `Hàng tuần (${days}) lúc ${c.timeOfDay || '09:00'}`;
+    return `Hàng tuần (${days}) ${slotText}`;
   }
-  if (c.mode === 'interval') return `Mỗi ${c.intervalMinutes || 60} phút`;
+  if (c.mode === 'interval') {
+    const mins = c.intervalMinutes || 60;
+    const intervalLabel = mins >= 60 && mins % 60 === 0 ? `${mins / 60} giờ` : `${mins} phút`;
+    return `Mỗi ${intervalLabel}${c.timeOfDay ? ` (từ ${c.timeOfDay})` : ''}`;
+  }
   return 'Hẹn 1 lần (Đa nhóm)';
 }
 </script>
@@ -1150,6 +1293,19 @@ function formatModeLabel(c: ScheduledCampaignDoc): string {
             </button>
 
             <button
+              v-else-if="!selectedChatId && visibleNativeItems.length >= 1"
+              type="button"
+              :disabled="deletingAllNative"
+              class="flex items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/15 px-2.5 py-1.5 text-xs font-semibold text-rose-300 transition hover:bg-rose-500/25 disabled:opacity-50"
+              title="Xoá toàn bộ bài hẹn giờ đã đồng bộ ở tất cả các nhóm của tài khoản này"
+              @click="deleteAllSyncedNativeForAccount"
+            >
+              <Loader2 v-if="deletingAllNative" class="h-3.5 w-3.5 animate-spin" />
+              <Trash2 v-else class="h-3.5 w-3.5" />
+              <span>Xoá tất cả ({{ visibleNativeItems.length }})</span>
+            </button>
+
+            <button
               type="button"
               class="flex items-center gap-1.5 rounded-lg bg-sky-500 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-sky-400"
               @click="goToComposer"
@@ -1373,6 +1529,19 @@ function formatModeLabel(c: ScheduledCampaignDoc): string {
                 <span class="rounded-full bg-sky-500/15 px-2.5 py-0.5 text-[10px] font-semibold text-sky-300">
                   {{ formatModeLabel(selectedCampaign) }}
                 </span>
+                <span
+                  v-if="formatCampaignDateRange(selectedCampaign)"
+                  class="rounded-full bg-indigo-500/15 px-2.5 py-0.5 text-[10px] font-semibold text-indigo-300"
+                >
+                  {{ formatCampaignDateRange(selectedCampaign) }}
+                </span>
+                <span
+                  v-if="selectedCampaignScriptPosts.length > 1"
+                  class="rounded-full bg-fuchsia-500/15 px-2.5 py-0.5 text-[10px] font-semibold text-fuchsia-300"
+                >
+                  Kịch bản {{ selectedCampaignScriptPosts.length }} bài ·
+                  {{ selectedCampaign.scriptRotationMode === 'random' ? 'Ngẫu nhiên' : 'Xoay vòng' }}
+                </span>
               </div>
               <p class="mt-0.5 truncate text-[11px] text-slate-400">
                 Lần chạy tới:
@@ -1457,26 +1626,55 @@ function formatModeLabel(c: ScheduledCampaignDoc): string {
               <!-- Post Content Preview (Telegram Bubble Style) -->
               <div class="rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
                 <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
-                  <h3 class="text-xs font-bold tracking-wide text-slate-200 uppercase">
-                    Nội dung bài đăng
-                  </h3>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <h3 class="text-xs font-bold tracking-wide text-slate-200 uppercase">
+                      Nội dung bài đăng
+                    </h3>
+                    <span
+                      v-if="selectedCampaignScriptPosts.length > 1"
+                      class="rounded-full bg-fuchsia-500/15 px-2 py-0.5 text-[10px] font-semibold text-fuchsia-300"
+                    >
+                      Đợt tới: Bài {{ ((selectedCampaign.scriptNextIndex || 0) % selectedCampaignScriptPosts.length) + 1 }}/{{ selectedCampaignScriptPosts.length }}
+                    </span>
+                  </div>
                   <div class="flex flex-wrap items-center gap-1.5 text-[10px]">
                     <span class="rounded-md bg-slate-950 px-2 py-0.5 text-slate-300 ring-1 ring-slate-800">
-                      {{ selectedCampaign.attachments?.length || 0 }} media
+                      {{ selectedCampaignActivePreviewPost?.attachments?.length || 0 }} media
                     </span>
                     <span
-                      v-if="selectedCampaign.linkPreview"
+                      v-if="selectedCampaignActivePreviewPost?.linkPreview"
                       class="inline-flex items-center gap-1 rounded-md bg-sky-500/10 px-2 py-0.5 text-sky-300"
                     >
                       <Globe class="h-2.5 w-2.5" /> Link Preview
                     </span>
                     <span
-                      v-if="selectedCampaign.silent"
+                      v-if="selectedCampaignActivePreviewPost?.silent"
                       class="inline-flex items-center gap-1 rounded-md bg-amber-500/10 px-2 py-0.5 text-amber-300"
                     >
                       <BellOff class="h-2.5 w-2.5" /> Im lặng
                     </span>
                   </div>
+                </div>
+
+                <!-- Multi-Post Script Switcher Tabs -->
+                <div
+                  v-if="selectedCampaignScriptPosts.length > 1"
+                  class="mb-3 flex flex-wrap items-center gap-1.5"
+                >
+                  <button
+                    v-for="(sp, spIdx) in selectedCampaignScriptPosts"
+                    :key="sp.id || spIdx"
+                    type="button"
+                    class="rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition"
+                    :class="
+                      previewScriptIndex === spIdx
+                        ? 'border-fuchsia-400 bg-fuchsia-500/20 text-white'
+                        : 'border-slate-800 bg-slate-950/70 text-slate-400 hover:text-slate-200'
+                    "
+                    @click="previewScriptIndex = spIdx"
+                  >
+                    {{ sp.label?.trim() || `Bài ${spIdx + 1}` }}
+                  </button>
                 </div>
 
                 <div class="max-w-md overflow-hidden rounded-2xl bg-[#182533] shadow-inner">
@@ -1486,9 +1684,9 @@ function formatModeLabel(c: ScheduledCampaignDoc): string {
                     :inline-single-video="false"
                   />
                   <div
-                    v-if="selectedCampaign.html || selectedCampaignMediaItems.length === 0"
+                    v-if="selectedCampaignActivePreviewPost?.html || selectedCampaignMediaItems.length === 0"
                     class="tg-html max-h-64 overflow-y-auto p-4 text-[13.5px] text-slate-100"
-                    v-html="renderTelegramHtmlSafe(selectedCampaign.html || '(Chỉ gửi ảnh/video đính kèm)')"
+                    v-html="renderTelegramHtmlSafe(selectedCampaignActivePreviewPost?.html || '(Chỉ gửi ảnh/video đính kèm)')"
                   />
                 </div>
               </div>

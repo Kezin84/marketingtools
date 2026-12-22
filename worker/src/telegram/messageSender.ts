@@ -31,16 +31,35 @@ export interface SendPostResult {
 }
 
 export interface TelegramSendError {
-  code: 'FLOOD_WAIT' | 'SLOW_MODE' | 'FORBIDDEN' | 'VALIDATION' | 'UNKNOWN';
+  code:
+    | 'FLOOD_WAIT'
+    | 'SLOW_MODE'
+    | 'PEER_FLOOD'
+    | 'PRIVACY_RESTRICTED'
+    | 'PAYMENT_REQUIRED'
+    | 'NOT_FOUND'
+    | 'USER_DEACTIVATED'
+    | 'FORBIDDEN'
+    | 'VALIDATION'
+    | 'UNKNOWN';
   message: string;
   waitSeconds?: number;
+}
+
+export interface OutgoingChatMeta {
+  chatTitle?: string;
+  chatUsername?: string | null;
+  chatType?: 'private' | 'group' | 'supergroup' | 'channel';
+  category?: 'dm' | 'mention_reply' | 'group';
+  hasPhoto?: boolean;
+  archived?: boolean;
 }
 
 export async function sendTelegramPost(
   accountId: string,
   chatId: string,
   payload: PostPayload,
-  context?: { groupName?: string; timezone?: string }
+  context?: { groupName?: string; timezone?: string; chatMeta?: OutgoingChatMeta }
 ): Promise<SendPostResult> {
   const client = accountManager.requireOnlineClient(accountId);
   const runtime = accountManager.getRuntime(accountId);
@@ -130,6 +149,7 @@ export async function sendTelegramPost(
           replyToMsgId: payload.replyToMsgId ?? null,
           replyPreview: payload.replyPreview ?? null,
           createdAtMs,
+          chatMeta: context?.chatMeta,
         }).catch(() => undefined);
       }
 
@@ -237,6 +257,7 @@ export async function sendTelegramPost(
         replyToMsgId: payload.replyToMsgId ?? null,
         replyPreview: payload.replyPreview ?? null,
         createdAtMs: sentDateMs,
+        chatMeta: context?.chatMeta,
       }).catch(() => undefined);
     }
 
@@ -276,13 +297,50 @@ export function normalizeTelegramError(
   }
 
   const msg = err instanceof Error ? err.message : String(err);
+  if (msg.includes('PEER_FLOOD')) {
+    return createSendError(
+      'PEER_FLOOD',
+      'Tài khoản bị Telegram hạn chế gửi tin cho người lạ (PEER_FLOOD). Hãy kiểm tra @SpamBot hoặc đổi nick khác.'
+    );
+  }
+  if (msg.includes('ALLOW_PAYMENT_REQUIRED') || msg.includes('PRIVACY_PREMIUM_REQUIRED')) {
+    return createSendError(
+      'PAYMENT_REQUIRED',
+      'Người nhận bật thu phí Telegram Stars / yêu cầu Premium mới cho nhắn tin.'
+    );
+  }
+  if (msg.includes('USER_PRIVACY_RESTRICTED')) {
+    return createSendError(
+      'PRIVACY_RESTRICTED',
+      'Người nhận bật quyền riêng tư chặn tin nhắn từ người lạ.'
+    );
+  }
+  if (
+    msg.includes('USERNAME_NOT_OCCUPIED') ||
+    msg.includes('USERNAME_INVALID') ||
+    msg.includes('Could not find the input entity')
+  ) {
+    return createSendError(
+      'NOT_FOUND',
+      'Không tìm thấy @username này trên Telegram (sai chính tả hoặc đã đổi tên).'
+    );
+  }
+  if (msg.includes('INPUT_USER_DEACTIVATED') || msg.includes('USER_IS_DELETED')) {
+    return createSendError(
+      'USER_DEACTIVATED',
+      'Tài khoản Telegram người nhận đã bị xoá hoặc vô hiệu hoá.'
+    );
+  }
+  if (msg.includes('USER_IS_BLOCKED')) {
+    return createSendError('FORBIDDEN', 'Tài khoản gửi đã bị người nhận chặn (USER_IS_BLOCKED).');
+  }
   if (
     msg.includes('CHAT_WRITE_FORBIDDEN') ||
     msg.includes('USER_BANNED_IN_CHANNEL') ||
     msg.includes('CHANNEL_PRIVATE') ||
     msg.includes('CHAT_SEND_MEDIA_FORBIDDEN')
   ) {
-    return createSendError('FORBIDDEN', `Không có quyền gửi tin vào nhóm này (${msg})`);
+    return createSendError('FORBIDDEN', `Không có quyền gửi tin vào cuộc trò chuyện này (${msg})`);
   }
 
   return createSendError('UNKNOWN', msg);

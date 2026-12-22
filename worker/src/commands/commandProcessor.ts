@@ -17,6 +17,50 @@ import {
   upsertCrmCustomer,
 } from '../telegram/crmEngine';
 import {
+  clearBulkDmHistory,
+  controlBulkDmCampaign,
+  createBulkDmCampaign,
+  getBulkDmStateSnapshot,
+  normalizeUsernameString,
+  type CreateBulkDmInput,
+} from '../telegram/bulkDmEngine';
+import {
+  checkAccountsStoryCapability,
+  clearStoryBatches,
+  controlStoryBatch,
+  createStoryBatch,
+  deleteAccountStory,
+  deleteStorySchedule,
+  fetchAccountStories,
+  fetchStoryViews,
+  getStoriesStateSnapshot,
+  saveStorySchedule,
+  togglePinAccountStory,
+  type CreateStoryBatchInput,
+} from '../telegram/storyEngine';
+import {
+  clearSeedingHistory,
+  controlSeedingCampaign,
+  createSeedingCampaign,
+  getSeedingStateSnapshot,
+  type CreateSeedingCampaignInput,
+} from '../telegram/seedingEngine';
+import {
+  bulkControlPlaybookRuns,
+  clearPlaybookRuns,
+  controlPlaybookRun,
+  deletePlaybookTemplate,
+  getPlaybooksStateSnapshot,
+  launchComposerPlaybookRuns,
+  launchPlaybookRuns,
+  resetBuiltInPlaybooks,
+  savePlaybookTemplate,
+  updatePlaybookRunStep,
+  type LaunchComposerPlaybookInput,
+  type LaunchPlaybookRunsInput,
+  type PlaybookRunControlAction,
+} from '../telegram/playbookEngine';
+import {
   applyKeywordMonitorSettings,
   deleteKeywordHits,
   detectMonitorBotChats,
@@ -26,6 +70,7 @@ import {
 } from '../telegram/keywordMonitorEngine';
 import {
   clearChatHistory,
+  deleteBulkNativeScheduledMessages,
   deleteNativeScheduledMessages,
   deleteOrLeaveChat,
   fetchNativeScheduledMessages,
@@ -59,8 +104,11 @@ import type {
   CrmTagDef,
   KeywordMonitorSettingsDoc,
   MediaAttachment,
+  PlaybookStepDef,
+  PlaybookTemplateDoc,
   PostPayload,
   ProxyConfig,
+  StoryScheduleDoc,
 } from '../types';
 
 const activeCommandIds = new Set<string>();
@@ -453,6 +501,20 @@ async function dispatchCommand(cmd: CommandDoc): Promise<Record<string, unknown>
       return { ok: true };
     }
 
+    case 'delete_all_native_scheduled': {
+      const rawGroups = Array.isArray(payload.groups)
+        ? (payload.groups as Array<{ chatId?: unknown; messageIds?: unknown }>)
+        : [];
+      const groups = rawGroups
+        .map((g) => ({
+          chatId: String(g?.chatId || ''),
+          messageIds: Array.isArray(g?.messageIds) ? g.messageIds.map(Number) : [],
+        }))
+        .filter((g) => Boolean(g.chatId) && g.messageIds.length > 0);
+      const res = await deleteBulkNativeScheduledMessages(accountId, groups);
+      return { ok: true, ...res };
+    }
+
     case 'send_native_now': {
       const chatId = String(payload.chatId || '');
       const ids = Array.isArray(payload.messageIds)
@@ -591,7 +653,16 @@ async function dispatchCommand(cmd: CommandDoc): Promise<Record<string, unknown>
         silent: false,
         invertMedia: false,
       };
-      const sendRes = await sendTelegramPost(accountId, resolvedChatId, postPayload);
+      const sendRes = await sendTelegramPost(accountId, resolvedChatId, postPayload, {
+        chatMeta: {
+          chatTitle,
+          chatUsername,
+          chatType: 'private',
+          category: 'dm',
+          hasPhoto,
+          archived: false,
+        },
+      });
       const vaultAcc = localVault.getById(accountId);
       const convId = `${accountId}__${resolvedChatId}`;
       const now = Date.now();
@@ -665,6 +736,348 @@ async function dispatchCommand(cmd: CommandDoc): Promise<Record<string, unknown>
     case 'delete_crm_reminder': {
       const id = String(payload.id || '');
       return { ok: true, ...deleteCrmReminder(id) };
+    }
+
+    case 'get_bulk_dm_state': {
+      return { ok: true, ...getBulkDmStateSnapshot() };
+    }
+
+    case 'create_bulk_dm_campaign': {
+      const input = (payload.campaign || payload) as unknown as CreateBulkDmInput;
+      return { ok: true, ...createBulkDmCampaign(input) };
+    }
+
+    case 'control_bulk_dm_campaign': {
+      const campaignId = String(payload.campaignId || '');
+      const action = String(payload.action || '') as
+        | 'start'
+        | 'pause'
+        | 'resume'
+        | 'stop'
+        | 'retry_failed'
+        | 'delete';
+      const reassignAccountIds = Array.isArray(payload.reassignAccountIds)
+        ? payload.reassignAccountIds.map(String)
+        : undefined;
+      const recipientIds = Array.isArray(payload.recipientIds)
+        ? payload.recipientIds.map(String)
+        : undefined;
+      return {
+        ok: true,
+        ...controlBulkDmCampaign({
+          campaignId,
+          action,
+          reassignAccountIds,
+          recipientIds,
+        }),
+      };
+    }
+
+    case 'clear_bulk_dm_history': {
+      return {
+        ok: true,
+        ...clearBulkDmHistory({
+          accountId: payload.accountId ? String(payload.accountId) : undefined,
+          onlyFinished: payload.onlyFinished !== false,
+          clearSentRecords: Boolean(payload.clearSentRecords),
+        }),
+      };
+    }
+
+    case 'open_chat_by_target': {
+      const client = accountManager.requireOnlineClient(accountId);
+      const rawTarget = String(payload.target || '').trim();
+      const limit = Number(payload.limit || 25);
+      if (!rawTarget) {
+        throw new Error('Hãy nhập @username hoặc link t.me/... để mở hội thoại.');
+      }
+
+      const username = normalizeUsernameString(rawTarget);
+      let resolvedChatId = '';
+      if (username) {
+        try {
+          const resolved = await client.invoke(
+            new Api.contacts.ResolveUsername({ username })
+          );
+          if (resolved.peer) {
+            resolvedChatId = utils.getPeerId(resolved.peer).toString();
+          }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          if (msg.includes('USERNAME_NOT_OCCUPIED') || msg.includes('USERNAME_INVALID')) {
+            throw new Error(`Không tìm thấy @${username} trên Telegram.`);
+          }
+          throw err;
+        }
+      } else if (/^-?\d+$/.test(rawTarget)) {
+        resolvedChatId = rawTarget;
+      } else {
+        throw new Error(
+          'Định dạng không hợp lệ. Hãy nhập @username hoặc link https://t.me/username.'
+        );
+      }
+
+      if (!resolvedChatId) {
+        throw new Error(`Không xác định được tài khoản Telegram cho "${rawTarget}".`);
+      }
+
+      const res = await fetchChatHistoryToFirestore(accountId, resolvedChatId, limit);
+      return { ok: true, ...res };
+    }
+
+    case 'resolve_composer_targets': {
+      const client = accountManager.requireOnlineClient(accountId);
+      const items = Array.isArray(payload.items)
+        ? (payload.items as Array<{
+            raw?: string;
+            username?: string;
+            topMsgId?: number | null;
+          }>)
+        : [];
+      if (items.length === 0) {
+        return { ok: true, resolved: [], failed: [] };
+      }
+
+      const resolvedList: Array<{
+        accountId: string;
+        chatId: string;
+        chatTitle: string;
+        topMsgId: number | null;
+        topicTitle: string | null;
+      }> = [];
+      const failedList: Array<{ raw: string; error: string }> = [];
+
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        const raw = String(item.raw || item.username || '').trim();
+        const username = normalizeUsernameString(item.username || raw);
+        if (!username) {
+          failedList.push({
+            raw,
+            error: 'Định dạng không hợp lệ (chỉ hỗ trợ @username hoặc link công khai t.me/...).',
+          });
+          continue;
+        }
+
+        try {
+          const resolved = await client.invoke(
+            new Api.contacts.ResolveUsername({ username })
+          );
+          const peerIdStr = resolved.peer ? utils.getPeerId(resolved.peer).toString() : '';
+          const foundUser = (resolved.users || []).find(
+            (u): u is Api.User =>
+              u instanceof Api.User && utils.getPeerId(u).toString() === peerIdStr
+          );
+          const foundChat = (resolved.chats || []).find(
+            (c): c is Api.Channel | Api.Chat =>
+              (c instanceof Api.Channel || c instanceof Api.Chat) &&
+              utils.getPeerId(c).toString() === peerIdStr
+          );
+          const entity = foundUser || foundChat;
+          if (!entity || !peerIdStr) {
+            failedList.push({ raw, error: `Không tìm thấy @${username} trên Telegram.` });
+          } else {
+            const chatTitle =
+              entity instanceof Api.User
+                ? [entity.firstName, entity.lastName].filter(Boolean).join(' ').trim() ||
+                  (entity.username ? `@${entity.username}` : peerIdStr)
+                : entity.title || `@${username}`;
+            const topMsgId =
+              typeof item.topMsgId === 'number' && item.topMsgId > 0 ? item.topMsgId : null;
+            resolvedList.push({
+              accountId,
+              chatId: peerIdStr,
+              chatTitle,
+              topMsgId,
+              topicTitle: topMsgId ? `Topic #${topMsgId}` : null,
+            });
+          }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          if (msg.includes('FLOOD_WAIT')) {
+            failedList.push({
+              raw,
+              error: `Telegram FloodWait (${msg}) — dừng tra cứu các dòng còn lại.`,
+            });
+            break;
+          }
+          failedList.push({
+            raw,
+            error:
+              msg.includes('USERNAME_NOT_OCCUPIED') || msg.includes('USERNAME_INVALID')
+                ? `Không tìm thấy @${username} trên Telegram.`
+                : msg,
+          });
+        }
+
+        if (i < items.length - 1) {
+          await new Promise((r) => setTimeout(r, 450));
+        }
+      }
+
+      return { ok: true, resolved: resolvedList, failed: failedList };
+    }
+
+    /* ==================== STORIES COMMANDS ==================== */
+    case 'get_stories_state': {
+      return { ok: true, ...getStoriesStateSnapshot() };
+    }
+
+    case 'check_stories_capability': {
+      const accountIds = Array.isArray(payload.accountIds)
+        ? payload.accountIds.map(String).filter(Boolean)
+        : undefined;
+      const capabilities = await checkAccountsStoryCapability(accountIds);
+      return { ok: true, capabilities };
+    }
+
+    case 'create_story_batch': {
+      const batch = createStoryBatch(payload as unknown as CreateStoryBatchInput);
+      return { ok: true, batch };
+    }
+
+    case 'control_story_batch': {
+      const batchId = String(payload.batchId || '');
+      const action = String(payload.action || '') as 'pause' | 'resume' | 'stop' | 'delete';
+      return controlStoryBatch(batchId, action);
+    }
+
+    case 'save_story_schedule': {
+      const schedule = saveStorySchedule(
+        payload as unknown as Partial<StoryScheduleDoc> & {
+          name: string;
+          accountIds: string[];
+          media: MediaAttachment;
+        }
+      );
+      return { ok: true, schedule };
+    }
+
+    case 'delete_story_schedule': {
+      return deleteStorySchedule(String(payload.scheduleId || ''));
+    }
+
+    case 'fetch_account_stories': {
+      const stories = await fetchAccountStories(accountId);
+      return { ok: true, accountId, stories };
+    }
+
+    case 'delete_account_story': {
+      const ids = Array.isArray(payload.storyIds)
+        ? payload.storyIds.map(Number)
+        : [Number(payload.storyId || 0)];
+      return deleteAccountStory(accountId, ids);
+    }
+
+    case 'toggle_pin_story': {
+      const ids = Array.isArray(payload.storyIds)
+        ? payload.storyIds.map(Number)
+        : [Number(payload.storyId || 0)];
+      return togglePinAccountStory(accountId, ids, Boolean(payload.pinned));
+    }
+
+    case 'fetch_story_views': {
+      const storyId = Number(payload.storyId || 0);
+      const data = await fetchStoryViews(accountId, storyId);
+      return { ok: true, accountId, storyId, ...data };
+    }
+
+    case 'clear_story_batches': {
+      const res = clearStoryBatches(payload.onlyFinished !== false);
+      return { ok: true, ...res };
+    }
+
+    /* ==================== SEEDING / LINK INTERACTION COMMANDS ==================== */
+    case 'get_seeding_state': {
+      return { ok: true, ...getSeedingStateSnapshot() };
+    }
+
+    case 'create_seeding_campaign': {
+      const campaign = createSeedingCampaign(payload as unknown as CreateSeedingCampaignInput);
+      return { ok: true, campaign };
+    }
+
+    case 'control_seeding_campaign': {
+      const campaignId = String(payload.campaignId || '');
+      const action = String(payload.action || '') as 'pause' | 'resume' | 'stop' | 'delete';
+      return controlSeedingCampaign(campaignId, action);
+    }
+
+    case 'clear_seeding_history': {
+      const res = clearSeedingHistory(payload.onlyFinished !== false);
+      return { ok: true, ...res };
+    }
+
+    /* ==================== PLAYBOOKS / WORKFLOWS COMMANDS ==================== */
+    case 'get_playbooks_state': {
+      return { ok: true, ...getPlaybooksStateSnapshot() };
+    }
+
+    case 'save_playbook_template': {
+      const template = savePlaybookTemplate(
+        payload as unknown as Partial<PlaybookTemplateDoc> & {
+          name: string;
+          steps: PlaybookStepDef[];
+        }
+      );
+      return { ok: true, template };
+    }
+
+    case 'delete_playbook_template': {
+      return deletePlaybookTemplate(String(payload.templateId || ''));
+    }
+
+    case 'reset_builtin_playbooks': {
+      const templates = resetBuiltInPlaybooks();
+      return { ok: true, templates };
+    }
+
+    case 'launch_playbook_runs': {
+      const runs = launchPlaybookRuns(payload as unknown as LaunchPlaybookRunsInput);
+      return { ok: true, runs };
+    }
+
+    case 'launch_composer_playbook': {
+      const runs = launchComposerPlaybookRuns(
+        payload as unknown as LaunchComposerPlaybookInput
+      );
+      return { ok: true, runs };
+    }
+
+    case 'control_playbook_run': {
+      const runId = String(payload.runId || '');
+      const action = String(payload.action || '') as PlaybookRunControlAction;
+      const stepIndex =
+        payload.stepIndex !== undefined ? Number(payload.stepIndex) : undefined;
+      const checkIndex =
+        payload.checkIndex !== undefined ? Number(payload.checkIndex) : undefined;
+      return controlPlaybookRun(runId, action, { stepIndex, checkIndex });
+    }
+
+    case 'update_playbook_run_step': {
+      const runId = String(payload.runId || '');
+      const stepIndex = Number(payload.stepIndex);
+      const stepPatch = (payload.stepPatch || {}) as Partial<PlaybookStepDef>;
+      const runImmediately = Boolean(payload.runImmediately);
+      return updatePlaybookRunStep(runId, stepIndex, stepPatch, runImmediately);
+    }
+
+    case 'bulk_control_playbook_runs': {
+      const action = String(payload.action || '') as
+        | 'approve_all_waiting'
+        | 'pause_all'
+        | 'resume_all';
+      return bulkControlPlaybookRuns(action, {
+        staggerMinSec:
+          payload.staggerMinSec !== undefined ? Number(payload.staggerMinSec) : undefined,
+        staggerMaxSec:
+          payload.staggerMaxSec !== undefined ? Number(payload.staggerMaxSec) : undefined,
+      });
+    }
+
+    case 'clear_playbook_runs': {
+      const res = clearPlaybookRuns(payload.onlyFinished !== false);
+      return { ok: true, ...res };
     }
 
     default:

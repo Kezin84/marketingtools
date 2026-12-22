@@ -15,6 +15,7 @@ import {
   getChatOutboxReadStatus,
   type BatchOutboxRequestItem,
 } from '../telegram/readReceipts';
+import { downloadStoryMediaBuffer } from '../telegram/storyEngine';
 import type { MediaAttachment } from '../types';
 
 const storage = multer.diskStorage({
@@ -750,6 +751,51 @@ export function startMediaServer(): void {
         res.setHeader('Content-Type', mimeType);
         res.setHeader('Cache-Control', 'private, max-age=86400');
         res.send(buffer);
+      } catch (err) {
+        res.status(500).json({ error: (err as Error).message });
+      }
+    }
+  );
+
+  // Story media thumbnail preview proxy
+  app.get(
+    '/api/media/story/:accountId/:storyId',
+    requireFirebaseAuth,
+    async (req, res) => {
+      try {
+        const accountId = path.basename(String(req.params.accountId || ''));
+        const storyId = Number(req.params.storyId || 0);
+        if (!accountId || !storyId) {
+          res.status(400).json({ error: 'Thiếu tham số Story' });
+          return;
+        }
+
+        const cacheKey = `story_${accountId}_${storyId}`;
+        const cachedBinPath = path.join(env.cacheDir, `${cacheKey}.jpg`);
+        if (fs.existsSync(cachedBinPath)) {
+          res.setHeader('Content-Type', 'image/jpeg');
+          res.setHeader('Cache-Control', 'private, max-age=3600');
+          fs.createReadStream(cachedBinPath).pipe(res);
+          return;
+        }
+
+        const media = await downloadStoryMediaBuffer(accountId, storyId);
+        if (!media) {
+          res.status(404).json({ error: 'Không có ảnh xem trước cho Story này' });
+          return;
+        }
+
+        if (media.buffer.length <= MAX_SINGLE_CACHE_FILE_BYTES) {
+          try {
+            fs.writeFileSync(cachedBinPath, media.buffer);
+          } catch {
+            // Skip caching on disk write failure
+          }
+        }
+
+        res.setHeader('Content-Type', media.mimeType);
+        res.setHeader('Cache-Control', 'private, max-age=3600');
+        res.send(media.buffer);
       } catch (err) {
         res.status(500).json({ error: (err as Error).message });
       }

@@ -3,30 +3,42 @@ import { computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
   CalendarClock,
+  Heart,
   Inbox,
   LogOut,
   PanelLeftClose,
   PanelLeftOpen,
   PenSquare,
   Radar,
+  Send,
   Settings,
+  Sparkles,
   Users,
   Wifi,
   WifiOff,
+  Workflow,
 } from 'lucide-vue-next';
 import PaneResizer from '@/components/layout/PaneResizer.vue';
 import { useAccountsStore } from '@/stores/accounts';
 import { useAuthStore } from '@/stores/auth';
+import { useBulkDmStore } from '@/stores/bulkDm';
 import { useInboxStore } from '@/stores/inbox';
 import { LAYOUT_DEFAULTS, useLayoutStore } from '@/stores/layout';
 import { useMonitorStore } from '@/stores/monitor';
+import { usePlaybooksStore } from '@/stores/playbooks';
+import { useSeedingStore } from '@/stores/seeding';
+import { useStoriesStore } from '@/stores/stories';
 
 const route = useRoute();
 const router = useRouter();
 const authStore = useAuthStore();
 const accountsStore = useAccountsStore();
+const bulkDmStore = useBulkDmStore();
 const inboxStore = useInboxStore();
 const monitorStore = useMonitorStore();
+const playbooksStore = usePlaybooksStore();
+const seedingStore = useSeedingStore();
+const storiesStore = useStoriesStore();
 const layoutStore = useLayoutStore();
 
 const NAV_COLLAPSED_WIDTH = 68;
@@ -38,45 +50,123 @@ const sidebarStyle = computed(() => {
   };
 });
 
-const navItems = computed(() => [
+interface NavItem {
+  to: string;
+  label: string;
+  icon: typeof Inbox;
+  badge: number | null;
+  badgeTone?: 'alert' | 'active' | 'warn' | 'muted';
+}
+
+interface NavSection {
+  id: string;
+  title: string;
+  items: NavItem[];
+}
+
+const navSections = computed<NavSection[]>(() => [
   {
-    to: '/inbox',
-    label: 'Hộp thư (Rep)',
-    icon: Inbox,
-    badge: inboxStore.totalUnread > 0 ? inboxStore.totalUnread : null,
+    id: 'engagement',
+    title: 'Tương tác khách',
+    items: [
+      {
+        to: '/inbox',
+        label: 'Hộp thư (Rep)',
+        icon: Inbox,
+        badge: inboxStore.totalUnread > 0 ? inboxStore.totalUnread : null,
+        badgeTone: 'alert',
+      },
+      {
+        to: '/monitor',
+        label: 'Lọc từ khoá',
+        icon: Radar,
+        badge: monitorStore.unreadCount > 0 ? monitorStore.unreadCount : null,
+        badgeTone: 'alert',
+      },
+      {
+        to: '/outreach',
+        label: 'Chào khách DM',
+        icon: Send,
+        badge: bulkDmStore.runningCount > 0 ? bulkDmStore.runningCount : null,
+        badgeTone: 'active',
+      },
+    ],
   },
   {
-    to: '/monitor',
-    label: 'Lọc từ khoá',
-    icon: Radar,
-    badge: monitorStore.unreadCount > 0 ? monitorStore.unreadCount : null,
+    id: 'growth',
+    title: 'Nội dung & Quy trình',
+    items: [
+      {
+        to: '/composer',
+        label: 'Soạn & Đăng bài',
+        icon: PenSquare,
+        badge: null,
+      },
+      {
+        to: '/scheduler',
+        label: 'Lịch hẹn bài',
+        icon: CalendarClock,
+        badge: null,
+      },
+      {
+        to: '/stories',
+        label: 'Đăng Story',
+        icon: Sparkles,
+        badge: storiesStore.runningCount > 0 ? storiesStore.runningCount : null,
+        badgeTone: 'active',
+      },
+      {
+        to: '/seeding',
+        label: 'Tương tác link',
+        icon: Heart,
+        badge: seedingStore.runningCount > 0 ? seedingStore.runningCount : null,
+        badgeTone: 'active',
+      },
+      {
+        to: '/playbooks',
+        label: 'Kịch bản',
+        icon: Workflow,
+        badge: playbooksStore.attentionCount > 0 ? playbooksStore.attentionCount : null,
+        badgeTone: playbooksStore.awaitingApprovalCount > 0 ? 'warn' : 'active',
+      },
+    ],
   },
   {
-    to: '/composer',
-    label: 'Soạn & Đăng bài',
-    icon: PenSquare,
-    badge: null,
-  },
-  {
-    to: '/scheduler',
-    label: 'Lịch hẹn bài',
-    icon: CalendarClock,
-    badge: null,
-  },
-  {
-    to: '/accounts',
-    label: 'Tài khoản',
-    icon: Users,
-    badge: accountsStore.accounts.length || null,
-    badgeMuted: true,
-  },
-  {
-    to: '/settings',
-    label: 'Cài đặt',
-    icon: Settings,
-    badge: null,
+    id: 'system',
+    title: 'Hệ thống',
+    items: [
+      {
+        to: '/accounts',
+        label: 'Tài khoản',
+        icon: Users,
+        badge: accountsStore.accounts.length || null,
+        badgeTone: 'muted',
+      },
+      {
+        to: '/settings',
+        label: 'Cài đặt',
+        icon: Settings,
+        badge: null,
+      },
+    ],
   },
 ]);
+
+function badgeClasses(tone?: NavItem['badgeTone'], collapsed = false): string {
+  const ring = collapsed ? ' ring-2 ring-slate-900' : '';
+  if (tone === 'muted') {
+    return collapsed
+      ? 'bg-slate-800 text-slate-300 ring-1 ring-slate-700'
+      : 'bg-slate-800 text-slate-300';
+  }
+  if (tone === 'active') {
+    return `bg-emerald-500 text-slate-950 shadow-sm shadow-emerald-500/30${ring}`;
+  }
+  if (tone === 'warn') {
+    return `bg-amber-400 text-slate-950 shadow-sm shadow-amber-400/30${ring}`;
+  }
+  return `bg-red-500 text-white shadow-sm shadow-red-500/30${ring}`;
+}
 
 async function handleSignOut() {
   await authStore.logout();
@@ -173,49 +263,57 @@ async function handleSignOut() {
     </div>
 
     <!-- Navigation -->
-    <nav class="mt-3.5 flex-1 space-y-1" :class="layoutStore.navCollapsed ? 'px-2' : 'px-2.5'">
-      <RouterLink
-        v-for="item in navItems"
-        :key="item.to"
-        :to="item.to"
-        :title="item.label"
-        class="group relative flex items-center rounded-xl text-sm font-medium transition-colors"
-        :class="[
-          layoutStore.navCollapsed
-            ? 'justify-center px-0 py-2.5'
-            : 'justify-between gap-2 px-3 py-2.5',
-          route.path.startsWith(item.to)
-            ? 'bg-sky-500/15 text-sky-300 ring-1 ring-inset ring-sky-500/30'
-            : 'text-slate-300 hover:bg-slate-800/70 hover:text-white',
-        ]"
-      >
-        <span class="flex min-w-0 items-center gap-2.5">
-          <component :is="item.icon" class="h-4.5 w-4.5 shrink-0" />
-          <span v-if="!layoutStore.navCollapsed" class="truncate">{{ item.label }}</span>
-        </span>
-        <span
-          v-if="item.badge && !layoutStore.navCollapsed"
-          class="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold"
-          :class="
-            item.badgeMuted
-              ? 'bg-slate-800 text-slate-300'
-              : 'bg-red-500 text-white shadow-sm shadow-red-500/30'
-          "
+    <nav
+      class="mt-3 flex-1 overflow-y-auto pb-2"
+      :class="layoutStore.navCollapsed ? 'space-y-2 px-2' : 'space-y-3.5 px-2.5'"
+    >
+      <div v-for="(section, sIdx) in navSections" :key="section.id" class="space-y-0.5">
+        <div
+          v-if="!layoutStore.navCollapsed"
+          class="px-3 pb-1 text-[10px] font-bold tracking-wider text-slate-500 uppercase"
         >
-          {{ item.badge > 99 ? '99+' : item.badge }}
-        </span>
-        <span
-          v-else-if="item.badge && layoutStore.navCollapsed"
-          class="absolute top-1 right-1 rounded-full px-1 text-[9px] font-bold leading-4"
-          :class="
-            item.badgeMuted
-              ? 'bg-slate-800 text-slate-300 ring-1 ring-slate-700'
-              : 'bg-red-500 text-white ring-2 ring-slate-900'
-          "
+          {{ section.title }}
+        </div>
+        <div
+          v-else-if="sIdx > 0"
+          class="mx-2 my-1.5 border-t border-slate-800/80"
+        />
+
+        <RouterLink
+          v-for="item in section.items"
+          :key="item.to"
+          :to="item.to"
+          :title="item.label"
+          class="group relative flex items-center rounded-xl text-sm font-medium transition-colors"
+          :class="[
+            layoutStore.navCollapsed
+              ? 'justify-center px-0 py-2.5'
+              : 'justify-between gap-2 px-3 py-2',
+            route.path.startsWith(item.to)
+              ? 'bg-sky-500/15 text-sky-300 ring-1 ring-inset ring-sky-500/30'
+              : 'text-slate-300 hover:bg-slate-800/70 hover:text-white',
+          ]"
         >
-          {{ item.badge > 99 ? '99+' : item.badge }}
-        </span>
-      </RouterLink>
+          <span class="flex min-w-0 items-center gap-2.5">
+            <component :is="item.icon" class="h-4.5 w-4.5 shrink-0" />
+            <span v-if="!layoutStore.navCollapsed" class="truncate">{{ item.label }}</span>
+          </span>
+          <span
+            v-if="item.badge && !layoutStore.navCollapsed"
+            class="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold"
+            :class="badgeClasses(item.badgeTone, false)"
+          >
+            {{ item.badge > 99 ? '99+' : item.badge }}
+          </span>
+          <span
+            v-else-if="item.badge && layoutStore.navCollapsed"
+            class="absolute top-1 right-1 rounded-full px-1 text-[9px] font-bold leading-4"
+            :class="badgeClasses(item.badgeTone, true)"
+          >
+            {{ item.badge > 99 ? '99+' : item.badge }}
+          </span>
+        </RouterLink>
+      </div>
     </nav>
 
     <!-- User Footer -->

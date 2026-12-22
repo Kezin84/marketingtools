@@ -25,6 +25,11 @@ const router = createRouter({
       component: () => import('@/views/MonitorView.vue'),
     },
     {
+      path: '/outreach',
+      name: 'outreach',
+      component: () => import('@/views/OutreachView.vue'),
+    },
+    {
       path: '/composer',
       name: 'composer',
       component: () => import('@/views/ComposerView.vue'),
@@ -33,6 +38,21 @@ const router = createRouter({
       path: '/scheduler',
       name: 'scheduler',
       component: () => import('@/views/SchedulerView.vue'),
+    },
+    {
+      path: '/stories',
+      name: 'stories',
+      component: () => import('@/views/StoriesView.vue'),
+    },
+    {
+      path: '/seeding',
+      name: 'seeding',
+      component: () => import('@/views/SeedingView.vue'),
+    },
+    {
+      path: '/playbooks',
+      name: 'playbooks',
+      component: () => import('@/views/PlaybooksView.vue'),
     },
     {
       path: '/accounts',

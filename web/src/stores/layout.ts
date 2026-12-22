@@ -24,6 +24,8 @@ interface PersistedLayout {
   monitorLeftWidth?: number;
   monitorRightOpen: boolean;
   monitorRightWidth: number;
+  outreachRightOpen: boolean;
+  outreachRightWidth: number;
 }
 
 export const LAYOUT_DEFAULTS: PersistedLayout = {
@@ -46,6 +48,8 @@ export const LAYOUT_DEFAULTS: PersistedLayout = {
   monitorListWidth: 316,
   monitorRightOpen: true,
   monitorRightWidth: 352,
+  outreachRightOpen: true,
+  outreachRightWidth: 420,
 };
 
 function clamp(val: unknown, min: number, max: number, fallback: number): number {
@@ -103,6 +107,13 @@ function loadPersisted(): PersistedLayout {
         520,
         LAYOUT_DEFAULTS.monitorRightWidth
       ),
+      outreachRightOpen: parsed.outreachRightOpen !== false,
+      outreachRightWidth: clamp(
+        parsed.outreachRightWidth,
+        300,
+        640,
+        LAYOUT_DEFAULTS.outreachRightWidth
+      ),
     };
   } catch {
     return { ...LAYOUT_DEFAULTS };
@@ -140,6 +151,9 @@ export const useLayoutStore = defineStore('layout', () => {
   const monitorListWidth = ref(initial.monitorListWidth);
   const monitorRightOpen = ref(initial.monitorRightOpen);
   const monitorRightWidth = ref(initial.monitorRightWidth);
+
+  const outreachRightOpen = ref(initial.outreachRightOpen);
+  const outreachRightWidth = ref(initial.outreachRightWidth);
 
   // Active drag state (disables CSS width transition while dragging for 60fps smoothness)
   const isResizing = ref(false);
@@ -189,6 +203,8 @@ export const useLayoutStore = defineStore('layout', () => {
         monitorLeftWidth: monitorListWidth.value,
         monitorRightOpen: monitorRightOpen.value,
         monitorRightWidth: monitorRightWidth.value,
+        outreachRightOpen: outreachRightOpen.value,
+        outreachRightWidth: outreachRightWidth.value,
       };
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
@@ -219,6 +235,8 @@ export const useLayoutStore = defineStore('layout', () => {
       monitorListWidth,
       monitorRightOpen,
       monitorRightWidth,
+      outreachRightOpen,
+      outreachRightWidth,
     ],
     scheduleSave
   );
@@ -243,6 +261,8 @@ export const useLayoutStore = defineStore('layout', () => {
     monitorListWidth.value = LAYOUT_DEFAULTS.monitorListWidth;
     monitorRightOpen.value = LAYOUT_DEFAULTS.monitorRightOpen;
     monitorRightWidth.value = LAYOUT_DEFAULTS.monitorRightWidth;
+    outreachRightOpen.value = LAYOUT_DEFAULTS.outreachRightOpen;
+    outreachRightWidth.value = LAYOUT_DEFAULTS.outreachRightWidth;
   }
 
   return {
@@ -265,6 +285,8 @@ export const useLayoutStore = defineStore('layout', () => {
     monitorListWidth,
     monitorRightOpen,
     monitorRightWidth,
+    outreachRightOpen,
+    outreachRightWidth,
     isResizing,
     isDesktop,
     isXl,

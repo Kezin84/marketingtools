@@ -35,6 +35,24 @@ import {
   stopCrmReminderScheduler,
 } from './telegram/crmEngine';
 import {
+  loadBulkDmFromDisk,
+  stopBulkDmEngine,
+} from './telegram/bulkDmEngine';
+import {
+  loadStoriesFromDisk,
+  startStoryScheduler,
+  stopStoryEngine,
+} from './telegram/storyEngine';
+import {
+  loadSeedingFromDisk,
+  stopSeedingEngine,
+} from './telegram/seedingEngine';
+import {
+  loadPlaybooksFromDisk,
+  startPlaybookScheduler,
+  stopPlaybookEngine,
+} from './telegram/playbookEngine';
+import {
   getAccountLastSyncedAtLocal,
   loadDialogMetaCacheFromDisk,
   syncAccountDialogs,
@@ -52,6 +70,10 @@ async function main(): Promise<void> {
   loadAutoReplyFromDisk();
   loadKeywordMonitorFromDisk();
   loadCrmFromDisk();
+  loadBulkDmFromDisk();
+  loadStoriesFromDisk();
+  loadSeedingFromDisk();
+  loadPlaybooksFromDisk();
   if (localVault.getAll().length === 0) {
     await runSeedIfAvailable(false);
   }
@@ -151,11 +173,14 @@ async function main(): Promise<void> {
     void updateHeartbeat(true);
   }, 120_000);
 
-  // 8. Connect saved Telegram accounts gently (staggered) & start recurring scheduler
+  // 8. Connect saved Telegram accounts gently (staggered) & start recurring schedulers
   await accountManager.connectSavedAccountsStaggered();
+  accountManager.startPeriodicProfileSync();
   void updateHeartbeat(true);
   startRecurringScheduler();
   startCrmReminderScheduler();
+  startStoryScheduler();
+  startPlaybookScheduler();
 
   // Graceful shutdown
   const shutdown = async (signal: string) => {
@@ -164,6 +189,10 @@ async function main(): Promise<void> {
     stopRecurringScheduler();
     stopAutoReplyEngine();
     stopCrmReminderScheduler();
+    stopBulkDmEngine();
+    stopStoryEngine();
+    stopSeedingEngine();
+    stopPlaybookEngine();
     flushKeywordMonitorToDisk();
     unsubSettings();
     unsubAutoReply();

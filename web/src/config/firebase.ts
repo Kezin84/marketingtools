@@ -154,6 +154,14 @@ export function buildTelegramMediaUrl(
   return `${getWorkerBaseUrl()}/api/media/telegram/${encodeURIComponent(accountId)}/${encodeURIComponent(chatId)}/${msgId}?token=${encodeURIComponent(idToken)}${v}`;
 }
 
+export function buildStoryMediaUrl(
+  accountId: string,
+  storyId: number,
+  idToken: string
+): string {
+  return `${getWorkerBaseUrl()}/api/media/story/${encodeURIComponent(accountId)}/${storyId}?token=${encodeURIComponent(idToken)}`;
+}
+
 export function buildTelegramAvatarUrl(
   accountId: string,
   entityId: string,
