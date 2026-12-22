@@ -80,6 +80,10 @@ const WORKER_URL_KEY = 'telehub_worker_url';
 export function getWorkerBaseUrl(): string {
   const custom = localStorage.getItem(WORKER_URL_KEY)?.trim();
   const base = custom || import.meta.env.VITE_WORKER_URL || 'http://localhost:3847';
+  // Trang HTTPS bị trình duyệt chặn gọi http:// -> đi qua chính tên miền này (edge/index.js chuyển tiếp /api/*)
+  if (window.location.protocol === 'https:' && !base.startsWith('https://')) {
+    return window.location.origin;
+  }
   return base.replace(/\/+$/, '');
 }
 

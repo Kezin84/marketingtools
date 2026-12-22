@@ -1,11 +1,21 @@
 {
   "name": "marketingtools",
+  "main": "./edge/index.js",
   "compatibility_date": "2026-12-01",
   "build": {
     "command": "yarn build"
   },
   "assets": {
     "directory": "./web/dist",
-    "not_found_handling": "single-page-application"
-  }
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "vpc_services": [
+    {
+      "binding": "TELEHUB_WORKER",
+      "service_id": "01a29e7f-7f94-7a13-ab16-db71b57f1736",
+      "remote": true
+    }
+  ]
 }
