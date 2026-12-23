@@ -17,6 +17,7 @@ import {
   Timer,
   XCircle,
 } from 'lucide-vue-next';
+import TimeInput24 from '@/components/common/TimeInput24.vue';
 import AccountSelectDropdown from '@/components/common/AccountSelectDropdown.vue';
 import AutoReplyAskCard from '@/components/autoreply/AutoReplyAskCard.vue';
 import AutoReplyFollowCard from '@/components/autoreply/AutoReplyFollowCard.vue';
@@ -936,19 +937,17 @@ onBeforeRouteLeave(async () => {
                 <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                   <div class="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
                     <label class="mb-1 block text-[11px] text-slate-400">Bắt đầu từ giờ (VN)</label>
-                    <input
+                    <TimeInput24
                       v-model="activeRule.timedStartTime"
-                      type="time"
-                      class="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-xs font-bold text-white outline-none focus:border-indigo-500"
+                      class="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-xs font-bold text-white focus-within:border-indigo-500"
                     />
                   </div>
 
                   <div class="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
                     <label class="mb-1 block text-[11px] text-slate-400">Kết thúc lúc giờ (VN)</label>
-                    <input
+                    <TimeInput24
                       v-model="activeRule.timedEndTime"
-                      type="time"
-                      class="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-xs font-bold text-white outline-none focus:border-indigo-500"
+                      class="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-xs font-bold text-white focus-within:border-indigo-500"
                     />
                   </div>
 

@@ -40,6 +40,8 @@ import {
   Users,
   X,
 } from 'lucide-vue-next';
+import DateTimeInput24 from '@/components/common/DateTimeInput24.vue';
+import TimeInput24 from '@/components/common/TimeInput24.vue';
 import TelegramAvatar from '@/components/common/TelegramAvatar.vue';
 import ComposerAccountRail from '@/components/composer/ComposerAccountRail.vue';
 import TargetDialogList from '@/components/composer/TargetDialogList.vue';
@@ -3118,10 +3120,9 @@ function loadTemplate(tpl: PostTemplateDoc, appendAsNewPost = false) {
                       <label class="mb-1 block text-[11px] text-slate-400">
                         Ngày &amp; Giờ đăng (giờ máy tính của bạn)
                       </label>
-                      <input
+                      <DateTimeInput24
                         v-model="nativeDateTime"
-                        type="datetime-local"
-                        class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-sky-500"
+                        class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 focus-within:border-sky-500"
                       />
                     </div>
                     <div>
@@ -3235,10 +3236,9 @@ function loadTemplate(tpl: PostTemplateDoc, appendAsNewPost = false) {
                         </div>
 
                         <div class="flex items-center gap-1.5">
-                          <input
+                          <TimeInput24
                             v-model="customBatchTime"
-                            type="time"
-                            class="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-100 outline-none focus:border-sky-500"
+                            class="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-100 focus-within:border-sky-500"
                           />
                           <button
                             type="button"
@@ -3262,10 +3262,9 @@ function loadTemplate(tpl: PostTemplateDoc, appendAsNewPost = false) {
                           <label class="mb-1 block text-[11px] text-slate-400">
                             Khung giờ bắt đầu
                           </label>
-                          <input
+                          <TimeInput24
                             v-model="batchIntervalStartTime"
-                            type="time"
-                            class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100 outline-none focus:border-sky-500"
+                            class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100 focus-within:border-sky-500"
                           />
                         </div>
 
@@ -3295,11 +3294,10 @@ function loadTemplate(tpl: PostTemplateDoc, appendAsNewPost = false) {
                           <label class="mb-1 block text-[11px] text-slate-400">
                             Đến giờ (trong ngày)
                           </label>
-                          <input
+                          <TimeInput24
                             v-model="batchIntervalEndTime"
-                            type="time"
                             :disabled="batchIntervalContinuous"
-                            class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100 outline-none focus:border-sky-500 disabled:cursor-not-allowed disabled:opacity-45"
+                            class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100 focus-within:border-sky-500"
                           />
                         </div>
                       </div>
@@ -3638,10 +3636,9 @@ function loadTemplate(tpl: PostTemplateDoc, appendAsNewPost = false) {
 
                   <!-- Daily/Weekly Slot Option 1: Single Time -->
                   <div v-if="recurringSlotMode === 'single'" class="max-w-xs">
-                    <input
+                    <TimeInput24
                       v-model="timeOfDay"
-                      type="time"
-                      class="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-slate-100 outline-none focus:border-emerald-500"
+                      class="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-slate-100 focus-within:border-emerald-500"
                     />
                   </div>
 
@@ -3650,10 +3647,9 @@ function loadTemplate(tpl: PostTemplateDoc, appendAsNewPost = false) {
                     <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
                       <div>
                         <label class="mb-1 block text-[11px] text-slate-400">Khung giờ bắt đầu</label>
-                        <input
+                        <TimeInput24
                           v-model="recurringSlotStartTime"
-                          type="time"
-                          class="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-slate-100 outline-none focus:border-emerald-500"
+                          class="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-slate-100 focus-within:border-emerald-500"
                         />
                       </div>
                       <div>
@@ -3677,10 +3673,9 @@ function loadTemplate(tpl: PostTemplateDoc, appendAsNewPost = false) {
                       </div>
                       <div>
                         <label class="mb-1 block text-[11px] text-slate-400">Đến giờ (trong ngày)</label>
-                        <input
+                        <TimeInput24
                           v-model="recurringSlotEndTime"
-                          type="time"
-                          class="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-slate-100 outline-none focus:border-emerald-500"
+                          class="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-slate-100 focus-within:border-emerald-500"
                         />
                       </div>
                     </div>
@@ -3752,10 +3747,9 @@ function loadTemplate(tpl: PostTemplateDoc, appendAsNewPost = false) {
                       </button>
                     </div>
                     <div class="flex items-center gap-1.5">
-                      <input
+                      <TimeInput24
                         v-model="customRecurringTime"
-                        type="time"
-                        class="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-100 outline-none focus:border-emerald-500"
+                        class="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-100 focus-within:border-emerald-500"
                       />
                       <button
                         type="button"
@@ -3801,10 +3795,9 @@ function loadTemplate(tpl: PostTemplateDoc, appendAsNewPost = false) {
                         Khung giờ bắt đầu gốc (tuỳ chọn — bỏ trống = chạy ngay sau 1 chu kỳ)
                       </label>
                       <div class="flex items-center gap-1.5">
-                        <input
+                        <TimeInput24
                           v-model="recurringIntervalStartTime"
-                          type="time"
-                          class="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-slate-100 outline-none focus:border-emerald-500"
+                          class="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-slate-100 focus-within:border-emerald-500"
                         />
                         <button
                           v-if="recurringIntervalStartTime"
@@ -3858,10 +3851,9 @@ function loadTemplate(tpl: PostTemplateDoc, appendAsNewPost = false) {
                 <!-- Once Multi DateTime -->
                 <div v-if="recurringType === 'once_multi'">
                   <label class="mb-1 block text-[11px] text-slate-400">Ngày &amp; Giờ chạy</label>
-                  <input
+                  <DateTimeInput24
                     v-model="onceMultiDateTime"
-                    type="datetime-local"
-                    class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-emerald-500"
+                    class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 focus-within:border-emerald-500"
                   />
                 </div>
 

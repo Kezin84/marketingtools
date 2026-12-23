@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { BellRing, Plus, Trash2, TriangleAlert } from 'lucide-vue-next';
+import TimeInput24 from '@/components/common/TimeInput24.vue';
 import TelegramEditor from '@/components/composer/TelegramEditor.vue';
 import type { AutoReplyRuleConfig } from '@/types';
 import { FOLLOW_MAX_STEPS } from '@/utils/autoReplyMenu';
@@ -167,9 +168,9 @@ const AFTER = [
       <div class="flex flex-wrap items-center gap-x-5 gap-y-2.5 text-slate-300">
         <div class="flex items-center gap-1.5">
           Chỉ gửi từ
-          <input v-model="rule.followStartTime" type="time" aria-label="Gửi từ giờ" class="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-slate-100 outline-none focus:border-violet-500" />
+          <TimeInput24 v-model="rule.followStartTime" aria-label="Gửi từ giờ" class="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-slate-100 focus-within:border-violet-500" />
           đến
-          <input v-model="rule.followEndTime" type="time" aria-label="Gửi đến giờ" class="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-slate-100 outline-none focus:border-violet-500" />
+          <TimeInput24 v-model="rule.followEndTime" aria-label="Gửi đến giờ" class="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-slate-100 focus-within:border-violet-500" />
         </div>
         <label class="flex items-center gap-1.5">
           Mỗi nick tối đa

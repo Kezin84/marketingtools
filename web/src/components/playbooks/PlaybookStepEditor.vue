@@ -38,6 +38,8 @@ import {
   X,
   XCircle,
 } from 'lucide-vue-next';
+import DateTimeInput24 from '@/components/common/DateTimeInput24.vue';
+import TimeInput24 from '@/components/common/TimeInput24.vue';
 import ImageEditModal from '@/components/common/ImageEditModal.vue';
 import TelegramAvatar from '@/components/common/TelegramAvatar.vue';
 import TargetDialogList from '@/components/composer/TargetDialogList.vue';
@@ -3042,10 +3044,9 @@ defineExpose({
                         <label class="mb-1 block text-[11px] text-slate-400">
                           Ngày &amp; Giờ đăng (giờ máy tính của bạn)
                         </label>
-                        <input
+                        <DateTimeInput24
                           v-model="postNativeDateTimeModel"
-                          type="datetime-local"
-                          class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-sky-500"
+                          class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 focus-within:border-sky-500"
                         />
                       </div>
                       <div>
@@ -3072,10 +3073,9 @@ defineExpose({
                           1. Chọn các khung giờ trong ngày ({{ postBatchTimesModel.length }} giờ/ngày)
                         </label>
                         <div class="flex items-center gap-1.5">
-                          <input
+                          <TimeInput24
                             v-model="postCustomBatchTime"
-                            type="time"
-                            class="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-100 outline-none focus:border-sky-500"
+                            class="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-100 focus-within:border-sky-500"
                           />
                           <button
                             type="button"
@@ -3253,10 +3253,9 @@ defineExpose({
                   <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
                     <div v-if="postRecurringTypeModel === 'daily' || postRecurringTypeModel === 'weekly'">
                       <label class="mb-1 block text-[11px] text-slate-400">Giờ đăng (VN UTC+7)</label>
-                      <input
+                      <TimeInput24
                         v-model="postTimeOfDayModel"
-                        type="time"
-                        class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-sky-500"
+                        class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 focus-within:border-sky-500"
                       />
                     </div>
                     <div v-else-if="postRecurringTypeModel === 'interval'">
@@ -3270,10 +3269,9 @@ defineExpose({
                     </div>
                     <div v-else>
                       <label class="mb-1 block text-[11px] text-slate-400">Ngày &amp; Giờ chạy</label>
-                      <input
+                      <DateTimeInput24
                         v-model="postOnceMultiDateTimeModel"
-                        type="datetime-local"
-                        class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-sky-500"
+                        class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 focus-within:border-sky-500"
                       />
                     </div>
 
@@ -3939,9 +3937,8 @@ defineExpose({
       </div>
       <div v-else class="flex items-center gap-2">
         <span class="text-slate-400">Chờ tới đúng lúc (giờ VN):</span>
-        <input
+        <TimeInput24
           v-model="step.config.waitUntilTime"
-          type="time"
           class="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-bold text-white"
         />
       </div>

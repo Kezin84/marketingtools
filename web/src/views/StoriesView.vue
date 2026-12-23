@@ -44,6 +44,8 @@ import {
   X,
   XCircle,
 } from 'lucide-vue-next';
+import DateTimeInput24 from '@/components/common/DateTimeInput24.vue';
+import TimeInput24 from '@/components/common/TimeInput24.vue';
 import ImageEditModal from '@/components/common/ImageEditModal.vue';
 import TelegramAvatar from '@/components/common/TelegramAvatar.vue';
 import {
@@ -3690,10 +3692,9 @@ function formatDateTime(ts?: number | null): string {
 
                 <div v-if="scheduleConfig.mode === 'once'">
                   <label class="mb-1 block text-[11px] text-slate-400">Ngày &amp; Giờ chạy</label>
-                  <input
+                  <DateTimeInput24
                     v-model="scheduleOnceAt"
-                    type="datetime-local"
-                    class="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white outline-none focus:border-sky-500"
+                    class="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white focus-within:border-sky-500"
                   />
                 </div>
               </div>
@@ -3753,10 +3754,9 @@ function formatDateTime(ts?: number | null): string {
 
                 <!-- Slot Option 1: Single -->
                 <div v-if="scheduleConfig.slotMode === 'single'" class="max-w-xs">
-                  <input
+                  <TimeInput24
                     v-model="scheduleConfig.timeOfDay"
-                    type="time"
-                    class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100 outline-none focus:border-sky-500"
+                    class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100 focus-within:border-sky-500"
                   />
                 </div>
 
@@ -3765,10 +3765,9 @@ function formatDateTime(ts?: number | null): string {
                   <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                     <div>
                       <label class="mb-1 block text-[11px] text-slate-400">Giờ bắt đầu</label>
-                      <input
+                      <TimeInput24
                         v-model="scheduleConfig.slotStartTime"
-                        type="time"
-                        class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100 outline-none focus:border-sky-500"
+                        class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100 focus-within:border-sky-500"
                       />
                     </div>
                     <div>
@@ -3791,10 +3790,9 @@ function formatDateTime(ts?: number | null): string {
                     </div>
                     <div>
                       <label class="mb-1 block text-[11px] text-slate-400">Đến giờ</label>
-                      <input
+                      <TimeInput24
                         v-model="scheduleConfig.slotEndTime"
-                        type="time"
-                        class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100 outline-none focus:border-sky-500"
+                        class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100 focus-within:border-sky-500"
                       />
                     </div>
                   </div>
@@ -3866,10 +3864,9 @@ function formatDateTime(ts?: number | null): string {
                     </button>
                   </div>
                   <div class="flex items-center gap-1.5">
-                    <input
+                    <TimeInput24
                       v-model="customScheduleTime"
-                      type="time"
-                      class="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] text-slate-100 outline-none focus:border-sky-500"
+                      class="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] text-slate-100 focus-within:border-sky-500"
                     />
                     <button
                       type="button"
@@ -3911,10 +3908,9 @@ function formatDateTime(ts?: number | null): string {
                   <div>
                     <label class="mb-1 block text-[11px] text-slate-400">Giờ bắt đầu gốc (tuỳ chọn)</label>
                     <div class="flex items-center gap-1.5">
-                      <input
+                      <TimeInput24
                         v-model="scheduleConfig.intervalStartTime"
-                        type="time"
-                        class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100 outline-none focus:border-sky-500"
+                        class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100 focus-within:border-sky-500"
                       />
                       <button
                         v-if="scheduleConfig.intervalStartTime"

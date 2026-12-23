@@ -10,6 +10,7 @@ import {
   Trash2,
   X,
 } from 'lucide-vue-next';
+import DateTimeInput24 from '@/components/common/DateTimeInput24.vue';
 import { useCrmStore } from '@/stores/crm';
 import { useToastStore } from '@/stores/toast';
 import type { ConversationDoc } from '@/types';
@@ -179,10 +180,9 @@ async function handleSnooze(id: string, mins: number) {
           <!-- Custom DateTime Picker -->
           <div class="space-y-1.5">
             <label class="block text-[11px] font-semibold text-slate-300">Ngày & giờ nhắc</label>
-            <input
+            <DateTimeInput24
               v-model="dueInput"
-              type="datetime-local"
-              class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 outline-none focus:border-amber-500"
+              class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 focus-within:border-amber-500"
             />
           </div>
 
