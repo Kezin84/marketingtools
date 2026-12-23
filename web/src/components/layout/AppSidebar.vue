@@ -7,7 +7,6 @@ import {
   Heart,
   Inbox,
   LogOut,
-  Mail,
   MessageCircle,
   MessageSquareHeart,
   PanelLeftClose,
@@ -82,13 +81,13 @@ interface NavSection {
 const facebookSections = computed<NavSection[]>(() => [
   {
     id: 'facebook',
-    title: 'Facebook Trang',
+    title: 'Facebook',
     items: [
       {
         to: '/facebook',
-        label: 'Hộp thư Trang',
+        label: 'Hộp thư',
         icon: Inbox,
-        badge: facebookStore.waitingCount || null,
+        badge: facebookStore.waitingCount + messengerStore.unreadCount || null,
         badgeTone: 'alert',
       },
       {
@@ -118,13 +117,6 @@ const facebookSections = computed<NavSection[]>(() => [
     id: 'facebook-personal',
     title: 'Facebook Cá nhân',
     items: [
-      {
-        to: '/facebook/messages',
-        label: 'Tin nhắn cá nhân',
-        icon: Mail,
-        badge: messengerStore.unreadCount || null,
-        badgeTone: 'alert',
-      },
       {
         to: '/facebook/personal',
         label: 'Nick cá nhân',

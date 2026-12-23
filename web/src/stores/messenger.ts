@@ -80,7 +80,16 @@ export const useMessengerStore = defineStore('messenger', () => {
     () => rows.value.find((r) => keyOf(r.account, r.id) === activeKey.value) || null
   );
   const activeStaged = computed(() => staged.value[activeKey.value] || []);
-  const unreadCount = computed(() => rows.value.filter((r) => r.unread > 0 && !r.muted).length);
+  const unreadByAccount = computed<Record<string, number>>(() => {
+    const map: Record<string, number> = {};
+    for (const r of rows.value) {
+      if (r.unread > 0 && !r.muted) map[r.account] = (map[r.account] || 0) + 1;
+    }
+    return map;
+  });
+  const unreadCount = computed(() =>
+    Object.values(unreadByAccount.value).reduce((sum, n) => sum + n, 0)
+  );
 
   async function loadChats(account: string): Promise<void> {
     const list = await messengerApi.chats(account);
@@ -282,7 +291,7 @@ export const useMessengerStore = defineStore('messenger', () => {
             text: e.text,
             count: 1,
             at: e.at,
-            url: `/facebook/messages?acc=${encodeURIComponent(e.account)}&chat=${encodeURIComponent(e.chat)}`,
+            url: `/facebook?acc=${encodeURIComponent(e.account)}&chat=${encodeURIComponent(e.chat)}`,
             onScreen: viewing.value && activeKey.value === keyOf(e.account, e.chat),
           },
         ],
@@ -407,6 +416,7 @@ export const useMessengerStore = defineStore('messenger', () => {
     rows,
     enabledIds,
     unreadCount,
+    unreadByAccount,
     messages,
     messagesLoading,
     messagesError,

@@ -92,8 +92,8 @@ const router = createRouter({
     },
     {
       path: '/facebook/messages',
-      name: 'facebook-messages',
-      component: () => import('@/views/MessengerView.vue'),
+      // Đã gộp vào hộp thư chung; thông báo từ worker vẫn mở đường dẫn cũ này
+      redirect: (to) => ({ path: '/facebook', query: to.query }),
     },
     {
       path: '/facebook/personal',

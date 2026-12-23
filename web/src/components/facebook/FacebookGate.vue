@@ -5,7 +5,11 @@ import { useFacebookStore } from '@/stores/facebook';
 import { useToastStore } from '@/stores/toast';
 
 /** Chỉ hiện nội dung bên trong khi Facebook đã sẵn sàng, chưa thì nói rõ còn thiếu gì. */
-const props = defineProps<{ need?: 'post' | 'comment' }>();
+const props = defineProps<{
+  need?: 'post' | 'comment';
+  /** Không cần Trang vẫn dùng được, ví dụ hộp thư đang có nick cá nhân */
+  skip?: boolean;
+}>();
 
 const fb = useFacebookStore();
 const toast = useToastStore();
@@ -18,6 +22,7 @@ interface Notice {
 }
 
 const notice = computed<Notice | null>(() => {
+  if (props.skip) return null;
   if (fb.loadState === 'outdated') {
     return {
       title: 'Worker trên điện thoại chưa có phần Facebook',
@@ -114,6 +119,7 @@ async function grant(): Promise<void> {
     >
       Thử lại
     </button>
+    <slot name="extra" />
   </div>
   <slot v-else />
 </template>

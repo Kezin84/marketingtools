@@ -46,9 +46,8 @@ const storiesStore = useStoriesStore();
 const hideMobileNav = computed(
   () =>
     (route.path.startsWith('/inbox') && Boolean(inboxStore.activeConversationId)) ||
-    (route.path === '/facebook' && Boolean(facebookStore.activeId)) ||
-    (route.path === '/facebook/comments' && Boolean(facebookComments.activeId)) ||
-    (route.path === '/facebook/messages' && Boolean(messengerStore.active))
+    (route.path === '/facebook' && Boolean(facebookStore.activeId || messengerStore.active)) ||
+    (route.path === '/facebook/comments' && Boolean(facebookComments.activeId))
 );
 
 watch(

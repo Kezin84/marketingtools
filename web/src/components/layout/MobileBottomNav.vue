@@ -9,7 +9,6 @@ import {
   Inbox,
   Layers,
   LayoutGrid,
-  Mail,
   MessageCircle,
   MessageSquareHeart,
   PenSquare,
@@ -60,19 +59,18 @@ const moreSheetOpen = ref(false);
 const onFacebook = computed(() => isFacebookPath(route.path));
 
 const facebookNavItems = computed(() => [
-  { to: '/facebook', label: 'Hộp thư', icon: Inbox, badge: facebookStore.waitingCount, badgeClass: 'bg-red-500 text-white' },
+  {
+    to: '/facebook',
+    label: 'Hộp thư',
+    icon: Inbox,
+    badge: facebookStore.waitingCount + messengerStore.unreadCount,
+    badgeClass: 'bg-red-500 text-white',
+  },
   {
     to: '/facebook/comments',
     label: 'Bình luận',
     icon: MessageCircle,
     badge: facebookComments.waitingCount,
-    badgeClass: 'bg-red-500 text-white',
-  },
-  {
-    to: '/facebook/messages',
-    label: 'Cá nhân',
-    icon: Mail,
-    badge: messengerStore.unreadCount,
     badgeClass: 'bg-red-500 text-white',
   },
   { to: '/facebook/posts', label: 'Đăng bài', icon: PenSquare, badge: 0, badgeClass: '' },
@@ -354,7 +352,7 @@ function getRowBadge(accountId: string): { value: number; colorClass: string } |
     <div class="px-2 pt-1.5">
       <PlatformTabs />
     </div>
-    <div v-if="onFacebook" class="grid h-15 grid-cols-6 items-center px-1">
+    <div v-if="onFacebook" class="grid h-15 grid-cols-5 items-center px-1">
       <RouterLink
         v-for="item in facebookNavItems"
         :key="item.to"

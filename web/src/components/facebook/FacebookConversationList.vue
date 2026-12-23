@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import {
   AlertTriangle,
   Archive,
@@ -12,27 +12,40 @@ import {
   RefreshCw,
   Search,
   SlidersHorizontal,
+  UserCog,
 } from 'lucide-vue-next';
 import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
 import FacebookConversationMenu from '@/components/facebook/FacebookConversationMenu.vue';
+import MessengerChatRow from '@/components/facebook/MessengerChatRow.vue';
+import { useFacebookInbox } from '@/utils/facebookInbox';
 import { useFacebookStore } from '@/stores/facebook';
 import { useLayoutStore } from '@/stores/layout';
+import { useMessengerStore, type MessengerRow } from '@/stores/messenger';
 import { facebookPagePicture, type FacebookConversation } from '@/utils/facebookApi';
+import { messengerPreview } from '@/utils/messengerApi';
 import { formatShortTime } from '@/utils/time';
 
+defineEmits<{ manage: [] }>();
+
 const fb = useFacebookStore();
+const messenger = useMessengerStore();
+const { scope, showPages, showNicks } = useFacebookInbox();
 const layoutStore = useLayoutStore();
 const search = ref('');
 type Tab = 'all' | 'waiting' | 'replied' | 'window' | 'pinned' | 'blocked';
 type Folder = 'main' | 'archived' | 'all';
 const DAY_MS = 24 * 60 * 60_000;
-const TABS: Array<{ id: Tab; label: string; title: string }> = [
-  { id: 'all', label: 'Tất cả', title: 'Mọi khách' },
-  { id: 'waiting', label: 'Chưa rep', title: 'Khách đang chờ Trang trả lời' },
+const TABS: Array<{ id: Tab; label: string; title: string; pageOnly?: boolean }> = [
+  { id: 'all', label: 'Tất cả', title: 'Mọi cuộc trò chuyện' },
+  {
+    id: 'waiting',
+    label: 'Chưa rep',
+    title: 'Khách đang chờ Trang trả lời và tin nick cá nhân chưa đọc',
+  },
   { id: 'replied', label: 'Đã rep', title: 'Đã trả lời hoặc đã đánh dấu xử lý' },
-  { id: 'window', label: 'Còn 24h', title: 'Khách nhắn trong 24 giờ qua, Facebook còn cho trả lời' },
-  { id: 'pinned', label: 'Đã ghim', title: 'Khách đã ghim' },
-  { id: 'blocked', label: 'Chặn/Spam', title: 'Khách đã chặn hoặc đã chuyển vào spam' },
+  { id: 'window', label: 'Còn 24h', title: 'Khách nhắn Trang trong 24 giờ qua, Facebook còn cho trả lời', pageOnly: true },
+  { id: 'pinned', label: 'Đã ghim', title: 'Khách đã ghim', pageOnly: true },
+  { id: 'blocked', label: 'Chặn/Spam', title: 'Khách đã chặn hoặc đã chuyển vào spam', pageOnly: true },
 ];
 const tab = ref<Tab>('all');
 const folder = ref<Folder>('main');
@@ -50,8 +63,27 @@ const normalize = (s: string) =>
     .replace(/đ/gi, 'd')
     .toLowerCase();
 
+// Ghim, lưu trữ, chặn chỉ có ở tin nhắn Trang, nên xem riêng nick cá nhân thì ẩn các mục đó
+const tabs = computed(() => (showPages.value ? TABS : TABS.filter((t) => !t.pageOnly)));
+watch(showPages, (on) => {
+  if (on) return;
+  folder.value = 'main';
+  if (!tabs.value.some((t) => t.id === tab.value)) tab.value = 'all';
+});
+
 const inPage = computed(() =>
-  fb.allConversations.filter((c) => fb.selectedPageId === 'all' || c.pageId === fb.selectedPageId)
+  showPages.value
+    ? fb.allConversations.filter(
+        (c) => fb.selectedPageId === 'all' || c.pageId === fb.selectedPageId
+      )
+    : []
+);
+const nickRows = computed(() =>
+  showNicks.value && folder.value !== 'archived'
+    ? messenger.rows.filter(
+        (r) => messenger.selectedAccount === 'all' || r.account === messenger.selectedAccount
+      )
+    : []
 );
 const archived = computed(() => inPage.value.filter((c) => fb.flagsFor(c).archived));
 const archivedWaiting = computed(() => archived.value.filter(fb.needsReply).length);
@@ -62,7 +94,11 @@ const folderRows = computed(() =>
       ? inPage.value
       : inPage.value.filter((c) => !fb.flagsFor(c).archived)
 );
-const waitingInFolder = computed(() => folderRows.value.filter(fb.needsReply).length);
+const waitingInFolder = computed(
+  () =>
+    folderRows.value.filter(fb.needsReply).length +
+    nickRows.value.filter((r) => r.unread > 0 && !r.muted).length
+);
 
 function matchTab(c: FacebookConversation): boolean {
   const f = fb.flagsFor(c);
@@ -85,11 +121,17 @@ function matchTab(c: FacebookConversation): boolean {
   }
 }
 
-function matchPeriod(c: FacebookConversation): boolean {
+function matchNickTab(r: MessengerRow): boolean {
+  if (tab.value === 'waiting') return r.unread > 0;
+  if (tab.value === 'replied') return r.last.mine;
+  return tab.value === 'all';
+}
+
+function matchPeriod(at: number): boolean {
   if (period.value === 'any') return true;
-  if (period.value === 'today') return c.updatedAt >= new Date().setHours(0, 0, 0, 0);
-  if (period.value === 'older') return c.updatedAt < Date.now() - 30 * DAY_MS;
-  return c.updatedAt >= Date.now() - Number(period.value) * DAY_MS;
+  if (period.value === 'today') return at >= new Date().setHours(0, 0, 0, 0);
+  if (period.value === 'older') return at < Date.now() - 30 * DAY_MS;
+  return at >= Date.now() - Number(period.value) * DAY_MS;
 }
 
 function clearFilters(): void {
@@ -98,17 +140,33 @@ function clearFilters(): void {
   sort.value = 'newest';
 }
 
+/** Một dòng là khách của Trang (c) hoặc người nhắn nick cá nhân (r) */
+interface ListRow {
+  key: string;
+  at: number;
+  pinned: boolean;
+  c?: FacebookConversation;
+  r?: MessengerRow;
+}
+
 const visible = computed(() => {
   const q = normalize(search.value.trim());
   // Đang tìm ở ngoài thì tìm cả trong mục lưu trữ
   const source = q && folder.value === 'main' ? inPage.value : folderRows.value;
-  const rows = source.filter(
-    (c) =>
-      matchTab(c) &&
-      matchPeriod(c) &&
-      (!q || normalize(`${c.customerName} ${c.lastText}`).includes(q))
-  );
-  return sort.value === 'oldest' ? rows.sort((a, b) => a.updatedAt - b.updatedAt) : rows;
+  const rows: ListRow[] = [];
+  for (const c of source) {
+    if (!matchTab(c) || !matchPeriod(c.updatedAt)) continue;
+    if (q && !normalize(`${c.customerName} ${c.lastText}`).includes(q)) continue;
+    rows.push({ key: c.id, at: c.updatedAt, pinned: Boolean(fb.flagsFor(c).pinned), c });
+  }
+  for (const r of nickRows.value) {
+    if (!matchNickTab(r) || !matchPeriod(r.last.ts)) continue;
+    if (q && !normalize(`${r.name} ${messengerPreview(r.last)}`).includes(q)) continue;
+    rows.push({ key: `${r.account}|${r.id}`, at: r.last.ts, pinned: false, r });
+  }
+  return sort.value === 'oldest'
+    ? rows.sort((a, b) => a.at - b.at)
+    : rows.sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.at - a.at);
 });
 
 const LONG_PRESS_MS = 420;
@@ -147,6 +205,27 @@ onBeforeUnmount(cancelPress);
 
 const slowSeconds = computed(() => Math.max(0, ...Object.values(fb.slowPages)));
 
+const loading = computed(
+  () =>
+    (showPages.value && fb.listLoading && fb.allConversations.length === 0) ||
+    (showNicks.value &&
+      messenger.enabledIds.some((id) =>
+        ['starting', 'connecting'].includes(messenger.states[id].phase)
+      ))
+);
+const nickTroubles = computed(() =>
+  messenger.enabledIds
+    .filter((id) => ['logged_out', 'error'].includes(messenger.states[id].phase))
+    .map((id) => ({ id, name: messenger.nickName(id), error: messenger.states[id].error }))
+);
+/** Trang hỏng mà vẫn còn nick cá nhân dùng được thì chỉ báo ở đây, không che cả hộp thư */
+const pagesTrouble = computed(() => {
+  if (fb.status?.connected && fb.status.needsReconnect) {
+    return 'Facebook đã hủy phiên kết nối. Bấm để đăng nhập lại.';
+  }
+  return fb.loadState === 'error' ? fb.loadError : '';
+});
+
 const errorRows = computed(() =>
   fb.enabledPages
     .filter((p) => fb.pageErrors[p.id])
@@ -163,15 +242,25 @@ const errorRows = computed(() =>
             v-if="layoutStore.accountRailHidden"
             type="button"
             class="hidden h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-slate-700/80 bg-slate-900 text-slate-300 transition hover:border-sky-500/40 hover:bg-sky-500/15 hover:text-sky-300 lg:inline-flex"
-            title="Mở lại cột Trang"
-            aria-label="Mở lại cột Trang"
+            title="Mở lại cột Trang và nick"
+            aria-label="Mở lại cột Trang và nick"
             @click="layoutStore.accountRailHidden = false"
           >
             <Flag class="h-3.5 w-3.5" />
           </button>
-          <h2 class="truncate text-sm font-bold text-white">Tin nhắn Facebook</h2>
+          <h2 class="truncate text-sm font-bold text-white">Hộp thư Facebook</h2>
         </div>
         <button
+          type="button"
+          class="ml-auto flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-800 hover:text-white"
+          title="Bật, tắt nick cá nhân và nhập mã PIN"
+          aria-label="Bật, tắt nick cá nhân và nhập mã PIN"
+          @click="$emit('manage')"
+        >
+          <UserCog class="h-4 w-4" />
+        </button>
+        <button
+          v-if="showPages"
           type="button"
           class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-800 hover:text-white"
           title="Tải lại danh sách"
@@ -182,13 +271,22 @@ const errorRows = computed(() =>
         </button>
       </div>
       <select
-        v-model="fb.selectedPageId"
-        aria-label="Chọn Trang"
+        v-model="scope"
+        aria-label="Chọn Trang hoặc nick"
         class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-[13px] text-slate-100 outline-none focus:border-blue-500"
         :class="layoutStore.accountRailHidden ? '' : 'lg:hidden'"
       >
-        <option value="all">Tất cả Trang ({{ fb.enabledPages.length }})</option>
-        <option v-for="p in fb.enabledPages" :key="p.id" :value="p.id">{{ p.name }}</option>
+        <option value="all">Tất cả Trang và nick</option>
+        <optgroup v-if="fb.enabledPages.length" label="Trang">
+          <option v-for="p in fb.enabledPages" :key="p.id" :value="`page:${p.id}`">
+            {{ p.name }}
+          </option>
+        </optgroup>
+        <optgroup v-if="messenger.enabledIds.length" label="Nick cá nhân">
+          <option v-for="id in messenger.enabledIds" :key="id" :value="`nick:${id}`">
+            {{ messenger.nickName(id) }}
+          </option>
+        </optgroup>
       </select>
       <div class="flex items-center gap-2">
         <label
@@ -198,7 +296,7 @@ const errorRows = computed(() =>
           <input
             v-model="search"
             type="search"
-            placeholder="Tìm khách, nội dung..."
+            placeholder="Tìm tên, nội dung..."
             class="w-full min-w-0 bg-transparent text-[13px] text-slate-100 outline-none placeholder:text-slate-500"
           />
         </label>
@@ -241,7 +339,10 @@ const errorRows = computed(() =>
         </select>
       </div>
 
-      <div class="grid grid-cols-3 gap-1 rounded-xl bg-slate-950/80 p-1 text-[11px] font-semibold">
+      <div
+        v-if="showPages"
+        class="grid grid-cols-3 gap-1 rounded-xl bg-slate-950/80 p-1 text-[11px] font-semibold"
+      >
         <button
           v-for="f in [
             { id: 'main', label: 'Bên ngoài' },
@@ -274,7 +375,7 @@ const errorRows = computed(() =>
 
       <div class="flex flex-wrap gap-1 text-[11px] font-medium">
         <button
-          v-for="t in TABS"
+          v-for="t in tabs"
           :key="t.id"
           type="button"
           class="shrink-0 rounded-lg px-2.5 py-1 transition"
@@ -307,6 +408,26 @@ const errorRows = computed(() =>
         Sắp hết lượt gọi Facebook cho phép nên tin mới có thể hiện chậm khoảng
         {{ Math.ceil(slowSeconds / 60) }} phút.
       </p>
+      <RouterLink
+        v-if="pagesTrouble"
+        to="/facebook/pages"
+        class="m-2 flex gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs text-amber-200"
+      >
+        <AlertTriangle class="h-4 w-4 shrink-0" />
+        <span class="min-w-0 break-words"><b>Trang:</b> {{ pagesTrouble }}</span>
+      </RouterLink>
+      <button
+        v-for="t in nickTroubles"
+        :key="t.id"
+        type="button"
+        class="m-2 flex w-[calc(100%-1rem)] gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-2.5 text-left text-xs text-amber-200"
+        @click="$emit('manage')"
+      >
+        <AlertTriangle class="h-4 w-4 shrink-0" />
+        <span class="min-w-0 break-words"
+          ><b>Nick {{ t.name }}:</b> {{ t.error || 'Mất kết nối' }}</span
+        >
+      </button>
       <div
         v-for="row in errorRows"
         :key="row.id"
@@ -318,106 +439,108 @@ const errorRows = computed(() =>
         </p>
       </div>
 
-      <div
-        v-for="c in visible"
-        :key="c.id"
-        class="group relative flex items-center border-b border-slate-800/60 transition select-none"
-        :class="fb.activeId === c.id ? 'bg-sky-500/12' : 'hover:bg-slate-800/40'"
-        style="-webkit-touch-callout: none"
-        @contextmenu.prevent="menu?.open(c, $event.clientX, $event.clientY)"
-        @touchstart.passive="onTouchStart($event, c)"
-        @touchmove.passive="onTouchMove"
-        @touchend="cancelPress"
-        @touchcancel="cancelPress"
-      >
-        <button
-          type="button"
-          class="flex min-w-0 flex-1 items-start gap-3 py-3 pl-3.5 text-left lg:pr-3.5"
-          @click="onRowClick(c)"
+      <template v-for="{ key, c, r } in visible" :key="key">
+        <MessengerChatRow v-if="r" :row="r" />
+        <div
+          v-else-if="c"
+          class="group relative flex items-center border-b border-slate-800/60 transition select-none"
+          :class="fb.activeId === c.id ? 'bg-sky-500/12' : 'hover:bg-slate-800/40'"
+          style="-webkit-touch-callout: none"
+          @contextmenu.prevent="menu?.open(c, $event.clientX, $event.clientY)"
+          @touchstart.passive="onTouchStart($event, c)"
+          @touchmove.passive="onTouchMove"
+          @touchend="cancelPress"
+          @touchcancel="cancelPress"
         >
-          <span class="relative shrink-0">
-            <FacebookAvatar :src="fb.avatars[c.customerId]" :name="c.customerName" />
-            <span
-              class="absolute -right-0.5 -bottom-0.5 rounded-full ring-2 ring-slate-900"
-              :title="`Trang: ${c.pageName}`"
-            >
-              <FacebookAvatar :src="facebookPagePicture(c.pageId)" :name="c.pageName" size="badge" />
-            </span>
-          </span>
-          <span class="min-w-0 flex-1">
-            <span class="flex items-center justify-between gap-1.5">
-              <span class="flex min-w-0 items-center gap-1">
-                <span class="truncate text-xs font-semibold text-white">{{ c.customerName }}</span>
-                <Ban
-                  v-if="fb.flagsFor(c).blocked"
-                  class="h-3 w-3 shrink-0 text-rose-400"
-                  aria-label="Đã chặn"
-                />
-                <BellOff
-                  v-if="fb.isMuted(c)"
-                  class="h-3 w-3 shrink-0 text-slate-400"
-                  aria-label="Đang tắt thông báo"
-                />
-                <Pin
-                  v-if="fb.flagsFor(c).pinned"
-                  class="h-3 w-3 shrink-0 text-sky-400"
-                  aria-label="Đã ghim"
-                />
-              </span>
+          <button
+            type="button"
+            class="flex min-w-0 flex-1 items-start gap-3 py-3 pl-3.5 text-left lg:pr-3.5"
+            @click="onRowClick(c)"
+          >
+            <span class="relative shrink-0">
+              <FacebookAvatar :src="fb.avatars[c.customerId]" :name="c.customerName" />
               <span
-                class="shrink-0 text-[10px] text-slate-400 transition lg:group-has-[:focus-visible]:opacity-0 lg:group-hover:opacity-0"
-                >{{ formatShortTime(c.updatedAt) }}</span
+                class="absolute -right-0.5 -bottom-0.5 rounded-full ring-2 ring-slate-900"
+                :title="`Trang: ${c.pageName}`"
               >
-            </span>
-            <span
-              class="mt-0.5 inline-block max-w-full truncate rounded bg-blue-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-blue-300"
-            >
-              {{ c.pageName }}
-            </span>
-            <span class="mt-1 flex items-center justify-between gap-2">
-              <span
-                class="min-w-0 truncate text-xs"
-                :class="c.lastFromCustomer ? 'text-slate-200' : 'text-slate-400'"
-              >
-                <span v-if="!c.lastFromCustomer" class="text-sky-400">Bạn: </span>{{ c.lastText }}
-              </span>
-              <span
-                v-if="fb.flagsFor(c).spam"
-                class="shrink-0 rounded-full bg-slate-700 px-1.5 py-0.5 text-[10px] font-bold text-slate-200"
-              >
-                Spam
-              </span>
-              <span
-                v-else-if="fb.needsReply(c)"
-                class="flex shrink-0 items-center justify-center rounded-full text-[10px] font-bold text-white"
-                :class="[
-                  fb.waitingLabel(c) ? 'h-[18px] min-w-[18px] px-1.5' : 'h-2.5 w-2.5',
-                  fb.isMuted(c) || fb.flagsFor(c).archived ? 'bg-slate-600' : 'bg-red-500',
-                ]"
-                title="Số tin khách chờ trả lời"
-              >
-                {{ fb.waitingLabel(c) }}
+                <FacebookAvatar :src="facebookPagePicture(c.pageId)" :name="c.pageName" size="badge" />
               </span>
             </span>
-          </span>
-        </button>
-        <button
-          type="button"
-          class="mr-1 flex h-9 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-700 hover:text-white lg:absolute lg:top-2 lg:right-1.5 lg:mr-0 lg:h-6 lg:w-7 lg:opacity-0 lg:group-has-[:focus-visible]:opacity-100 lg:group-hover:opacity-100"
-          title="Tuỳ chọn (hoặc chuột phải)"
-          :aria-label="`Tuỳ chọn cho ${c.customerName}`"
-          @click="openFromDots($event, c)"
-        >
-          <MoreHorizontal class="h-4 w-4" />
-        </button>
-      </div>
+            <span class="min-w-0 flex-1">
+              <span class="flex items-center justify-between gap-1.5">
+                <span class="flex min-w-0 items-center gap-1">
+                  <span class="truncate text-xs font-semibold text-white">{{ c.customerName }}</span>
+                  <Ban
+                    v-if="fb.flagsFor(c).blocked"
+                    class="h-3 w-3 shrink-0 text-rose-400"
+                    aria-label="Đã chặn"
+                  />
+                  <BellOff
+                    v-if="fb.isMuted(c)"
+                    class="h-3 w-3 shrink-0 text-slate-400"
+                    aria-label="Đang tắt thông báo"
+                  />
+                  <Pin
+                    v-if="fb.flagsFor(c).pinned"
+                    class="h-3 w-3 shrink-0 text-sky-400"
+                    aria-label="Đã ghim"
+                  />
+                </span>
+                <span
+                  class="shrink-0 text-[10px] text-slate-400 transition lg:group-has-[:focus-visible]:opacity-0 lg:group-hover:opacity-0"
+                  >{{ formatShortTime(c.updatedAt) }}</span
+                >
+              </span>
+              <span
+                class="mt-0.5 inline-block max-w-full truncate rounded bg-blue-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-blue-300"
+              >
+                {{ c.pageName }}
+              </span>
+              <span class="mt-1 flex items-center justify-between gap-2">
+                <span
+                  class="min-w-0 truncate text-xs"
+                  :class="c.lastFromCustomer ? 'text-slate-200' : 'text-slate-400'"
+                >
+                  <span v-if="!c.lastFromCustomer" class="text-sky-400">Bạn: </span>{{ c.lastText }}
+                </span>
+                <span
+                  v-if="fb.flagsFor(c).spam"
+                  class="shrink-0 rounded-full bg-slate-700 px-1.5 py-0.5 text-[10px] font-bold text-slate-200"
+                >
+                  Spam
+                </span>
+                <span
+                  v-else-if="fb.needsReply(c)"
+                  class="flex shrink-0 items-center justify-center rounded-full text-[10px] font-bold text-white"
+                  :class="[
+                    fb.waitingLabel(c) ? 'h-[18px] min-w-[18px] px-1.5' : 'h-2.5 w-2.5',
+                    fb.isMuted(c) || fb.flagsFor(c).archived ? 'bg-slate-600' : 'bg-red-500',
+                  ]"
+                  title="Số tin khách chờ trả lời"
+                >
+                  {{ fb.waitingLabel(c) }}
+                </span>
+              </span>
+            </span>
+          </button>
+          <button
+            type="button"
+            class="mr-1 flex h-9 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-700 hover:text-white lg:absolute lg:top-2 lg:right-1.5 lg:mr-0 lg:h-6 lg:w-7 lg:opacity-0 lg:group-has-[:focus-visible]:opacity-100 lg:group-hover:opacity-100"
+            title="Tuỳ chọn (hoặc chuột phải)"
+            :aria-label="`Tuỳ chọn cho ${c.customerName}`"
+            @click="openFromDots($event, c)"
+          >
+            <MoreHorizontal class="h-4 w-4" />
+          </button>
+        </div>
+      </template>
 
       <p v-if="visible.length === 0" class="p-6 text-center text-xs text-slate-400">
         {{
-          fb.listLoading && fb.allConversations.length === 0
+          loading
             ? 'Đang tải tin nhắn...'
             : search || filtering
-              ? 'Không có khách nào khớp trong số đã tải.'
+              ? 'Không có cuộc trò chuyện nào khớp trong số đã tải.'
               : folder === 'archived'
                 ? 'Mục lưu trữ đang trống.'
                 : 'Chưa có tin nhắn nào.'
@@ -433,7 +556,7 @@ const errorRows = computed(() =>
       </p>
 
       <button
-        v-if="fb.canLoadMore"
+        v-if="showPages && fb.canLoadMore"
         type="button"
         :disabled="fb.loadingMore"
         class="flex w-full items-center justify-center gap-2 p-3 text-xs font-semibold text-blue-300 hover:bg-slate-800/50 disabled:opacity-60"
