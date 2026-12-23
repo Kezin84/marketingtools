@@ -122,7 +122,7 @@ func scanMessage(row interface{ Scan(...any) error }) (*message, error) {
 }
 
 func (s *store) message(id string) (*message, error) {
-	return scanMessage(s.db.QueryRow(`SELECT `+messageCols+` FROM messages m LEFT JOIN profiles p ON p.user=m.sender WHERE m.id=?`, id))
+	return scanMessage(s.db.QueryRow(`SELECT `+messageCols+` FROM messages m LEFT JOIN profiles p ON p.user=m.sender WHERE m.id=? AND m.deleted<2`, id))
 }
 
 func (s *store) messages(room string, beforeTS int64, beforeID string, limit int) ([]*message, error) {
@@ -130,7 +130,7 @@ func (s *store) messages(room string, beforeTS int64, beforeID string, limit int
 		beforeTS = 1 << 62
 	}
 	rows, err := s.db.Query(`SELECT `+messageCols+` FROM messages m LEFT JOIN profiles p ON p.user=m.sender
-		WHERE m.room=? AND (m.ts, m.rowid) < (?, COALESCE((SELECT rowid FROM messages WHERE id=?), 0)) ORDER BY m.ts DESC, m.rowid DESC LIMIT ?`, room, beforeTS, beforeID, limit)
+		WHERE m.room=? AND m.deleted<2 AND (m.ts, m.rowid) < (?, COALESCE((SELECT rowid FROM messages WHERE id=?), 0)) ORDER BY m.ts DESC, m.rowid DESC LIMIT ?`, room, beforeTS, beforeID, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -182,7 +182,7 @@ func (s *store) messages(room string, beforeTS int64, beforeID string, limit int
 func (s *store) chats(now int64) ([]*chat, error) {
 	rows, err := s.db.Query(`SELECT r.id, r.name, r.avatar, r.dm, r.muted_until, r.other_read_ts,
 		(SELECT COUNT(*) FROM messages u WHERE u.room=r.id AND u.ts>r.read_ts AND u.mine=0 AND u.deleted=0 AND u.kind<>'notice'),
-		(SELECT id FROM messages l WHERE l.room=r.id ORDER BY l.ts DESC, l.rowid DESC LIMIT 1)
+		(SELECT id FROM messages l WHERE l.room=r.id AND l.deleted<2 ORDER BY l.ts DESC, l.rowid DESC LIMIT 1)
 		FROM rooms r WHERE r.space=0`)
 	if err != nil {
 		return nil, err
@@ -251,7 +251,12 @@ func (s *store) redact(target string) error {
 	if n, _ := res.RowsAffected(); n > 0 {
 		return nil
 	}
-	return s.exec(`UPDATE messages SET deleted=1, body='', media='', filename='' WHERE id=?`, target)
+	return s.exec(`UPDATE messages SET deleted=1, body='', media='', filename='' WHERE id=? AND deleted=0`, target)
+}
+
+// Xóa khỏi TeleHub. Giữ lại dòng trống (deleted=2) để tải lại lịch sử thì tin không hiện ra nữa.
+func (s *store) hide(target string) error {
+	return s.exec(`UPDATE messages SET deleted=2, body='', media='', filename='' WHERE id=?`, target)
 }
 
 func (s *store) file(uri string) (path, mime, name string, ok bool) {

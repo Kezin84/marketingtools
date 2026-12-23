@@ -1,12 +1,26 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { BellRing, Plus, Trash2, TriangleAlert } from 'lucide-vue-next';
 import TimeInput24 from '@/components/common/TimeInput24.vue';
 import TelegramEditor from '@/components/composer/TelegramEditor.vue';
 import type { AutoReplyRuleConfig } from '@/types';
-import { FOLLOW_MAX_STEPS } from '@/utils/autoReplyMenu';
+import {
+  FOLLOW_MAX_STEPS,
+  PAGE_FOLLOW_LIMIT_MINUTES,
+  whoOf,
+  type AutoReplyChannel,
+} from '@/utils/autoReplyMenu';
 
-defineProps<{ workerOutdated: boolean }>();
+const props = defineProps<{ workerOutdated: boolean; channel: AutoReplyChannel }>();
+const who = computed(() => whoOf(props.channel));
+const hasPage = computed(() => props.channel === 'page' || props.channel === 'facebook');
+/** Lần hỏi lại đầu tiên rơi ra ngoài 24 giờ Facebook cho phép, 0 = không có */
+const lateStep = computed(() => {
+  let total = 0;
+  return (
+    rule.value.followSteps.findIndex((s) => (total += s.delayMinutes) > PAGE_FOLLOW_LIMIT_MINUTES) + 1
+  );
+});
 const rule = defineModel<AutoReplyRuleConfig>('rule', { required: true });
 
 const UNITS = [
@@ -49,7 +63,7 @@ function removeStep(i: number) {
 }
 
 const AFTER = [
-  { value: 'auto', label: 'Chỉ khi nick tự trả lời', hint: 'Khách nhận tin chào hoặc menu rồi im.' },
+  { value: 'auto', label: 'Chỉ khi máy tự trả lời', hint: 'Khách nhận tin chào hoặc menu rồi im.' },
   { value: 'all', label: 'Cả khi bạn rep tay', hint: 'Bạn báo giá xong mà khách im cũng hỏi lại.' },
 ] as const;
 </script>
@@ -63,7 +77,7 @@ const AFTER = [
         </div>
         <div>
           <h3 class="text-sm font-bold text-white">5. Hỏi lại khi khách im lặng</h3>
-          <p class="text-[11px] text-slate-400">Khách không trả lời sau một thời gian thì nick nhắn hỏi thăm.</p>
+          <p class="text-[11px] text-slate-400">Khách không trả lời sau một thời gian thì {{ who }} nhắn hỏi thăm.</p>
         </div>
       </div>
       <button
@@ -113,7 +127,7 @@ const AFTER = [
         </div>
         <p v-if="rule.followAfter === 'all'" class="mt-2 flex items-start gap-1.5 text-[11px] text-amber-300">
           <TriangleAlert class="mt-px h-3.5 w-3.5 shrink-0" />
-          <span>Áp dụng cho mọi người nhắn riêng với nick, kể cả người quen. Thêm họ vào Danh sách ngoại lệ ở phần 7.</span>
+          <span>Áp dụng cho mọi người nhắn riêng với {{ who }}, kể cả người quen. Thêm họ vào Danh sách ngoại lệ ở phần 7.</span>
         </p>
       </div>
 
@@ -155,6 +169,13 @@ const AFTER = [
         />
       </div>
 
+      <p v-if="hasPage && lateStep" class="flex items-start gap-1.5 text-[11px] text-amber-300">
+        <TriangleAlert class="mt-px h-3.5 w-3.5 shrink-0" />
+        <span>
+          Facebook chỉ cho Trang nhắn trong 24 giờ từ tin cuối của khách, nên với Trang thì từ lần {{ lateStep }} trở đi sẽ không gửi.
+        </span>
+      </p>
+
       <button
         v-if="rule.followSteps.length < FOLLOW_MAX_STEPS"
         type="button"
@@ -173,7 +194,7 @@ const AFTER = [
           <TimeInput24 v-model="rule.followEndTime" aria-label="Gửi đến giờ" class="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-slate-100 focus-within:border-violet-500" />
         </div>
         <label class="flex items-center gap-1.5">
-          Mỗi nick tối đa
+          Mỗi {{ who }} tối đa
           <input v-model.number="rule.followDailyMax" type="number" min="1" max="200" class="w-16 text-center rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-slate-100 outline-none focus:border-violet-500" />
           khách/ngày
         </label>
@@ -182,8 +203,8 @@ const AFTER = [
       <ul class="list-disc space-y-1 pl-4 text-[11px] text-slate-400">
         <li>Khách nhắn lại bất cứ câu gì là dừng ngay.</li>
         <li>Không hỏi lại khi khách đang chờ bạn trả lời, hoặc đã nhắn kiểu "cảm ơn", "ok", "không cần", "để sau".</li>
-        <li>Chỉ hỏi người đã nhắn cho nick trong 7 ngày qua. Hỏi xong một đợt thì ít nhất 3 ngày sau mới có đợt mới.</li>
-        <li>Mỗi nick gửi cách nhau ít nhất 1 phút. Telegram báo hạn chế thì nick tự nghỉ hỏi lại 24 giờ.</li>
+        <li>Chỉ hỏi người đã nhắn cho {{ who }} trong 7 ngày qua. Hỏi xong một đợt thì ít nhất 3 ngày sau mới có đợt mới.</li>
+        <li>Mỗi {{ who }} gửi cách nhau ít nhất 1 phút. {{ channel === 'telegram' ? 'Telegram' : 'Facebook' }} báo hạn chế thì {{ who }} tự nghỉ hỏi lại 24 giờ.</li>
       </ul>
     </div>
   </div>

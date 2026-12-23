@@ -46,12 +46,17 @@ export interface InboxState {
   history: boolean;
 }
 
-interface InboxMessage {
+export interface InboxMessage {
   id: string;
   ts: number;
+  sender: string;
   senderName: string;
+  mine: boolean;
   kind: string;
   text: string;
+  /** failed = Facebook không nhận */
+  status?: string;
+  error?: string;
 }
 
 type RecentEvent = { seq: number; account: string; chat: string } & (
@@ -90,6 +95,16 @@ const recent: RecentEvent[] = [];
 const waiters = new Set<() => void>();
 let seq = 1;
 let settleTimer: NodeJS.Timeout | null = null;
+
+interface InboxListener {
+  /** Tin riêng người khác vừa gửi tới, không tính nhóm */
+  onMessage: (id: string, chat: string, message: InboxMessage) => void;
+  onChange: (id: string, chat: string) => void;
+}
+let listener: InboxListener | null = null;
+export function setInboxListener(next: InboxListener | null): void {
+  listener = next;
+}
 
 function wake(): void {
   settleTimer ??= setTimeout(() => {
@@ -251,6 +266,7 @@ function onIncoming(
   const name = m.senderName || 'Người dùng Facebook';
   const chatName = ev.dm ? name : ev.chatName || 'Nhóm Messenger';
   const text = m.text || KIND_LABEL[m.kind] || '[Tin nhắn]';
+  if (ev.dm) listener?.onMessage(id, ev.chat, m);
   recent.push({
     type: 'message',
     seq: ++seq,
@@ -287,6 +303,7 @@ function onEvent(s: Session, ev: Record<string, unknown>): void {
   switch (ev.event) {
     case 'change':
       bump(id, String(ev.chat));
+      listener?.onChange(id, String(ev.chat));
       break;
     case 'message':
       onIncoming(id, ev as unknown as Parameters<typeof onIncoming>[1]);
@@ -642,6 +659,8 @@ function active(id: string): Session {
   return s;
 }
 
+export const inboxHasHistory = (id: string): boolean => Boolean(states.get(id)?.history);
+
 const isChat = (v: string): boolean => /^![^\s]{1,200}$/.test(v);
 
 export const inboxChats = (id: string): Promise<unknown> => call(active(id), 'chats');
@@ -675,6 +694,10 @@ export async function inboxSend(
 
 export const inboxReact = (id: string, message: string, emoji: string): Promise<unknown> =>
   call(active(id), 'react', { message, emoji });
+
+/** all = thu hồi với mọi người, không thì chỉ xóa khỏi TeleHub */
+export const inboxRemove = (id: string, message: string, all: boolean): Promise<unknown> =>
+  call(active(id), 'remove', { message, all });
 
 export const inboxRead = (id: string, chat: string, seen: boolean): Promise<unknown> =>
   call(active(id), 'read', { chat, seen });

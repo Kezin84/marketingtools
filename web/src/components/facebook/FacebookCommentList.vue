@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { AlertTriangle, ArrowLeft, CheckCheck, EyeOff, PenLine, RefreshCw, Search } from 'lucide-vue-next';
+import CommentScopePicker from '@/components/facebook/CommentScopePicker.vue';
 import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
 import { useConfirmStore } from '@/stores/confirm';
 import { useFacebookStore } from '@/stores/facebook';
@@ -24,14 +25,13 @@ const fb = useFacebookStore();
 const store = useFacebookCommentsStore();
 const confirm = useConfirmStore();
 
-const pageId = ref('all');
 const search = ref('');
 const tab = ref<Tab>('all');
 
 const inPage = computed(() =>
   store.focus
     ? store.threads
-    : store.threads.filter((t) => pageId.value === 'all' || t.post.pageId === pageId.value)
+    : store.threads.filter((t) => !store.pageId || t.post.pageId === store.pageId)
 );
 const waiting = computed(() => inPage.value.filter((t) => t.waiting).length);
 const visible = computed(() => {
@@ -57,7 +57,7 @@ const reload = () => (store.focus ? store.loadFocus() : store.refresh());
 async function doneAll(): Promise<void> {
   const ids = fb.enabledPages
     .map((p) => p.id)
-    .filter((id) => pageId.value === 'all' || pageId.value === id);
+    .filter((id) => !store.pageId || store.pageId === id);
   const ok = await confirm.ask({
     title: `Đánh dấu ${waiting.value} bình luận đã xử lý?`,
     message:
@@ -120,15 +120,7 @@ async function doneAll(): Promise<void> {
           </button>
         </div>
       </div>
-      <select
-        v-else
-        v-model="pageId"
-        aria-label="Chọn Trang"
-        class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-[13px] text-slate-100 outline-none focus:border-blue-500"
-      >
-        <option value="all">Tất cả Trang ({{ fb.enabledPages.length }})</option>
-        <option v-for="p in fb.enabledPages" :key="p.id" :value="p.id">{{ p.name }}</option>
-      </select>
+      <CommentScopePicker v-else />
 
       <label
         class="flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 focus-within:border-blue-500"

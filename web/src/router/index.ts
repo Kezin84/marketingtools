@@ -61,6 +61,11 @@ const router = createRouter({
       component: () => import('@/views/PlaybooksView.vue'),
     },
     {
+      path: '/orders',
+      name: 'orders',
+      component: () => import('@/views/OrdersView.vue'),
+    },
+    {
       path: '/accounts',
       name: 'accounts',
       component: () => import('@/views/AccountsView.vue'),
@@ -79,6 +84,21 @@ const router = createRouter({
       path: '/facebook/posts',
       name: 'facebook-posts',
       component: () => import('@/views/FacebookPostsView.vue'),
+    },
+    {
+      path: '/facebook/groups',
+      name: 'facebook-groups',
+      component: () => import('@/views/FacebookGroupsView.vue'),
+    },
+    {
+      path: '/facebook/stories',
+      name: 'facebook-stories',
+      component: () => import('@/views/FacebookStoriesView.vue'),
+    },
+    {
+      path: '/facebook/auto-reply',
+      name: 'facebook-auto-reply',
+      component: () => import('@/views/FacebookAutoReplyView.vue'),
     },
     {
       path: '/facebook/comments',

@@ -82,10 +82,13 @@ function openChat(): void {
   fb.select(take().id);
 }
 
-function toggleWaiting(): void {
+async function toggleWaiting(): Promise<void> {
   const c = conv.value!;
-  if (waiting.value) void change({ doneAt: c.updatedAt, marked: false }, 'Đã đánh dấu xử lý xong');
-  else void change({ doneAt: 0, marked: !c.lastFromCustomer }, 'Đã đánh dấu chưa rep');
+  if (!waiting.value) {
+    await change({ doneAt: 0, marked: !c.lastFromCustomer }, 'Đã đánh dấu chưa rep');
+  } else if (await fb.markRead(take())) {
+    toast.success('Đã đánh dấu đã xem');
+  }
 }
 
 function mute(ms: number, label: string): void {
@@ -201,7 +204,7 @@ const normal = 'text-slate-100 hover:bg-slate-800';
         <button type="button" role="menuitem" :class="[itemClass, normal]" @click="toggleWaiting">
           <CheckCheck v-if="waiting" class="h-4 w-4 shrink-0 text-emerald-400" />
           <Mail v-else class="h-4 w-4 shrink-0 text-sky-400" />
-          {{ waiting ? 'Đánh dấu đã xử lý' : 'Đánh dấu chưa rep' }}
+          {{ waiting ? 'Đánh dấu đã xem' : 'Đánh dấu chưa rep' }}
         </button>
         <button
           type="button"

@@ -157,6 +157,23 @@ export const useMessengerStore = defineStore('messenger', () => {
     await messengerApi.read(row.account, row.id, false).catch(() => {});
   }
 
+  /** Bấm nút đã xem ở danh sách: cũng chỉ xóa số trên TeleHub */
+  async function clearUnread(row: MessengerRow, quiet = false): Promise<boolean> {
+    try {
+      await messengerApi.read(row.account, row.id, false);
+    } catch (err) {
+      if (!quiet) toast.error((err as Error).message);
+      return false;
+    }
+    chats.value = {
+      ...chats.value,
+      [row.account]: (chats.value[row.account] || []).map((c) =>
+        c.id === row.id && c.last.id === row.last.id ? { ...c, unread: 0 } : c
+      ),
+    };
+    return true;
+  }
+
   async function markSeen(): Promise<void> {
     const row = activeRow.value;
     if (!row) return;
@@ -252,6 +269,27 @@ export const useMessengerStore = defineStore('messenger', () => {
     const mine = message.reactions?.find((r) => r.mine)?.emoji;
     try {
       await messengerApi.react(target.account, message.id, mine === emoji ? '' : emoji);
+    } catch (err) {
+      toast.error((err as Error).message);
+    }
+  }
+
+  /** all = thu hồi với mọi người, không thì chỉ xóa khỏi TeleHub */
+  async function remove(message: MessengerMessage, all: boolean): Promise<void> {
+    const target = active.value;
+    if (!target) return;
+    const key = activeKey.value;
+    try {
+      await messengerApi.remove(target.account, message.id, all);
+      if (activeKey.value === key) {
+        messages.value = all
+          ? messages.value.map((m) =>
+              m.id === message.id ? { ...m, deleted: true, text: '', media: undefined } : m
+            )
+          : messages.value.filter((m) => m.id !== message.id);
+        if (replyingTo.value?.id === message.id) replyingTo.value = null;
+      }
+      toast.success(all ? 'Đã thu hồi tin nhắn' : 'Đã xóa khỏi TeleHub');
     } catch (err) {
       toast.error((err as Error).message);
     }
@@ -432,11 +470,13 @@ export const useMessengerStore = defineStore('messenger', () => {
     loadMessages,
     loadOlder,
     select,
+    clearUnread,
     markSeen,
     stageFiles,
     unstage,
     send,
     react,
+    remove,
     enable,
     submitPin,
     disable,

@@ -6,24 +6,31 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
-  UserCog,
   X,
 } from 'lucide-vue-next';
 import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
 import MessengerNickAvatar from '@/components/facebook/MessengerNickAvatar.vue';
-import { useFacebookInbox } from '@/utils/facebookInbox';
 import { useFacebookStore } from '@/stores/facebook';
 import { useLayoutStore } from '@/stores/layout';
-import { useMessengerStore } from '@/stores/messenger';
 import { facebookPagePicture } from '@/utils/facebookApi';
-import type { MessengerPhase } from '@/utils/messengerApi';
+import type { RailNick } from '@/utils/facebookRail';
 
-defineEmits<{ manage: [] }>();
+const props = defineProps<{
+  /** all, page:ID hoặc nick:ID */
+  scope: string;
+  allName: string;
+  /** Tổng số ở dòng tất cả */
+  total: number;
+  /** Số của từng Trang */
+  counts: Record<string, number>;
+  countTitle: string;
+  errors: Record<string, string>;
+  nicks: RailNick[];
+}>();
+const emit = defineEmits<{ select: [scope: string] }>();
 
 const fb = useFacebookStore();
-const messenger = useMessengerStore();
 const layoutStore = useLayoutStore();
-const { scope } = useFacebookInbox();
 
 const compact = computed({
   get: () => layoutStore.accountRailCompact,
@@ -32,32 +39,15 @@ const compact = computed({
   },
 });
 const width = computed(() => `${compact.value ? 72 : layoutStore.accountRailWidth}px`);
-const PHASE: Record<MessengerPhase, { label: string; dot: string; text: string }> = {
-  starting: { label: 'Đang khởi động', dot: 'bg-amber-400', text: 'text-slate-400' },
-  connecting: { label: 'Đang kết nối', dot: 'bg-amber-400', text: 'text-slate-400' },
-  connected: { label: 'Đang nhận tin', dot: 'bg-emerald-400', text: 'text-slate-400' },
-  logged_out: { label: 'Mất đăng nhập', dot: 'bg-rose-400', text: 'text-rose-300' },
-  error: { label: 'Đang lỗi', dot: 'bg-rose-400', text: 'text-rose-300' },
-};
-const nicks = computed(() =>
-  messenger.enabledIds.map((id) => ({
-    id,
-    name: messenger.nickName(id),
-    unread: messenger.unreadByAccount[id] || 0,
-    ...PHASE[messenger.states[id].phase],
-  }))
-);
 const errorCount = computed(
   () =>
-    fb.enabledPages.filter((p) => fb.pageErrors[p.id]).length +
-    messenger.enabledIds.filter((id) => ['logged_out', 'error'].includes(messenger.states[id].phase))
-      .length
+    fb.enabledPages.filter((p) => props.errors[p.id]).length +
+    props.nicks.filter((n) => n.bad).length
 );
-const totalCount = computed(() => fb.waitingCount + messenger.unreadCount);
 const summary = computed(() =>
   [
     fb.enabledPages.length ? `${fb.enabledPages.length} Trang` : '',
-    nicks.value.length ? `${nicks.value.length} nick` : '',
+    props.nicks.length ? `${props.nicks.length} nick` : '',
   ]
     .filter(Boolean)
     .join(' · ')
@@ -130,8 +120,8 @@ const badge = (n: number) => (n > 99 ? '99+' : String(n));
             ? 'bg-sky-500/15 text-white ring-1 ring-sky-500/35 ring-inset'
             : 'text-slate-300 hover:bg-slate-800/60 hover:text-white',
         ]"
-        title="Tất cả Trang và nick"
-        @click="scope = 'all'"
+        :title="allName"
+        @click="emit('select', 'all')"
       >
         <span
           v-if="scope === 'all'"
@@ -142,26 +132,77 @@ const badge = (n: number) => (n > 99 ? '99+' : String(n));
         >
           <Layers class="h-4 w-4" />
           <span
-            v-if="compact && totalCount"
+            v-if="compact && total"
             class="absolute -top-1 -right-1 rounded-full bg-red-500 px-1.5 text-[9px] font-bold text-white ring-2 ring-slate-950"
-            >{{ badge(totalCount) }}</span
+            >{{ badge(total) }}</span
           >
         </span>
         <template v-if="!compact">
           <span class="min-w-0 flex-1">
-            <span class="block truncate text-xs font-bold">Tất cả tin nhắn</span>
+            <span class="block truncate text-xs font-bold">{{ allName }}</span>
             <span class="block truncate text-[10px] text-slate-400">
               {{ summary }}
             </span>
           </span>
           <span
-            v-if="totalCount"
+            v-if="total"
             class="shrink-0 rounded-full bg-red-500 px-2 py-0.5 text-[10px] font-bold text-white"
-            title="Khách chưa được trả lời và tin chưa đọc"
-            >{{ badge(totalCount) }}</span
+            :title="countTitle"
+            >{{ badge(total) }}</span
           >
         </template>
       </button>
+
+      <div class="my-1.5 border-t border-slate-800/70" />
+
+      <button
+        v-for="n in nicks"
+        :key="n.id"
+        type="button"
+        class="relative flex w-full items-center gap-2 rounded-xl py-2 text-left transition"
+        :class="[
+          compact ? 'justify-center px-1.5' : 'px-3',
+          scope === `nick:${n.id}`
+            ? 'bg-slate-800/90 text-white ring-1 ring-slate-700 ring-inset'
+            : 'text-slate-300 hover:bg-slate-800/50 hover:text-white',
+        ]"
+        :title="`Nick ${n.name}: ${n.label}`"
+        @click="emit('select', `nick:${n.id}`)"
+      >
+        <span
+          v-if="scope === `nick:${n.id}`"
+          class="absolute top-2 bottom-2 left-0 w-1 rounded-r-full bg-violet-400"
+        />
+        <span class="relative shrink-0">
+          <MessengerNickAvatar :id="n.id" size="sm" />
+          <span
+            class="absolute right-0 bottom-0 h-2.5 w-2.5 rounded-full ring-2 ring-slate-950"
+            :class="n.bad ? 'bg-rose-400' : n.busy ? 'bg-amber-400' : 'bg-emerald-400'"
+          />
+          <span
+            v-if="compact && n.count"
+            class="absolute -top-1 -right-1 rounded-full bg-red-500 px-1.5 text-[9px] font-bold text-white ring-2 ring-slate-950"
+            >{{ badge(n.count) }}</span
+          >
+        </span>
+        <template v-if="!compact">
+          <span class="min-w-0 flex-1">
+            <span class="block truncate text-xs leading-tight font-semibold">{{ n.name }}</span>
+            <span class="mt-0.5 block truncate text-[10px]" :class="n.bad ? 'text-rose-300' : 'text-slate-400'">
+              Nick cá nhân · {{ n.label }}
+            </span>
+          </span>
+          <span
+            v-if="n.count"
+            class="shrink-0 rounded-full bg-red-500 px-2 py-0.5 text-[10px] font-bold text-white"
+            :title="countTitle"
+            >{{ badge(n.count) }}</span
+          >
+        </template>
+      </button>
+
+      <!-- Nút thêm hoặc bật tắt nick, tùy nơi dùng -->
+      <slot :compact="compact" />
 
       <div class="my-1.5 border-t border-slate-800/70" />
 
@@ -179,8 +220,8 @@ const badge = (n: number) => (n > 99 ? '99+' : String(n));
           draggingId === p.id ? 'opacity-40' : '',
           dragOverId === p.id && draggingId !== p.id ? 'bg-sky-500/10 ring-2 ring-sky-400' : '',
         ]"
-        :title="fb.pageErrors[p.id] ? `${p.name}: ${fb.pageErrors[p.id]}` : `${p.name} — Kéo thả để đổi vị trí`"
-        @click="scope = `page:${p.id}`"
+        :title="errors[p.id] ? `${p.name}: ${errors[p.id]}` : `${p.name} — Kéo thả để đổi vị trí`"
+        @click="emit('select', `page:${p.id}`)"
         @dragstart="draggingId = p.id"
         @dragover.prevent="dragOverId = p.id"
         @dragleave="dragOverId = null"
@@ -199,12 +240,12 @@ const badge = (n: number) => (n > 99 ? '99+' : String(n));
           <FacebookAvatar :src="facebookPagePicture(p.id)" :name="p.name" size="sm" />
           <span
             class="absolute right-0 bottom-0 h-2.5 w-2.5 rounded-full ring-2 ring-slate-950"
-            :class="fb.pageErrors[p.id] ? 'bg-amber-400' : 'bg-emerald-400'"
+            :class="errors[p.id] ? 'bg-amber-400' : 'bg-emerald-400'"
           />
           <span
-            v-if="compact && fb.waitingByPage[p.id]"
+            v-if="compact && counts[p.id]"
             class="absolute -top-1 -right-1 rounded-full bg-red-500 px-1.5 text-[9px] font-bold text-white ring-2 ring-slate-950"
-            >{{ badge(fb.waitingByPage[p.id]) }}</span
+            >{{ badge(counts[p.id]) }}</span
           >
         </span>
         <template v-if="!compact">
@@ -212,16 +253,16 @@ const badge = (n: number) => (n > 99 ? '99+' : String(n));
             <span class="block truncate text-xs leading-tight font-semibold">{{ p.name }}</span>
             <span
               class="mt-0.5 block truncate text-[10px]"
-              :class="fb.pageErrors[p.id] ? 'text-amber-300' : 'text-slate-400'"
+              :class="errors[p.id] ? 'text-amber-300' : 'text-slate-400'"
             >
-              {{ fb.pageErrors[p.id] ? 'Đang lỗi' : 'Đang nhận tin' }}
+              {{ errors[p.id] ? 'Đang lỗi' : 'Đang nhận tin' }}
             </span>
           </span>
           <span
-            v-if="fb.waitingByPage[p.id]"
+            v-if="counts[p.id]"
             class="shrink-0 rounded-full bg-red-500 px-2 py-0.5 text-[10px] font-bold text-white"
-            title="Khách chưa được trả lời"
-            >{{ badge(fb.waitingByPage[p.id]) }}</span
+            :title="countTitle"
+            >{{ badge(counts[p.id]) }}</span
           >
         </template>
       </button>
@@ -235,65 +276,6 @@ const badge = (n: number) => (n > 99 ? '99+' : String(n));
         <Plus class="h-4 w-4 shrink-0" />
         <span v-if="!compact">Thêm hoặc bớt Trang</span>
       </RouterLink>
-
-      <div class="my-1.5 border-t border-slate-800/70" />
-
-      <button
-        v-for="n in nicks"
-        :key="n.id"
-        type="button"
-        class="relative flex w-full items-center gap-2 rounded-xl py-2 text-left transition"
-        :class="[
-          compact ? 'justify-center px-1.5' : 'px-3',
-          scope === `nick:${n.id}`
-            ? 'bg-slate-800/90 text-white ring-1 ring-slate-700 ring-inset'
-            : 'text-slate-300 hover:bg-slate-800/50 hover:text-white',
-        ]"
-        :title="`Nick ${n.name}: ${n.label}`"
-        @click="scope = `nick:${n.id}`"
-      >
-        <span
-          v-if="scope === `nick:${n.id}`"
-          class="absolute top-2 bottom-2 left-0 w-1 rounded-r-full bg-violet-400"
-        />
-        <span class="relative shrink-0">
-          <MessengerNickAvatar :id="n.id" size="sm" />
-          <span
-            class="absolute right-0 bottom-0 h-2.5 w-2.5 rounded-full ring-2 ring-slate-950"
-            :class="n.dot"
-          />
-          <span
-            v-if="compact && n.unread"
-            class="absolute -top-1 -right-1 rounded-full bg-red-500 px-1.5 text-[9px] font-bold text-white ring-2 ring-slate-950"
-            >{{ badge(n.unread) }}</span
-          >
-        </span>
-        <template v-if="!compact">
-          <span class="min-w-0 flex-1">
-            <span class="block truncate text-xs leading-tight font-semibold">{{ n.name }}</span>
-            <span class="mt-0.5 block truncate text-[10px]" :class="n.text">
-              Nick cá nhân · {{ n.label }}
-            </span>
-          </span>
-          <span
-            v-if="n.unread"
-            class="shrink-0 rounded-full bg-red-500 px-2 py-0.5 text-[10px] font-bold text-white"
-            title="Cuộc trò chuyện chưa đọc"
-            >{{ badge(n.unread) }}</span
-          >
-        </template>
-      </button>
-
-      <button
-        type="button"
-        class="flex w-full items-center gap-2 rounded-xl py-2 text-xs font-semibold text-violet-300 transition hover:bg-slate-800/50"
-        :class="compact ? 'justify-center px-1.5' : 'px-3'"
-        title="Bật, tắt nick cá nhân và nhập mã PIN"
-        @click="$emit('manage')"
-      >
-        <UserCog class="h-4 w-4 shrink-0" />
-        <span v-if="!compact">Bật hoặc tắt nick cá nhân</span>
-      </button>
     </div>
   </aside>
 </template>

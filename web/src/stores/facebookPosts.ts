@@ -1,20 +1,21 @@
 import { defineStore } from 'pinia';
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { uploadMediaFiles } from '@/config/firebase';
 import { useFacebookStore } from '@/stores/facebook';
+import { useFacebookPersonalStore } from '@/stores/facebookPersonal';
 import { useToastStore } from '@/stores/toast';
-import type { MediaAttachment } from '@/types';
 import {
   facebookApi,
   WorkerUnreachableError,
   type FacebookPost,
   type FacebookPostJob,
 } from '@/utils/facebookApi';
+import { useFacebookScope } from '@/utils/facebookScope';
+import { activeMentions, emptyExtras, toUploaded, type DraftFile } from '@/utils/postExtras';
+import { pickPostMedia } from '@/utils/postMedia';
 
 export type PostKind = 'published' | 'scheduled';
-export const MAX_PHOTOS = 10;
-const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
-const MAX_VIDEO_BYTES = 50 * 1024 * 1024;
+const SCOPE_KEY = 'telehub_facebook_post_scope';
 const POLL_MS = 1_500;
 /** Mất kết nối worker quá chừng này lần hỏi thì thôi, khoảng 1 phút */
 const MAX_LOST = 20;
@@ -34,7 +35,8 @@ interface PostList {
 const emptyList = (): PostList => ({ items: {}, after: {}, errors: {}, loading: false });
 const emptyDraft = () => ({
   text: '',
-  files: [] as MediaAttachment[],
+  files: [] as DraftFile[],
+  extras: emptyExtras(),
   pageIds: [] as string[],
   scheduleOn: false,
   scheduleAt: '',
@@ -46,7 +48,19 @@ export const useFacebookPostsStore = defineStore('facebookPosts', () => {
   const fb = useFacebookStore();
   const toast = useToastStore();
 
+  const personal = useFacebookPersonalStore();
+  const nicks = computed(() => personal.accounts);
+  const { scope, nickId, pageId, setScope } = useFacebookScope(SCOPE_KEY, nicks);
+
   const draft = ref(emptyDraft());
+  // Chọn Trang nào ở cột bên trái thì ô soạn đăng lên đúng Trang đó
+  watch(
+    pageId,
+    (id) => {
+      if (id) draft.value.pageIds = [id];
+    },
+    { immediate: true }
+  );
   const uploading = ref(false);
   const progress = ref<PostProgress[]>([]);
   const posting = computed(() => progress.value.some((p) => p.state === 'running'));
@@ -55,11 +69,10 @@ export const useFacebookPostsStore = defineStore('facebookPosts', () => {
     published: emptyList(),
     scheduled: emptyList(),
   });
-  const pageFilter = ref('all');
   const wantedIds = (): string[] =>
     fb.enabledPages
       .map((p) => p.id)
-      .filter((id) => pageFilter.value === 'all' || pageFilter.value === id);
+      .filter((id) => !pageId.value || pageId.value === id);
 
   function visible(kind: PostKind): FacebookPost[] {
     const all = wantedIds().flatMap((id) => lists.value[kind].items[id] || []);
@@ -96,22 +109,8 @@ export const useFacebookPostsStore = defineStore('facebookPosts', () => {
 
   async function addFiles(files: File[]): Promise<void> {
     if (uploading.value || files.length === 0) return;
-    const media = files.filter((f) => /^(image|video)\//.test(f.type));
-    if (media.length < files.length) toast.error('Bài đăng chỉ kèm được ảnh hoặc video');
-    const isVideo = (f: { type: string }) => f.type.startsWith('video/');
-    const ok = media.filter((f) => f.size <= (isVideo(f) ? MAX_VIDEO_BYTES : MAX_PHOTO_BYTES));
-    if (ok.length < media.length) toast.error('Ảnh tối đa 10 MB, video tối đa 50 MB');
+    const ok = pickPostMedia(files, draft.value.files, toast.error);
     if (ok.length === 0) return;
-    const types = [...draft.value.files.map((f) => ({ type: f.mimeType })), ...ok];
-    const videos = types.filter(isVideo).length;
-    if (videos > 1 || (videos === 1 && types.length > 1)) {
-      toast.error('Mỗi bài chỉ kèm một video, hoặc nhiều ảnh');
-      return;
-    }
-    if (types.length > MAX_PHOTOS) {
-      toast.error(`Mỗi bài tối đa ${MAX_PHOTOS} ảnh`);
-      return;
-    }
     uploading.value = true;
     try {
       const uploaded = await uploadMediaFiles(ok);
@@ -158,13 +157,10 @@ export const useFacebookPostsStore = defineStore('facebookPosts', () => {
     const kind: PostKind = scheduleAt ? 'scheduled' : 'published';
     const input = {
       message: d.text.trim(),
-      files: d.files.map((f) => ({
-        filename: f.filename,
-        mimeType: f.mimeType,
-        name: f.originalName,
-      })),
+      files: d.files.map(toUploaded),
       scheduleAt,
       firstComment: scheduleAt ? '' : d.firstComment.trim(),
+      extras: { ...d.extras, tags: activeMentions(d.text, d.extras.tags) },
     };
     progress.value = fb.enabledPages
       .filter((p) => d.pageIds.includes(p.id))
@@ -243,7 +239,6 @@ export const useFacebookPostsStore = defineStore('facebookPosts', () => {
     draft.value = emptyDraft();
     progress.value = [];
     lists.value = { published: emptyList(), scheduled: emptyList() };
-    pageFilter.value = 'all';
   }
 
   return {
@@ -252,7 +247,11 @@ export const useFacebookPostsStore = defineStore('facebookPosts', () => {
     progress,
     posting,
     lists,
-    pageFilter,
+    scope,
+    nicks,
+    nickId,
+    pageId,
+    setScope,
     visible,
     canLoadMore,
     load,

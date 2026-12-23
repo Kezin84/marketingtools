@@ -5,6 +5,7 @@ import {
   Archive,
   Ban,
   BellOff,
+  CheckCheck,
   Flag,
   Loader2,
   MoreHorizontal,
@@ -18,9 +19,11 @@ import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
 import FacebookConversationMenu from '@/components/facebook/FacebookConversationMenu.vue';
 import MessengerChatRow from '@/components/facebook/MessengerChatRow.vue';
 import { useFacebookInbox } from '@/utils/facebookInbox';
+import { useConfirmStore } from '@/stores/confirm';
 import { useFacebookStore } from '@/stores/facebook';
 import { useLayoutStore } from '@/stores/layout';
 import { useMessengerStore, type MessengerRow } from '@/stores/messenger';
+import { useToastStore } from '@/stores/toast';
 import { facebookPagePicture, type FacebookConversation } from '@/utils/facebookApi';
 import { messengerPreview } from '@/utils/messengerApi';
 import { formatShortTime } from '@/utils/time';
@@ -31,6 +34,8 @@ const fb = useFacebookStore();
 const messenger = useMessengerStore();
 const { scope, showPages, showNicks } = useFacebookInbox();
 const layoutStore = useLayoutStore();
+const confirm = useConfirmStore();
+const toast = useToastStore();
 const search = ref('');
 type Tab = 'all' | 'waiting' | 'replied' | 'window' | 'pinned' | 'blocked';
 type Folder = 'main' | 'archived' | 'all';
@@ -99,6 +104,40 @@ const waitingInFolder = computed(
     folderRows.value.filter(fb.needsReply).length +
     nickRows.value.filter((r) => r.unread > 0 && !r.muted).length
 );
+
+const unseenCount = computed(
+  () =>
+    folderRows.value.filter(fb.needsReply).length + nickRows.value.filter((r) => r.unread > 0).length
+);
+const markingAll = ref(false);
+
+async function markAllRead(): Promise<void> {
+  const place = { main: 'Bên ngoài', archived: 'Lưu trữ', all: 'Bên ngoài và Lưu trữ' }[folder.value];
+  const ok = await confirm.ask({
+    title: `Đánh dấu đã xem ${unseenCount.value} cuộc trò chuyện?`,
+    message: showPages.value
+      ? `Áp dụng cho Trang và nick đang chọn, mục ${place}. Khách của Trang chưa được trả lời cũng ra khỏi mục "Chưa rep".`
+      : 'Áp dụng cho nick đang chọn.',
+    detail: 'Chỉ xóa số đỏ trên TeleHub, người nhắn không thấy "đã xem". Họ nhắn thêm thì số hiện lại.',
+    confirmText: 'Đã xem hết',
+  });
+  if (!ok || markingAll.value) return;
+  markingAll.value = true;
+  const jobs = [
+    ...folderRows.value.filter(fb.needsReply).map((c) => () => fb.markRead(c, true)),
+    ...nickRows.value.filter((r) => r.unread > 0).map((r) => () => messenger.clearUnread(r, true)),
+  ];
+  const total = jobs.length;
+  let failed = 0;
+  // Vài lệnh một lúc, đừng dồn hết vào điện thoại
+  const next = async () => {
+    for (let job = jobs.shift(); job; job = jobs.shift()) if (!(await job())) failed++;
+  };
+  await Promise.all([next(), next(), next(), next()]);
+  markingAll.value = false;
+  if (failed) toast.error(`Còn ${failed}/${total} cuộc trò chuyện chưa đánh dấu được, bấm lại lần nữa`);
+  else toast.success(`Đã đánh dấu đã xem ${total} cuộc trò chuyện`);
+}
 
 function matchTab(c: FacebookConversation): boolean {
   const f = fb.flagsFor(c);
@@ -252,7 +291,18 @@ const errorRows = computed(() =>
         </div>
         <button
           type="button"
-          class="ml-auto flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-800 hover:text-white"
+          :disabled="markingAll || unseenCount === 0"
+          class="ml-auto flex h-8 shrink-0 items-center gap-1 rounded-lg border border-slate-700/80 px-2 text-[11px] font-medium text-slate-300 transition hover:border-emerald-500/40 hover:bg-emerald-500/10 hover:text-emerald-300 disabled:pointer-events-none disabled:opacity-40"
+          title="Đánh dấu đã xem mọi cuộc trò chuyện trong mục này"
+          @click="markAllRead"
+        >
+          <Loader2 v-if="markingAll" class="h-3.5 w-3.5 animate-spin" />
+          <CheckCheck v-else class="h-3.5 w-3.5" />
+          Đã xem hết
+        </button>
+        <button
+          type="button"
+          class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-800 hover:text-white"
           title="Bật, tắt nick cá nhân và nhập mã PIN"
           aria-label="Bật, tắt nick cá nhân và nhập mã PIN"
           @click="$emit('manage')"
@@ -522,6 +572,16 @@ const errorRows = computed(() =>
                 </span>
               </span>
             </span>
+          </button>
+          <button
+            v-if="fb.needsReply(c)"
+            type="button"
+            class="flex h-9 w-8 shrink-0 items-center justify-center rounded-lg text-emerald-300 transition hover:bg-slate-700 lg:absolute lg:top-2 lg:right-9 lg:h-6 lg:w-7 lg:bg-slate-800 lg:opacity-0 lg:group-has-[:focus-visible]:opacity-100 lg:group-hover:opacity-100"
+            title="Đánh dấu đã xem, khách không biết"
+            :aria-label="`Đánh dấu đã xem ${c.customerName}`"
+            @click="fb.markRead(c)"
+          >
+            <CheckCheck class="h-4 w-4" />
           </button>
           <button
             type="button"

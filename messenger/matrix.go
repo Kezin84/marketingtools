@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -50,6 +51,22 @@ type hub struct {
 
 	stateLock sync.Mutex
 	state     status.BridgeState
+
+	recallLock sync.Mutex
+	recalls    map[id.EventID]*recall // lệnh thu hồi đang chờ Facebook trả lời
+}
+
+type recall struct {
+	target string
+	done   chan string // lý do lỗi, rỗng = đã thu hồi
+}
+
+func (h *hub) takeRecall(evtID id.EventID) *recall {
+	h.recallLock.Lock()
+	defer h.recallLock.Unlock()
+	r := h.recalls[evtID]
+	delete(h.recalls, evtID)
+	return r
 }
 
 var self string // UID của nick này, có sau khi đăng nhập
@@ -132,6 +149,16 @@ func (h *hub) SendMessageStatus(_ context.Context, ms *bridgev2.MessageStatus, i
 		if reason == "" && ms.InternalError != nil {
 			reason = ms.InternalError.Error()
 		}
+	}
+	if r := h.takeRecall(info.SourceEventID); r != nil {
+		if result == "failed" {
+			r.done <- cmp.Or(reason, "không rõ lý do")
+			return
+		}
+		_ = h.db.redact(r.target)
+		h.changed(info.RoomID)
+		r.done <- ""
+		return
 	}
 	_ = h.db.exec(`UPDATE messages SET status=?, error=? WHERE id=? AND mine=1`, result, reason, string(info.SourceEventID))
 	if result == "failed" && info.EventType != event.EventMessage {

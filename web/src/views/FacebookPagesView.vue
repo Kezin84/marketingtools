@@ -6,7 +6,7 @@ import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
 import { useConfirmStore } from '@/stores/confirm';
 import { useFacebookStore } from '@/stores/facebook';
 import { useToastStore } from '@/stores/toast';
-import { facebookApi, facebookPagePicture } from '@/utils/facebookApi';
+import { facebookApi, facebookPagePicture, type FacebookStatus } from '@/utils/facebookApi';
 import { formatDateTimeVN } from '@/utils/time';
 
 // App ID là thông tin công khai (nằm ngay trong link đăng nhập), chỉ App Secret mới phải giữ kín
@@ -25,6 +25,8 @@ const configId = ref('');
 const manualToken = ref('');
 const showSetup = ref(false);
 const picked = ref<Set<string>>(new Set());
+/** Trang vừa thấy lần đầu: tick sẵn nhưng chưa lưu */
+const fresh = ref<Set<string>>(new Set());
 
 const redirectUri = `${window.location.origin}/facebook/pages`;
 const secretUrl = computed(
@@ -40,10 +42,23 @@ watch(
     if (!s) return;
     appId.value = s.appId || DEFAULT_APP_ID;
     configId.value = s.configId;
-    picked.value = new Set(s.pages.filter((p) => p.enabled).map((p) => p.id));
+    picked.value = new Set(s.pages.filter((p) => p.enabled || fresh.value.has(p.id)).map((p) => p.id));
   },
   { immediate: true }
 );
+
+const freshCount = computed(
+  () => fb.status?.pages.filter((p) => !p.enabled && picked.value.has(p.id) && fresh.value.has(p.id)).length || 0
+);
+
+/** Trang người dùng đã tự tắt trước đó thì để yên, chỉ tick Trang chưa từng có trong danh sách */
+function applyPages(next: FacebookStatus, before: FacebookStatus | null): void {
+  if (before) {
+    const known = new Set(before.pages.map((p) => p.id));
+    for (const p of next.pages) if (!known.has(p.id) && !p.enabled) fresh.value.add(p.id);
+  }
+  fb.applyStatus(next);
+}
 
 async function run(name: string, fn: () => Promise<void>): Promise<void> {
   if (busy.value) return;
@@ -80,7 +95,12 @@ const permissions = computed(() => [
 ]);
 
 function afterConnect(): void {
-  const next = fb.enabledPages.length > 0 ? '' : ' Chọn Trang muốn dùng bên dưới.';
+  const added = fb.status?.pages.filter((p) => fresh.value.has(p.id)).length || 0;
+  const next = added
+    ? ` Có ${added} Trang mới đã tick sẵn, bấm Lưu lựa chọn để dùng.`
+    : fb.enabledPages.length > 0
+      ? ''
+      : ' Chọn Trang muốn dùng bên dưới.';
   toast.success(`Đã kết nối nick ${fb.status?.userName}.${next}`);
   void fb.refreshList();
 }
@@ -89,25 +109,28 @@ const connectToken = () =>
   run('token', async () => {
     const token = manualToken.value.trim();
     manualToken.value = '';
-    fb.applyStatus(await facebookApi.connectToken(token));
+    applyPages(await facebookApi.connectToken(token), fb.status);
     afterConnect();
   });
 
 const refreshPages = () =>
   run('refresh', async () => {
-    fb.applyStatus(await facebookApi.refreshPages());
+    applyPages(await facebookApi.refreshPages(), fb.status);
     toast.success('Đã cập nhật danh sách Trang');
   });
 
 function toggle(id: string): void {
   const next = new Set(picked.value);
   if (!next.delete(id)) next.add(id);
+  else fresh.value.delete(id);
   picked.value = next;
 }
 
 const savePages = () =>
   run('pages', async () => {
-    fb.applyStatus(await facebookApi.setPages([...picked.value]));
+    const next = await facebookApi.setPages([...picked.value]);
+    fresh.value.clear();
+    fb.applyStatus(next);
     toast.success(`Đang dùng ${fb.enabledPages.length} Trang`);
     void fb.refreshList();
   });
@@ -152,7 +175,9 @@ onMounted(async () => {
     return;
   }
   await run('login', async () => {
-    fb.applyStatus(await facebookApi.completeLogin(String(code), String(state || '')));
+    // Vừa từ Facebook quay về nên web chưa có danh sách cũ, phải hỏi trước khi worker thay bằng danh sách mới
+    const before = await facebookApi.status().catch(() => fb.status);
+    applyPages(await facebookApi.completeLogin(String(code), String(state || '')), before);
     afterConnect();
   });
 });
@@ -285,9 +310,18 @@ const secondary =
                 @change="toggle(p.id)"
               />
               <FacebookAvatar :src="facebookPagePicture(p.id)" :name="p.name" size="sm" />
-              <span class="min-w-0 break-words font-medium text-slate-100">{{ p.name }}</span>
+              <span class="min-w-0 flex-1 break-words font-medium text-slate-100">{{ p.name }}</span>
+              <span
+                v-if="fresh.has(p.id)"
+                class="shrink-0 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-300"
+              >
+                Mới
+              </span>
             </label>
           </div>
+          <p v-if="freshCount" class="mt-3 text-emerald-300">
+            Đã tick sẵn {{ freshCount }} Trang mới. Bỏ tick Trang không dùng rồi bấm Lưu lựa chọn.
+          </p>
           <p v-if="fb.status.pages.length === 0" class="mt-3 text-slate-400">
             Nick này chưa cho app quyền với Trang nào. Đăng nhập lại và tick Trang cần dùng.
           </p>

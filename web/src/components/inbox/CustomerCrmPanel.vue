@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue';
 import {
   AlarmClock,
   Check,
+  ClipboardList,
   Copy,
   Loader2,
   MapPin,
@@ -14,7 +15,9 @@ import {
   Trash2,
   X,
 } from 'lucide-vue-next';
+import { useRouter } from 'vue-router';
 import { CRM_TAG_PALETTE, useCrmStore } from '@/stores/crm';
+import { useOrdersStore } from '@/stores/orders';
 import { useToastStore } from '@/stores/toast';
 import type { ConversationDoc } from '@/types';
 import { formatDateTimeVN } from '@/utils/time';
@@ -30,6 +33,28 @@ const emit = defineEmits<{
 
 const crmStore = useCrmStore();
 const toast = useToastStore();
+const ordersStore = useOrdersStore();
+const router = useRouter();
+const creatingOrder = ref(false);
+
+async function createOrder(): Promise<void> {
+  if (creatingOrder.value) return;
+  creatingOrder.value = true;
+  try {
+    const order = await ordersStore.saveOrder({
+      accountId: props.conv.accountId,
+      chatId: props.conv.chatId,
+      customerName: props.conv.chatTitle,
+      phone: phone.value,
+      address: address.value,
+    });
+    await router.push({ path: '/orders', query: { id: order.id } });
+  } catch (err) {
+    toast.error((err as Error).message);
+  } finally {
+    creatingOrder.value = false;
+  }
+}
 
 const phone = ref('');
 const address = ref('');
@@ -315,6 +340,16 @@ async function handleCompleteReminder(id: string) {
           >
             <AlarmClock class="h-3.5 w-3.5" />
             <span>+ Hẹn nhắc chăm khách</span>
+          </button>
+          <button
+            v-if="conv.chatType === 'private'"
+            type="button"
+            :disabled="creatingOrder"
+            class="inline-flex items-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 transition hover:bg-emerald-500/20 disabled:opacity-50"
+            @click="createOrder"
+          >
+            <ClipboardList class="h-3.5 w-3.5" />
+            <span>+ Tạo đơn</span>
           </button>
 
           <div

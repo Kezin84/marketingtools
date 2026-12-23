@@ -8,6 +8,7 @@ import {
   facebookStatus,
   getAvatars,
   listConversations,
+  hideMessage,
   listMessages,
   markSeen,
   moderateConversation,
@@ -48,6 +49,7 @@ import {
 } from './facebookPersonal';
 import type { PersonalProxyConfig } from './facebookHttp';
 import { waitForEvents } from './facebookWatcher';
+import { getFacebookAutoReply, notePageReply, saveFacebookAutoReply } from './facebookAutoReply';
 import {
   disableInbox,
   enableInbox,
@@ -57,18 +59,47 @@ import {
   inboxMessages,
   inboxReact,
   inboxRead,
+  inboxRemove,
   inboxSend,
   reloginInbox,
   restartInbox,
   submitInboxPin,
   waitForInboxEvents,
 } from './personalInbox';
+import {
+  addPersonalWallPost,
+  forgetPersonalWall,
+  getPersonalWall,
+  refreshPersonalWall,
+  reloadPersonalWallPost,
+  replyPersonalComment,
+} from './personalComments';
+import {
+  createPersonalPost,
+  deletePersonalPost,
+  listPersonalPosts,
+  markPersonalPostDone,
+} from './personalPosts';
+import { readJoinedGroups, readPageGroups } from './personalGroups';
+import { findPages, readExtras } from './postExtras';
+import {
+  createStories,
+  deleteStories,
+  listStories,
+  markStoryDone,
+  retryStories,
+} from './storyQueue';
 
 const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
 
 const readFile = (v: unknown): UploadedFile => {
   const f = (v || {}) as Record<string, unknown>;
-  return { filename: str(f.filename), mimeType: str(f.mimeType), name: str(f.name).slice(0, 200) };
+  return {
+    filename: str(f.filename),
+    mimeType: str(f.mimeType),
+    name: str(f.name).slice(0, 200),
+    ...(f.alt ? { alt: str(f.alt).slice(0, 1000) } : {}),
+  };
 };
 
 function readPostPatch(body: Record<string, unknown> | undefined): PostPatch {
@@ -219,20 +250,21 @@ export function createFacebookRouter(): Router {
   );
   router.post(
     '/send',
-    handle((req) =>
-      sendText(
-        str(req.body?.pageId),
-        str(req.body?.customerId),
-        String(req.body?.text ?? ''),
-        str(req.body?.replyToId)
-      )
-    )
+    handle((req) => {
+      const pageId = str(req.body?.pageId);
+      const customerId = str(req.body?.customerId);
+      notePageReply(pageId, customerId);
+      return sendText(pageId, customerId, String(req.body?.text ?? ''), str(req.body?.replyToId));
+    })
   );
   router.post(
     '/send-attachment',
-    handle((req) =>
-      sendAttachment(str(req.body?.pageId), str(req.body?.customerId), readFile(req.body))
-    )
+    handle((req) => {
+      const pageId = str(req.body?.pageId);
+      const customerId = str(req.body?.customerId);
+      notePageReply(pageId, customerId);
+      return sendAttachment(pageId, customerId, readFile(req.body));
+    })
   );
   router.post(
     '/react',
@@ -248,6 +280,10 @@ export function createFacebookRouter(): Router {
   router.post(
     '/seen',
     handle((req) => markSeen(str(req.body?.pageId), str(req.body?.customerId)))
+  );
+  router.post(
+    '/messages/hide',
+    handle((req) => hideMessage(str(req.body?.pageId), str(req.body?.messageId)))
   );
   router.post(
     '/flags',
@@ -285,8 +321,13 @@ export function createFacebookRouter(): Router {
         files: Array.isArray(req.body?.files) ? req.body.files.map(readFile) : [],
         scheduleAt: Number(req.body?.scheduleAt) || 0,
         firstComment: String(req.body?.firstComment ?? ''),
+        extras: readExtras(req.body?.extras),
       })
     )
+  );
+  router.get(
+    '/pages/find',
+    handle((req) => findPages(str(req.query.q), req.query.places === '1'))
   );
   router.get('/posts/job', handle((req) => getPostJob(str(req.query.id))));
   router.post(
@@ -299,6 +340,39 @@ export function createFacebookRouter(): Router {
     '/posts/delete',
     handle((req) => deletePost(str(req.body?.pageId), str(req.body?.postId)))
   );
+
+  // Tự động trả lời
+  router.get('/auto-reply', handle(() => getFacebookAutoReply()));
+  router.post(
+    '/auto-reply/settings',
+    handle((req) => saveFacebookAutoReply(req.body?.settings))
+  );
+
+  // Story và reel, nhiều Trang và nick trong một lượt
+  const readIds = (v: unknown): string[] => (Array.isArray(v) ? v.map(str) : []);
+  router.get('/stories', handle(() => listStories()));
+  router.post(
+    '/stories/create',
+    handle((req) =>
+      createStories({
+        batchId: str(req.body?.batchId),
+        kind: req.body?.kind === 'reel' ? 'reel' : 'story',
+        targets: (Array.isArray(req.body?.targets) ? req.body.targets : []).map(
+          (t: Record<string, unknown> | null) => ({
+            type: t?.type === 'nick' ? 'nick' : 'page',
+            id: str(t?.id),
+          })
+        ),
+        text: String(req.body?.text ?? ''),
+        files: Array.isArray(req.body?.files) ? req.body.files.map(readFile) : [],
+        at: Number(req.body?.at) || 0,
+        gapMinutes: Number(req.body?.gapMinutes ?? 0),
+      })
+    )
+  );
+  router.post('/stories/delete', handle((req) => deleteStories(readIds(req.body?.ids))));
+  router.post('/stories/retry', handle((req) => retryStories(readIds(req.body?.ids))));
+  router.post('/stories/done', handle((req) => markStoryDone(str(req.body?.id))));
 
   // Bình luận
   router.get('/comments/recent', handle((req) => recentComments(str(req.query.pageId))));
@@ -399,10 +473,66 @@ export function createFacebookRouter(): Router {
     handle(async (req) => {
       const id = str(req.body?.id);
       const { deleted } = removePersonalAccount(id);
-      if (deleted) await forgetInbox(id);
+      if (deleted) {
+        forgetPersonalWall(id);
+        await forgetInbox(id);
+      }
       return { deleted, accounts: listPersonalAccounts() };
     })
   );
+  // Bài đăng lên tường nick cá nhân
+  router.get('/personal/posts', handle(() => listPersonalPosts()));
+  router.post(
+    '/personal/posts/create',
+    handle((req) => {
+      const audience = str(req.body?.audience);
+      return createPersonalPost({
+        id: str(req.body?.id),
+        accountId: str(req.body?.accountId),
+        mode: req.body?.mode === 'auto' ? 'auto' : 'remind',
+        text: String(req.body?.text ?? ''),
+        files: Array.isArray(req.body?.files) ? req.body.files.map(readFile) : [],
+        // Giá trị lạ thì về mức kín nhất
+        audience: audience === 'EVERYONE' || audience === 'FRIENDS' ? audience : 'SELF',
+        at: Number(req.body?.at) || 0,
+        extras: readExtras(req.body?.extras),
+      });
+    })
+  );
+  router.post('/personal/posts/delete', handle((req) => deletePersonalPost(str(req.body?.id))));
+  router.post('/personal/posts/done', handle((req) => markPersonalPostDone(str(req.body?.id))));
+
+  // Nhóm mà nick đã tham gia
+  router.post('/personal/groups', handle((req) => readJoinedGroups(str(req.body?.id))));
+  // Đường dẫn riêng để worker bản cũ không trả nhầm nhóm của nick
+  router.post(
+    '/personal/page-groups',
+    handle((req) => readPageGroups(str(req.body?.id), str(req.body?.pageId)))
+  );
+
+  // Bình luận trên tường nick cá nhân
+  router.get('/personal/comments', handle((req) => getPersonalWall(str(req.query.id))));
+  router.post('/personal/comments/refresh', handle((req) => refreshPersonalWall(str(req.body?.id))));
+  router.post(
+    '/personal/comments/add',
+    handle((req) => addPersonalWallPost(str(req.body?.id), str(req.body?.url)))
+  );
+  router.post(
+    '/personal/comments/reload',
+    handle((req) => reloadPersonalWallPost(str(req.body?.id), str(req.body?.postId)))
+  );
+  router.post(
+    '/personal/comments/reply',
+    handle((req) =>
+      replyPersonalComment(str(req.body?.id), {
+        postId: str(req.body?.postId),
+        commentId: str(req.body?.commentId),
+        text: String(req.body?.text ?? ''),
+        photo: req.body?.photo ? readFile(req.body.photo) : undefined,
+      })
+    )
+  );
+
   // Tin nhắn Messenger của nick cá nhân
   router.post('/personal/inbox/enable', handle((req) => enableInbox(str(req.body?.id))));
   router.post(
@@ -445,6 +575,12 @@ export function createFacebookRouter(): Router {
     '/personal/inbox/react',
     handle((req) =>
       inboxReact(str(req.body?.id), str(req.body?.message), str(req.body?.emoji).slice(0, 40))
+    )
+  );
+  router.post(
+    '/personal/inbox/remove',
+    handle((req) =>
+      inboxRemove(str(req.body?.id), str(req.body?.message), req.body?.all === true)
     )
   );
   router.post(

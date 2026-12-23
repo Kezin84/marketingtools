@@ -16,6 +16,8 @@ import {
   Reply,
   RotateCcw,
   Send,
+  Trash2,
+  Undo2,
   X,
 } from 'lucide-vue-next';
 import AppleEmoji from '@/components/common/AppleEmoji.vue';
@@ -23,6 +25,7 @@ import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
 import FacebookEmojiButton from '@/components/facebook/FacebookEmojiButton.vue';
 import { buildUploadedMediaUrl } from '@/config/firebase';
 import { useAuthStore } from '@/stores/auth';
+import { useConfirmStore } from '@/stores/confirm';
 import { useMessengerStore } from '@/stores/messenger';
 import { useToastStore } from '@/stores/toast';
 import { renderFacebookText } from '@/utils/facebookText';
@@ -37,6 +40,7 @@ const MENU_WIDTH = 264;
 const messenger = useMessengerStore();
 const authStore = useAuthStore();
 const toast = useToastStore();
+const confirm = useConfirmStore();
 const scroller = ref<HTMLElement | null>(null);
 const inputRef = ref<HTMLTextAreaElement | null>(null);
 const fileRef = ref<HTMLInputElement | null>(null);
@@ -192,6 +196,28 @@ async function menuCopy(): Promise<void> {
   } catch {
     toast.error('Không sao chép được');
   }
+}
+
+async function menuRemove(all: boolean): Promise<void> {
+  const message = menu.value?.message;
+  menu.value = null;
+  if (!message) return;
+  const ok = await confirm.ask(
+    all
+      ? {
+          title: 'Thu hồi tin nhắn này?',
+          message: 'Tin biến mất với tất cả mọi người trên Messenger. Người kia có thể đã đọc rồi.',
+          confirmText: 'Thu hồi',
+          variant: 'danger',
+        }
+      : {
+          title: 'Xóa tin này khỏi TeleHub?',
+          message: 'Chỉ mất trên TeleHub, không lấy lại được. Trên Messenger tin vẫn còn.',
+          confirmText: 'Xóa',
+          variant: 'danger',
+        }
+  );
+  if (ok) await messenger.remove(message, all);
 }
 
 function onEscape(e: KeyboardEvent): void {
@@ -591,6 +617,25 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
             @click="menuCopy"
           >
             <Copy class="h-4 w-4 text-slate-300" /> Sao chép văn bản
+          </button>
+          <button
+            v-if="menu.message.mine && menu.message.status !== 'failed'"
+            type="button"
+            role="menuitem"
+            class="flex w-full items-center gap-2.5 rounded-xl px-3 text-left font-medium text-amber-300 transition hover:bg-amber-500/10"
+            :class="menu.sheet ? 'py-3 text-sm' : 'py-2 text-xs'"
+            @click="menuRemove(true)"
+          >
+            <Undo2 class="h-4 w-4 shrink-0" /> Thu hồi với mọi người
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            class="flex w-full items-center gap-2.5 rounded-xl px-3 text-left font-medium text-rose-400 transition hover:bg-rose-500/10"
+            :class="menu.sheet ? 'py-3 text-sm' : 'py-2 text-xs'"
+            @click="menuRemove(false)"
+          >
+            <Trash2 class="h-4 w-4 shrink-0" /> Xóa khỏi TeleHub
           </button>
         </div>
       </div>

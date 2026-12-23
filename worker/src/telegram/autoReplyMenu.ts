@@ -3,7 +3,7 @@ import { parseTelegramHtml } from './formatHelper';
 
 /**
  * Menu lựa chọn cho khách nhắn riêng. Nick cá nhân không gửi được nút bấm nên khách chọn bằng
- * cách nhắn số hoặc từ khoá. File này chỉ đọc hiểu tin khách và dựng nội dung, không gửi gì.
+ * cách nhắn số hoặc từ khoá, Trang Facebook thì có thêm nút. File này chỉ đọc hiểu tin khách và dựng nội dung, không gửi gì.
  */
 
 export const MENU_MAX_OPTIONS = 9;
@@ -18,6 +18,9 @@ export const DEFAULT_ASK_REPLIES: Record<AutoReplyAskAnswer, string> = {
 };
 export const DEFAULT_FOLLOW_HTML = 'Dạ {name} ơi, bạn cần mình hỗ trợ thêm gì không ạ?';
 
+/** Nút trả lời nhanh của Messenger chỉ hiện được 20 ký tự */
+const BUTTON_LIMIT = 20;
+export const MENU_BUTTON = 'Xem lại menu';
 const BACK_LINE = '0. Quay lại menu chính';
 const TEXT_LIMIT = 4000;
 const CAPTION_LIMIT = 1000;
@@ -30,7 +33,10 @@ export interface ReplyPart {
 }
 
 /** withMedia: gửi lại cả ảnh của menu, không chỉ phần chữ */
-export type MenuChoice = { type: 'root'; withMedia: boolean } | { type: 'option'; option: AutoReplyMenuOption };
+export type MenuChoice =
+  | { type: 'root'; withMedia: boolean }
+  /** button: khách bấm đúng nút của mục này, không phải đoán từ chữ */
+  | { type: 'option'; option: AutoReplyMenuOption; button?: boolean };
 
 export function normalizeMenuOptions(raw: unknown, depth = 1): AutoReplyMenuOption[] {
   if (!Array.isArray(raw)) return [];
@@ -161,6 +167,31 @@ function flattenOptions(options: AutoReplyMenuOption[]): AutoReplyMenuOption[] {
   return options.flatMap((o) => [o, ...flattenOptions(o.children)]);
 }
 
+/** Tên nút của từng mục, có số đứng trước để khớp với danh sách trong tin */
+export function menuButtons(options: AutoReplyMenuOption[], isRoot: boolean): string[] {
+  const titles = options.map((o, i) => {
+    const chars = Array.from(`${i + 1}. ${o.title.replace(/\s+/g, ' ')}`);
+    return chars.length > BUTTON_LIMIT ? `${chars.slice(0, BUTTON_LIMIT - 1).join('')}…` : chars.join('');
+  });
+  return isRoot ? titles : [...titles, MENU_BUTTON];
+}
+
+/** Bấm nút là khách gửi nguyên tên nút dưới dạng tin nhắn thường */
+function resolveButton(
+  options: AutoReplyMenuOption[],
+  level: AutoReplyMenuOption[],
+  text: string
+): MenuChoice | null {
+  const clean = text.trim();
+  if (clean === MENU_BUTTON) return { type: 'root', withMedia: false };
+  const levels = [level, options, ...flattenOptions(options).map((o) => o.children)];
+  for (const list of levels) {
+    const i = menuButtons(list, true).indexOf(clean);
+    if (i >= 0) return { type: 'option', option: list[i], button: true };
+  }
+  return null;
+}
+
 /**
  * Đoán khách đang chọn mục nào. Số và từ khoá của mục chỉ có tác dụng khi khách vừa nhận menu
  * (`sessionActive`), để số "2" trong câu chuyện khác không bị hiểu nhầm.
@@ -170,15 +201,19 @@ export function resolveMenuChoice(params: {
   currentMenuId?: string;
   sessionActive: boolean;
   text: string;
+  /** Khách của kênh này có nút để bấm */
+  buttons?: boolean;
 }): MenuChoice | null {
+  const current = findMenuOption(params.options, params.currentMenuId);
+  const level = current?.children.length ? current.children : params.options;
+  const tapped = params.buttons ? resolveButton(params.options, level, params.text) : null;
+  if (tapped) return tapped;
+
   const words = toWords(params.text);
   if (words.length === 0) return null;
   const core = words.filter((w) => !POLITE_WORDS.has(w));
 
   if (params.sessionActive) {
-    const current = findMenuOption(params.options, params.currentMenuId);
-    const level = current?.children.length ? current.children : params.options;
-
     const num = parseMenuNumber(words);
     if (num !== null) {
       if (num === 0) return { type: 'root', withMedia: false };

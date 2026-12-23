@@ -3,6 +3,7 @@ import { computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
   CalendarClock,
+  ClipboardList,
   Flag,
   Heart,
   Inbox,
@@ -11,10 +12,12 @@ import {
   MessageSquareHeart,
   PanelLeftClose,
   PanelLeftOpen,
+  GalleryVerticalEnd,
   PenSquare,
   Radar,
   Send,
   Settings,
+  Share2,
   Sparkles,
   UserRound,
   Users,
@@ -34,6 +37,7 @@ import { useMessengerStore } from '@/stores/messenger';
 import { useInboxStore } from '@/stores/inbox';
 import { LAYOUT_DEFAULTS, useLayoutStore } from '@/stores/layout';
 import { useMonitorStore } from '@/stores/monitor';
+import { useOrdersStore } from '@/stores/orders';
 import { usePlaybooksStore } from '@/stores/playbooks';
 import { useSeedingStore } from '@/stores/seeding';
 import { useStoriesStore } from '@/stores/stories';
@@ -50,6 +54,7 @@ const facebookPersonal = useFacebookPersonalStore();
 const messengerStore = useMessengerStore();
 const inboxStore = useInboxStore();
 const monitorStore = useMonitorStore();
+const ordersStore = useOrdersStore();
 const playbooksStore = usePlaybooksStore();
 const seedingStore = useSeedingStore();
 const storiesStore = useStoriesStore();
@@ -98,9 +103,30 @@ const facebookSections = computed<NavSection[]>(() => [
         badgeTone: 'alert',
       },
       {
+        to: '/facebook/auto-reply',
+        label: 'Tự động trả lời',
+        icon: MessageSquareHeart,
+        badge: null,
+        badgeTone: 'muted',
+      },
+      {
         to: '/facebook/posts',
         label: 'Đăng bài',
         icon: PenSquare,
+        badge: null,
+        badgeTone: 'muted',
+      },
+      {
+        to: '/facebook/groups',
+        label: 'Share vào nhóm',
+        icon: Share2,
+        badge: null,
+        badgeTone: 'muted',
+      },
+      {
+        to: '/facebook/stories',
+        label: 'Story & Reel',
+        icon: GalleryVerticalEnd,
         badge: null,
         badgeTone: 'muted',
       },
@@ -146,6 +172,13 @@ const telegramSections = computed<NavSection[]>(() => [
         label: 'Hộp thư (Rep)',
         icon: Inbox,
         badge: inboxStore.totalUnread > 0 ? inboxStore.totalUnread : null,
+        badgeTone: 'alert',
+      },
+      {
+        to: '/orders',
+        label: 'Đơn hàng',
+        icon: ClipboardList,
+        badge: ordersStore.todoCount || null,
         badgeTone: 'alert',
       },
       {

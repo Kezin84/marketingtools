@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { BellOff, Users } from 'lucide-vue-next';
+import { BellOff, CheckCheck, Users } from 'lucide-vue-next';
 import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
 import MessengerNickAvatar from '@/components/facebook/MessengerNickAvatar.vue';
 import { useAuthStore } from '@/stores/auth';
@@ -14,62 +14,79 @@ const authStore = useAuthStore();
 </script>
 
 <template>
-  <button
-    type="button"
-    class="flex w-full items-start gap-3 border-b border-slate-800/60 px-3.5 py-3 text-left transition"
+  <div
+    class="group relative flex items-center border-b border-slate-800/60 transition"
     :class="
       messenger.activeKey === `${row.account}|${row.id}` ? 'bg-sky-500/12' : 'hover:bg-slate-800/40'
     "
-    @click="messenger.select({ account: row.account, chat: row.id })"
   >
-    <span class="relative shrink-0">
-      <FacebookAvatar
-        :src="messengerMediaUrl(row.account, row.avatar, authStore.idToken || '')"
-        :name="row.name"
-      />
-      <span
-        class="absolute -right-0.5 -bottom-0.5 rounded-full ring-2 ring-slate-900"
-        :title="`Nick: ${row.accountName}`"
-      >
-        <MessengerNickAvatar :id="row.account" size="badge" />
-      </span>
-    </span>
-    <span class="min-w-0 flex-1">
-      <span class="flex items-center justify-between gap-1.5">
-        <span class="flex min-w-0 items-center gap-1">
-          <Users v-if="!row.dm" class="h-3 w-3 shrink-0 text-slate-400" aria-label="Nhóm" />
-          <span class="truncate text-xs font-semibold text-white">{{ row.name }}</span>
-          <BellOff
-            v-if="row.muted"
-            class="h-3 w-3 shrink-0 text-slate-400"
-            aria-label="Đang tắt thông báo trên Facebook"
-          />
-        </span>
-        <span class="shrink-0 text-[10px] text-slate-400">{{ formatShortTime(row.last.ts) }}</span>
-      </span>
-      <span
-        class="mt-0.5 inline-block max-w-full truncate rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-violet-300"
-      >
-        Nick {{ row.accountName }}
-      </span>
-      <span class="mt-1 flex items-center justify-between gap-2">
+    <button
+      type="button"
+      class="flex min-w-0 flex-1 items-start gap-3 px-3.5 py-3 text-left"
+      @click="messenger.select({ account: row.account, chat: row.id })"
+    >
+      <span class="relative shrink-0">
+        <FacebookAvatar
+          :src="messengerMediaUrl(row.account, row.avatar, authStore.idToken || '')"
+          :name="row.name"
+        />
         <span
-          class="min-w-0 truncate text-xs"
-          :class="row.unread ? 'font-semibold text-slate-100' : 'text-slate-400'"
+          class="absolute -right-0.5 -bottom-0.5 rounded-full ring-2 ring-slate-900"
+          :title="`Nick: ${row.accountName}`"
         >
-          <span v-if="row.last.mine" class="text-sky-400">Bạn: </span
-          ><span v-else-if="!row.dm && row.last.senderName">{{ row.last.senderName }}: </span
-          >{{ messengerPreview(row.last) }}
+          <MessengerNickAvatar :id="row.account" size="badge" />
+        </span>
+      </span>
+      <span class="min-w-0 flex-1">
+        <span class="flex items-center justify-between gap-1.5">
+          <span class="flex min-w-0 items-center gap-1">
+            <Users v-if="!row.dm" class="h-3 w-3 shrink-0 text-slate-400" aria-label="Nhóm" />
+            <span class="truncate text-xs font-semibold text-white">{{ row.name }}</span>
+            <BellOff
+              v-if="row.muted"
+              class="h-3 w-3 shrink-0 text-slate-400"
+              aria-label="Đang tắt thông báo trên Facebook"
+            />
+          </span>
+          <span
+            class="shrink-0 text-[10px] text-slate-400"
+            :class="row.unread ? 'transition lg:group-has-[:focus-visible]:opacity-0 lg:group-hover:opacity-0' : ''"
+            >{{ formatShortTime(row.last.ts) }}</span>
         </span>
         <span
-          v-if="row.unread"
-          class="flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full px-1.5 text-[10px] font-bold text-white"
-          :class="row.muted ? 'bg-slate-600' : 'bg-red-500'"
-          title="Số tin chưa đọc"
+          class="mt-0.5 inline-block max-w-full truncate rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-violet-300"
         >
-          {{ row.unread > 99 ? '99+' : row.unread }}
+          Nick {{ row.accountName }}
+        </span>
+        <span class="mt-1 flex items-center justify-between gap-2">
+          <span
+            class="min-w-0 truncate text-xs"
+            :class="row.unread ? 'font-semibold text-slate-100' : 'text-slate-400'"
+          >
+            <span v-if="row.last.mine" class="text-sky-400">Bạn: </span
+            ><span v-else-if="!row.dm && row.last.senderName">{{ row.last.senderName }}: </span
+            >{{ messengerPreview(row.last) }}
+          </span>
+          <span
+            v-if="row.unread"
+            class="flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full px-1.5 text-[10px] font-bold text-white"
+            :class="row.muted ? 'bg-slate-600' : 'bg-red-500'"
+            title="Số tin chưa đọc"
+          >
+            {{ row.unread > 99 ? '99+' : row.unread }}
+          </span>
         </span>
       </span>
-    </span>
-  </button>
+    </button>
+    <button
+      v-if="row.unread"
+      type="button"
+      class="mr-1 flex h-9 w-8 shrink-0 items-center justify-center rounded-lg text-emerald-300 transition hover:bg-slate-700 lg:absolute lg:top-2 lg:right-1.5 lg:mr-0 lg:h-6 lg:w-7 lg:bg-slate-800 lg:opacity-0 lg:group-has-[:focus-visible]:opacity-100 lg:group-hover:opacity-100"
+      title="Đánh dấu đã xem, người nhắn không biết"
+      :aria-label="`Đánh dấu đã xem ${row.name}`"
+      @click="messenger.clearUnread(row)"
+    >
+      <CheckCheck class="h-4 w-4" />
+    </button>
+  </div>
 </template>

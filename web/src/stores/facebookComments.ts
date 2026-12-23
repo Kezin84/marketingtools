@@ -2,8 +2,10 @@ import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
 import { uploadMediaFiles } from '@/config/firebase';
 import { useFacebookStore } from '@/stores/facebook';
+import { useFacebookPersonalStore } from '@/stores/facebookPersonal';
 import { useToastStore } from '@/stores/toast';
 import { announceFacebook } from '@/utils/facebookAlert';
+import { useFacebookScope } from '@/utils/facebookScope';
 import {
   facebookApi,
   type FacebookComment,
@@ -14,6 +16,7 @@ import {
 export const UNKNOWN_AUTHOR = 'Người dùng Facebook';
 /** activeId khi đang viết bình luận mới dưới bài, không phải trả lời ai */
 export const NEW_COMMENT = 'new';
+const SCOPE_KEY = 'telehub_facebook_comment_scope';
 const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
 
 export interface CommentThread {
@@ -29,6 +32,16 @@ export const authorOf = (c: FacebookComment, post: FacebookPost): string =>
 export const useFacebookCommentsStore = defineStore('facebookComments', () => {
   const fb = useFacebookStore();
   const toast = useToastStore();
+  const personal = useFacebookPersonalStore();
+
+  const nicks = computed(() => personal.accounts.filter((a) => a.hasCookie));
+  const { scope, nickId, pageId, setScope } = useFacebookScope(SCOPE_KEY, nicks);
+
+  /** Bấm chọn ở danh sách: thoát luôn khỏi bài đang xem riêng */
+  function selectScope(next: string): void {
+    if (focus.value) clearFocus();
+    setScope(next);
+  }
 
   const byPage = ref<Record<string, Array<{ post: FacebookPost; comments: FacebookComment[] }>>>({});
   /** Trang → mã bình luận → giờ đánh dấu đã xử lý, mã rỗng = cả Trang */
@@ -76,6 +89,13 @@ export const useFacebookCommentsStore = defineStore('facebookComments', () => {
     return f ? newestFirst(f.comments.map((c) => toThread(f.post, c))) : recentThreads.value;
   });
   const waitingCount = computed(() => recentThreads.value.filter((t) => t.waiting).length);
+  const waitingByPage = computed<Record<string, number>>(() => {
+    const map: Record<string, number> = {};
+    for (const t of recentThreads.value) {
+      if (t.waiting) map[t.post.pageId] = (map[t.post.pageId] || 0) + 1;
+    }
+    return map;
+  });
   const activeThread = computed(
     () => threads.value.find((t) => t.comment.id === activeId.value) || null
   );
@@ -185,6 +205,7 @@ export const useFacebookCommentsStore = defineStore('facebookComments', () => {
   }
 
   function focusPost(post: FacebookPost, commentId: string | null = null): void {
+    if (scope.value !== `page:${post.pageId}`) setScope('all');
     const known = (byPage.value[post.pageId] || []).find((x) => x.post.id === post.id);
     focus.value = { post: known?.post || post, comments: known?.comments || [], after: '' };
     activeId.value = commentId;
@@ -368,6 +389,12 @@ export const useFacebookCommentsStore = defineStore('facebookComments', () => {
   }
 
   return {
+    scope,
+    nicks,
+    nickId,
+    pageId,
+    selectScope,
+    waitingByPage,
     errors,
     loading,
     focus,

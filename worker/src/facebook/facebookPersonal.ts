@@ -70,7 +70,7 @@ function cleanNote(note: string): string {
   return note.replace(/[\r\n\0]+/g, ' ').trim().slice(0, 120);
 }
 
-function isFacebookHost(hostname: string): boolean {
+export function isFacebookHost(hostname: string): boolean {
   const host = hostname.toLowerCase();
   return host === 'facebook.com' || host.endsWith('.facebook.com');
 }
@@ -354,11 +354,11 @@ function decodeHtmlEntities(input: string): string {
     .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(parseInt(dec, 10)));
 }
 
-function isCheckpointUrl(urlStr: string): boolean {
+export function isCheckpointUrl(urlStr: string): boolean {
   return /\/(checkpoint|two_step_verification|authentication|confirmemail)(\/|\?|$)/i.test(urlStr);
 }
 
-function isLoginUrl(urlStr: string): boolean {
+export function isLoginUrl(urlStr: string): boolean {
   return /facebook\.com\/(login(\.php|\/|\?|$)|r\.php)/i.test(urlStr);
 }
 
@@ -377,7 +377,7 @@ function extractVanityUsername(finalUrl: string): string {
   }
 }
 
-function extractCookieHtmlSignals(html: string): {
+export function extractCookieHtmlSignals(html: string): {
   userId: string;
   accountId: string;
   name: string;
@@ -482,7 +482,7 @@ function extractCookieHtmlSignals(html: string): {
   return { userId, accountId, name, fbDtsg, lsd, avatarUrl, looksCheckpoint, looksLoggedOut };
 }
 
-async function fetchFacebookPageWithCookie(
+export async function fetchFacebookPageWithCookie(
   startUrl: string,
   cookieHeader: string,
   userAgent: string,

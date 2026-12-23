@@ -16,6 +16,7 @@ import { useFacebookPersonalStore } from '@/stores/facebookPersonal';
 import { useMessengerStore } from '@/stores/messenger';
 import { useInboxStore } from '@/stores/inbox';
 import { useMonitorStore } from '@/stores/monitor';
+import { useOrdersStore } from '@/stores/orders';
 import { usePlaybooksStore } from '@/stores/playbooks';
 import { useRingtonesStore } from '@/stores/ringtones';
 import { useSchedulesStore } from '@/stores/schedules';
@@ -36,6 +37,7 @@ const facebookPersonal = useFacebookPersonalStore();
 const messengerStore = useMessengerStore();
 const inboxStore = useInboxStore();
 const monitorStore = useMonitorStore();
+const ordersStore = useOrdersStore();
 const playbooksStore = usePlaybooksStore();
 const ringtonesStore = useRingtonesStore();
 const schedulesStore = useSchedulesStore();
@@ -47,7 +49,7 @@ const hideMobileNav = computed(
   () =>
     (route.path.startsWith('/inbox') && Boolean(inboxStore.activeConversationId)) ||
     (route.path === '/facebook' && Boolean(facebookStore.activeId || messengerStore.active)) ||
-    (route.path === '/facebook/comments' && Boolean(facebookComments.activeId))
+    (route.path === '/facebook/comments' && facebookComments.viewing && Boolean(facebookComments.activeId))
 );
 
 watch(
@@ -62,6 +64,7 @@ watch(
       messengerStore.start();
       inboxStore.start();
       monitorStore.start();
+      ordersStore.start();
       playbooksStore.start();
       ringtonesStore.start();
       schedulesStore.start();
@@ -76,6 +79,7 @@ watch(
       messengerStore.stop();
       inboxStore.stop();
       monitorStore.stop();
+      ordersStore.stop();
       playbooksStore.stop();
       ringtonesStore.stop();
       schedulesStore.stop();
@@ -106,7 +110,7 @@ onMounted(() => {
   // Handle Service Worker notification click deep-linking
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.addEventListener('message', (ev) => {
-      if (ev.data?.type === 'OPEN_URL' && /^\/facebook(\/(comments|messages))?\?/.test(String(ev.data.url))) {
+      if (ev.data?.type === 'OPEN_URL' && /^\/facebook(\/(comments|messages|posts|stories))?\?/.test(String(ev.data.url))) {
         void router.push(ev.data.url);
         return;
       }

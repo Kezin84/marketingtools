@@ -1098,7 +1098,12 @@ export interface CommandDoc {
     | 'control_playbook_run'
     | 'update_playbook_run_step'
     | 'bulk_control_playbook_runs'
-    | 'clear_playbook_runs';
+    | 'clear_playbook_runs'
+    | 'get_orders'
+    | 'save_order'
+    | 'order_action'
+    | 'delete_order'
+    | 'save_order_config';
   accountId?: string;
   payload?: Record<string, unknown>;
   status: 'pending' | 'processing' | 'done' | 'error';

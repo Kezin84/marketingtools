@@ -8,6 +8,7 @@ import { useFacebookPostsStore } from '@/stores/facebookPosts';
 import { useToastStore } from '@/stores/toast';
 import type { MediaAttachment } from '@/types';
 import {
+  FACEBOOK_EXTRAS_VERSION,
   FACEBOOK_POSTS_VERSION,
   FACEBOOK_WORKER_VERSION,
   facebookApi,
@@ -112,6 +113,8 @@ export const useFacebookStore = defineStore('facebook', () => {
     () => Boolean(status.value) && (status.value?.version || 0) < FACEBOOK_WORKER_VERSION
   );
   /** Worker chưa có phần đăng bài và bình luận */
+  /** Bản worker cũ bỏ qua vị trí, cảm xúc, ảnh bình luận của nick nên phải chặn từ web */
+  const extrasOutdated = computed(() => (status.value?.version || 0) < FACEBOOK_EXTRAS_VERSION);
   const postsOutdated = computed(() => (status.value?.version || 0) < FACEBOOK_POSTS_VERSION);
   /** Trang đang gần hết hạn mức gọi Facebook nên tin mới hiện chậm: id → số giây */
   const slowPages = ref<Record<string, number>>({});
@@ -250,7 +253,11 @@ export const useFacebookStore = defineStore('facebook', () => {
     flags.value = { ...flags.value, [id]: next };
   }
 
-  async function setFlags(conv: FacebookConversation, patch: FacebookFlagPatch): Promise<boolean> {
+  async function setFlags(
+    conv: FacebookConversation,
+    patch: FacebookFlagPatch,
+    quiet = false
+  ): Promise<boolean> {
     const before = flagsFor(conv);
     putFlags(conv.id, {
       ...before,
@@ -262,10 +269,14 @@ export const useFacebookStore = defineStore('facebook', () => {
       return true;
     } catch (err) {
       putFlags(conv.id, before);
-      toast.error((err as Error).message);
+      if (!quiet) toast.error((err as Error).message);
       return false;
     }
   }
+
+  /** Xóa số chờ trên TeleHub, khách không thấy "đã xem". Khách nhắn thêm thì số hiện lại. */
+  const markRead = (conv: FacebookConversation, quiet = false): Promise<boolean> =>
+    setFlags(conv, { doneAt: conv.updatedAt, marked: false }, quiet);
 
   async function moderate(conv: FacebookConversation, kind: FacebookModeration): Promise<boolean> {
     try {
@@ -560,6 +571,22 @@ export const useFacebookStore = defineStore('facebook', () => {
     }
   }
 
+  async function hideMessage(message: FacebookMessage): Promise<void> {
+    const conv = activeConversation.value;
+    if (!conv) return;
+    try {
+      await facebookApi.hideMessage(conv.pageId, message.id);
+      if (activeId.value === conv.id) {
+        messages.value = messages.value.filter((m) => m.id !== message.id);
+        if (replyingTo.value?.id === message.id) replyingTo.value = null;
+      }
+      toast.success('Đã xóa khỏi TeleHub');
+      void refreshPage(conv.pageId);
+    } catch (err) {
+      toast.error((err as Error).message);
+    }
+  }
+
   async function markSeen(conv = activeConversation.value): Promise<void> {
     if (!conv) return;
     try {
@@ -716,11 +743,13 @@ export const useFacebookStore = defineStore('facebook', () => {
     waitingLabel,
     workerOutdated,
     postsOutdated,
+    extrasOutdated,
     openUrl,
     openLogin,
     slowPages,
     isMuted,
     setFlags,
+    markRead,
     moderate,
     applyStatus,
     loadStatus,
@@ -734,6 +763,7 @@ export const useFacebookStore = defineStore('facebook', () => {
     stageUploaded,
     unstage,
     react,
+    hideMessage,
     markSeen,
     movePage,
     setViewing,

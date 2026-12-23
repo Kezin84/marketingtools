@@ -1,4 +1,45 @@
-import type { AutoReplyAskAnswer, AutoReplyAskSet, AutoReplyFollowStep, AutoReplyMenuOption, AutoReplyRuleConfig } from '@/types';
+import type { InjectionKey } from 'vue';
+import type {
+  AutoReplyActivityItem,
+  AutoReplyAskAnswer,
+  AutoReplyAskSet,
+  AutoReplyFollowStep,
+  AutoReplyMenuOption,
+  AutoReplyRuleConfig,
+  AutoReplySettingsDoc,
+} from '@/types';
+
+/** Ô soạn nội dung chỉ dùng chữ thường, đường dẫn và ảnh */
+export const PLAIN_TEXT_EDITOR: InjectionKey<boolean> = Symbol('plainTextEditor');
+
+/** Nơi gửi tin. facebook = Mẫu chung, dùng cho cả Trang lẫn nick Facebook */
+export type AutoReplyChannel = 'telegram' | 'facebook' | 'page' | 'nick';
+
+export interface AutoReplyAccount {
+  id: string;
+  name: string;
+  channel: AutoReplyChannel;
+  group?: string;
+}
+
+export interface AutoReplyStatus {
+  settings?: AutoReplySettingsDoc;
+  trackedPeers?: number;
+  pendingCount?: number;
+  totalGreetingsSent?: number;
+  totalTimedSent?: number;
+  totalMenuSent?: number;
+  menuSupported?: boolean;
+  askSupported?: boolean;
+  followSupported?: boolean;
+  recentActivity?: AutoReplyActivityItem[];
+}
+
+export const whoOf = (channel: AutoReplyChannel): string =>
+  channel === 'page' ? 'Trang' : channel === 'facebook' ? 'Trang hoặc nick' : 'nick';
+
+/** Trang chỉ được nhắn trong 24 giờ từ tin cuối của khách, worker chừa lại 15 phút */
+export const PAGE_FOLLOW_LIMIT_MINUTES = 24 * 60 - 15;
 
 // Giữ khớp với worker/src/telegram/autoReplyMenu.ts
 export const MENU_MAX_OPTIONS = 9;
@@ -14,6 +55,15 @@ export const DEFAULT_ASK_REPLIES: Record<AutoReplyAskAnswer, string> = {
 
 export const FOLLOW_MAX_STEPS = 3;
 export const DEFAULT_FOLLOW_HTML = 'Dạ {name} ơi, bạn cần mình hỗ trợ thêm gì không ạ?';
+
+const BUTTON_LIMIT = 20;
+/** Tên nút khách thấy trên Messenger */
+export function menuButtons(options: AutoReplyMenuOption[]): string[] {
+  return options.map((o, i) => {
+    const chars = Array.from(`${i + 1}. ${o.title.trim().replace(/\s+/g, ' ') || '…'}`);
+    return chars.length > BUTTON_LIMIT ? `${chars.slice(0, BUTTON_LIMIT - 1).join('')}…` : chars.join('');
+  });
+}
 
 let idCounter = 0;
 

@@ -62,6 +62,14 @@ import {
   type PlaybookRunControlAction,
 } from '../telegram/playbookEngine';
 import {
+  actOnOrder,
+  deleteOrder,
+  getOrdersSnapshot,
+  saveOrderConfig,
+  upsertOrder,
+  type OrderAction,
+} from '../telegram/orderEngine';
+import {
   applyKeywordMonitorSettings,
   deleteKeywordHits,
   detectMonitorBotChats,
@@ -1084,6 +1092,36 @@ async function dispatchCommand(cmd: CommandDoc): Promise<Record<string, unknown>
     case 'clear_playbook_runs': {
       const res = clearPlaybookRuns(payload.onlyFinished !== false);
       return { ok: true, ...res };
+    }
+
+    case 'get_orders': {
+      return { ok: true, ...getOrdersSnapshot() };
+    }
+
+    case 'save_order': {
+      return { ok: true, ...upsertOrder((payload.order || {}) as Record<string, unknown>) };
+    }
+
+    case 'order_action': {
+      const res = await actOnOrder(
+        String(payload.id || ''),
+        String(payload.action || '') as OrderAction,
+        {
+          message: payload.message as string | undefined,
+          price: payload.price as string | undefined,
+          supplierId: payload.supplierId as string | undefined,
+        },
+        notifyManualOutgoingDm
+      );
+      return { ok: true, ...res };
+    }
+
+    case 'delete_order': {
+      return { ok: true, ...deleteOrder(String(payload.id || '')) };
+    }
+
+    case 'save_order_config': {
+      return { ok: true, ...saveOrderConfig(payload.config) };
     }
 
     default:

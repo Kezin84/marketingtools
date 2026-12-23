@@ -2,7 +2,10 @@
 import { computed } from 'vue';
 import { UserCheck } from 'lucide-vue-next';
 import type { AutoReplyRuleConfig } from '@/types';
+import { whoOf, type AutoReplyChannel } from '@/utils/autoReplyMenu';
 
+const props = defineProps<{ channel: AutoReplyChannel }>();
+const who = computed(() => whoOf(props.channel));
 const rule = defineModel<AutoReplyRuleConfig>('rule', { required: true });
 
 const WAIT_PRESETS = [5, 10, 15, 30];
@@ -28,7 +31,7 @@ const pauseChoices = computed(() =>
 
     <div class="space-y-3 border-t border-slate-800 pt-3.5">
       <label class="block">
-        <span class="mb-1 block text-[11px] text-slate-400">Bạn rep tay hoặc khách gặp người thật thì nick ngừng tự trả lời menu và câu hỏi hàng trong</span>
+        <span class="mb-1 block text-[11px] text-slate-400">Bạn rep tay hoặc khách gặp người thật thì {{ who }} ngừng tự trả lời menu và câu hỏi hàng trong</span>
         <select
           v-model.number="rule.menuPauseHours"
           class="w-full max-w-60 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-teal-500"

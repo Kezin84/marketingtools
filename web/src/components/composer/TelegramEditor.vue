@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   ArrowDownUp,
   BellOff,
@@ -36,6 +36,7 @@ import {
   serializeEditorDomToTelegramHtml,
   telegramHtmlToEditorHtml,
 } from '@/utils/telegramFormat';
+import { PLAIN_TEXT_EDITOR } from '@/utils/autoReplyMenu';
 import { formatFileSize } from '@/utils/time';
 
 const props = withDefaults(
@@ -70,6 +71,8 @@ const emit = defineEmits<{
 const authStore = useAuthStore();
 const toast = useToastStore();
 
+/** Messenger chỉ nhận chữ, đường dẫn và ảnh nên giấu các nút định dạng */
+const plainText = inject(PLAIN_TEXT_EDITOR, false);
 const editorRef = ref<HTMLDivElement | null>(null);
 const rawTextareaRef = ref<HTMLTextAreaElement | null>(null);
 const fileInputRef = ref<HTMLInputElement | null>(null);
@@ -878,6 +881,7 @@ onBeforeUnmount(() => {
 
     <!-- Formatting Toolbar -->
     <div class="flex flex-wrap items-center gap-1 border-b border-slate-800 bg-slate-900/95 px-2.5 py-2 sm:px-3">
+      <template v-if="!plainText">
       <button
         type="button"
         class="toolbar-btn"
@@ -972,6 +976,7 @@ onBeforeUnmount(() => {
       >
         <FileCode2 class="h-4 w-4" />
       </button>
+      </template>
       <button
         type="button"
         class="toolbar-btn"
@@ -983,7 +988,7 @@ onBeforeUnmount(() => {
         <Link2 class="h-4 w-4" />
       </button>
       <button
-        v-if="!rawHtmlMode"
+        v-if="!rawHtmlMode && !plainText"
         type="button"
         class="toolbar-btn"
         title="Xoá định dạng vùng đang chọn"
@@ -997,6 +1002,7 @@ onBeforeUnmount(() => {
 
       <!-- Quick variables -->
       <button
+        v-if="!plainText"
         type="button"
         class="rounded-lg border border-slate-800 bg-slate-950/70 px-2 py-1 text-[11px] font-medium text-sky-300 transition hover:border-sky-500/40 hover:bg-sky-500/10"
         title="Tự điền tên nhóm khi gửi"
@@ -1017,6 +1023,7 @@ onBeforeUnmount(() => {
 
       <div class="ml-auto flex items-center gap-1.5">
         <button
+          v-if="!plainText"
           type="button"
           class="flex items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-medium transition"
           :class="
@@ -1099,7 +1106,10 @@ onBeforeUnmount(() => {
         <p class="font-medium text-slate-400">
           {{ placeholder || 'Soạn nội dung bài viết tại đây...' }}
         </p>
-        <p class="mt-1 text-xs text-slate-500">
+        <p v-if="plainText" class="mt-1 text-xs text-slate-500">
+          Dán ảnh <b class="text-slate-400">Ctrl+V</b> hoặc kéo thả ảnh/video vào khung.
+        </p>
+        <p v-else class="mt-1 text-xs text-slate-500">
           Bôi đen chữ rồi bấm thanh công cụ (hoặc <b class="text-slate-400">Ctrl+B / I / U / K</b>) để xem định dạng trực tiếp — dán ảnh <b class="text-slate-400">Ctrl+V</b> hoặc kéo thả ảnh/video vào khung.
         </p>
       </div>
@@ -1261,7 +1271,7 @@ onBeforeUnmount(() => {
         </button>
       </div>
       <span v-else class="text-[11px] text-slate-500">
-        Hỗ trợ định dạng chuẩn Telegram & tối đa 10 ảnh/video
+        {{ plainText ? 'Tối đa 10 ảnh/video, mỗi tệp dưới 25 MB' : 'Hỗ trợ định dạng chuẩn Telegram & tối đa 10 ảnh/video' }}
       </span>
 
       <span

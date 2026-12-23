@@ -7,7 +7,6 @@ import {
   Loader2,
   MessageCircle,
   Pencil,
-  RefreshCw,
   Send,
   Share2,
   ThumbsUp,
@@ -20,6 +19,7 @@ import { useConfirmStore } from '@/stores/confirm';
 import { useFacebookStore } from '@/stores/facebook';
 import { useFacebookCommentsStore } from '@/stores/facebookComments';
 import { useFacebookPostsStore, type PostKind } from '@/stores/facebookPosts';
+import { useGroupShareStore } from '@/stores/groupShare';
 import { useToastStore } from '@/stores/toast';
 import { facebookPagePicture, type FacebookPost } from '@/utils/facebookApi';
 import { renderFacebookText } from '@/utils/facebookText';
@@ -32,6 +32,7 @@ const router = useRouter();
 const fb = useFacebookStore();
 const store = useFacebookPostsStore();
 const comments = useFacebookCommentsStore();
+const groupShare = useGroupShareStore();
 const confirm = useConfirmStore();
 const toast = useToastStore();
 
@@ -39,7 +40,7 @@ const list = computed(() => store.lists[props.kind]);
 const posts = computed(() => store.visible(props.kind));
 const errors = computed(() =>
   fb.enabledPages
-    .filter((p) => store.pageFilter === 'all' || store.pageFilter === p.id)
+    .filter((p) => !store.pageId || store.pageId === p.id)
     .map((p) => ({ id: p.id, name: p.name, error: list.value.errors[p.id] }))
     .filter((x) => x.error)
 );
@@ -49,7 +50,7 @@ const editing = ref<{ id: string; text: string; at: string } | null>(null);
 
 // Đổi mục hoặc đổi Trang thì tải mới, danh sách cũ vẫn hiện trong lúc chờ
 watch(
-  () => [props.kind, store.pageFilter, fb.enabledPages.map((p) => p.id).join()],
+  () => [props.kind, store.pageId, fb.enabledPages.map((p) => p.id).join()],
   () => {
     editing.value = null;
     void store.load(props.kind);
@@ -133,32 +134,17 @@ function openComments(post: FacebookPost): void {
   void router.push('/facebook/comments');
 }
 
+function shareToGroups(post: FacebookPost): void {
+  groupShare.pick(post);
+  void router.push('/facebook/groups');
+}
+
 const action =
   'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold text-slate-300 transition hover:bg-slate-800 hover:text-white disabled:opacity-50';
 </script>
 
 <template>
   <section class="space-y-3">
-    <div class="flex items-center gap-2">
-      <select
-        v-model="store.pageFilter"
-        aria-label="Lọc theo Trang"
-        class="min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-[13px] text-slate-100 outline-none focus:border-blue-500"
-      >
-        <option value="all">Tất cả Trang ({{ fb.enabledPages.length }})</option>
-        <option v-for="p in fb.enabledPages" :key="p.id" :value="p.id">{{ p.name }}</option>
-      </select>
-      <button
-        type="button"
-        class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-700 text-slate-300 transition hover:bg-slate-800"
-        title="Tải lại"
-        aria-label="Tải lại bài đăng"
-        @click="store.load(kind)"
-      >
-        <RefreshCw class="h-4 w-4" :class="list.loading ? 'animate-spin' : ''" />
-      </button>
-    </div>
-
     <div
       v-for="row in errors"
       :key="row.id"
@@ -269,6 +255,14 @@ const action =
         </button>
         <button type="button" :disabled="Boolean(busyId)" :class="action" @click="startEdit(post)">
           <Pencil class="h-3.5 w-3.5" />{{ post.scheduledAt ? 'Sửa, đổi giờ' : 'Sửa' }}
+        </button>
+        <button
+          v-if="post.permalink && !post.scheduledAt"
+          type="button"
+          :class="action"
+          @click="shareToGroups(post)"
+        >
+          <Share2 class="h-3.5 w-3.5" />Share vào nhóm
         </button>
         <a
           v-if="post.permalink && !post.scheduledAt"

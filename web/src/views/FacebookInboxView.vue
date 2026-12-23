@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { Loader2, X } from 'lucide-vue-next';
+import { Loader2, UserCog, X } from 'lucide-vue-next';
 import FacebookChat from '@/components/facebook/FacebookChat.vue';
 import FacebookConversationList from '@/components/facebook/FacebookConversationList.vue';
 import FacebookGate from '@/components/facebook/FacebookGate.vue';
@@ -12,6 +12,9 @@ import PaneResizer from '@/components/layout/PaneResizer.vue';
 import { useFacebookStore } from '@/stores/facebook';
 import { LAYOUT_DEFAULTS, useLayoutStore } from '@/stores/layout';
 import { useMessengerStore } from '@/stores/messenger';
+import { useFacebookInbox } from '@/utils/facebookInbox';
+import type { RailNick } from '@/utils/facebookRail';
+import type { MessengerPhase } from '@/utils/messengerApi';
 
 const fb = useFacebookStore();
 const messenger = useMessengerStore();
@@ -19,7 +22,29 @@ const layoutStore = useLayoutStore();
 const route = useRoute();
 const router = useRouter();
 
+const { scope } = useFacebookInbox();
 const managing = ref(false);
+
+const PHASE_LABEL: Record<MessengerPhase, string> = {
+  starting: 'Đang khởi động',
+  connecting: 'Đang kết nối',
+  connected: 'Đang nhận tin',
+  logged_out: 'Mất đăng nhập',
+  error: 'Đang lỗi',
+};
+const railNicks = computed<RailNick[]>(() =>
+  messenger.enabledIds.map((id) => {
+    const { phase } = messenger.states[id];
+    return {
+      id,
+      name: messenger.nickName(id),
+      count: messenger.unreadByAccount[id] || 0,
+      label: PHASE_LABEL[phase],
+      bad: phase === 'logged_out' || phase === 'error',
+      busy: phase === 'starting' || phase === 'connecting',
+    };
+  })
+);
 
 const chatOpen = computed(() => Boolean(fb.activeId || messenger.active));
 
@@ -99,7 +124,31 @@ onBeforeUnmount(() => {
     </template>
     <div class="flex h-full w-full overflow-hidden">
       <!-- Cột Trang, dùng chung độ rộng với cột tài khoản bên Telegram -->
-      <FacebookPageRail v-if="!layoutStore.accountRailHidden" class="hidden lg:flex" @manage="managing = true" />
+      <FacebookPageRail
+        v-if="!layoutStore.accountRailHidden"
+        class="hidden lg:flex"
+        :scope="scope"
+        all-name="Tất cả tin nhắn"
+        :total="fb.waitingCount + messenger.unreadCount"
+        :counts="fb.waitingByPage"
+        count-title="Cuộc trò chuyện chưa trả lời hoặc chưa đọc"
+        :errors="fb.pageErrors"
+        :nicks="railNicks"
+        @select="scope = $event"
+      >
+        <template #default="{ compact }">
+          <button
+            type="button"
+            class="flex w-full items-center gap-2 rounded-xl py-2 text-xs font-semibold text-violet-300 transition hover:bg-slate-800/50"
+            :class="compact ? 'justify-center px-1.5' : 'px-3'"
+            title="Bật, tắt nick cá nhân và nhập mã PIN"
+            @click="managing = true"
+          >
+            <UserCog class="h-4 w-4 shrink-0" />
+            <span v-if="!compact">Bật hoặc tắt nick cá nhân</span>
+          </button>
+        </template>
+      </FacebookPageRail>
       <PaneResizer
         v-if="!layoutStore.accountRailHidden"
         v-model="layoutStore.accountRailWidth"

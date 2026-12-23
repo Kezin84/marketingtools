@@ -27,6 +27,8 @@ const props = defineProps<{
   open: boolean;
   imageUrl: string;
   fileName?: string;
+  /** Ảnh đăng bảng tin: thêm tỉ lệ 4:5 và 1.91:1 thay cho Story */
+  feed?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -35,7 +37,7 @@ const emit = defineEmits<{
 }>();
 
 type EditorTab = 'transform' | 'filter' | 'text' | 'draw';
-type AspectPreset = 'original' | '9:16' | '1:1' | '4:3' | '16:9';
+type AspectPreset = 'original' | '4:5' | '1.91:1' | '9:16' | '1:1' | '4:3' | '16:9';
 type FilterPreset = 'none' | 'vivid' | 'warm' | 'cool' | 'bw' | 'vintage' | 'dramatic';
 type DrawTool = 'pen' | 'arrow' | 'mosaic';
 type TextBoxStyle = 'shadow' | 'dark_pill' | 'accent_pill' | 'light_pill';
@@ -214,6 +216,10 @@ function getRatioNumber(): number | null {
       return 16 / 9;
     case '9:16':
       return 9 / 16;
+    case '4:5':
+      return 4 / 5;
+    case '1.91:1':
+      return 1.91;
     default:
       return null;
   }
@@ -967,10 +973,13 @@ onBeforeUnmount(() => {
                 <button
                   v-for="r in [
                     { id: 'original', label: 'Gốc' },
-                    { id: '9:16', label: '9:16 Story' },
+                    ...(feed
+                      ? [{ id: '4:5', label: '4:5 dọc' }]
+                      : [{ id: '9:16', label: '9:16 Story' }]),
                     { id: '1:1', label: '1:1' },
                     { id: '4:3', label: '4:3' },
                     { id: '16:9', label: '16:9' },
+                    ...(feed ? [{ id: '1.91:1', label: '1.91:1 ngang' }] : []),
                   ]"
                   :key="r.id"
                   type="button"

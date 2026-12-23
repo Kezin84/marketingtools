@@ -7,13 +7,17 @@ import TelegramEditor from '@/components/composer/TelegramEditor.vue';
 import { buildUploadedMediaUrl } from '@/config/firebase';
 import { useAuthStore } from '@/stores/auth';
 import type { AutoReplyRuleConfig } from '@/types';
-import { createSampleMenu } from '@/utils/autoReplyMenu';
+import { createSampleMenu, menuButtons, whoOf, type AutoReplyChannel } from '@/utils/autoReplyMenu';
 import { renderTelegramHtmlSafe } from '@/utils/telegramFormat';
 
-defineProps<{ workerOutdated: boolean }>();
+const props = defineProps<{ workerOutdated: boolean; channel: AutoReplyChannel }>();
 const rule = defineModel<AutoReplyRuleConfig>('rule', { required: true });
 
 const authStore = useAuthStore();
+const who = computed(() => whoOf(props.channel));
+/** Nick cá nhân không gửi được nút */
+const hasButtons = computed(() => props.channel === 'page' || props.channel === 'facebook');
+const buttons = computed(() => (hasButtons.value ? menuButtons(rule.value.menuOptions) : []));
 
 const previewMedia = computed<MediaGridItem[]>(() =>
   rule.value.menuAttachments.map((att) => ({
@@ -44,7 +48,11 @@ const previewLines = computed(() =>
         <div>
           <h3 class="text-sm font-bold text-white">2. Menu lựa chọn cho khách</h3>
           <p class="text-[11px] text-slate-400">
-            Khách nhắn số hoặc từ khoá, nick tự trả lời đúng mục đó.
+            {{
+              channel === 'facebook'
+                ? 'Trang có nút cho khách bấm. Nick cá nhân thì khách nhắn số hoặc từ khoá.'
+                : `Khách ${hasButtons ? 'bấm nút, ' : ''}nhắn số hoặc từ khoá, ${who} tự trả lời đúng mục đó.`
+            }}
           </p>
         </div>
       </div>
@@ -123,6 +131,14 @@ const previewLines = computed(() =>
               <div v-if="previewLines">{{ previewLines }}</div>
             </div>
           </div>
+          <div v-if="buttons.length" class="mt-2 flex flex-wrap gap-1.5" aria-label="Nút khách bấm được">
+            <span
+              v-for="(b, i) in buttons"
+              :key="i"
+              class="rounded-full border border-blue-400/60 px-3 py-1.5 text-xs font-semibold text-blue-300"
+              >{{ b }}</span
+            >
+          </div>
           <ul class="mt-3 list-disc space-y-1 pl-4 text-[11px] text-slate-400">
             <li>
               {{
@@ -136,7 +152,10 @@ const previewLines = computed(() =>
               Khách nhắn "menu" thì gửi lại cả ảnh, nhắn "0" thì chỉ gửi lại phần chữ. Tin chào có ảnh riêng hoặc chữ quá dài thì menu đi thành tin riêng.
             </li>
             <li>Khách nhắn "menu" hoặc "0" để xem lại. Số và từ khoá có tác dụng 24 giờ từ lần dùng menu gần nhất.</li>
-            <li>Khách nhắn câu không khớp mục nào: nick im lặng, trừ câu hỏi hàng nếu bật phần 3.</li>
+            <li v-if="hasButtons">
+              Nút{{ channel === 'facebook' ? ' (chỉ có ở Trang)' : '' }} hiện tối đa 20 ký tự và mất đi sau khi khách bấm hoặc nhắn tiếp. Danh sách số trong tin thì còn.
+            </li>
+            <li>Khách nhắn câu không khớp mục nào: {{ who }} im lặng, trừ câu hỏi hàng nếu bật phần 3.</li>
           </ul>
         </div>
       </div>

@@ -18,6 +18,9 @@ import {
   stopRecurringScheduler,
 } from './scheduler/recurringEngine';
 import { stopPersonalInboxes } from './facebook/personalInbox';
+import { stopPersonalPosts } from './facebook/personalPosts';
+import { stopStories } from './facebook/storyQueue';
+import { stopFacebookAutoReply } from './facebook/facebookAutoReply';
 import { startMediaServer } from './server/mediaServer';
 import { accountManager } from './telegram/accountManager';
 import {
@@ -58,6 +61,11 @@ import {
   loadDialogMetaCacheFromDisk,
   syncAccountDialogs,
 } from './telegram/dialogSync';
+import {
+  loadOrdersFromDisk,
+  startOrderReminders,
+  stopOrderReminders,
+} from './telegram/orderEngine';
 import { attachInboxListener, fixSavedMessagesTitle } from './telegram/inboxHandler';
 
 async function main(): Promise<void> {
@@ -75,6 +83,7 @@ async function main(): Promise<void> {
   loadStoriesFromDisk();
   loadSeedingFromDisk();
   loadPlaybooksFromDisk();
+  loadOrdersFromDisk();
   if (localVault.getAll().length === 0) {
     await runSeedIfAvailable(false);
   }
@@ -187,6 +196,7 @@ async function main(): Promise<void> {
   startCrmReminderScheduler();
   startStoryScheduler();
   startPlaybookScheduler();
+  startOrderReminders();
 
   // Graceful shutdown
   const shutdown = async (signal: string) => {
@@ -199,6 +209,10 @@ async function main(): Promise<void> {
     stopStoryEngine();
     stopSeedingEngine();
     stopPlaybookEngine();
+    stopOrderReminders();
+    stopPersonalPosts();
+    stopStories();
+    stopFacebookAutoReply();
     await stopPersonalInboxes();
     flushKeywordMonitorToDisk();
     unsubSettings();

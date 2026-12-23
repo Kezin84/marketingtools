@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import {
   ArrowLeft,
   CheckCheck,
@@ -10,6 +10,7 @@ import {
   Send,
   X,
 } from 'lucide-vue-next';
+import CommentPhoto from '@/components/facebook/CommentPhoto.vue';
 import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
 import FacebookEmojiButton from '@/components/facebook/FacebookEmojiButton.vue';
 import { useConfirmStore } from '@/stores/confirm';
@@ -34,7 +35,6 @@ const toast = useToastStore();
 const inputRef = ref<HTMLTextAreaElement | null>(null);
 const fileRef = ref<HTMLInputElement | null>(null);
 const photo = ref<File | null>(null);
-const photoUrl = ref('');
 const privateTo = ref<FacebookComment | null>(null);
 const editing = ref<{ id: string; text: string } | null>(null);
 const busyId = ref('');
@@ -57,26 +57,20 @@ const canSend = computed(
   () => !store.sending && length.value <= max.value && (length.value > 0 || Boolean(photo.value))
 );
 
-function setPhoto(file: File | null): void {
-  if (photoUrl.value) URL.revokeObjectURL(photoUrl.value);
-  photo.value = file;
-  photoUrl.value = file ? URL.createObjectURL(file) : '';
-}
 watch(
   () => store.activeId,
   () => {
-    setPhoto(null);
+    photo.value = null;
     privateTo.value = null;
     editing.value = null;
   }
 );
-onBeforeUnmount(() => setPhoto(null));
 
 function choosePhoto(files: FileList | undefined | null): boolean {
   const file = [...(files || [])].find((f) => f.type.startsWith('image/'));
   if (!file) return false;
   if (privateTo.value) toast.error('Nhắn riêng lần đầu chỉ gửi được chữ');
-  else setPhoto(file);
+  else photo.value = file;
   return true;
 }
 function pickPhoto(e: Event): void {
@@ -89,7 +83,7 @@ function onPaste(e: ClipboardEvent): void {
 }
 
 function startPrivate(c: FacebookComment): void {
-  setPhoto(null);
+  photo.value = null;
   privateTo.value = c;
   void nextTick(() => inputRef.value?.focus());
 }
@@ -101,7 +95,7 @@ async function submit(): Promise<void> {
   const from = store.activeId;
   if (!(await store.submit(photo.value, privateTo.value))) return;
   if (store.activeId !== from) return;
-  setPhoto(null);
+  photo.value = null;
   privateTo.value = null;
 }
 function onKeydown(e: KeyboardEvent): void {
@@ -319,17 +313,7 @@ const link =
           <X class="h-4 w-4" />
         </button>
       </div>
-      <div v-if="photoUrl" class="relative mb-2 w-fit">
-        <img :src="photoUrl" alt="Ảnh sắp gửi" class="h-20 rounded-xl ring-1 ring-slate-700" />
-        <button
-          type="button"
-          class="absolute -top-1.5 -right-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-slate-700 text-white ring-2 ring-slate-950 hover:bg-rose-500"
-          aria-label="Bỏ ảnh"
-          @click="setPhoto(null)"
-        >
-          <X class="h-3.5 w-3.5" />
-        </button>
-      </div>
+      <CommentPhoto v-model="photo" />
       <div class="flex items-end gap-2">
         <div
           class="flex min-w-0 flex-1 items-end gap-0.5 rounded-[22px] border border-slate-700/75 bg-[#131d2b] px-1.5 py-1 transition focus-within:border-sky-500/75"

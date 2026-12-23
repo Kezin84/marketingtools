@@ -1,9 +1,12 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import { PackageSearch, TriangleAlert } from 'lucide-vue-next';
 import AskSetList from './AskSetList.vue';
 import type { AutoReplyAskAnswer, AutoReplyRuleConfig } from '@/types';
+import { whoOf, type AutoReplyChannel } from '@/utils/autoReplyMenu';
 
-defineProps<{ workerOutdated: boolean }>();
+const props = defineProps<{ workerOutdated: boolean; channel: AutoReplyChannel }>();
+const who = computed(() => whoOf(props.channel));
 const rule = defineModel<AutoReplyRuleConfig>('rule', { required: true });
 
 const ANSWERS: { value: AutoReplyAskAnswer; label: string; hint: string }[] = [
@@ -82,7 +85,7 @@ const ANSWERS: { value: AutoReplyAskAnswer; label: string; hint: string }[] = [
         </div>
         <p v-if="rule.askDefault === 'yes'" class="mt-2 flex items-start gap-1.5 text-[11px] text-amber-300">
           <TriangleAlert class="mt-px h-3.5 w-3.5 shrink-0" />
-          <span>Nick sẽ nói có với mọi món khách hỏi, kể cả món đã hết hoặc món bạn không bán.</span>
+          <span>Máy sẽ nói có với mọi món khách hỏi, kể cả món đã hết hoặc món bạn không bán.</span>
         </p>
       </div>
 
@@ -120,7 +123,7 @@ const ANSWERS: { value: AutoReplyAskAnswer; label: string; hint: string }[] = [
       <ul class="list-disc space-y-1 pl-4 text-[11px] text-slate-400">
         <li>Khách gõ sai tên món thì vẫn được trả lời bằng câu mặc định. Từ khoá không cần gõ thêm bản không dấu.</li>
         <li>Từ khoá dài được ưu tiên: khách hỏi "tôm hùm" thì không trả lời nhầm bộ "tôm".</li>
-        <li>Mỗi bộ trả lời một khách một lần trong 30 phút. Khi bạn đang rep tay thì nick im.</li>
+        <li>Mỗi bộ trả lời một khách một lần trong 30 phút. Khi bạn đang rep tay thì {{ who }} im.</li>
         <li>Hỏi giá, giảm giá, ship hoặc câu khác thì luôn dùng câu báo chờ, trừ khi khớp một mục trong menu.</li>
         <li>Câu báo chờ chỉ gửi một lần trong 30 phút, khách hỏi dồn cũng không bị lặp.</li>
         <li>Trong khung giờ ở phần 6 chỉ bộ từ khoá còn trả lời, câu mặc định thì nhường cho tin theo giờ.</li>

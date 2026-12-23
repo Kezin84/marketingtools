@@ -4,8 +4,9 @@ import { AlertTriangle, Check, ImagePlus, Loader2, Send, X } from 'lucide-vue-ne
 import DateTimeInput24 from '@/components/common/DateTimeInput24.vue';
 import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
 import FacebookEmojiButton from '@/components/facebook/FacebookEmojiButton.vue';
-import { buildUploadedMediaUrl } from '@/config/firebase';
-import { useAuthStore } from '@/stores/auth';
+import PostExtrasBar from '@/components/facebook/PostExtrasBar.vue';
+import PostExtrasChips from '@/components/facebook/PostExtrasChips.vue';
+import PostMediaStrip from '@/components/facebook/PostMediaStrip.vue';
 import { useFacebookStore } from '@/stores/facebook';
 import { useFacebookPostsStore } from '@/stores/facebookPosts';
 import { facebookPagePicture } from '@/utils/facebookApi';
@@ -17,7 +18,6 @@ const MAX_AHEAD_MS = 30 * 24 * 60 * 60_000;
 
 const fb = useFacebookStore();
 const store = useFacebookPostsStore();
-const authStore = useAuthStore();
 const textRef = ref<HTMLTextAreaElement | null>(null);
 const fileRef = ref<HTMLInputElement | null>(null);
 const dragging = ref(false);
@@ -30,10 +30,18 @@ const scheduleMs = computed(() =>
   draft.value.scheduleAt ? new Date(draft.value.scheduleAt).getTime() : 0
 );
 
+const feelingBlocked = computed(() => {
+  if (isVideo.value) return 'Bài có video chưa gắn được cảm xúc.';
+  return draft.value.scheduleOn ? 'Facebook không cho hẹn giờ bài có cảm xúc.' : '';
+});
+
 /** Còn thiếu gì thì chưa đăng được, rỗng = đủ */
 const missing = computed(() => {
   if (!draft.value.text.trim() && draft.value.files.length === 0) return 'Viết nội dung hoặc thêm ảnh.';
   if (picked.value.length === 0) return 'Chọn ít nhất một Trang.';
+  const { feeling, place } = draft.value.extras;
+  if (feeling && feelingBlocked.value) return `${feelingBlocked.value} Bỏ cảm xúc ra trước.`;
+  if (place && isVideo.value) return 'Bài có video chưa gắn được vị trí. Bỏ vị trí ra trước.';
   if (!draft.value.scheduleOn) return '';
   if (!scheduleMs.value) return 'Chọn ngày và giờ đăng.';
   const ahead = scheduleMs.value - Date.now();
@@ -70,6 +78,9 @@ function setSchedule(on: boolean): void {
 function addEmoji(emoji: string): void {
   insertAtCursor(textRef.value, draft.value.text, emoji, (v) => (draft.value.text = v));
 }
+function addMention(name: string): void {
+  insertAtCursor(textRef.value, draft.value.text, `@${name} `, (v) => (draft.value.text = v));
+}
 function pickFiles(e: Event): void {
   const input = e.target as HTMLInputElement;
   void store.addFiles([...(input.files || [])]);
@@ -85,7 +96,6 @@ function onDrop(e: DragEvent): void {
   dragging.value = false;
   void store.addFiles([...(e.dataTransfer?.files || [])]);
 }
-const preview = (filename: string) => buildUploadedMediaUrl(filename, authStore.idToken || '');
 </script>
 
 <template>
@@ -149,31 +159,8 @@ const preview = (filename: string) => buildUploadedMediaUrl(filename, authStore.
           class="block max-h-[50dvh] min-h-36 w-full resize-y bg-transparent px-3.5 py-3 text-base leading-6 text-slate-100 outline-none placeholder:text-slate-500 lg:text-sm lg:leading-6"
           @paste="onPaste"
         />
-        <div v-if="draft.files.length" class="flex flex-wrap gap-2 px-3 pb-2">
-          <div v-for="f in draft.files" :key="f.id" class="relative">
-            <video
-              v-if="f.mimeType.startsWith('video/')"
-              :src="preview(f.filename)"
-              muted
-              preload="metadata"
-              class="h-20 w-32 rounded-xl bg-black object-cover ring-1 ring-slate-700"
-            />
-            <img
-              v-else
-              :src="preview(f.filename)"
-              :alt="f.originalName"
-              class="h-20 w-20 rounded-xl object-cover ring-1 ring-slate-700"
-            />
-            <button
-              type="button"
-              class="absolute -top-1.5 -right-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-slate-700 text-white ring-2 ring-slate-950 hover:bg-rose-500"
-              :aria-label="`Bỏ tệp ${f.originalName}`"
-              @click="draft.files = draft.files.filter((x) => x.id !== f.id)"
-            >
-              <X class="h-3.5 w-3.5" />
-            </button>
-          </div>
-        </div>
+        <PostExtrasChips v-model="draft.extras" hide-tags />
+        <PostMediaStrip v-model="draft.files" v-model:uploading="store.uploading" :allow-alt="!fb.extrasOutdated" />
         <div class="flex items-center gap-1 border-t border-slate-800 px-1.5 py-1">
           <input
             ref="fileRef"
@@ -192,8 +179,14 @@ const preview = (filename: string) => buildUploadedMediaUrl(filename, authStore.
           >
             <Loader2 v-if="store.uploading" class="h-4 w-4 animate-spin" />
             <ImagePlus v-else class="h-4 w-4" />
-            {{ store.uploading ? 'Đang tải lên...' : 'Ảnh / video' }}
+            <span class="max-sm:sr-only">{{ store.uploading ? 'Đang tải lên...' : 'Ảnh / video' }}</span>
           </button>
+          <PostExtrasBar
+            v-model="draft.extras"
+            :feeling-blocked="feelingBlocked"
+            :place-blocked="isVideo ? 'Bài có video chưa gắn được vị trí.' : ''"
+            @mention="addMention"
+          />
           <span class="flex-1" />
           <span v-if="draft.text.length" class="text-[11px] text-slate-500">
             {{ draft.text.length }} ký tự

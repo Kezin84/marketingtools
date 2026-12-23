@@ -276,6 +276,7 @@ type params struct {
 	Emoji   string            `json:"emoji"`
 	Media   string            `json:"media"`
 	Seen    bool              `json:"seen"`
+	All     bool              `json:"all"`
 }
 
 func (a *app) handle(ctx context.Context, req *request) (result any, err error) {
@@ -307,6 +308,8 @@ func (a *app) handle(ctx context.Context, req *request) (result any, err error) 
 		return a.send(ctx, &p)
 	case "react":
 		return nil, a.react(ctx, &p)
+	case "remove":
+		return nil, a.remove(ctx, &p)
 	case "read":
 		return nil, a.read(ctx, &p)
 	case "media":
@@ -521,6 +524,53 @@ func (a *app) react(ctx context.Context, p *params) error {
 	}
 	a.changed(evt.RoomID)
 	return a.queue(ctx, evt)
+}
+
+const recallTimeout = 60 * time.Second
+
+// All = thu hồi với mọi người, không thì chỉ xóa khỏi TeleHub.
+func (a *app) remove(ctx context.Context, p *params) error {
+	m, err := a.db.message(p.Message)
+	if err != nil {
+		return errors.New("không tìm thấy tin nhắn")
+	}
+	if !p.All {
+		if m.Status == "sending" {
+			return errors.New("tin đang gửi, chờ gửi xong rồi xóa")
+		}
+		if err = a.db.hide(m.ID); err == nil {
+			a.changed(id.RoomID(m.Room))
+		}
+		return err
+	}
+	if !m.Mine || m.Deleted || m.Status == "sending" || m.Status == "failed" {
+		return errors.New("chỉ thu hồi được tin mình đã gửi")
+	}
+	target := id.EventID(m.ID)
+	evt := &event.Event{
+		ID: newEventID(), Sender: meID, RoomID: id.RoomID(m.Room), Type: event.EventRedaction, Redacts: target,
+		Timestamp: time.Now().UnixMilli(), Content: event.Content{Parsed: &event.RedactionEventContent{Redacts: target}},
+	}
+	r := &recall{target: m.ID, done: make(chan string, 1)}
+	a.recallLock.Lock()
+	if a.recalls == nil {
+		a.recalls = map[id.EventID]*recall{}
+	}
+	a.recalls[evt.ID] = r
+	a.recallLock.Unlock()
+	if err = a.queue(ctx, evt); err != nil {
+		a.takeRecall(evt.ID)
+		return err
+	}
+	select {
+	case reason := <-r.done:
+		if reason != "" {
+			return fmt.Errorf("Facebook không thu hồi được tin này: %s", reason)
+		}
+		return nil
+	case <-time.After(recallTimeout):
+		return errors.New("chưa rõ Facebook đã thu hồi chưa, xem lại sau ít phút")
+	}
 }
 
 // Mở xem thì chỉ xóa số tin chưa đọc trên TeleHub. Seen = báo "Đã xem" cho bên kia.

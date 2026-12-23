@@ -29,6 +29,7 @@ const AVATAR_RETRY_MS = 10 * 60_000;
 export const MAX_AVATARS = 25;
 const MAX_PINS = 10;
 const MAX_FLAGS = 3000;
+const MAX_HIDDEN = 5000;
 const MAX_FILE_MB = 25;
 
 export interface FacebookConversation {
@@ -56,6 +57,7 @@ export interface FacebookMessage {
   createdAt: number;
   attachments: Array<{ kind: 'image' | 'video' | 'file'; url: string; name: string }>;
   replyToId: string;
+  sticker: boolean;
   /** Cảm xúc Trang đã thả */
   pageReaction: string;
   customerReaction: string;
@@ -72,7 +74,7 @@ export function facebookStatus() {
   const s = getFacebookState();
   return {
     /** Để web biết worker trên điện thoại có đủ chức năng chưa */
-    version: 22,
+    version: 29,
     appId: s.appId,
     hasSecret: Boolean(s.appSecret),
     configId: s.configId,
@@ -359,6 +361,21 @@ const RECENT_LEVELS = [10, 4, 1];
 const conversationFields = (messages: number): string =>
   `id,updated_time,participants,messages.limit(${messages}){message,from,created_time}`;
 
+const shortId = (messageId: string): string =>
+  crypto.createHash('sha256').update(messageId).digest('base64url').slice(0, 16);
+const isHidden = (messageId: string): boolean =>
+  Boolean(getFacebookState().hiddenMessages?.includes(shortId(messageId)));
+
+/** Facebook không cho Trang thu hồi tin qua API, nên chỉ ẩn khỏi TeleHub. */
+export function hideMessage(pageId: string, messageId: string): void {
+  requirePage(pageId);
+  if (!messageId || messageId.length > 500) throw new Error('Thiếu tin nhắn');
+  if (isHidden(messageId)) return;
+  const hidden = getFacebookState().hiddenMessages || [];
+  updateFacebookState({ hiddenMessages: [...hidden, shortId(messageId)].slice(-MAX_HIDDEN) });
+  dropListCache(pageId);
+}
+
 function toConversation(
   c: RawConversation,
   page: FacebookPage,
@@ -378,7 +395,11 @@ function toConversation(
     pageName: page.name,
     customerId: customer.id,
     customerName: customer.name || 'Khách Facebook',
-    lastText: last ? last.message || '[Ảnh, nhãn dán hoặc tệp]' : '',
+    lastText: !last
+      ? ''
+      : isHidden(last.id)
+        ? '[Tin đã xóa khỏi TeleHub]'
+        : last.message || '[Ảnh, nhãn dán hoặc tệp]',
     lastFromCustomer: Boolean(last && isCustomer(last)),
     updatedAt: Date.parse(c.updated_time) || 0,
     unanswered: unanswered.map(timeOf),
@@ -545,6 +566,7 @@ export async function listMessages(
     }
   }
   return res.data
+    .filter((m) => !isHidden(m.id))
     .map((m) => ({
       id: m.id,
       text: m.message || '',
@@ -552,6 +574,7 @@ export async function listMessages(
       senderName: m.from?.name || '',
       createdAt: Date.parse(m.created_time) || 0,
       attachments: toAttachments(m),
+      sticker: Boolean(m.sticker),
       replyToId: m.reply_to?.mid || m.reply_to?.id || '',
       pageReaction: reactionOf(m, pageId, true),
       customerReaction: reactionOf(m, pageId, false),
@@ -617,7 +640,9 @@ export async function sendText(
   pageId: string,
   customerId: string,
   text: string,
-  replyToId = ''
+  replyToId = '',
+  /** Nút trả lời nhanh, khách bấm là gửi lại đúng tên nút */
+  quickReplies: string[] = []
 ): Promise<{ messageId: string }> {
   const page = requirePage(pageId);
   requireCustomer(customerId);
@@ -633,7 +658,18 @@ export async function sendText(
       body: {
         recipient: { id: customerId },
         messaging_type: 'RESPONSE',
-        message: { text: clean },
+        message: {
+          text: clean,
+          ...(quickReplies.length
+            ? {
+                quick_replies: quickReplies.map((title) => ({
+                  content_type: 'text',
+                  title,
+                  payload: title,
+                })),
+              }
+            : {}),
+        },
         ...(replyToId ? { reply_to: { mid: replyToId } } : {}),
       },
     })
@@ -646,6 +682,8 @@ export interface UploadedFile {
   filename: string;
   mimeType: string;
   name: string;
+  /** Mô tả ảnh cho người khiếm thị */
+  alt?: string;
 }
 
 /** Tệp đã tải lên worker qua /api/media/upload. */
@@ -732,6 +770,10 @@ export async function reactToMessage(
 
 export async function markSeen(pageId: string, customerId: string): Promise<void> {
   await senderAction(pageId, customerId, { sender_action: 'mark_seen' });
+}
+
+export async function sendTyping(pageId: string, customerId: string): Promise<void> {
+  await senderAction(pageId, customerId, { sender_action: 'typing_on' });
 }
 
 export function flagsOf(pageId: string): Record<string, FacebookFlags> {

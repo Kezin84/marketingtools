@@ -93,6 +93,9 @@ export const messengerApi = {
   ) => call<MessengerMessage>('personal/inbox/send', { id, ...input }, 90_000),
   react: (id: string, message: string, emoji: string) =>
     call<null>('personal/inbox/react', { id, message, emoji }),
+  /** all = thu hồi với mọi người, không thì chỉ xóa khỏi TeleHub */
+  remove: (id: string, message: string, all: boolean) =>
+    call<null>('personal/inbox/remove', { id, message, all }, 95_000),
   /** seen = báo "Đã xem" cho người kia, không thì chỉ xóa số chưa đọc trên TeleHub */
   read: (id: string, chat: string, seen: boolean) =>
     call<null>('personal/inbox/read', { id, chat, seen }),

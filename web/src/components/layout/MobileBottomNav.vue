@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router';
 import {
   CalendarClock,
   Check,
+  ClipboardList,
   Flag,
   Heart,
   Inbox,
@@ -11,11 +12,13 @@ import {
   LayoutGrid,
   MessageCircle,
   MessageSquareHeart,
+  GalleryVerticalEnd,
   PenSquare,
   Radar,
   Repeat,
   Send,
   Settings,
+  Share2,
   Sparkles,
   UserRound,
   Users,
@@ -33,6 +36,7 @@ import { useMessengerStore } from '@/stores/messenger';
 import { useInboxStore } from '@/stores/inbox';
 import { useMobileAccountStore } from '@/stores/mobileAccount';
 import { useMonitorStore } from '@/stores/monitor';
+import { useOrdersStore } from '@/stores/orders';
 import { usePlaybooksStore } from '@/stores/playbooks';
 import { useSchedulesStore } from '@/stores/schedules';
 import { useSeedingStore } from '@/stores/seeding';
@@ -49,6 +53,7 @@ const facebookPersonal = useFacebookPersonalStore();
 const messengerStore = useMessengerStore();
 const inboxStore = useInboxStore();
 const monitorStore = useMonitorStore();
+const ordersStore = useOrdersStore();
 const playbooksStore = usePlaybooksStore();
 const schedulesStore = useSchedulesStore();
 const seedingStore = useSeedingStore();
@@ -74,14 +79,8 @@ const facebookNavItems = computed(() => [
     badgeClass: 'bg-red-500 text-white',
   },
   { to: '/facebook/posts', label: 'Đăng bài', icon: PenSquare, badge: 0, badgeClass: '' },
-  { to: '/facebook/pages', label: 'Trang', icon: Flag, badge: 0, badgeClass: '' },
-  {
-    to: '/facebook/personal',
-    label: 'Nick',
-    icon: UserRound,
-    badge: facebookPersonal.liveCount,
-    badgeClass: 'bg-emerald-500 text-slate-950',
-  },
+  { to: '/facebook/stories', label: 'Story', icon: GalleryVerticalEnd, badge: 0, badgeClass: '' },
+  { to: '/facebook/auto-reply', label: 'Tự rep', icon: MessageSquareHeart, badge: 0, badgeClass: '' },
 ]);
 
 type SwitcherContext = 'inbox' | 'outreach' | 'composer' | 'scheduler' | 'other';
@@ -205,7 +204,45 @@ const primaryNavItems = computed(() => [
   },
 ]);
 
+const facebookMoreItems = computed(() => [
+  {
+    to: '/facebook/groups',
+    label: 'Share vào nhóm',
+    desc: 'Đưa bài của Trang vào nhóm Facebook',
+    icon: Share2,
+    badge: null,
+    badgeColor: '',
+    statusDot: '',
+  },
+  {
+    to: '/facebook/pages',
+    label: 'Trang & kết nối',
+    desc: `Đang bật ${facebookStore.enabledPages.length} Trang`,
+    icon: Flag,
+    badge: null,
+    badgeColor: '',
+    statusDot: '',
+  },
+  {
+    to: '/facebook/personal',
+    label: 'Nick cá nhân',
+    desc: `${facebookPersonal.liveCount}/${facebookPersonal.accounts.length} nick đang dùng được`,
+    icon: UserRound,
+    badge: null,
+    badgeColor: '',
+    statusDot: '',
+  },
+]);
+
 const moreNavItems = computed(() => [
+  {
+    to: '/orders',
+    label: 'Đơn hàng',
+    desc: 'Hỏi NCC rồi báo lại khách',
+    icon: ClipboardList,
+    badge: ordersStore.todoCount || null,
+    badgeColor: 'bg-red-500 text-white',
+  },
   {
     to: '/auto-reply',
     label: 'Tự động trả lời',
@@ -272,12 +309,13 @@ const moreNavItems = computed(() => [
   },
 ]);
 
+const sheetItems = computed(() => (onFacebook.value ? facebookMoreItems.value : moreNavItems.value));
 const isMoreRouteActive = computed(() =>
-  moreNavItems.value.some((item) => route.path.startsWith(item.to))
+  sheetItems.value.some((item) => route.path.startsWith(item.to))
 );
 
 const moreBadgeTotal = computed(
-  () => monitorStore.unreadCount + seedingStore.runningCount
+  () => monitorStore.unreadCount + seedingStore.runningCount + ordersStore.todoCount
 );
 
 function navigateFromMore(to: string) {
@@ -352,7 +390,7 @@ function getRowBadge(accountId: string): { value: number; colorClass: string } |
     <div class="px-2 pt-1.5">
       <PlatformTabs />
     </div>
-    <div v-if="onFacebook" class="grid h-15 grid-cols-5 items-center px-1">
+    <div v-if="onFacebook" class="grid h-15 grid-cols-6 items-center px-1">
       <RouterLink
         v-for="item in facebookNavItems"
         :key="item.to"
@@ -372,6 +410,15 @@ function getRowBadge(accountId: string): { value: number; colorClass: string } |
         </span>
         <span class="truncate">{{ item.label }}</span>
       </RouterLink>
+      <button
+        type="button"
+        class="flex h-full min-w-0 flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-medium transition-colors"
+        :class="isMoreRouteActive ? 'text-blue-300' : 'text-slate-400 active:bg-slate-800/60'"
+        @click="moreSheetOpen = true"
+      >
+        <LayoutGrid class="h-4.5 w-4.5" />
+        <span class="truncate">Thêm</span>
+      </button>
     </div>
     <div v-else class="grid h-15 grid-cols-6 items-center px-1">
       <!-- Slot #1 (First): Active Account Avatar Switcher -->
@@ -510,7 +557,7 @@ function getRowBadge(accountId: string): { value: number; colorClass: string } |
         <div class="flex shrink-0 items-center justify-between gap-2 border-b border-slate-800 px-4 pb-3">
           <div>
             <h3 class="text-sm font-bold text-white">Công cụ khác</h3>
-            <p class="mt-0.5 text-[11px] text-slate-400">
+            <p v-if="!onFacebook" class="mt-0.5 text-[11px] text-slate-400">
               Worker {{ accountsStore.isWorkerOnline ? 'Online' : 'Offline' }} ·
               {{ accountsStore.onlineAccounts.length }}/{{ accountsStore.accounts.length }} nick online
             </p>
@@ -525,7 +572,7 @@ function getRowBadge(accountId: string): { value: number; colorClass: string } |
         </div>
         <div class="grid grid-cols-2 gap-2 overflow-y-auto p-3.5">
           <button
-            v-for="item in moreNavItems"
+            v-for="item in sheetItems"
             :key="item.to"
             type="button"
             class="relative flex items-start gap-2.5 rounded-2xl border p-3 text-left transition active:scale-[0.98]"

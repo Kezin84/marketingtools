@@ -37,6 +37,8 @@ export const watchTiming = {
   active: 5_000,
   /** Không ai mở, chỉ cần để gửi thông báo */
   idle: 20_000,
+  /** Trang đang bật tự động trả lời thì khách không nên phải chờ lâu */
+  autoReply: 8_000,
   commentActive: 30_000,
   commentIdle: 60_000,
   hold: 25_000,
@@ -75,6 +77,16 @@ const enabledPages = (): FacebookPage[] => {
   return s.userToken && !s.needsReconnect ? s.pages.filter((p) => p.enabled) : [];
 };
 
+interface ChatListener {
+  wants: (pageId: string) => boolean;
+  onChats: (pageId: string, items: FacebookConversation[]) => void;
+}
+let chatListener: ChatListener | null = null;
+/** Phần tự động trả lời nghe ké danh sách trò chuyện mỗi khi Trang có thay đổi */
+export function setChatListener(listener: ChatListener | null): void {
+  chatListener = listener;
+}
+
 function bump(kind: Kind, pageId: string): void {
   changedAt.set(keyOf(kind, pageId), ++seq);
   for (const wake of [...waiters]) wake();
@@ -90,7 +102,9 @@ function intervalFor(kind: Kind, pageId: string): number {
     kind === 'chat'
       ? active
         ? watchTiming.active
-        : watchTiming.idle
+        : chatListener?.wants(pageId)
+          ? watchTiming.autoReply
+          : watchTiming.idle
       : active
         ? watchTiming.commentActive
         : watchTiming.commentIdle;
@@ -163,6 +177,7 @@ function handleIncoming(w: Watched, list: Incoming[]): void {
 async function loadChats(pageId: string): Promise<Incoming[]> {
   dropListCache(pageId);
   const { items } = await listConversations(pageId);
+  chatListener?.onChats(pageId, items);
   const flags = flagsOf(pageId);
   return items.map((c: FacebookConversation) => ({
     id: c.id,

@@ -7,6 +7,7 @@ import {
   type UploadedFile,
 } from './facebookService';
 import { getFacebookState, type FacebookPage } from './facebookStore';
+import { withMentions, withoutMentions, type PostExtras } from './postExtras';
 
 const MAX_PHOTOS = 10;
 const MAX_PHOTO_MB = 10;
@@ -16,6 +17,8 @@ const MIN_AHEAD_MS = 10 * 60_000;
 const MAX_AHEAD_MS = 30 * 24 * 60 * 60_000;
 const VIDEO_TIMEOUT_MS = 15 * 60_000;
 const JOB_TTL_MS = 60 * 60_000;
+/** "đang cảm thấy" trong bảng hoạt động của Facebook */
+const FEELS_ACTION_ID = '383634835006146';
 
 export interface FacebookPost {
   id: string;
@@ -110,6 +113,7 @@ export interface NewPost {
   /** 0 = đăng ngay */
   scheduleAt: number;
   firstComment: string;
+  extras: PostExtras;
 }
 
 export interface PostJob {
@@ -160,6 +164,11 @@ export function startPost(jobId: string, input: NewPost): PostJob {
     throw new Error('Mỗi bài chỉ kèm một video, hoặc nhiều ảnh');
   }
   if (photos.length > MAX_PHOTOS) throw new Error(`Mỗi bài tối đa ${MAX_PHOTOS} ảnh`);
+  const { place, feeling } = input.extras;
+  if (videos.length && (place || feeling)) {
+    throw new Error('Bài có video chưa gắn được vị trí và cảm xúc');
+  }
+  if (input.scheduleAt && feeling) throw new Error('Facebook không cho hẹn giờ bài có cảm xúc');
 
   const job: PostJob = {
     state: 'running',
@@ -210,6 +219,8 @@ async function publish(
   video: UploadedFile | undefined,
   job: PostJob
 ): Promise<void> {
+  const { tags, place, feeling } = input.extras;
+  const message = withMentions(input.message, tags);
   const schedule = input.scheduleAt
     ? {
         published: false,
@@ -223,6 +234,9 @@ async function publish(
       return (await guarded(fn)).id;
     } catch (err) {
       job.unsure = err instanceof FacebookError && err.isUnsure;
+      if (!job.unsure && err instanceof FacebookError && (place || feeling)) {
+        throw new Error(`${err.message} Thử bỏ vị trí hoặc cảm xúc rồi đăng lại.`);
+      }
       throw err;
     }
   };
@@ -230,7 +244,7 @@ async function publish(
   if (video) {
     job.step = 'Đang tải video lên Facebook';
     const form = new FormData();
-    if (input.message) form.append('description', input.message);
+    if (message) form.append('description', message);
     for (const [k, v] of Object.entries(schedule)) form.append(k, String(v));
     form.append('source', await readUpload(video, MAX_VIDEO_MB), video.name || video.filename);
     job.postId = await commit(() =>
@@ -249,20 +263,24 @@ async function publish(
       media.push({ media_fbid: await uploadPhoto(page, photo, Boolean(input.scheduleAt)) });
     }
     job.step = 'Đang đăng';
-    const link = media.length ? '' : firstUrl(input.message);
+    const link = media.length ? '' : firstUrl(message);
     job.postId = await commit(() =>
       graph(`${page.id}/feed`, {
         ...feedOptions(page),
         method: 'POST',
         body: {
-          ...(input.message ? { message: input.message } : {}),
+          ...(message ? { message } : {}),
           ...(link ? { link } : {}),
           ...(media.length ? { attached_media: media } : {}),
+          ...(place ? { place: place.id } : {}),
+          ...(feeling ? { og_action_type_id: FEELS_ACTION_ID, og_object_id: feeling } : {}),
           ...schedule,
         },
       })
     );
   }
+
+  if (message !== input.message) await checkMentions(page, job, input);
 
   if (input.firstComment.trim() && !input.scheduleAt) {
     job.step = 'Đang thêm bình luận đầu';
@@ -273,11 +291,31 @@ async function publish(
         body: { message: input.firstComment.trim() },
       })
     ).catch((err) => {
-      job.warning = `Bài đã đăng nhưng chưa thêm được bình luận đầu: ${(err as Error).message}`;
+      const text = `Bài đã đăng nhưng chưa thêm được bình luận đầu: ${(err as Error).message}`;
+      job.warning = [job.warning, text].filter(Boolean).join(' ');
     });
   }
   job.step = '';
   job.state = 'done';
+}
+
+/** App chưa có quyền gắn thẻ thì Facebook có thể in thẳng mã ra bài, đọc lại để sửa ngay. */
+async function checkMentions(page: FacebookPage, job: PostJob, input: NewPost): Promise<void> {
+  job.step = 'Đang kiểm tra gắn thẻ';
+  const field = input.files.some((f) => f.mimeType.startsWith('video/')) ? 'description' : 'message';
+  try {
+    const post = await graph<Record<string, string | undefined>>(job.postId, {
+      ...feedOptions(page),
+      params: { fields: field },
+    });
+    const shown = post[field] || '';
+    const fixed = withoutMentions(shown, input.extras.tags);
+    if (fixed === shown) return;
+    job.warning = 'Bài đã lên nhưng Facebook không nhận gắn thẻ, tên Trang chỉ là chữ thường.';
+    await graph(job.postId, { ...feedOptions(page), method: 'POST', body: { [field]: fixed } });
+  } catch (err) {
+    job.warning = `Bài đã lên nhưng chưa kiểm tra được gắn thẻ, xem lại bài trên Trang. ${(err as Error).message}`;
+  }
 }
 
 export async function uploadPhoto(
@@ -288,6 +326,7 @@ export async function uploadPhoto(
   const form = new FormData();
   form.append('published', 'false');
   if (temporary) form.append('temporary', 'true');
+  if (photo.alt?.trim()) form.append('alt_text_custom', photo.alt.trim());
   form.append('source', await readUpload(photo, MAX_PHOTO_MB), photo.name || photo.filename);
   const res = await guarded(() =>
     graph<{ id: string }>(`${page.id}/photos`, { ...feedOptions(page), method: 'POST', form })

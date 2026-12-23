@@ -4,6 +4,7 @@ import {
   ArrowDown,
   ArrowLeft,
   Check,
+  CheckCheck,
   Clock,
   Copy,
   ExternalLink,
@@ -18,6 +19,8 @@ import {
   Reply,
   Send,
   Smile,
+  Trash2,
+  Undo2,
   X,
   Zap,
 } from 'lucide-vue-next';
@@ -26,12 +29,13 @@ import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
 import FacebookConversationMenu from '@/components/facebook/FacebookConversationMenu.vue';
 import { buildUploadedMediaUrl } from '@/config/firebase';
 import { useAuthStore } from '@/stores/auth';
+import { useConfirmStore } from '@/stores/confirm';
 import { useFacebookStore } from '@/stores/facebook';
 import { useInboxStore } from '@/stores/inbox';
 import { useToastStore } from '@/stores/toast';
 import type { QuickReplyDoc } from '@/types';
 import { COMPOSER_EMOJIS, MORE_REACTIONS, QUICK_REACTIONS } from '@/utils/composerEmojis';
-import type { FacebookMessage } from '@/utils/facebookApi';
+import { facebookInboxUrl, type FacebookMessage } from '@/utils/facebookApi';
 import { renderFacebookText } from '@/utils/facebookText';
 import { clampToScreen } from '@/utils/menuPosition';
 import { extractPlainText } from '@/utils/telegramFormat';
@@ -44,6 +48,7 @@ const fb = useFacebookStore();
 const authStore = useAuthStore();
 const inboxStore = useInboxStore();
 const toast = useToastStore();
+const confirm = useConfirmStore();
 const scroller = ref<HTMLElement | null>(null);
 const inputRef = ref<HTMLTextAreaElement | null>(null);
 const fileRef = ref<HTMLInputElement | null>(null);
@@ -250,6 +255,19 @@ function menuReply(): void {
   void nextTick(() => inputRef.value?.focus());
 }
 
+async function menuHide(): Promise<void> {
+  const message = menu.value?.message;
+  menu.value = null;
+  if (!message) return;
+  const ok = await confirm.ask({
+    title: 'Xóa tin này khỏi TeleHub?',
+    message: 'Chỉ mất trên TeleHub, không lấy lại được. Trên Facebook tin vẫn còn, khách vẫn thấy.',
+    confirmText: 'Xóa',
+    variant: 'danger',
+  });
+  if (ok) await fb.hideMessage(message);
+}
+
 async function menuCopy(): Promise<void> {
   const text = window.getSelection()?.toString() || menu.value?.message.text || '';
   menu.value = null;
@@ -304,6 +322,16 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
         </div>
         <p class="truncate text-[11px] text-slate-400">Tin nhắn Trang Facebook</p>
       </div>
+      <button
+        v-if="fb.needsReply(fb.activeConversation)"
+        type="button"
+        class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-emerald-300 transition hover:bg-emerald-500/15"
+        title="Đánh dấu đã xem, khách không biết"
+        aria-label="Đánh dấu đã xem"
+        @click="fb.markRead(fb.activeConversation)"
+      >
+        <CheckCheck class="h-4 w-4" />
+      </button>
       <button
         type="button"
         class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-slate-300 transition hover:bg-slate-800 hover:text-white"
@@ -774,6 +802,28 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
             Mở {{ ATTACHMENT_LABEL[a.kind]
             }}{{ menu.message.attachments.length > 1 ? ` ${i + 1}` : '' }} để tải về
           </a>
+          <a
+            v-if="!menu.message.fromCustomer && fb.activeConversation"
+            :href="facebookInboxUrl(fb.activeConversation.pageId)"
+            target="_blank"
+            rel="noopener noreferrer"
+            role="menuitem"
+            title="Facebook không cho công cụ thu hồi tin của Trang, phải làm trong hộp thư Trang"
+            class="flex w-full items-center gap-2.5 rounded-xl px-3 text-left font-medium text-amber-300 transition hover:bg-amber-500/10"
+            :class="menu.sheet ? 'py-3 text-sm' : 'py-2 text-xs'"
+            @click="menu = null"
+          >
+            <Undo2 class="h-4 w-4 shrink-0" /> Sang Facebook để thu hồi
+          </a>
+          <button
+            type="button"
+            role="menuitem"
+            class="flex w-full items-center gap-2.5 rounded-xl px-3 text-left font-medium text-rose-400 transition hover:bg-rose-500/10"
+            :class="menu.sheet ? 'py-3 text-sm' : 'py-2 text-xs'"
+            @click="menuHide"
+          >
+            <Trash2 class="h-4 w-4 shrink-0" /> Xóa khỏi TeleHub
+          </button>
         </div>
       </div>
     </Teleport>

@@ -9,8 +9,11 @@ import { env } from '../config/env';
 import { getAuth, isFirestoreQuotaExceeded } from '../db/firebase';
 import { executeCommandDirect } from '../commands/commandProcessor';
 import { createFacebookRouter } from '../facebook/facebookRoutes';
+import { startFacebookAutoReply } from '../facebook/facebookAutoReply';
 import { startFacebookWatcher } from '../facebook/facebookWatcher';
 import { startPersonalInboxes } from '../facebook/personalInbox';
+import { startPersonalPosts } from '../facebook/personalPosts';
+import { startStories } from '../facebook/storyQueue';
 import { accountManager } from '../telegram/accountManager';
 import { entityHasPhoto } from '../telegram/dialogSync';
 import {
@@ -233,6 +236,8 @@ export function startMediaServer(): void {
     })
   );
 
+  // Nội dung trả lời riêng của nhiều Trang gộp lại lớn hơn các lệnh khác
+  app.use('/api/facebook/auto-reply', requireFirebaseAuth, express.json({ limit: '4mb' }));
   app.use(express.json({ limit: '256kb' }));
 
   app.get('/api/health', (_req, res) => {
@@ -808,8 +813,11 @@ export function startMediaServer(): void {
     }
   );
 
+  startFacebookAutoReply();
   startFacebookWatcher();
   startPersonalInboxes();
+  startPersonalPosts();
+  startStories();
   app.listen(env.mediaServerPort, () => {
     console.log(
       `[MediaServer] Đang chạy tại http://localhost:${env.mediaServerPort} (sẵn sàng cho Local hoặc Cloudflare Tunnel)`

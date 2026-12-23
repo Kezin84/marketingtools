@@ -1,9 +1,12 @@
+import type { AutoReplySettingsDoc } from '@/types';
+import type { AutoReplyStatus } from '@/utils/autoReplyMenu';
 import { fetchWithAuth, getWorkerBaseUrl } from '@/config/firebase';
 
 /** Bản worker mà hộp thư cần, cũ hơn thì vẫn chạy nhưng thiếu số tin và báo tin ngay. */
 export const FACEBOOK_WORKER_VERSION = 16;
 /** Từ bản này mới có đăng bài và bình luận */
 export const FACEBOOK_POSTS_VERSION = 17;
+export const FACEBOOK_EXTRAS_VERSION = 25;
 
 export interface FacebookStatus {
   version?: number;
@@ -180,10 +183,112 @@ export interface FacebookPersonalAccount {
   inboxEnabled?: boolean;
 }
 
+export interface TaggedItem {
+  id: string;
+  name: string;
+}
+/** Phần gắn thêm vào bài đăng */
+export interface PostExtras {
+  /** Trang được nhắc tên (bài của Trang) hoặc bạn bè đi cùng (bài của nick) */
+  tags: TaggedItem[];
+  /** Vị trí là một Trang Facebook có địa chỉ */
+  place: TaggedItem | null;
+  /** Mã cảm xúc của Facebook */
+  feeling: string;
+}
+export interface FoundPage extends TaggedItem {
+  address: string;
+}
+
 export interface UploadedFile {
   filename: string;
   mimeType: string;
   name: string;
+  /** Mô tả ảnh cho người khiếm thị */
+  alt?: string;
+}
+
+/** Bài đăng lên tường nick cá nhân */
+export interface PersonalPost {
+  id: string;
+  accountId: string;
+  /** remind = tới giờ thì nhắc, người dùng tự đăng. auto = worker tự đăng bằng cookie */
+  mode: 'remind' | 'auto';
+  text: string;
+  files: UploadedFile[];
+  audience: 'EVERYONE' | 'FRIENDS' | 'SELF';
+  at: number;
+  createdAt: number;
+  doneAt: number;
+  state: 'scheduled' | 'running' | 'due' | 'done' | 'failed';
+  error: string;
+  /** Mất liên lạc giữa chừng: có thể bài đã lên rồi */
+  unsure: boolean;
+  url: string;
+  extras?: PostExtras;
+}
+
+export type StoryKind = 'story' | 'reel';
+/** Một story hoặc reel của một acc. Các acc cùng lượt đăng có chung batchId */
+export interface StoryJob {
+  id: string;
+  batchId: string;
+  kind: StoryKind;
+  target: 'page' | 'nick';
+  targetId: string;
+  targetName: string;
+  text: string;
+  files: UploadedFile[];
+  at: number;
+  gapMs: number;
+  createdAt: number;
+  doneAt: number;
+  /** due = nick cá nhân tới giờ, chờ mình tự đăng */
+  state: 'scheduled' | 'running' | 'due' | 'done' | 'failed';
+  step: string;
+  error: string;
+  /** Mất liên lạc giữa chừng: có thể đã lên rồi */
+  unsure: boolean;
+  warning: string;
+  url: string;
+}
+
+export interface PersonalComment {
+  id: string;
+  /** Rỗng = bình luận gốc */
+  parentId: string;
+  /** Rỗng = vừa gửi từ đây, chưa trả lời tiếp được */
+  feedbackId: string;
+  authorId: string;
+  authorName: string;
+  mine: boolean;
+  text: string;
+  hasMedia: boolean;
+  createdAt: number;
+}
+
+export interface PersonalWallPost {
+  id: string;
+  url: string;
+  text: string;
+  createdAt: number;
+  /** 0 = mới thấy bài, chưa đọc bình luận */
+  readAt: number;
+  error: string;
+  comments: PersonalComment[];
+}
+
+/** Nhóm mà nick hoặc Trang đã tham gia */
+export interface JoinedGroups {
+  groups: Array<{ id: string; name: string; url: string }>;
+  /** false = có thể còn nhóm chưa đọc được, lý do ở note */
+  complete: boolean;
+  note: string;
+}
+
+export interface PersonalWall {
+  readAt: number;
+  posts: PersonalWallPost[];
 }
 
 /** Không nhận được trả lời của worker, nên không biết việc đã xong hay chưa. */
@@ -261,6 +366,9 @@ export const facebookApi = {
     customerId: string,
     file: { filename: string; mimeType: string; name: string }
   ) => call<{ messageId: string }>('send-attachment', { pageId, customerId, ...file }, 120_000),
+  /** Chỉ ẩn khỏi TeleHub, trên Facebook vẫn còn */
+  hideMessage: (pageId: string, messageId: string) =>
+    call<null>('messages/hide', { pageId, messageId }),
   react: (pageId: string, customerId: string, messageId: string, reaction: string) =>
     call<null>('react', { pageId, customerId, messageId, reaction }),
   setFlags: (pageId: string, conversationId: string, patch: FacebookFlagPatch) =>
@@ -275,6 +383,9 @@ export const facebookApi = {
 
   posts: (pageId: string, kind: 'published' | 'scheduled', after = '') =>
     call<{ items: FacebookPost[]; after: string }>(`posts?${qs({ pageId, kind, after })}`),
+  /** Tìm Trang để gắn thẻ hoặc làm vị trí. q là tên, link hoặc mã số */
+  findPages: (q: string, places: boolean) =>
+    call<{ items: FoundPage[]; note: string }>(`pages/find?${qs({ q, places: places ? '1' : '' })}`),
   /** Gọi lại cùng jobId thì worker không đăng thêm lần nữa */
   createPost: (input: {
     jobId: string;
@@ -283,6 +394,7 @@ export const facebookApi = {
     files: UploadedFile[];
     scheduleAt: number;
     firstComment: string;
+    extras: PostExtras;
   }) => call<FacebookPostJob>('posts/create', input),
   postJob: (id: string) => call<FacebookPostJob>(`posts/job?${qs({ id })}`),
   updatePost: (
@@ -291,6 +403,26 @@ export const facebookApi = {
     patch: { message?: string; scheduleAt?: number; publishNow?: boolean }
   ) => call<null>('posts/update', { pageId, postId, ...patch }),
   deletePost: (pageId: string, postId: string) => call<null>('posts/delete', { pageId, postId }),
+
+  autoReply: () => call<AutoReplyStatus>('auto-reply'),
+  saveAutoReply: (settings: AutoReplySettingsDoc) =>
+    call<AutoReplySettingsDoc>('auto-reply/settings', { settings }),
+
+  stories: () => call<StoryJob[]>('stories'),
+  /** Gọi lại cùng batchId thì worker trả về lượt đã có, không đăng thêm */
+  createStories: (input: {
+    batchId: string;
+    kind: StoryKind;
+    targets: Array<{ type: 'page' | 'nick'; id: string }>;
+    text: string;
+    files: UploadedFile[];
+    /** 0 = ngay bây giờ */
+    at: number;
+    gapMinutes: number;
+  }) => call<StoryJob[]>('stories/create', input),
+  deleteStories: (ids: string[]) => call<null>('stories/delete', { ids }),
+  retryStories: (ids: string[]) => call<null>('stories/retry', { ids }),
+  doneStory: (id: string) => call<null>('stories/done', { id }),
 
   recentComments: (pageId: string) =>
     call<{
@@ -350,6 +482,25 @@ export const facebookApi = {
     ),
   personalDelete: (id: string) =>
     call<{ deleted: boolean; accounts: FacebookPersonalAccount[] }>('personal/delete', { id }),
+  personalPosts: () => call<PersonalPost[]>('personal/posts'),
+  createPersonalPost: (
+    input: Pick<PersonalPost, 'id' | 'accountId' | 'mode' | 'text' | 'files' | 'audience' | 'at' | 'extras'>
+  ) => call<PersonalPost>('personal/posts/create', input),
+  deletePersonalPost: (id: string) => call<null>('personal/posts/delete', { id }),
+  donePersonalPost: (id: string) => call<null>('personal/posts/done', { id }),
+  personalGroups: (id: string) => call<JoinedGroups>('personal/groups', { id }, 170_000),
+  /** id = nick đang quản lý Trang */
+  pageGroups: (id: string, pageId: string) =>
+    call<JoinedGroups>('personal/page-groups', { id, pageId }, 170_000),
+  personalWall: (id: string) => call<PersonalWall>(`personal/comments?${qs({ id })}`),
+  refreshPersonalWall: (id: string) =>
+    call<PersonalWall>('personal/comments/refresh', { id }, 170_000),
+  addPersonalWallPost: (id: string, url: string) =>
+    call<PersonalWall>('personal/comments/add', { id, url }),
+  reloadPersonalWallPost: (id: string, postId: string) =>
+    call<PersonalWall>('personal/comments/reload', { id, postId }),
+  replyPersonalComment: (id: string, input: { postId: string; commentId: string; text: string; photo?: UploadedFile }) =>
+    call<PersonalWall>('personal/comments/reply', { id, ...input }, input.photo ? 180_000 : 90_000),
 };
 
 export const facebookInboxUrl = (pageId: string): string =>

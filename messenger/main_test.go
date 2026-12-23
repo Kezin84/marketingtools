@@ -32,6 +32,7 @@ type fakeFB struct {
 	reacted   []string
 	unreacted int
 	seen      int
+	removed   []string
 	fail      error
 }
 
@@ -40,6 +41,7 @@ var (
 	_ bridgev2.BackfillingNetworkAPI         = (*fakeClient)(nil)
 	_ bridgev2.ReactionHandlingNetworkAPI    = (*fakeClient)(nil)
 	_ bridgev2.ReadReceiptHandlingNetworkAPI = (*fakeClient)(nil)
+	_ bridgev2.RedactionHandlingNetworkAPI   = (*fakeClient)(nil)
 )
 
 func (f *fakeFB) Init(*bridgev2.Bridge)       {}
@@ -124,6 +126,13 @@ func (c *fakeClient) HandleMatrixReaction(_ context.Context, msg *bridgev2.Matri
 }
 func (c *fakeClient) HandleMatrixReactionRemove(context.Context, *bridgev2.MatrixReactionRemove) error {
 	c.unreacted++
+	return nil
+}
+func (c *fakeClient) HandleMatrixMessageRemove(_ context.Context, msg *bridgev2.MatrixMessageRemove) error {
+	if c.fail != nil {
+		return c.fail
+	}
+	c.removed = append(c.removed, string(msg.TargetMessage.ID))
 	return nil
 }
 func (c *fakeClient) HandleMatrixReadReceipt(context.Context, *bridgev2.MatrixReadReceipt) error {
@@ -292,6 +301,21 @@ func TestInbox(t *testing.T) {
 	page, _ := db.messages(c.ID, all()[2].TS, all()[2].ID, 1)
 	must(len(page) == 1 && page[0].ID == all()[1].ID, "tải thêm tin cũ", page)
 	must(h.state.StateEvent == status.StateConnected, "trạng thái kết nối", h.state.StateEvent)
+
+	count := len(all())
+	mine := all()[2].ID
+	must(a.remove(ctx, &params{Message: all()[0].ID, All: true}) != nil && len(fb.removed) == 0, "không thu hồi tin của người khác")
+	fb.fail = os.ErrDeadlineExceeded
+	must(a.remove(ctx, &params{Message: mine, All: true}) != nil && !all()[2].Deleted, "thu hồi lỗi thì tin còn nguyên", all()[2])
+	fb.fail = nil
+	must(a.remove(ctx, &params{Message: mine, All: true}) == nil && all()[2].Deleted && len(fb.removed) == 1 && fb.removed[0] == "outvâng em", "thu hồi với mọi người", fb.removed)
+	must(a.remove(ctx, &params{Message: mine, All: true}) != nil && len(fb.removed) == 1, "không thu hồi hai lần")
+	newest := chatOne().Last.ID
+	must(a.remove(ctx, &params{Message: newest}) == nil && len(all()) == count-1 && len(fb.removed) == 1, "xóa khỏi TeleHub không đụng tới Facebook", len(all()))
+	must(chatOne().Last.ID != newest, "tin đã xóa không còn ở danh sách", chatOne().Last)
+	_ = db.putMessage(&message{ID: newest, Room: c.ID, TS: 1, Kind: "text", Body: "x"})
+	_ = db.redact(newest)
+	must(len(all()) == count-1, "tải lại lịch sử thì tin đã xóa không hiện lại", len(all()))
 }
 
 func TestSameMillisecond(t *testing.T) {
