@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia';
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import {
   addDoc,
   collection,
@@ -47,6 +47,7 @@ import {
 } from '@/utils/pwa';
 
 const VAPID_STORAGE_KEY = 'telehub_fcm_vapid_key';
+const STEALTH_READ_KEY = 'telehub_stealth_read';
 const FCM_DOC_KEY = 'telehub_fcm_doc_id';
 const FCM_WRITTEN_AT_KEY = 'telehub_fcm_written_at';
 const FCM_RECHECK_GAP_MS = 5 * 60 * 1000;
@@ -108,6 +109,17 @@ export const useInboxStore = defineStore('inbox', () => {
   const conversationsByAccount = ref<Record<string, ConversationDoc[]>>({});
   const activeConversationId = ref<string | null>(null);
   const pendingJumpMsgId = ref<number | null>(null);
+
+  /** Xem ẩn: mở hội thoại không gửi "đã xem" lên Telegram, áp dụng cho mọi hội thoại trên máy này */
+  const stealthRead = ref(localStorage.getItem(STEALTH_READ_KEY) === '1');
+  watch(stealthRead, (on) => {
+    if (on) localStorage.setItem(STEALTH_READ_KEY, '1');
+    else localStorage.removeItem(STEALTH_READ_KEY);
+  });
+  /** Hội thoại đang được mở bằng "Xem trước" */
+  const peekConvId = ref<string | null>(null);
+  /** Số tin chưa đọc của các hội thoại đã mở mà chưa báo đã xem */
+  const keptUnread = ref<Record<string, number>>({});
   const messages = ref<MessageDoc[]>([]);
   const quickReplies = ref<QuickReplyDoc[]>([]);
 
@@ -408,6 +420,7 @@ export const useInboxStore = defineStore('inbox', () => {
       useMessagePopupStore().dismiss(convId);
     }
     if (activeConversationId.value === convId) return;
+    if (peekConvId.value !== convId) peekConvId.value = null;
     activeConversationId.value = convId;
     unsubMsgs?.();
     unsubMsgs = null;
@@ -432,6 +445,31 @@ export const useInboxStore = defineStore('inbox', () => {
           mergeLocalMessages(convId, fromDb);
         }
       }
+    );
+  }
+
+  function peekConversation(convId: string): void {
+    peekConvId.value = convId;
+    selectConversation(convId);
+  }
+
+  function isOpenedHidden(convId: string): boolean {
+    return stealthRead.value || peekConvId.value === convId;
+  }
+
+  /** Bỏ trống convId là bỏ hết */
+  function dropKeptUnread(convId?: string): void {
+    if (!convId) keptUnread.value = {};
+    else delete keptUnread.value[convId];
+  }
+
+  /** Worker đưa số chưa đọc về 0 mỗi khi tải tin, nên phải đặt lại nếu khách chưa được báo đã xem */
+  function restoreKeptUnread(convId: string): void {
+    const unreadCount = keptUnread.value[convId];
+    if (!unreadCount) return;
+    patchLocalConversation(convId, { unreadCount });
+    updateDoc(doc(db, 'conversations', convId), { unreadCount, updatedAt: Date.now() }).catch(
+      (err) => console.warn('[Inbox] Không giữ được số chưa đọc:', (err as Error).message)
     );
   }
 
@@ -1039,6 +1077,8 @@ export const useInboxStore = defineStore('inbox', () => {
     activeConversationId,
     activeConversation,
     pendingJumpMsgId,
+    stealthRead,
+    keptUnread,
     messages,
     quickReplies,
     notifSettings,
@@ -1056,6 +1096,10 @@ export const useInboxStore = defineStore('inbox', () => {
     stop,
     watchAccountConversations,
     selectConversation,
+    peekConversation,
+    isOpenedHidden,
+    dropKeptUnread,
+    restoreKeptUnread,
     openConversationAtMessage,
     mergeLocalMessages,
     appendOptimisticMessages,

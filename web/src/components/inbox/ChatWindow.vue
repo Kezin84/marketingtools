@@ -1155,8 +1155,13 @@ watch(
       void refreshChatReadReceipts(false);
     }
 
-    // Auto-mark read when opening an unread conversation
-    if (conv.value.unreadCount > 0) {
+    // Auto-mark read when opening an unread conversation (trừ khi đang xem ẩn)
+    if (conv.value.unreadCount > 0 && inboxStore.isOpenedHidden(newId)) {
+      inboxStore.keptUnread[newId] = conv.value.unreadCount;
+    } else {
+      inboxStore.dropKeptUnread(newId);
+    }
+    if (conv.value.unreadCount > 0 && !inboxStore.keptUnread[newId]) {
       dispatchWorkerCommand(
         'mark_read',
         { chatId: conv.value.chatId },
@@ -1175,6 +1180,19 @@ watch(
     }
   },
   { immediate: true }
+);
+
+const isViewingHidden = computed(() => Boolean(conv.value && inboxStore.keptUnread[conv.value.id]));
+
+// Khách nhắn thêm trong lúc đang xem ẩn
+watch(
+  () => conv.value?.unreadCount || 0,
+  (count) => {
+    const id = conv.value?.id;
+    if (id && inboxStore.keptUnread[id] && count > inboxStore.keptUnread[id]) {
+      inboxStore.keptUnread[id] = count;
+    }
+  }
 );
 
 // Tin nhóm thường không được worker lưu nội dung, nên thấy hội thoại có tin mới mà khung chat chưa có
@@ -1317,6 +1335,7 @@ async function jumpToMessage(accountId: string, chatId: string, targetMsgId: num
     if (res.conversation) {
       inboxStore.upsertLocalConversation(res.conversation);
     }
+    inboxStore.restoreKeptUnread(convId);
     if (res.messages && res.messages.length > 0) {
       inboxStore.mergeLocalMessages(res.conversationId || convId, res.messages);
     }
@@ -1355,6 +1374,7 @@ async function silentLoadHistory(accountId: string, chatId: string) {
     if (res.conversation) {
       inboxStore.upsertLocalConversation(res.conversation);
     }
+    inboxStore.restoreKeptUnread(targetConvId);
     if (res.messages && res.messages.length > 0) {
       inboxStore.mergeLocalMessages(res.conversationId || targetConvId, res.messages);
     }
@@ -1818,6 +1838,13 @@ function dispatchOptimisticSend(params: {
     params.accountId
   )
     .then((res) => {
+      // Đã rep thì không cần giấu nữa
+      if (inboxStore.keptUnread[params.convId]) {
+        inboxStore.dropKeptUnread(params.convId);
+        dispatchWorkerCommand('mark_read', { chatId: params.chatId }, params.accountId).catch(
+          () => undefined
+        );
+      }
       if (res.sentMessages && res.sentMessages.length > 0) {
         inboxStore.replaceOptimisticMessages(params.convId, tempIds, res.sentMessages);
       } else {
@@ -1955,6 +1982,7 @@ async function sendReply() {
 
 async function refreshHistory() {
   if (!conv.value) return;
+  const targetConvId = conv.value.id;
   loadingHistory.value = true;
   try {
     const res = await dispatchWorkerCommand<{
@@ -1967,6 +1995,7 @@ async function refreshHistory() {
       { chatId: conv.value.chatId, limit: INITIAL_MESSAGE_LIMIT },
       conv.value.accountId
     );
+    inboxStore.restoreKeptUnread(targetConvId);
     if (res.messages && res.messages.length > 0) {
       inboxStore.mergeLocalMessages(res.conversationId || conv.value.id, res.messages);
     }
@@ -2071,6 +2100,7 @@ async function toggleMute() {
 
 async function markReadNow() {
   if (!conv.value) return;
+  inboxStore.dropKeptUnread(conv.value.id);
   inboxStore.patchLocalConversation(conv.value.id, { unreadCount: 0 });
   try {
     await dispatchWorkerCommand('mark_read', { chatId: conv.value.chatId }, conv.value.accountId);
@@ -2802,6 +2832,27 @@ async function deleteOrLeaveActiveChat() {
           </div>
         </div>
       </header>
+
+      <div
+        v-if="isViewingHidden"
+        class="flex shrink-0 items-center gap-2 border-b border-amber-500/30 bg-amber-500/10 px-3.5 py-1.5 text-[11px] text-amber-200 lg:px-5"
+      >
+        <EyeOff class="h-3.5 w-3.5 shrink-0" />
+        <span class="min-w-0 flex-1">
+          {{
+            conv.chatType === 'private'
+              ? 'Đang xem ẩn, khách chưa thấy "đã xem". Rep là tự đánh dấu đã xem.'
+              : 'Đang xem ẩn, chưa đánh dấu đã xem. Gửi tin là tự đánh dấu.'
+          }}
+        </span>
+        <button
+          type="button"
+          class="shrink-0 rounded-lg border border-amber-500/40 px-2 py-1 font-semibold hover:bg-amber-500/20"
+          @click="markReadNow"
+        >
+          Đánh dấu đã xem
+        </button>
+      </div>
 
       <!-- At-a-glance CRM Summary Bar (when collapsed & customer has tags/address/phone/reminders) -->
       <button

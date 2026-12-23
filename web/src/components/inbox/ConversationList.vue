@@ -295,6 +295,7 @@ async function runConvMute(conv: ConversationDoc, muted: boolean, durationSec: n
 async function handleConvMenuAction(
   action:
     | 'profile'
+    | 'peek'
     | 'toggle_read'
     | 'toggle_pin'
     | 'toggle_archive'
@@ -315,6 +316,11 @@ async function handleConvMenuAction(
     return;
   }
 
+  if (action === 'peek') {
+    inboxStore.peekConversation(conv.id);
+    return;
+  }
+
   if (action === 'schedule_post') {
     void router.push({
       path: '/composer',
@@ -329,6 +335,7 @@ async function handleConvMenuAction(
   }
 
   if (action === 'toggle_read') {
+    inboxStore.dropKeptUnread(conv.id);
     const markAsUnread = conv.unreadCount === 0;
     busyMenuConvId.value = conv.id;
     inboxStore.patchLocalConversation(conv.id, { unreadCount: markAsUnread ? 1 : 0 });
@@ -880,6 +887,15 @@ async function toggleArchiveNotifications() {
   );
 }
 
+function toggleStealthRead() {
+  inboxStore.stealthRead = !inboxStore.stealthRead;
+  toast.info(
+    inboxStore.stealthRead
+      ? 'Đã bật xem ẩn: mở tin khách không báo "đã xem" cho tới khi bạn rep hoặc tự đánh dấu.'
+      : 'Đã tắt xem ẩn: mở tin là khách thấy "đã xem" như bình thường.'
+  );
+}
+
 async function markAllVisibleRead() {
   const accName = activeAccountMeta.value ? activeAccountMeta.value.nick : 'tất cả 11 nick';
   const folderName =
@@ -897,6 +913,7 @@ async function markAllVisibleRead() {
   });
   if (!ok) return;
 
+  inboxStore.dropKeptUnread();
   markingAllRead.value = true;
   try {
     const res = await dispatchWorkerCommand<{ cleared?: number }>(
@@ -1044,14 +1061,37 @@ async function openDirectTargetInInbox() {
         </div>
       </div>
 
-      <div class="relative">
-        <Search class="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
-        <input
-          v-model="search"
-          type="text"
-          placeholder="Tìm khách hàng, nhóm (cả Main & Archive)..."
-          class="w-full rounded-xl border border-slate-800 bg-slate-950/90 py-2 pr-3 pl-8 text-xs text-slate-100 placeholder-slate-500 outline-none focus:border-sky-500"
-        />
+      <div class="flex gap-1.5">
+        <div class="relative min-w-0 flex-1">
+          <Search class="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+          <input
+            v-model="search"
+            type="text"
+            placeholder="Tìm khách hàng, nhóm (cả Main & Archive)..."
+            class="w-full rounded-xl border border-slate-800 bg-slate-950/90 py-2 pr-3 pl-8 text-xs text-slate-100 placeholder-slate-500 outline-none focus:border-sky-500"
+          />
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-label="Xem ẩn"
+          :aria-checked="inboxStore.stealthRead"
+          class="flex w-9 shrink-0 items-center justify-center rounded-xl border transition"
+          :class="
+            inboxStore.stealthRead
+              ? 'border-amber-400 bg-amber-500/25 text-amber-200'
+              : 'border-slate-700/80 bg-slate-900 text-slate-300 hover:bg-slate-800 hover:text-white'
+          "
+          :title="
+            inboxStore.stealthRead
+              ? 'Đang xem ẩn: mở tin không báo đã xem. Bấm để tắt.'
+              : 'Bật xem ẩn: mở tin mà khách không thấy đã xem'
+          "
+          @click="toggleStealthRead"
+        >
+          <EyeOff v-if="inboxStore.stealthRead" class="h-4 w-4" />
+          <Eye v-else class="h-4 w-4" />
+        </button>
       </div>
 
       <!-- Folder Switcher: Main | Archive | All -->
@@ -1608,6 +1648,16 @@ async function openDirectTargetInInbox() {
             </button>
 
             <button
+              v-if="activeMenuConv.unreadCount > 0"
+              type="button"
+              class="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-slate-100 transition hover:bg-slate-800"
+              @click="handleConvMenuAction('peek')"
+            >
+              <EyeOff class="h-4 w-4 text-amber-300" />
+              <span>Xem trước, không báo đã xem</span>
+            </button>
+
+            <button
               type="button"
               class="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-slate-100 transition hover:bg-slate-800"
               @click="handleConvMenuAction('toggle_read')"
@@ -1806,6 +1856,16 @@ async function openDirectTargetInInbox() {
               <User v-if="activeMenuConv.chatType === 'private'" class="h-4 w-4 text-sky-400" />
               <Info v-else class="h-4 w-4 text-sky-400" />
               <span>{{ activeMenuConv.chatType === 'private' ? 'Xem hồ sơ người dùng' : 'Thông tin nhóm / kênh' }}</span>
+            </button>
+
+            <button
+              v-if="activeMenuConv.unreadCount > 0"
+              type="button"
+              class="flex w-full items-center gap-3 px-4 py-3 text-left text-slate-100 active:bg-slate-800"
+              @click="handleConvMenuAction('peek')"
+            >
+              <EyeOff class="h-4 w-4 text-amber-300" />
+              <span>Xem trước, không báo đã xem</span>
             </button>
 
             <button
