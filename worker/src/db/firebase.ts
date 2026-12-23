@@ -198,6 +198,8 @@ export async function dispatchPushNotification(params: {
   conversationId: string;
   accountId: string;
   accountNick: string;
+  /** Trang mở ra khi bấm thông báo, bỏ trống = hội thoại Telegram */
+  url?: string;
 }): Promise<void> {
   const db = getDb();
 
@@ -225,6 +227,7 @@ export async function dispatchPushNotification(params: {
             conversationId: params.conversationId,
             accountId: params.accountId,
             accountNick: params.accountNick,
+            ...(params.url ? { url: params.url } : {}),
             sentAt: String(Date.now()),
           },
           webpush: {

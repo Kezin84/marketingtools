@@ -3,9 +3,12 @@ import { computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
   CalendarClock,
+  Flag,
   Heart,
   Inbox,
   LogOut,
+  Mail,
+  MessageCircle,
   MessageSquareHeart,
   PanelLeftClose,
   PanelLeftOpen,
@@ -14,27 +17,38 @@ import {
   Send,
   Settings,
   Sparkles,
+  UserRound,
   Users,
   Wifi,
   WifiOff,
   Workflow,
 } from 'lucide-vue-next';
 import PaneResizer from '@/components/layout/PaneResizer.vue';
+import PlatformTabs from '@/components/layout/PlatformTabs.vue';
 import { useAccountsStore } from '@/stores/accounts';
 import { useAuthStore } from '@/stores/auth';
 import { useBulkDmStore } from '@/stores/bulkDm';
+import { useFacebookStore } from '@/stores/facebook';
+import { useFacebookCommentsStore } from '@/stores/facebookComments';
+import { useFacebookPersonalStore } from '@/stores/facebookPersonal';
+import { useMessengerStore } from '@/stores/messenger';
 import { useInboxStore } from '@/stores/inbox';
 import { LAYOUT_DEFAULTS, useLayoutStore } from '@/stores/layout';
 import { useMonitorStore } from '@/stores/monitor';
 import { usePlaybooksStore } from '@/stores/playbooks';
 import { useSeedingStore } from '@/stores/seeding';
 import { useStoriesStore } from '@/stores/stories';
+import { isFacebookPath } from '@/utils/platform';
 
 const route = useRoute();
 const router = useRouter();
 const authStore = useAuthStore();
 const accountsStore = useAccountsStore();
 const bulkDmStore = useBulkDmStore();
+const facebookStore = useFacebookStore();
+const facebookComments = useFacebookCommentsStore();
+const facebookPersonal = useFacebookPersonalStore();
+const messengerStore = useMessengerStore();
 const inboxStore = useInboxStore();
 const monitorStore = useMonitorStore();
 const playbooksStore = usePlaybooksStore();
@@ -65,7 +79,72 @@ interface NavSection {
   items: NavItem[];
 }
 
-const navSections = computed<NavSection[]>(() => [
+const facebookSections = computed<NavSection[]>(() => [
+  {
+    id: 'facebook',
+    title: 'Facebook Trang',
+    items: [
+      {
+        to: '/facebook',
+        label: 'Hộp thư Trang',
+        icon: Inbox,
+        badge: facebookStore.waitingCount || null,
+        badgeTone: 'alert',
+      },
+      {
+        to: '/facebook/comments',
+        label: 'Bình luận',
+        icon: MessageCircle,
+        badge: facebookComments.waitingCount || null,
+        badgeTone: 'alert',
+      },
+      {
+        to: '/facebook/posts',
+        label: 'Đăng bài',
+        icon: PenSquare,
+        badge: null,
+        badgeTone: 'muted',
+      },
+      {
+        to: '/facebook/pages',
+        label: 'Trang & kết nối',
+        icon: Flag,
+        badge: facebookStore.enabledPages.length || null,
+        badgeTone: 'muted',
+      },
+    ],
+  },
+  {
+    id: 'facebook-personal',
+    title: 'Facebook Cá nhân',
+    items: [
+      {
+        to: '/facebook/messages',
+        label: 'Tin nhắn cá nhân',
+        icon: Mail,
+        badge: messengerStore.unreadCount || null,
+        badgeTone: 'alert',
+      },
+      {
+        to: '/facebook/personal',
+        label: 'Nick cá nhân',
+        icon: UserRound,
+        badge: facebookPersonal.liveCount || facebookPersonal.accounts.length || null,
+        badgeTone: facebookPersonal.liveCount > 0 ? 'active' : 'muted',
+      },
+    ],
+  },
+]);
+
+const navSections = computed<NavSection[]>(() =>
+  isFacebookPath(route.path) ? facebookSections.value : telegramSections.value
+);
+
+function isActive(to: string): boolean {
+  return to === '/facebook' ? route.path === to : route.path.startsWith(to);
+}
+
+const telegramSections = computed<NavSection[]>(() => [
   {
     id: 'engagement',
     title: 'Tương tác khách',
@@ -270,6 +349,10 @@ async function handleSignOut() {
       </div>
     </div>
 
+    <div :class="layoutStore.navCollapsed ? 'px-2 pt-2.5' : 'px-3 pt-2.5'">
+      <PlatformTabs :collapsed="layoutStore.navCollapsed" />
+    </div>
+
     <!-- Navigation -->
     <nav
       class="mt-3 flex-1 overflow-y-auto pb-2"
@@ -297,7 +380,7 @@ async function handleSignOut() {
             layoutStore.navCollapsed
               ? 'justify-center px-0 py-2.5'
               : 'justify-between gap-2 px-3 py-2',
-            route.path.startsWith(item.to)
+            isActive(item.to)
               ? 'bg-sky-500/15 text-sky-300 ring-1 ring-inset ring-sky-500/30'
               : 'text-slate-300 hover:bg-slate-800/70 hover:text-white',
           ]"

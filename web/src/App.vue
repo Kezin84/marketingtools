@@ -10,6 +10,10 @@ import { useAccountsStore } from '@/stores/accounts';
 import { useAuthStore } from '@/stores/auth';
 import { useBulkDmStore } from '@/stores/bulkDm';
 import { useCrmStore } from '@/stores/crm';
+import { useFacebookStore } from '@/stores/facebook';
+import { useFacebookCommentsStore } from '@/stores/facebookComments';
+import { useFacebookPersonalStore } from '@/stores/facebookPersonal';
+import { useMessengerStore } from '@/stores/messenger';
 import { useInboxStore } from '@/stores/inbox';
 import { useMonitorStore } from '@/stores/monitor';
 import { usePlaybooksStore } from '@/stores/playbooks';
@@ -26,6 +30,10 @@ const authStore = useAuthStore();
 const accountsStore = useAccountsStore();
 const bulkDmStore = useBulkDmStore();
 const crmStore = useCrmStore();
+const facebookStore = useFacebookStore();
+const facebookComments = useFacebookCommentsStore();
+const facebookPersonal = useFacebookPersonalStore();
+const messengerStore = useMessengerStore();
 const inboxStore = useInboxStore();
 const monitorStore = useMonitorStore();
 const playbooksStore = usePlaybooksStore();
@@ -34,9 +42,13 @@ const schedulesStore = useSchedulesStore();
 const seedingStore = useSeedingStore();
 const storiesStore = useStoriesStore();
 
-// On mobile (< lg), hide bottom tab bar when inside an active Telegram chat conversation
+// On mobile (< lg), hide bottom tab bar when inside an active chat conversation
 const hideMobileNav = computed(
-  () => route.path.startsWith('/inbox') && Boolean(inboxStore.activeConversationId)
+  () =>
+    (route.path.startsWith('/inbox') && Boolean(inboxStore.activeConversationId)) ||
+    (route.path === '/facebook' && Boolean(facebookStore.activeId)) ||
+    (route.path === '/facebook/comments' && Boolean(facebookComments.activeId)) ||
+    (route.path === '/facebook/messages' && Boolean(messengerStore.active))
 );
 
 watch(
@@ -46,6 +58,9 @@ watch(
       accountsStore.start();
       bulkDmStore.start();
       crmStore.start();
+      facebookStore.start();
+      facebookPersonal.start();
+      messengerStore.start();
       inboxStore.start();
       monitorStore.start();
       playbooksStore.start();
@@ -57,6 +72,9 @@ watch(
       accountsStore.stop();
       bulkDmStore.stop();
       crmStore.stop();
+      facebookStore.stop();
+      facebookPersonal.stop();
+      messengerStore.stop();
       inboxStore.stop();
       monitorStore.stop();
       playbooksStore.stop();
@@ -89,6 +107,10 @@ onMounted(() => {
   // Handle Service Worker notification click deep-linking
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.addEventListener('message', (ev) => {
+      if (ev.data?.type === 'OPEN_URL' && /^\/facebook(\/(comments|messages))?\?/.test(String(ev.data.url))) {
+        void router.push(ev.data.url);
+        return;
+      }
       if (ev.data?.type === 'OPEN_CONVERSATION' && ev.data.conversationId) {
         inboxStore.selectConversation(ev.data.conversationId);
         void router.push({ path: '/inbox', query: { conv: ev.data.conversationId } });

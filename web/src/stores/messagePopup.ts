@@ -23,6 +23,8 @@ export interface MessagePopupItem {
   isTest?: boolean;
   showAvatar?: boolean;
   showAccountBadge?: boolean;
+  /** Tin của Trang Facebook: bấm vào thì mở bên Facebook */
+  facebook?: { url: string; avatarUrl: string };
 }
 
 const MAX_VISIBLE_POPUPS = 3;

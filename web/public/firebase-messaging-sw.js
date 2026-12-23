@@ -40,7 +40,7 @@ async function handlePush(event) {
     vibrate: [120, 60, 120],
     data: {
       conversationId: convId,
-      url: convId ? `/inbox?conv=${encodeURIComponent(convId)}` : '/inbox',
+      url: data.url || (convId ? `/inbox?conv=${encodeURIComponent(convId)}` : '/inbox'),
     },
   });
 }
@@ -53,12 +53,18 @@ self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const data = event.notification.data || {};
   const convId = data.conversationId || data.FCM_MSG?.data?.conversationId || '';
-  const targetUrl = convId ? `/inbox?conv=${encodeURIComponent(convId)}` : '/inbox';
+  // Chỉ mở đường dẫn trong chính TeleHub
+  const ownUrl = /^\/facebook(\/(comments|messages))?\?/.test(data.url || '') ? data.url : '';
+  const targetUrl = ownUrl || (convId ? `/inbox?conv=${encodeURIComponent(convId)}` : '/inbox');
 
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
       for (const client of windowClients) {
         if ('focus' in client) {
+          if (ownUrl) {
+            client.postMessage({ type: 'OPEN_URL', url: ownUrl });
+            return client.focus();
+          }
           client.postMessage({ type: 'OPEN_CONVERSATION', conversationId: convId });
           if ('navigate' in client && !client.url.includes('/inbox')) {
             return client.navigate(targetUrl).then((navigated) => navigated?.focus() || client.focus());

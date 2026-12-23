@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router';
 import { useAuthStore } from '@/stores/auth';
+import { rememberPlatformPath } from '@/utils/platform';
 
 const router = createRouter({
   history: createWebHistory(),
@@ -69,6 +70,36 @@ const router = createRouter({
       name: 'settings',
       component: () => import('@/views/SettingsView.vue'),
     },
+    {
+      path: '/facebook',
+      name: 'facebook',
+      component: () => import('@/views/FacebookInboxView.vue'),
+    },
+    {
+      path: '/facebook/posts',
+      name: 'facebook-posts',
+      component: () => import('@/views/FacebookPostsView.vue'),
+    },
+    {
+      path: '/facebook/comments',
+      name: 'facebook-comments',
+      component: () => import('@/views/FacebookCommentsView.vue'),
+    },
+    {
+      path: '/facebook/pages',
+      name: 'facebook-pages',
+      component: () => import('@/views/FacebookPagesView.vue'),
+    },
+    {
+      path: '/facebook/messages',
+      name: 'facebook-messages',
+      component: () => import('@/views/MessengerView.vue'),
+    },
+    {
+      path: '/facebook/personal',
+      name: 'facebook-personal',
+      component: () => import('@/views/FacebookPersonalView.vue'),
+    },
   ],
 });
 
@@ -85,5 +116,7 @@ router.beforeEach(async (to) => {
   }
   return true;
 });
+
+router.afterEach((to) => rememberPlatformPath(to.path));
 
 export default router;

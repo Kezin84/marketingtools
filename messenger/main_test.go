@@ -1,0 +1,347 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/rs/zerolog"
+	"go.mau.fi/util/configupgrade"
+	"maunium.net/go/mautrix/bridgev2"
+	"maunium.net/go/mautrix/bridgev2/database"
+	"maunium.net/go/mautrix/bridgev2/networkid"
+	"maunium.net/go/mautrix/bridgev2/simplevent"
+	"maunium.net/go/mautrix/bridgev2/status"
+	"maunium.net/go/mautrix/event"
+	"maunium.net/go/mautrix/mediaproxy"
+
+	"go.mau.fi/mautrix-meta/pkg/metaid"
+)
+
+// Facebook giả: cùng giao diện với mautrix-meta, để thử phần ghi và đọc tin mà không cần nick thật.
+type fakeFB struct {
+	login     *bridgev2.UserLogin
+	mu        sync.Mutex
+	sent      []*bridgev2.MatrixMessage
+	reacted   []string
+	unreacted int
+	seen      int
+	fail      error
+}
+
+var (
+	_ bridgev2.DirectMediableNetwork         = (*fakeFB)(nil)
+	_ bridgev2.BackfillingNetworkAPI         = (*fakeClient)(nil)
+	_ bridgev2.ReactionHandlingNetworkAPI    = (*fakeClient)(nil)
+	_ bridgev2.ReadReceiptHandlingNetworkAPI = (*fakeClient)(nil)
+)
+
+func (f *fakeFB) Init(*bridgev2.Bridge)       {}
+func (f *fakeFB) Start(context.Context) error { return nil }
+func (f *fakeFB) GetName() bridgev2.BridgeName {
+	return bridgev2.BridgeName{DisplayName: "Fake", NetworkID: "fake", BeeperBridgeType: "fake"}
+}
+func (f *fakeFB) GetDBMetaTypes() database.MetaTypes {
+	return database.MetaTypes{UserLogin: func() any { return &metaid.UserLoginMetadata{} }}
+}
+func (f *fakeFB) SetUseDirectMedia() {}
+func (f *fakeFB) Download(context.Context, networkid.MediaID, map[string]string) (mediaproxy.GetMediaResponse, error) {
+	return &mediaproxy.GetMediaResponseData{Reader: nopCloser{strings.NewReader("\x89PNG\r\n\x1a\nxxxx")}}, nil
+}
+
+type nopCloser struct{ *strings.Reader }
+
+func (nopCloser) Close() error { return nil }
+
+func (f *fakeFB) GetCapabilities() *bridgev2.NetworkGeneralCapabilities {
+	return &bridgev2.NetworkGeneralCapabilities{}
+}
+func (f *fakeFB) GetConfig() (string, any, configupgrade.Upgrader) { return "", nil, nil }
+func (f *fakeFB) LoadUserLogin(_ context.Context, l *bridgev2.UserLogin) error {
+	l.Client = &fakeClient{f}
+	f.login = l
+	return nil
+}
+func (f *fakeFB) GetLoginFlows() []bridgev2.LoginFlow { return nil }
+func (f *fakeFB) CreateLogin(_ context.Context, user *bridgev2.User, _ string) (bridgev2.LoginProcess, error) {
+	return &fakeLogin{fb: f, user: user, left: 5}, nil
+}
+func (f *fakeFB) GetBridgeInfoVersion() (int, int) { return 1, 1 }
+
+type fakeClient struct{ *fakeFB }
+
+func (c *fakeClient) Connect(context.Context) {
+	c.login.BridgeState.Send(status.BridgeState{StateEvent: status.StateConnected})
+}
+func (c *fakeClient) Disconnect()                                           {}
+func (c *fakeClient) IsLoggedIn() bool                                      { return true }
+func (c *fakeClient) LogoutRemote(context.Context)                          {}
+func (c *fakeClient) IsThisUser(_ context.Context, u networkid.UserID) bool { return u == "100" }
+func (c *fakeClient) GetCapabilities(context.Context, *bridgev2.Portal) *event.RoomFeatures {
+	return &event.RoomFeatures{ID: "x", Reply: event.CapLevelFullySupported, Reaction: event.CapLevelFullySupported,
+		File: event.FileFeatureMap{event.MsgImage: {MimeTypes: map[string]event.CapabilitySupportLevel{"*/*": event.CapLevelFullySupported}, MaxSize: maxFileSize}}}
+}
+
+func ptr[T any](v T) *T { return &v }
+
+func (c *fakeClient) GetChatInfo(context.Context, *bridgev2.Portal) (*bridgev2.ChatInfo, error) {
+	return &bridgev2.ChatInfo{Type: ptr(database.RoomTypeDM), CanBackfill: true, Members: &bridgev2.ChatMemberList{
+		IsFull: true, OtherUserID: "200",
+		Members: []bridgev2.ChatMember{{EventSender: me, Membership: event.MembershipJoin}, {EventSender: lan, Membership: event.MembershipJoin}},
+	}}, nil
+}
+func (c *fakeClient) GetUserInfo(_ context.Context, g *bridgev2.Ghost) (*bridgev2.UserInfo, error) {
+	name := map[networkid.UserID]string{"100": "Tôi", "200": "Lan"}[g.ID]
+	return &bridgev2.UserInfo{Name: &name, Avatar: &bridgev2.Avatar{ID: "a", MXC: directURI + "YXZh", Hash: [32]byte{1}}}, nil
+}
+func (c *fakeClient) HandleMatrixMessage(ctx context.Context, msg *bridgev2.MatrixMessage) (*bridgev2.MatrixMessageResponse, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.fail != nil {
+		return nil, c.fail
+	}
+	if msg.Content.URL != "" {
+		data, err := msg.Portal.Bridge.Bot.DownloadMedia(ctx, msg.Content.URL, nil)
+		if err != nil || !bytes.HasPrefix(data, []byte("ANH")) {
+			return nil, os.ErrInvalid
+		}
+	}
+	c.sent = append(c.sent, msg)
+	return &bridgev2.MatrixMessageResponse{DB: &database.Message{ID: networkid.MessageID("out" + msg.Content.Body), SenderID: "100", Timestamp: time.Now()}}, nil
+}
+func (c *fakeClient) PreHandleMatrixReaction(_ context.Context, msg *bridgev2.MatrixReaction) (bridgev2.MatrixReactionPreResponse, error) {
+	return bridgev2.MatrixReactionPreResponse{SenderID: "100", Emoji: msg.Content.RelatesTo.Key, MaxReactions: 1}, nil
+}
+func (c *fakeClient) HandleMatrixReaction(_ context.Context, msg *bridgev2.MatrixReaction) (*database.Reaction, error) {
+	c.reacted = append(c.reacted, string(msg.TargetMessage.ID)+msg.PreHandleResp.Emoji)
+	return &database.Reaction{}, nil
+}
+func (c *fakeClient) HandleMatrixReactionRemove(context.Context, *bridgev2.MatrixReactionRemove) error {
+	c.unreacted++
+	return nil
+}
+func (c *fakeClient) HandleMatrixReadReceipt(context.Context, *bridgev2.MatrixReadReceipt) error {
+	c.seen++
+	return nil
+}
+func (c *fakeClient) FetchMessages(_ context.Context, p bridgev2.FetchMessagesParams) (*bridgev2.FetchMessagesResponse, error) {
+	resp := &bridgev2.FetchMessagesResponse{Forward: p.Forward, MarkRead: true}
+	if p.AnchorMessage == nil {
+		resp.Messages = []*bridgev2.BackfillMessage{{ConvertedMessage: text("lịch sử cũ"), Sender: lan, ID: "h1", Timestamp: time.Now().Add(-48 * time.Hour),
+			Reactions: []*bridgev2.BackfillReaction{{Sender: me, Emoji: "❤️"}}}}
+	}
+	return resp, nil
+}
+
+var (
+	me   = bridgev2.EventSender{IsFromMe: true, SenderLogin: "100", Sender: "100"}
+	lan  = bridgev2.EventSender{Sender: "200"}
+	room = networkid.PortalKey{ID: "200", Receiver: "100"}
+)
+
+func text(s string) *bridgev2.ConvertedMessage {
+	return &bridgev2.ConvertedMessage{Parts: []*bridgev2.ConvertedMessagePart{{Type: event.EventMessage, Content: &event.MessageEventContent{MsgType: event.MsgText, Body: s}}}}
+}
+
+func meta(t bridgev2.RemoteEventType, from bridgev2.EventSender) simplevent.EventMeta {
+	return simplevent.EventMeta{Type: t, PortalKey: room, Sender: from, CreatePortal: true, Timestamp: time.Now()}
+}
+
+func TestInbox(t *testing.T) {
+	dir := t.TempDir()
+	ctx := context.Background()
+	log := zerolog.New(zerolog.NewTestWriter(t)).Level(zerolog.WarnLevel)
+	db, err := openStore(filepath.Join(dir, "inbox.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, session, err := openSession(filepath.Join(dir, "session.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var evLock sync.Mutex
+	pushes := []*message{}
+	mediaDir := filepath.Join(dir, "media")
+	_ = os.Mkdir(mediaDir, 0o700)
+	h := &hub{db: db, mediaDir: mediaDir, emit: func(v any) {
+		evLock.Lock()
+		defer evLock.Unlock()
+		if m := v.(map[string]any); m["event"] == "message" {
+			pushes = append(pushes, m["message"].(*message))
+		}
+	}}
+	fb := &fakeFB{}
+	br := newBridge(session, log, h, fb, "")
+	a := &app{hub: h}
+	if err = br.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { br.Stop(); session.Close(); db.db.Close() })
+	user, err := br.GetUserByMXID(ctx, meID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = user.NewLogin(ctx, &database.UserLogin{ID: "100"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	self = "100"
+	fb.login.Client.Connect(ctx)
+
+	must := func(ok bool, what string, got ...any) {
+		t.Helper()
+		if !ok {
+			t.Fatal("SAI:", what, got)
+		}
+		t.Log("đúng:", what)
+	}
+	push := func(evt bridgev2.RemoteEvent) {
+		t.Helper()
+		if res := fb.login.QueueRemoteEvent(evt); !res.Success {
+			t.Fatalf("%+v", res)
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	chatOne := func() *chat {
+		t.Helper()
+		list, err := db.chats(time.Now().UnixMilli())
+		if err != nil || len(list) != 1 {
+			t.Fatal("cần đúng 1 phòng", err, len(list))
+		}
+		return list[0]
+	}
+	all := func() []*message {
+		t.Helper()
+		list, err := db.messages(chatOne().ID, 0, "", 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return list
+	}
+
+	push(&simplevent.PreConvertedMessage{EventMeta: meta(bridgev2.RemoteEventMessage, lan), ID: "m1", Data: text("chào anh")})
+	// Gửi, thả cảm xúc, báo đã xem đều chạy nền
+	settle := func(err error) bool {
+		time.Sleep(150 * time.Millisecond)
+		return err == nil
+	}
+	send := func(p *params) *message {
+		t.Helper()
+		res, err := a.send(ctx, p)
+		if !settle(err) {
+			t.Fatal(err)
+		}
+		m, err := db.message(res.(*message).ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	c := chatOne()
+	must(c.Name == "Lan" && c.DM && c.Avatar != "", "tên và ảnh người nhắn", c)
+	must(c.Unread == 1 && c.Last.Body == "chào anh" && !c.Last.Mine, "1 tin chưa đọc", c.Unread, c.Last)
+	must(len(pushes) == 1 && pushes[0].Name == "Lan", "báo đúng 1 lần", len(pushes))
+	list := all()
+	must(len(list) == 2 && list[0].Body == "lịch sử cũ" && len(list[0].Reactions) == 1 && list[0].Reactions[0].Mine, "có lịch sử cũ và cảm xúc của mình", list)
+
+	must(settle(a.read(ctx, &params{Chat: c.ID})) && chatOne().Unread == 0 && fb.seen == 0, "mở xem không báo Đã xem")
+	must(settle(a.read(ctx, &params{Chat: c.ID, Seen: true})) && fb.seen == 1, "bấm nút mới báo Đã xem", fb.seen)
+
+	res := send(&params{Chat: c.ID, Text: "vâng em", ReplyTo: chatOne().Last.ID})
+	must(res.Status == "sent" && len(fb.sent) == 1 && fb.sent[0].ReplyTo != nil && fb.sent[0].ReplyTo.ID == "m1", "gửi trả lời", res)
+	must(len(all()) == 3 && all()[2].Mine, "tin gửi không bị nhân đôi", len(all()))
+
+	fb.fail = os.ErrDeadlineExceeded
+	res = send(&params{Chat: c.ID, Text: "hỏng"})
+	must(res.Status == "failed" && res.Error != "", "gửi lỗi thì báo lỗi", res)
+	fb.fail = nil
+
+	pic := filepath.Join(dir, "a.png")
+	_ = os.WriteFile(pic, []byte("ANH..."), 0o600)
+	res = send(&params{Chat: c.ID, File: pic, Name: "a.png", Mime: "image/png"})
+	must(res.Status == "sent" && res.Kind == "image" && res.Body == "", "gửi ảnh", res)
+
+	m1 := list[1].ID
+	must(settle(a.react(ctx, &params{Message: m1, Emoji: "👍"})) && len(fb.reacted) == 1 && all()[1].Reactions[0].Emoji == "👍", "thả cảm xúc", fb.reacted)
+	must(settle(a.react(ctx, &params{Message: m1, Emoji: "😂"})) && len(all()[1].Reactions) == 1 && all()[1].Reactions[0].Emoji == "😂", "đổi cảm xúc", all()[1].Reactions)
+	must(settle(a.react(ctx, &params{Message: m1})) && len(all()[1].Reactions) == 0 && fb.unreacted == 1, "bỏ cảm xúc", fb.unreacted)
+	push(&simplevent.Reaction{EventMeta: meta(bridgev2.RemoteEventReaction, lan), TargetMessage: "outvâng em", Emoji: "😮"})
+	must(len(all()[2].Reactions) == 1 && !all()[2].Reactions[0].Mine && all()[2].Reactions[0].Name == "Lan", "Lan thả cảm xúc", all()[2].Reactions)
+
+	push(&simplevent.Receipt{EventMeta: meta(bridgev2.RemoteEventReadReceipt, lan), LastTarget: "outvâng em"})
+	must(chatOne().OtherReadTS >= all()[2].TS, "Lan đã xem", chatOne().OtherReadTS, all()[2].TS)
+
+	push(&simplevent.PreConvertedMessage{EventMeta: meta(bridgev2.RemoteEventMessage, me), ID: "m2", Data: text("nhắn từ máy khác")})
+	last := chatOne()
+	must(last.Last.Mine && last.Unread == 0 && len(pushes) == 1, "tin mình gửi từ máy khác không báo", last.Last, len(pushes))
+
+	push(&simplevent.MessageRemove{EventMeta: meta(bridgev2.RemoteEventMessageRemove, lan), TargetMessage: "m1"})
+	must(all()[1].Deleted && all()[1].Body == "", "thu hồi thì mất nội dung", all()[1])
+
+	uri := directURI + base64.RawURLEncoding.EncodeToString([]byte("anh1"))
+	path, mimeType, _, err := h.media(ctx, uri)
+	must(err == nil && mimeType == "image/png", "tải ảnh khi mở xem", err, mimeType)
+	again, _, _, err := h.media(ctx, uri)
+	must(err == nil && again == path, "lần sau lấy từ máy", err)
+
+	page, _ := db.messages(c.ID, all()[2].TS, all()[2].ID, 1)
+	must(len(page) == 1 && page[0].ID == all()[1].ID, "tải thêm tin cũ", page)
+	must(h.state.StateEvent == status.StateConnected, "trạng thái kết nối", h.state.StateEvent)
+}
+
+func TestSameMillisecond(t *testing.T) {
+	db, err := openStore(filepath.Join(t.TempDir(), "x.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.db.Close()
+	for _, id := range []string{"z", "a", "m", "b"} {
+		_ = db.putMessage(&message{ID: id, Room: "!r", TS: 5, Kind: "text", Body: id})
+	}
+	order := func(list []*message) (s string) {
+		for _, m := range list {
+			s += m.ID
+		}
+		return
+	}
+	last, _ := db.messages("!r", 0, "", 2)
+	older, _ := db.messages("!r", last[0].TS, last[0].ID, 10)
+	if order(older)+order(last) != "zamb" {
+		t.Fatal(order(older), order(last))
+	}
+}
+
+func TestPruneKeepsAvatars(t *testing.T) {
+	dir := t.TempDir()
+	db, err := openStore(filepath.Join(dir, "x.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.db.Close()
+	h := &hub{db: db, mediaDir: filepath.Join(dir, "media")}
+	_ = os.Mkdir(h.mediaDir, 0o700)
+	old := time.Now().Add(-60 * 24 * time.Hour)
+	uris := []string{}
+	for range 2 {
+		uri, err := h.addFile(strings.NewReader("x"), "x", "image/png")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = os.Chtimes(h.mediaPath(uri), old, old)
+		uris = append(uris, uri)
+	}
+	_ = db.exec("INSERT INTO profiles (user,name,avatar) VALUES ('u','n',?)", uris[0])
+	if err = h.pruneMedia(); err != nil {
+		t.Fatal(err)
+	}
+	_, keptErr := os.Stat(h.mediaPath(uris[0]))
+	_, goneErr := os.Stat(h.mediaPath(uris[1]))
+	if keptErr != nil || !os.IsNotExist(goneErr) {
+		t.Fatal(keptErr, goneErr)
+	}
+}

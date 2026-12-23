@@ -92,6 +92,7 @@ import type {
 } from '@/types';
 import { dispatchWorkerCommand } from '@/utils/commands';
 import { extractPlainText, renderTelegramHtmlSafe } from '@/utils/telegramFormat';
+import { COMPOSER_EMOJIS, MORE_REACTIONS, QUICK_REACTIONS } from '@/utils/composerEmojis';
 import { formatDateTimeVN } from '@/utils/time';
 
 const router = useRouter();
@@ -139,13 +140,6 @@ const loadingModalReaders = ref(false);
 let readPollTimer: number | null = null;
 
 // Telegram Reaction picker state
-const QUICK_REACTIONS = ['👍', '❤️', '🔥', '🥰', '👏', '😁', '🎉', '🙏'];
-const MORE_REACTIONS = ['👌', '😍', '🤝', '💯', '🤔', '🤯', '😢', '👎', '🫡', '⚡', '👀', '❤️‍🔥'];
-const COMPOSER_EMOJIS = [
-  '😊', '😂', '❤️', '👍', '🔥', '🙏', '😍', '🥰',
-  '👏', '🎉', '👌', '💯', '🤔', '😭', '😅', '🤝',
-  '✨', '⚡', '📌', '✅', '🚀', '💬', '📦', '🛍️',
-];
 const reactingMsgId = ref<number | null>(null);
 const emojiPickerOpen = ref(false);
 const quickReplyManualOpen = ref(false);

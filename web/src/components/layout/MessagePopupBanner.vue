@@ -3,6 +3,7 @@ import { reactive } from 'vue';
 import { useRouter } from 'vue-router';
 import { X } from 'lucide-vue-next';
 import TelegramAvatar from '@/components/common/TelegramAvatar.vue';
+import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
 import { useInboxStore } from '@/stores/inbox';
 import { useMessagePopupStore, type MessagePopupItem } from '@/stores/messagePopup';
 
@@ -27,6 +28,10 @@ function handleOpen(item: MessagePopupItem) {
     return;
   }
   popupStore.dismiss(item.id);
+  if (item.facebook) {
+    void router.push(item.facebook.url);
+    return;
+  }
   if (!item.conversationId) return;
   inboxStore.selectConversation(item.conversationId);
   void router.push({ path: '/inbox', query: { conv: item.conversationId } });
@@ -131,6 +136,11 @@ function showSenderPrefix(item: MessagePopupItem): boolean {
                 src="/icon-192.png?v=2"
                 alt="TeleHub"
                 class="h-10 w-10 rounded-[11px] bg-white object-cover shadow-sm"
+              />
+              <FacebookAvatar
+                v-else-if="item.facebook"
+                :src="item.facebook.avatarUrl"
+                :name="item.chatTitle"
               />
               <TelegramAvatar
                 v-else

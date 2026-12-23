@@ -125,6 +125,8 @@ export async function showSystemNotification(params: {
   body: string;
   tag?: string;
   conversationId?: string;
+  /** Trang mở ra khi bấm, bỏ trống = hội thoại Telegram */
+  url?: string;
   onClickFallback?: () => void;
 }): Promise<boolean> {
   if (typeof window === 'undefined' || !('Notification' in window)) return false;
@@ -140,9 +142,11 @@ export async function showSystemNotification(params: {
     vibrate: [120, 60, 120],
     data: {
       conversationId: params.conversationId || '',
-      url: params.conversationId
-        ? `/inbox?conv=${encodeURIComponent(params.conversationId)}`
-        : '/inbox',
+      url:
+        params.url ||
+        (params.conversationId
+          ? `/inbox?conv=${encodeURIComponent(params.conversationId)}`
+          : '/inbox'),
     },
   };
 

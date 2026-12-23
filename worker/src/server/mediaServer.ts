@@ -8,6 +8,9 @@ import { Api, utils } from 'teleproto';
 import { env } from '../config/env';
 import { getAuth, isFirestoreQuotaExceeded } from '../db/firebase';
 import { executeCommandDirect } from '../commands/commandProcessor';
+import { createFacebookRouter } from '../facebook/facebookRoutes';
+import { startFacebookWatcher } from '../facebook/facebookWatcher';
+import { startPersonalInboxes } from '../facebook/personalInbox';
 import { accountManager } from '../telegram/accountManager';
 import { entityHasPhoto } from '../telegram/dialogSync';
 import {
@@ -241,6 +244,9 @@ export function startMediaServer(): void {
       timestamp: Date.now(),
     });
   });
+
+  // Facebook Pages: đăng nhập, danh sách Trang, đọc & trả lời tin nhắn
+  app.use('/api/facebook', requireFirebaseAuth, createFacebookRouter());
 
   // Upload attachments for posts / schedules / chat replies
   app.post(
@@ -802,6 +808,8 @@ export function startMediaServer(): void {
     }
   );
 
+  startFacebookWatcher();
+  startPersonalInboxes();
   app.listen(env.mediaServerPort, () => {
     console.log(
       `[MediaServer] Đang chạy tại http://localhost:${env.mediaServerPort} (sẵn sàng cho Local hoặc Cloudflare Tunnel)`

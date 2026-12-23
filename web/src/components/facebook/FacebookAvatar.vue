@@ -1,0 +1,56 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue';
+
+const props = withDefaults(
+  defineProps<{ src?: string; name: string; size?: 'badge' | 'sm' | 'md' }>(),
+  { src: '', size: 'md' }
+);
+
+const COLORS = ['#0ea5e9', '#8b5cf6', '#10b981', '#f59e0b', '#ec4899', '#14b8a6', '#f97316', '#6366f1'];
+
+const failed = ref(false);
+watch(
+  () => props.src,
+  () => {
+    failed.value = false;
+  }
+);
+
+const initials = computed(() => {
+  const words = (props.name || '?').trim().split(/\s+/).filter(Boolean);
+  const letters = words.length > 1 ? [words[0], words[1]].map((w) => Array.from(w)[0]) : Array.from(words[0] || '?').slice(0, 2);
+  return letters.join('').toUpperCase();
+});
+
+const color = computed(() => {
+  let hash = 0;
+  for (const ch of props.name) hash = (hash * 31 + (ch.codePointAt(0) || 0)) >>> 0;
+  return COLORS[hash % COLORS.length];
+});
+
+const sizeClass = computed(
+  () =>
+    ({ badge: 'h-[18px] w-[18px] text-[8px]', sm: 'h-8 w-8 text-xs', md: 'h-10 w-10 text-sm' })[
+      props.size
+    ]
+);
+</script>
+
+<template>
+  <span
+    class="relative flex shrink-0 items-center justify-center overflow-hidden rounded-full font-bold text-white select-none"
+    :class="sizeClass"
+    :style="{ backgroundColor: color }"
+  >
+    <img
+      v-if="src && !failed"
+      :src="src"
+      :alt="name"
+      loading="lazy"
+      referrerpolicy="no-referrer"
+      class="h-full w-full object-cover"
+      @error="failed = true"
+    />
+    <span v-else>{{ initials }}</span>
+  </span>
+</template>

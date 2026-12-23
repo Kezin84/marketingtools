@@ -4,10 +4,13 @@ import { useRoute, useRouter } from 'vue-router';
 import {
   CalendarClock,
   Check,
+  Flag,
   Heart,
   Inbox,
   Layers,
   LayoutGrid,
+  Mail,
+  MessageCircle,
   MessageSquareHeart,
   PenSquare,
   Radar,
@@ -15,13 +18,19 @@ import {
   Send,
   Settings,
   Sparkles,
+  UserRound,
   Users,
   Workflow,
   X,
 } from 'lucide-vue-next';
 import TelegramAvatar from '@/components/common/TelegramAvatar.vue';
+import PlatformTabs from '@/components/layout/PlatformTabs.vue';
 import { useAccountsStore } from '@/stores/accounts';
 import { useBulkDmStore } from '@/stores/bulkDm';
+import { useFacebookStore } from '@/stores/facebook';
+import { useFacebookCommentsStore } from '@/stores/facebookComments';
+import { useFacebookPersonalStore } from '@/stores/facebookPersonal';
+import { useMessengerStore } from '@/stores/messenger';
 import { useInboxStore } from '@/stores/inbox';
 import { useMobileAccountStore } from '@/stores/mobileAccount';
 import { useMonitorStore } from '@/stores/monitor';
@@ -29,11 +38,16 @@ import { usePlaybooksStore } from '@/stores/playbooks';
 import { useSchedulesStore } from '@/stores/schedules';
 import { useSeedingStore } from '@/stores/seeding';
 import { useStoriesStore } from '@/stores/stories';
+import { isFacebookPath } from '@/utils/platform';
 
 const route = useRoute();
 const router = useRouter();
 const accountsStore = useAccountsStore();
 const bulkDmStore = useBulkDmStore();
+const facebookStore = useFacebookStore();
+const facebookComments = useFacebookCommentsStore();
+const facebookPersonal = useFacebookPersonalStore();
+const messengerStore = useMessengerStore();
 const inboxStore = useInboxStore();
 const monitorStore = useMonitorStore();
 const playbooksStore = usePlaybooksStore();
@@ -43,6 +57,34 @@ const storiesStore = useStoriesStore();
 const mobileAcc = useMobileAccountStore();
 
 const moreSheetOpen = ref(false);
+const onFacebook = computed(() => isFacebookPath(route.path));
+
+const facebookNavItems = computed(() => [
+  { to: '/facebook', label: 'Hộp thư', icon: Inbox, badge: facebookStore.waitingCount, badgeClass: 'bg-red-500 text-white' },
+  {
+    to: '/facebook/comments',
+    label: 'Bình luận',
+    icon: MessageCircle,
+    badge: facebookComments.waitingCount,
+    badgeClass: 'bg-red-500 text-white',
+  },
+  {
+    to: '/facebook/messages',
+    label: 'Cá nhân',
+    icon: Mail,
+    badge: messengerStore.unreadCount,
+    badgeClass: 'bg-red-500 text-white',
+  },
+  { to: '/facebook/posts', label: 'Đăng bài', icon: PenSquare, badge: 0, badgeClass: '' },
+  { to: '/facebook/pages', label: 'Trang', icon: Flag, badge: 0, badgeClass: '' },
+  {
+    to: '/facebook/personal',
+    label: 'Nick',
+    icon: UserRound,
+    badge: facebookPersonal.liveCount,
+    badgeClass: 'bg-emerald-500 text-slate-950',
+  },
+]);
 
 type SwitcherContext = 'inbox' | 'outreach' | 'composer' | 'scheduler' | 'other';
 
@@ -309,7 +351,31 @@ function getRowBadge(accountId: string): { value: number; colorClass: string } |
     class="z-30 shrink-0 border-t border-slate-800/90 bg-slate-900/95 backdrop-blur-md lg:hidden"
     style="padding-bottom: env(safe-area-inset-bottom)"
   >
-    <div class="grid h-15 grid-cols-6 items-center px-1">
+    <div class="px-2 pt-1.5">
+      <PlatformTabs />
+    </div>
+    <div v-if="onFacebook" class="grid h-15 grid-cols-6 items-center px-1">
+      <RouterLink
+        v-for="item in facebookNavItems"
+        :key="item.to"
+        :to="item.to"
+        class="flex h-full min-w-0 flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-medium transition-colors"
+        :class="route.path === item.to ? 'text-blue-300' : 'text-slate-400 active:bg-slate-800/60'"
+      >
+        <span class="relative">
+          <component :is="item.icon" class="h-4.5 w-4.5" />
+          <span
+            v-if="item.badge"
+            class="absolute -top-1.5 left-3 rounded-full px-1 text-[9px] leading-4 font-bold ring-2 ring-slate-900"
+            :class="item.badgeClass || 'bg-red-500 text-white'"
+          >
+            {{ item.badge > 99 ? '99+' : item.badge }}
+          </span>
+        </span>
+        <span class="truncate">{{ item.label }}</span>
+      </RouterLink>
+    </div>
+    <div v-else class="grid h-15 grid-cols-6 items-center px-1">
       <!-- Slot #1 (First): Active Account Avatar Switcher -->
       <button
         type="button"

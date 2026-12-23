@@ -17,6 +17,7 @@ import {
   startRecurringScheduler,
   stopRecurringScheduler,
 } from './scheduler/recurringEngine';
+import { stopPersonalInboxes } from './facebook/personalInbox';
 import { startMediaServer } from './server/mediaServer';
 import { accountManager } from './telegram/accountManager';
 import {
@@ -198,6 +199,7 @@ async function main(): Promise<void> {
     stopStoryEngine();
     stopSeedingEngine();
     stopPlaybookEngine();
+    await stopPersonalInboxes();
     flushKeywordMonitorToDisk();
     unsubSettings();
     unsubAutoReply();
