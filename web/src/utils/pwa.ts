@@ -136,6 +136,7 @@ export async function showSystemNotification(params: {
     badge: '/icon-192.png?v=2',
     tag: params.tag || params.conversationId || 'telehub-msg',
     renotify: true,
+    silent: false,
     vibrate: [120, 60, 120],
     data: {
       conversationId: params.conversationId || '',

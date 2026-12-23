@@ -1,4 +1,5 @@
 import { ref } from 'vue';
+import { detectIsAppleWebKit } from '@/utils/pwa';
 import { decodeAudio, scheduleClip } from '@/utils/ringtoneClip';
 
 /**
@@ -622,11 +623,24 @@ export async function playClipPreview(
 }
 
 /**
- * Phones keep audio locked until the user touches the page (and iOS locks it again after the app
- * was in the background), so unlock it on touch; otherwise incoming messages would stay silent.
+ * Phones keep audio locked until the user touches the page, so unlock it on touch; otherwise
+ * incoming messages would stay silent. After the app was in the background, iOS can leave the
+ * context stuck in "interrupted", or "running" without any output, so replace it with a new one.
  */
 export function initAudioUnlock(): void {
+  let wasHidden = false;
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) wasHidden = true;
+  });
   const unlock = () => {
+    if (wasHidden) {
+      wasHidden = false;
+      if (audioCtx && detectIsAppleWebKit()) {
+        stopRingtone();
+        void audioCtx.close().catch(() => undefined);
+        audioCtx = null;
+      }
+    }
     const ctx = getAudioContext();
     if (ctx && ctx.state !== 'running') void ctx.resume().catch(() => undefined);
   };

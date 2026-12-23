@@ -86,6 +86,12 @@ class AccountManager {
     );
   }
 
+  /** Chat với chính mình = Saved Messages của nick đó */
+  isSavedMessages(accountId: string, chatId: string): boolean {
+    const selfId = this.getRuntime(accountId).telegramUserId;
+    return Boolean(selfId && selfId === chatId);
+  }
+
   getConnectedCount(): number {
     let count = 0;
     for (const [id, client] of this.clients.entries()) {

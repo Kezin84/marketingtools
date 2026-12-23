@@ -882,6 +882,12 @@ const loadingMembers = ref(false);
 let mentionDebounceTimer: number | null = null;
 
 const conv = computed(() => inboxStore.activeConversation);
+const isSavedMessagesChat = computed(
+  () =>
+    Boolean(conv.value) &&
+    conv.value!.chatId === accountsStore.getAccountById(conv.value!.accountId)?.telegramUserId
+);
+
 const activeAccountNick = computed(() => {
   if (!conv.value) return '';
   return accountsStore.getAccountById(conv.value.accountId)?.nick || conv.value.accountNick;
@@ -1170,6 +1176,26 @@ watch(
   },
   { immediate: true }
 );
+
+// Tin nhóm thường không được worker lưu nội dung, nên thấy hội thoại có tin mới mà khung chat chưa có
+// thì tải lại từ Telegram (sau đó worker ghi trực tiếp tin của nhóm đang mở trong 15 phút).
+let missingMsgTimer: number | undefined;
+watch(
+  () => [conv.value?.id, conv.value?.lastMessageId] as const,
+  ([convId, lastId]) => {
+    window.clearTimeout(missingMsgTimer);
+    if (!convId || !lastId) return;
+    missingMsgTimer = window.setTimeout(() => {
+      const c = conv.value;
+      if (!c || c.id !== convId || c.chatType === 'private' || c.lastMessageOut) return;
+      if (loadingHistory.value || inboxStore.pendingJumpMsgId) return;
+      if (inboxStore.messages.some((m) => m.telegramMsgId === lastId)) return;
+      void silentLoadHistory(c.accountId, c.chatId);
+    }, 1500);
+  },
+  { immediate: true }
+);
+onBeforeUnmount(() => window.clearTimeout(missingMsgTimer));
 
 watch(
   () => [conv.value?.id, inboxStore.pendingJumpMsgId] as const,
@@ -2406,8 +2432,14 @@ async function deleteOrLeaveActiveChat() {
                 </span>
               </div>
               <p class="truncate text-[11px] text-slate-400">
-                {{ conv.chatType === 'private' ? 'Tin nhắn riêng (DM)' : `Nhóm (${conv.chatType})` }}
-                <span v-if="conv.chatUsername"> · @{{ conv.chatUsername }}</span>
+                {{
+                  isSavedMessagesChat
+                    ? 'Tin tự lưu của nick này'
+                    : conv.chatType === 'private'
+                      ? 'Tin nhắn riêng (DM)'
+                      : `Nhóm (${conv.chatType})`
+                }}
+                <span v-if="conv.chatUsername && !isSavedMessagesChat"> · @{{ conv.chatUsername }}</span>
                 <span v-if="conv.note" class="ml-1.5 inline-flex items-center gap-1 text-amber-300">
                   · <StickyNote class="inline h-3 w-3 shrink-0" /> {{ conv.note }}
                 </span>

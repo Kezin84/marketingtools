@@ -115,6 +115,7 @@ export const useInboxStore = defineStore('inbox', () => {
     notifyArchivedDm: false,
     notifyGroupReply: true,
     notifyGroupMention: true,
+    notifyMainGroups: true,
     notifyWatchlistGroups: true,
     notifyArchivedGroups: false,
     keywords: [],
@@ -172,6 +173,13 @@ export const useInboxStore = defineStore('inbox', () => {
     if (isChatMutedOnly(c)) return false;
     return true;
   }
+
+  const autoReplyEnabledCount = computed(() => {
+    const { byAccount, defaultRule } = autoReplySettings.value;
+    return useAccountsStore().accounts.filter((acc) =>
+      Boolean((byAccount[acc.id] || defaultRule).enabled)
+    ).length;
+  });
 
   const totalUnread = computed(() =>
     unreadConversations.value.reduce((acc, c) => {
@@ -1014,6 +1022,7 @@ export const useInboxStore = defineStore('inbox', () => {
     quickReplies,
     notifSettings,
     autoReplySettings,
+    autoReplyEnabledCount,
     fcmStatus,
     fcmTokenRegistered,
     fcmLastError,

@@ -57,7 +57,7 @@ import {
   loadDialogMetaCacheFromDisk,
   syncAccountDialogs,
 } from './telegram/dialogSync';
-import { attachInboxListener } from './telegram/inboxHandler';
+import { attachInboxListener, fixSavedMessagesTitle } from './telegram/inboxHandler';
 
 async function main(): Promise<void> {
   console.log('======================================================');
@@ -115,6 +115,10 @@ async function main(): Promise<void> {
   // 4. Attach realtime Inbox listener & auto-sync only if local cache has never synced this account
   accountManager.onClientConnected((accountId, client) => {
     attachInboxListener(accountId, client);
+    fixSavedMessagesTitle(accountId).catch((err) => {
+      if (isQuotaError(err)) markFirestoreQuotaExceeded();
+      else console.warn(`[Inbox][${accountId}] Lỗi sửa tên Saved Messages:`, (err as Error).message);
+    });
     const lastSyncedLocal = getAccountLastSyncedAtLocal(accountId);
     if (lastSyncedLocal === 0) {
       setTimeout(() => {

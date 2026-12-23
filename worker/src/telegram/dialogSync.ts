@@ -13,7 +13,7 @@ import {
 import { localVault } from '../db/localStore';
 import type { DialogDoc, ForumTopicInfo } from '../types';
 import { accountManager, delay } from './accountManager';
-import { buildSnippet, entitiesToTelegramHtml } from './formatHelper';
+import { buildSnippet, entitiesToTelegramHtml, SAVED_MESSAGES_TITLE } from './formatHelper';
 
 export interface CachedDialogMeta {
   archived: boolean;
@@ -238,8 +238,11 @@ export async function syncAccountDialogs(
         (rawMuteUntil !== null && rawMuteUntil > nowSec)
     );
     const muteUntil = muted ? rawMuteUntil ?? 2147483647 : null;
-    const title = dialog.title || dialog.name || chatId;
-    const unreadCount = archived || muted ? 0 : dialog.unreadCount || 0;
+    const isSaved =
+      accountManager.isSavedMessages(accountId, chatId) ||
+      (entity instanceof Api.User && Boolean(entity.self));
+    const title = isSaved ? SAVED_MESSAGES_TITLE : dialog.title || dialog.name || chatId;
+    const unreadCount = archived || muted || isSaved ? 0 : dialog.unreadCount || 0;
     const unreadMentionsCount = archived || muted ? 0 : dialog.unreadMentionsCount || 0;
 
     // Extract latest message snippet & timestamp directly from Telegram Dialog object
@@ -253,12 +256,12 @@ export async function syncAccountDialogs(
       : dialog.date
         ? dialog.date * 1000
         : Date.now();
-    const lastMessageOut = Boolean(lastMsg?.out);
+    const lastMessageOut = isSaved || Boolean(lastMsg?.out);
     const lastMessageId = lastMsg?.id ?? null;
     const readOutboxMaxId =
       dialog.dialog instanceof Api.Dialog ? dialog.dialog.readOutboxMaxId || 0 : 0;
     const lastMessageRead = Boolean(
-      lastMessageOut && lastMessageId && readOutboxMaxId >= lastMessageId
+      lastMessageOut && lastMessageId && (isSaved || readOutboxMaxId >= lastMessageId)
     );
     const lastMessageSender = lastMessageOut ? accountNick : title;
 

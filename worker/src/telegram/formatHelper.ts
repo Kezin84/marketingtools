@@ -68,6 +68,8 @@ export function validateTelegramLength(
   return null;
 }
 
+export const SAVED_MESSAGES_TITLE = 'Saved Messages';
+
 export function buildSnippet(text: string, mediaKind?: string | null): string {
   const clean = (text || '').replace(/\s+/g, ' ').trim();
   if (clean) {

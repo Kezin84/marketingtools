@@ -65,6 +65,7 @@ let cachedNotifSettings: NotificationSettings = {
   notifyArchivedDm: false,
   notifyGroupReply: true,
   notifyGroupMention: true,
+  notifyMainGroups: true,
   notifyWatchlistGroups: true,
   notifyArchivedGroups: false,
   keywords: [],
@@ -163,6 +164,7 @@ export function watchNotificationSettings(): () => void {
           notifyArchivedDm: data.notifyArchivedDm ?? false,
           notifyGroupReply: data.notifyGroupReply ?? true,
           notifyGroupMention: data.notifyGroupMention ?? true,
+          notifyMainGroups: data.notifyMainGroups ?? true,
           notifyWatchlistGroups: data.notifyWatchlistGroups ?? true,
           notifyArchivedGroups: data.notifyArchivedGroups ?? false,
           keywords: Array.isArray(data.keywords)

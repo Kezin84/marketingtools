@@ -15,7 +15,6 @@ import {
   LayoutPanelLeft,
   Loader2,
   LogOut,
-  MessageSquareHeart,
   PanelLeftClose,
   PanelLeftOpen,
   Pencil,
@@ -41,7 +40,6 @@ import AccountSelectDropdown from '@/components/common/AccountSelectDropdown.vue
 import TelegramMediaGrid, { type MediaGridItem } from '@/components/common/TelegramMediaGrid.vue';
 import TelegramEditor from '@/components/composer/TelegramEditor.vue';
 import PaneResizer from '@/components/layout/PaneResizer.vue';
-import AutoReplySettingsPanel from '@/components/settings/AutoReplySettingsPanel.vue';
 import NotificationFormatPanel from '@/components/settings/NotificationFormatPanel.vue';
 import RingtonePicker from '@/components/settings/RingtonePicker.vue';
 import { buildUploadedMediaUrl, getWorkerBaseUrl, setWorkerBaseUrl } from '@/config/firebase';
@@ -62,7 +60,6 @@ type SettingsSectionId =
   | 'pwa'
   | 'notifications'
   | 'quick_replies'
-  | 'auto_reply'
   | 'worker'
   | 'workspace';
 
@@ -105,6 +102,7 @@ const muteArchive = ref(true);
 const notifyArchivedDm = ref(false);
 const notifyGroupReply = ref(true);
 const notifyGroupMention = ref(true);
+const notifyMainGroups = ref(true);
 const notifyWatchlistGroups = ref(true);
 const notifyArchivedGroups = ref(false);
 const soundEnabled = ref(true);
@@ -125,17 +123,6 @@ const qrContent = ref('');
 const qrAttachments = ref<MediaAttachment[]>([]);
 const qrSearch = ref('');
 const savingQr = ref(false);
-
-const autoReplyEnabledCount = computed(() => {
-  const s = inboxStore.autoReplySettings;
-  let count = 0;
-  for (const acc of accountsStore.accounts) {
-    const r = s.byAccount[acc.id];
-    const enabled = r ? Boolean(r.enabled) : Boolean(s.defaultRule.enabled);
-    if (enabled) count++;
-  }
-  return count;
-});
 
 const sections = computed(() => [
   {
@@ -185,24 +172,6 @@ const sections = computed(() => [
     keywords: 'mẫu trả lời nhanh quick reply gõ tắt / shortcut template',
     badge: inboxStore.quickReplies.length > 0 ? String(inboxStore.quickReplies.length) : null,
     badgeClass: 'bg-sky-500/20 text-sky-300',
-  },
-  {
-    id: 'auto_reply' as SettingsSectionId,
-    title: 'Tự động trả lời (Auto-Reply)',
-    subtitle:
-      autoReplyEnabledCount.value > 0
-        ? `Đang bật cho ${autoReplyEnabledCount.value}/${accountsStore.accounts.length} nick · DM 1-1`
-        : 'Chào khách mới, khách cũ & khung giờ chỉ định',
-    description:
-      'Tự động chào khách mới nhắn lần đầu, khách cũ lâu ngày quay lại và trả lời theo khung giờ chỉ định (miễn phí cho cả 11 nick).',
-    icon: MessageSquareHeart,
-    iconBg: 'bg-emerald-500/15 text-emerald-400 ring-1 ring-emerald-500/30',
-    keywords: 'tự động trả lời auto reply chào mừng greeting khách mới khách cũ khung giờ chỉ định typing delay',
-    badge:
-      autoReplyEnabledCount.value > 0
-        ? `${autoReplyEnabledCount.value}/${accountsStore.accounts.length}`
-        : null,
-    badgeClass: 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30',
   },
   {
     id: 'worker' as SettingsSectionId,
@@ -274,6 +243,7 @@ function hydrateNotificationForm() {
   notifyArchivedDm.value = s.notifyArchivedDm ?? false;
   notifyGroupReply.value = s.notifyGroupReply;
   notifyGroupMention.value = s.notifyGroupMention;
+  notifyMainGroups.value = s.notifyMainGroups ?? true;
   notifyWatchlistGroups.value = s.notifyWatchlistGroups;
   notifyArchivedGroups.value = s.notifyArchivedGroups ?? false;
   soundEnabled.value = s.soundEnabled;
@@ -393,6 +363,7 @@ async function saveNotificationRules() {
       notifyArchivedDm: muteArchive.value ? false : notifyArchivedDm.value,
       notifyGroupReply: notifyGroupReply.value,
       notifyGroupMention: notifyGroupMention.value,
+      notifyMainGroups: notifyMainGroups.value,
       notifyWatchlistGroups: notifyWatchlistGroups.value,
       notifyArchivedGroups: muteArchive.value ? false : notifyArchivedGroups.value,
       soundEnabled: soundEnabled.value,
@@ -890,6 +861,18 @@ async function handleSignOut() {
                 </ol>
               </div>
 
+              <div
+                v-if="pwa.isIos.value && pwa.isStandalone.value"
+                class="mt-4 rounded-xl border border-amber-500/35 bg-amber-500/10 p-3.5 text-[11px] leading-relaxed text-amber-100/90"
+              >
+                <p class="text-xs font-bold text-amber-100">iPhone không nghe chuông?</p>
+                <ul class="mt-1.5 list-disc space-y-1 pl-4">
+                  <li>Tắt <b>chế độ im lặng</b> (gạt cần hoặc nút Tác vụ bên hông máy) và chế độ <b>Tập trung</b>, rồi tăng âm lượng.</li>
+                  <li>Vào <b>Cài đặt iPhone → Thông báo → TeleHub</b>, bật <b>Âm thanh</b> nếu có mục này.</li>
+                  <li>Chuông bạn chọn chỉ phát khi đang mở app. Khi khoá máy hoặc thoát app, iPhone dùng âm báo của hệ thống.</li>
+                </ul>
+              </div>
+
               <!-- Push Actions -->
               <div class="mt-4 flex flex-wrap gap-2">
                 <button
@@ -1019,6 +1002,13 @@ async function handleSignOut() {
                       checked: notifyArchivedDm,
                       disabled: muteArchive,
                       toggle: () => (notifyArchivedDm = !notifyArchivedDm),
+                    },
+                    {
+                      label: 'Tin nhắn nhóm (bên ngoài)',
+                      desc: 'Báo mọi tin mới trong nhóm ngoài Archive, trừ nhóm đang tắt tiếng. Nhiều nick chung một nhóm chỉ báo 1 lần.',
+                      checked: notifyMainGroups,
+                      disabled: false,
+                      toggle: () => (notifyMainGroups = !notifyMainGroups),
                     },
                     {
                       label: 'Có người Reply bài của mình trong nhóm',
@@ -1368,11 +1358,6 @@ async function handleSignOut() {
                 </div>
               </div>
             </div>
-          </template>
-
-          <!-- ==================== SECTION 3.5: AUTO-REPLY (GREETING & SCHEDULED HOURS) ==================== -->
-          <template v-else-if="activeSection === 'auto_reply'">
-            <AutoReplySettingsPanel />
           </template>
 
           <!-- ==================== SECTION 4: WORKER & SERVER ==================== -->

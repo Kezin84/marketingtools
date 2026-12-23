@@ -233,6 +233,8 @@ export interface NotificationSettings {
   notifyArchivedDm: boolean;
   notifyGroupReply: boolean;
   notifyGroupMention: boolean;
+  /** Mọi tin nhắn trong nhóm ngoài Archive (trừ nhóm đang tắt tiếng) */
+  notifyMainGroups: boolean;
   notifyWatchlistGroups: boolean;
   notifyArchivedGroups: boolean;
   keywords: string[];

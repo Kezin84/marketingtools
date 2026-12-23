@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import { Bookmark } from 'lucide-vue-next';
 import { buildTelegramAvatarUrl } from '@/config/firebase';
 import { useAccountsStore } from '@/stores/accounts';
 import { useAuthStore } from '@/stores/auth';
@@ -38,7 +39,15 @@ watch(
   }
 );
 
+// Cùng ID này còn dùng cho avatar người gửi trong nhóm, nên phải xét cả tên hội thoại
+const isSavedMessages = computed(
+  () =>
+    props.name === 'Saved Messages' &&
+    props.entityId === accountsStore.getAccountById(props.accountId)?.telegramUserId
+);
+
 const imgSrc = computed(() => {
+  if (isSavedMessages.value) return '';
   if (!props.hasPhoto || !props.accountId || !props.entityId || !authStore.idToken) {
     return '';
   }
@@ -93,6 +102,7 @@ const radiusClass = computed(() =>
       class="h-full w-full object-cover"
       @error="loadFailed = true"
     />
+    <Bookmark v-else-if="isSavedMessages" class="h-1/2 w-1/2 fill-current" />
     <span v-else>{{ initials }}</span>
   </div>
 </template>

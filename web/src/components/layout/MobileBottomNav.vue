@@ -8,6 +8,7 @@ import {
   Inbox,
   Layers,
   LayoutGrid,
+  MessageSquareHeart,
   PenSquare,
   Radar,
   Repeat,
@@ -165,6 +166,17 @@ const primaryNavItems = computed(() => [
 ]);
 
 const moreNavItems = computed(() => [
+  {
+    to: '/auto-reply',
+    label: 'Tự động trả lời',
+    desc:
+      inboxStore.autoReplyEnabledCount > 0
+        ? `Đang bật ${inboxStore.autoReplyEnabledCount}/${accountsStore.accounts.length} nick`
+        : 'Chào khách mới & trả lời ngoài giờ',
+    icon: MessageSquareHeart,
+    badge: null,
+    badgeColor: '',
+  },
   {
     to: '/seeding',
     label: 'Tương tác link',

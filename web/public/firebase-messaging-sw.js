@@ -36,6 +36,7 @@ async function handlePush(event) {
     badge: '/icon-192.png?v=2',
     tag: data.tag || convId || 'telehub-msg',
     renotify: true,
+    silent: false,
     vibrate: [120, 60, 120],
     data: {
       conversationId: convId,

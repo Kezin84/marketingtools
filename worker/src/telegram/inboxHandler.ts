@@ -28,7 +28,7 @@ import {
   getCachedDialogMeta,
   setCachedDialogMeta,
 } from './dialogSync';
-import { buildSnippet, entitiesToTelegramHtml } from './formatHelper';
+import { buildSnippet, entitiesToTelegramHtml, SAVED_MESSAGES_TITLE } from './formatHelper';
 import { extractMessageReactions } from './messageSender';
 import { invalidateReadReceiptsCache } from './readReceipts';
 import { formatExternalPushNotification } from '../utils/notificationFormat';
@@ -40,6 +40,155 @@ let lastQuotaWarnAt = 0;
 
 export function markChatActiveInUi(accountId: string, chatId: string): void {
   recentlyOpenedChats.set(`${accountId}__${chatId}`, Date.now());
+  takePendingGroupUnread(`${accountId}__${chatId}`);
+}
+
+/** Nhiều nick cùng ở một nhóm: mỗi tin nhóm chỉ báo 1 lần, nick nào nhận trước thì báo. */
+const GROUP_ALERT_DEDUPE_MS = 10 * 60_000;
+/** Tin cũ dồn về sau khi worker mất mạng thì không đổ chuông nữa */
+const GROUP_ALERT_MAX_AGE_MS = 10 * 60_000;
+const recentGroupAlerts = new Map<string, number>();
+
+function claimGroupAlert(chatId: string, msg: Api.Message): boolean {
+  const now = Date.now();
+  if (recentGroupAlerts.size > 3000) {
+    for (const [k, ts] of recentGroupAlerts) {
+      if (now - ts > GROUP_ALERT_DEDUPE_MS) recentGroupAlerts.delete(k);
+    }
+  }
+  // Supergroup dùng chung id tin nhắn cho mọi nick, còn nhóm thường thì mỗi nick một id riêng
+  const key = msg.groupedId
+    ? `${chatId}:album:${msg.groupedId}`
+    : chatId.startsWith('-100')
+      ? `${chatId}:${msg.id}`
+      : `${chatId}:${msg.senderId}:${msg.date}:${(msg.message || '').slice(0, 80)}`;
+  const seenAt = recentGroupAlerts.get(key);
+  if (seenAt && now - seenAt < GROUP_ALERT_DEDUPE_MS) return false;
+  recentGroupAlerts.set(key, now);
+  return true;
+}
+
+function isOwnManagedSender(senderId: string | undefined): boolean {
+  if (!senderId) return false;
+  return localVault
+    .getAll()
+    .some((acc) => accountManager.getRuntime(acc.id).telegramUserId === senderId);
+}
+
+/**
+ * Nhóm đông tin: gộp cập nhật hội thoại, tối đa 1 lượt ghi mỗi 15 giây cho mỗi nhóm để giữ hạn mức
+ * Firestore. Push vẫn gửi ngay từng tin vì không đi qua Firestore.
+ */
+const GROUP_WRITE_GAP_MS = 15_000;
+interface PendingGroupWrite {
+  data: Record<string, unknown>;
+  unread: number;
+  timer: NodeJS.Timeout;
+}
+const pendingGroupWrites = new Map<string, PendingGroupWrite>();
+const lastGroupWriteAt = new Map<string, number>();
+
+/** Huỷ lượt ghi đang chờ và trả về số tin chưa đọc mà nó đang giữ. */
+function takePendingGroupUnread(convId: string): number {
+  const pending = pendingGroupWrites.get(convId);
+  if (!pending) return 0;
+  clearTimeout(pending.timer);
+  pendingGroupWrites.delete(convId);
+  return pending.unread;
+}
+
+async function writeGroupConversation(
+  convId: string,
+  data: Record<string, unknown>,
+  unread: number
+): Promise<void> {
+  lastGroupWriteAt.set(convId, Date.now());
+  await getDb()
+    .collection('conversations')
+    .doc(convId)
+    .set(
+      {
+        ...data,
+        unreadCount: admin.firestore.FieldValue.increment(unread),
+        updatedAt: Date.now(),
+      },
+      { merge: true }
+    );
+}
+
+async function queueGroupConversationWrite(
+  accountId: string,
+  chatId: string,
+  data: Record<string, unknown>
+): Promise<void> {
+  const convId = `${accountId}__${chatId}`;
+  const pending = pendingGroupWrites.get(convId);
+  if (pending) {
+    pending.data = data;
+    pending.unread++;
+    return;
+  }
+  const waitMs = (lastGroupWriteAt.get(convId) || 0) + GROUP_WRITE_GAP_MS - Date.now();
+  if (waitMs <= 0) {
+    await writeGroupConversation(convId, data, 1);
+    return;
+  }
+  const timer = setTimeout(() => {
+    const item = pendingGroupWrites.get(convId);
+    pendingGroupWrites.delete(convId);
+    if (!item || isFirestoreQuotaExceeded()) return;
+    // Nhóm vừa bị archive/tắt tiếng trong lúc chờ: bỏ, kẻo ghi đè trạng thái cũ
+    const meta = getCachedDialogMeta(accountId, chatId);
+    if (meta?.archived || meta?.muted) return;
+    writeGroupConversation(convId, item.data, item.unread).catch((err) => {
+      if (isQuotaError(err)) markFirestoreQuotaExceeded();
+      else console.warn(`[Inbox][${accountId}] Lỗi ghi hội thoại nhóm:`, (err as Error).message);
+    });
+  }, waitMs);
+  pendingGroupWrites.set(convId, { data, unread: 1, timer });
+}
+
+/** Sửa tên hội thoại Saved Messages đã lưu trước đây dưới tên của chính nick. */
+export async function fixSavedMessagesTitle(accountId: string): Promise<void> {
+  const selfId = accountManager.getRuntime(accountId).telegramUserId;
+  if (!selfId || isFirestoreQuotaExceeded()) return;
+  const db = getDb();
+  const convRef = db.collection('conversations').doc(`${accountId}__${selfId}`);
+  const snap = await convRef.get();
+  if (!snap.exists || snap.get('chatTitle') === SAVED_MESSAGES_TITLE) return;
+  await convRef.update({ chatTitle: SAVED_MESSAGES_TITLE, unreadCount: 0, updatedAt: Date.now() });
+  await db
+    .collection('accounts')
+    .doc(accountId)
+    .collection('dialogs')
+    .doc(selfId)
+    .update({ title: SAVED_MESSAGES_TITLE, unreadCount: 0, updatedAt: Date.now() })
+    .catch(() => undefined); // Có thể chưa từng đồng bộ dialog này
+}
+
+/** Archive/tắt tiếng ngay trong app Telegram thì áp dụng liền, không phải đợi lần đồng bộ sau. */
+function applyDialogStateChange(
+  accountId: string,
+  chatId: string,
+  patch: { archived?: boolean; muted?: boolean; muteUntil?: number | null }
+): void {
+  setCachedDialogMeta(accountId, chatId, patch, true);
+  if (isFirestoreQuotaExceeded()) return;
+  const data = {
+    ...patch,
+    ...(patch.archived !== undefined ? { folderId: patch.archived ? 1 : 0 } : {}),
+    updatedAt: Date.now(),
+  };
+  const db = getDb();
+  // update() chỉ sửa document đã có, không tạo hội thoại rỗng
+  for (const ref of [
+    db.collection('conversations').doc(`${accountId}__${chatId}`),
+    db.collection('accounts').doc(accountId).collection('dialogs').doc(chatId),
+  ]) {
+    ref.update(data).catch((err) => {
+      if (isQuotaError(err)) markFirestoreQuotaExceeded();
+    });
+  }
 }
 
 function isChatRecentlyOpened(accountId: string, chatId: string): boolean {
@@ -69,6 +218,31 @@ export function attachInboxListener(accountId: string, client: TelegramClient): 
       }
     },
     new NewMessage({})
+  );
+
+  // Realtime archive / mute changes made in the real Telegram app
+  client.addEventHandler(
+    async (update: Api.TypeUpdate) => {
+      if (update instanceof Api.UpdateFolderPeers) {
+        for (const fp of update.folderPeers) {
+          const chatId = utils.getPeerId(fp.peer).toString();
+          applyDialogStateChange(accountId, chatId, { archived: fp.folderId === 1 });
+        }
+      } else if (
+        update instanceof Api.UpdateNotifySettings &&
+        update.peer instanceof Api.NotifyPeer &&
+        update.notifySettings instanceof Api.PeerNotifySettings
+      ) {
+        const { muteUntil, silent } = update.notifySettings;
+        const until = typeof muteUntil === 'number' ? muteUntil : 0;
+        const muted = Boolean(silent) || until > Math.floor(Date.now() / 1000);
+        applyDialogStateChange(accountId, utils.getPeerId(update.peer.peer).toString(), {
+          muted,
+          muteUntil: muted ? until || 2147483647 : null,
+        });
+      }
+    },
+    new Raw({ types: [Api.UpdateFolderPeers, Api.UpdateNotifySettings] })
   );
 
   // Realtime outbox read receipts for non-archived (Main / Bên ngoài) chats
@@ -192,7 +366,10 @@ async function handleIncomingMessage(
 
   const chatId = msg.chatId.toString();
   const isPrivate = Boolean(event.isPrivate);
-  const isOutgoing = Boolean(msg.out);
+  // Telegram không đánh dấu tin trong Saved Messages là tin gửi đi, nên phải tự nhận ra
+  // để không báo chuông / cộng chưa đọc cho ghi chú của chính mình
+  const isSaved = accountManager.isSavedMessages(accountId, chatId);
+  const isOutgoing = Boolean(msg.out) || isSaved;
   const runtime = accountManager.getRuntime(accountId);
   const vaultAcc = localVault.getById(accountId);
   const accountNick = vaultAcc?.nick || accountId;
@@ -252,6 +429,7 @@ async function handleIncomingMessage(
     | 'keyword'
     | 'watchlist'
     | 'active_chat'
+    | 'group'
     | 'outgoing'
     | null = null;
   let replyPreview: string | null = null;
@@ -308,6 +486,25 @@ async function handleIncomingMessage(
     }
   }
 
+  // Nhóm ngoài Archive, không tắt tiếng: báo mọi tin như tin nhắn riêng.
+  // Bỏ qua bài đăng của kênh, tin do chính các nick của mình gửi, và tin nick khác đã báo rồi.
+  let notifyAsGroup = false;
+  if (!isPrivate && !isOutgoing && !isArchived && !isMuted) {
+    if (!triggerReason || triggerReason === 'active_chat') {
+      notifyAsGroup =
+        settings.notifyMainGroups &&
+        !msg.post &&
+        Date.now() - msg.date * 1000 < GROUP_ALERT_MAX_AGE_MS &&
+        !settings.displayFormat?.byAccount?.[accountId]?.muted &&
+        !isOwnManagedSender(msg.senderId?.toString()) &&
+        claimGroupAlert(chatId, msg);
+      if (notifyAsGroup && !triggerReason) triggerReason = 'group';
+    } else {
+      // Reply/tag/từ khoá/theo dõi có thông báo riêng, các nick khác khỏi báo lại tin này
+      claimGroupAlert(chatId, msg);
+    }
+  }
+
   // Skip untargeted noisy chatter in unwatched groups to protect Firestore free quota
   if (!triggerReason) return;
 
@@ -316,7 +513,7 @@ async function handleIncomingMessage(
 
   const chat = await msg.getChat().catch(() => undefined);
   const sender = await msg.getSender().catch(() => undefined);
-  const chatTitle = extractChatTitle(chat, chatId);
+  const chatTitle = isSaved ? SAVED_MESSAGES_TITLE : extractChatTitle(chat, chatId);
   const senderName = extractSenderName(sender, isOutgoing ? accountNick : chatTitle);
   const senderUsername =
     sender && 'username' in sender && typeof sender.username === 'string'
@@ -360,6 +557,8 @@ async function handleIncomingMessage(
         shouldNotify = isArchived
           ? settings.notifyArchivedGroups
           : settings.notifyWatchlistGroups;
+      } else {
+        shouldNotify = notifyAsGroup;
       }
     }
 
@@ -403,6 +602,44 @@ async function handleIncomingMessage(
   });
   invalidateReadReceiptsCache(accountId, chatId);
 
+  const convData = {
+    id: convId,
+    accountId,
+    accountNick,
+    accountColor,
+    chatId,
+    chatTitle,
+    chatUsername:
+      chat && 'username' in chat && typeof chat.username === 'string' ? chat.username : null,
+    chatType,
+    category,
+    ...(meta
+      ? {
+          archived: isArchived,
+          pinned: Boolean(meta.pinned),
+          ...(meta.pinnedOrder !== undefined ? { pinnedOrder: meta.pinnedOrder } : {}),
+          muted: isMuted,
+          muteUntil: isMuted ? meta.muteUntil ?? 2147483647 : null,
+          folderId: isArchived ? 1 : 0,
+        }
+      : {}),
+    hasPhoto: chatHasPhoto,
+    lastMessageText: snippet,
+    lastMessageSender: senderName,
+    lastMessageOut: isOutgoing,
+    lastMessageAt: timestampMs,
+    lastMessageId: msg.id,
+    ...(isOutgoing ? { lastMessageRead: isSaved } : {}),
+    lastTriggerReason: triggerReason,
+  };
+
+  // Tin nhóm thường: chỉ cập nhật hội thoại, nội dung được tải từ Telegram khi mở nhóm
+  if (triggerReason === 'group') {
+    await queueGroupConversationWrite(accountId, chatId, convData);
+    return;
+  }
+  const carriedUnread = takePendingGroupUnread(convId);
+
   await Promise.all([
     msgRef.set(
       {
@@ -432,37 +669,8 @@ async function handleIncomingMessage(
     ),
     convRef.set(
       {
-        id: convId,
-        accountId,
-        accountNick,
-        accountColor,
-        chatId,
-        chatTitle,
-        chatUsername:
-          chat && 'username' in chat && typeof chat.username === 'string'
-            ? chat.username
-            : null,
-        chatType,
-        category,
-        ...(meta
-          ? {
-              archived: isArchived,
-              pinned: Boolean(meta.pinned),
-              ...(meta.pinnedOrder !== undefined ? { pinnedOrder: meta.pinnedOrder } : {}),
-              muted: isMuted,
-              muteUntil: isMuted ? meta.muteUntil ?? 2147483647 : null,
-              folderId: isArchived ? 1 : 0,
-            }
-          : {}),
-        hasPhoto: chatHasPhoto,
-        lastMessageText: snippet,
-        lastMessageSender: senderName,
-        lastMessageOut: isOutgoing,
-        lastMessageAt: timestampMs,
-        lastMessageId: msg.id,
-        ...(isOutgoing ? { lastMessageRead: false } : {}),
-        lastTriggerReason: triggerReason,
-        unreadCount: isOutgoing ? 0 : admin.firestore.FieldValue.increment(1),
+        ...convData,
+        unreadCount: isOutgoing ? 0 : admin.firestore.FieldValue.increment(1 + carriedUnread),
         updatedAt: Date.now(),
       },
       { merge: true }
@@ -520,7 +728,8 @@ export async function fetchChatHistoryToFirestore(
     }
   }
   const messages = Array.from(messageMap.values());
-  const chatTitle = extractChatTitle(entity, chatId);
+  const isSaved = accountManager.isSavedMessages(accountId, chatId);
+  const chatTitle = isSaved ? SAVED_MESSAGES_TITLE : extractChatTitle(entity, chatId);
   const chatHasPhoto = entityHasPhoto(entity);
   const chatType =
     entity instanceof Api.User
@@ -541,7 +750,7 @@ export async function fetchChatHistoryToFirestore(
   for (const m of messages) {
     if (!(m instanceof Api.Message)) continue;
     const sender = await m.getSender().catch(() => undefined);
-    const senderName = extractSenderName(sender, m.out ? accountNick : chatTitle);
+    const senderName = extractSenderName(sender, m.out || isSaved ? accountNick : chatTitle);
     const senderUsername =
       sender && 'username' in sender && typeof sender.username === 'string'
         ? sender.username
@@ -559,7 +768,7 @@ export async function fetchChatHistoryToFirestore(
       newest = {
         snippet: buildSnippet(text, mediaKind),
         senderName,
-        out: Boolean(m.out),
+        out: Boolean(m.out) || isSaved,
         createdAt,
         msgId: m.id,
       };
@@ -576,7 +785,7 @@ export async function fetchChatHistoryToFirestore(
       senderName,
       senderUsername,
       senderHasPhoto,
-      isOutgoing: Boolean(m.out),
+      isOutgoing: Boolean(m.out) || isSaved,
       text,
       html,
       mediaKind,
@@ -672,7 +881,8 @@ export async function fetchOlderChatMessages(
   const vaultAcc = localVault.getById(accountId);
   const accountNick = vaultAcc?.nick || accountId;
   const convId = `${accountId}__${chatId}`;
-  const chatTitle = extractChatTitle(entity, chatId);
+  const isSaved = accountManager.isSavedMessages(accountId, chatId);
+  const chatTitle = isSaved ? SAVED_MESSAGES_TITLE : extractChatTitle(entity, chatId);
 
   markChatActiveInUi(accountId, chatId);
 
@@ -687,7 +897,7 @@ export async function fetchOlderChatMessages(
     if (m.id >= beforeMsgId) continue;
 
     const sender = await m.getSender().catch(() => undefined);
-    const senderName = extractSenderName(sender, m.out ? accountNick : chatTitle);
+    const senderName = extractSenderName(sender, m.out || isSaved ? accountNick : chatTitle);
     const senderUsername =
       sender && 'username' in sender && typeof sender.username === 'string'
         ? sender.username
@@ -712,7 +922,7 @@ export async function fetchOlderChatMessages(
       senderName,
       senderUsername,
       senderHasPhoto,
-      isOutgoing: Boolean(m.out),
+      isOutgoing: Boolean(m.out) || isSaved,
       text,
       html,
       mediaKind,
@@ -837,7 +1047,7 @@ export async function recordOutgoingMessagesToFirestore(params: {
       lastMessageOut: true,
       lastMessageAt: createdAt,
       ...(newestMsgId ? { lastMessageId: newestMsgId } : {}),
-      lastMessageRead: false,
+      lastMessageRead: accountManager.isSavedMessages(accountId, chatId),
       unreadCount: 0,
       updatedAt: Date.now(),
     },
@@ -922,6 +1132,7 @@ export async function markAllConversationsRead(params: {
     }
     await batch.commit();
   }
+  for (const t of targets) takePendingGroupUnread(t.convId);
 
   // 2. Sync markAsRead to Telegram gently in background (paced to avoid FloodWait)
   if (params.syncTelegram !== false) {
@@ -944,6 +1155,7 @@ export async function markAllConversationsRead(params: {
 }
 
 export async function markConversationRead(accountId: string, chatId: string): Promise<void> {
+  takePendingGroupUnread(`${accountId}__${chatId}`);
   const client = accountManager.getClient(accountId);
   if (client && client.connected) {
     try {

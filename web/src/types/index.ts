@@ -430,6 +430,7 @@ export interface NotificationSettingsDoc {
   notifyArchivedDm: boolean;
   notifyGroupReply: boolean;
   notifyGroupMention: boolean;
+  notifyMainGroups: boolean;
   notifyWatchlistGroups: boolean;
   notifyArchivedGroups: boolean;
   keywords: string[];

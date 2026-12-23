@@ -30,6 +30,11 @@ const router = createRouter({
       component: () => import('@/views/OutreachView.vue'),
     },
     {
+      path: '/auto-reply',
+      name: 'auto-reply',
+      component: () => import('@/views/AutoReplyView.vue'),
+    },
+    {
       path: '/composer',
       name: 'composer',
       component: () => import('@/views/ComposerView.vue'),
