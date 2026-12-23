@@ -18,6 +18,10 @@ import {
   XCircle,
 } from 'lucide-vue-next';
 import AccountSelectDropdown from '@/components/common/AccountSelectDropdown.vue';
+import AutoReplyAskCard from '@/components/autoreply/AutoReplyAskCard.vue';
+import AutoReplyFollowCard from '@/components/autoreply/AutoReplyFollowCard.vue';
+import AutoReplyHandoffCard from '@/components/autoreply/AutoReplyHandoffCard.vue';
+import AutoReplyMenuCard from '@/components/autoreply/AutoReplyMenuCard.vue';
 import TelegramAvatar from '@/components/common/TelegramAvatar.vue';
 import TelegramEditor from '@/components/composer/TelegramEditor.vue';
 import { useAccountsStore } from '@/stores/accounts';
@@ -29,6 +33,15 @@ import type {
   AutoReplyRuleConfig,
   AutoReplySettingsDoc,
 } from '@/types';
+import {
+  DEFAULT_ASK_REPLIES,
+  cloneAskSets,
+  cloneFollowSteps,
+  cloneMenuOptions,
+  findAskProblem,
+  findFollowProblem,
+  findMenuProblem,
+} from '@/utils/autoReplyMenu';
 import { dispatchWorkerCommand } from '@/utils/commands';
 import { formatDateTimeVN } from '@/utils/time';
 
@@ -56,14 +69,20 @@ const stats = ref<{
   pendingCount: number;
   totalGreetingsSent: number;
   totalTimedSent: number;
+  totalMenuSent: number;
   recentActivity: AutoReplyActivityItem[];
 }>({
   trackedPeers: 0,
   pendingCount: 0,
   totalGreetingsSent: 0,
   totalTimedSent: 0,
+  totalMenuSent: 0,
   recentActivity: [],
 });
+// Chỉ báo khi worker đã trả lời mà không nhắc tới menu (bản cũ), không báo khi worker đang tắt
+const workerLacksMenu = ref(false);
+const workerLacksAsk = ref(false);
+const workerLacksFollow = ref(false);
 
 const WEEKDAYS = [
   { value: 1, label: 'T2' },
@@ -94,6 +113,11 @@ function cloneSettings(src: AutoReplySettingsDoc): AutoReplySettingsDoc {
       timedAttachments: (rule.timedAttachments || []).map((a) => ({ ...a })),
       timedDaysOfWeek: [...(rule.timedDaysOfWeek || [0, 1, 2, 3, 4, 5, 6])],
       excludedTargets: [...(rule.excludedTargets || [])],
+      menuAttachments: (rule.menuAttachments || []).map((a) => ({ ...a })),
+      menuOptions: cloneMenuOptions(rule.menuOptions),
+      askSets: cloneAskSets(rule.askSets),
+      followSteps: cloneFollowSteps(rule.followSteps ?? createDefaultAutoReplyRule().followSteps),
+      askReplies: { ...DEFAULT_ASK_REPLIES, ...rule.askReplies },
     };
   }
   const d = src.defaultRule || createDefaultAutoReplyRule();
@@ -106,6 +130,11 @@ function cloneSettings(src: AutoReplySettingsDoc): AutoReplySettingsDoc {
       timedAttachments: (d.timedAttachments || []).map((a) => ({ ...a })),
       timedDaysOfWeek: [...(d.timedDaysOfWeek || [0, 1, 2, 3, 4, 5, 6])],
       excludedTargets: [...(d.excludedTargets || [])],
+      menuAttachments: (d.menuAttachments || []).map((a) => ({ ...a })),
+      menuOptions: cloneMenuOptions(d.menuOptions),
+      askReplies: { ...DEFAULT_ASK_REPLIES, ...d.askReplies },
+      askSets: cloneAskSets(d.askSets),
+      followSteps: cloneFollowSteps(d.followSteps ?? createDefaultAutoReplyRule().followSteps),
     },
     byAccount,
     updatedAt: src.updatedAt || 0,
@@ -167,6 +196,11 @@ function ensureAccountRule(accountId: string): AutoReplyRuleConfig {
       timedAttachments: localSettings.value.defaultRule.timedAttachments.map((a) => ({ ...a })),
       timedDaysOfWeek: [...localSettings.value.defaultRule.timedDaysOfWeek],
       excludedTargets: [...localSettings.value.defaultRule.excludedTargets],
+      menuAttachments: localSettings.value.defaultRule.menuAttachments.map((a) => ({ ...a })),
+      menuOptions: cloneMenuOptions(localSettings.value.defaultRule.menuOptions),
+      askReplies: { ...localSettings.value.defaultRule.askReplies },
+      askSets: cloneAskSets(localSettings.value.defaultRule.askSets),
+      followSteps: cloneFollowSteps(localSettings.value.defaultRule.followSteps),
     };
   }
   return localSettings.value.byAccount[accountId];
@@ -248,6 +282,11 @@ function copyDefaultIntoActiveAccount() {
     timedAttachments: d.timedAttachments.map((a) => ({ ...a })),
     timedDaysOfWeek: [...d.timedDaysOfWeek],
     excludedTargets: [...d.excludedTargets],
+    menuAttachments: d.menuAttachments.map((a) => ({ ...a })),
+    menuOptions: cloneMenuOptions(d.menuOptions),
+    askReplies: { ...d.askReplies },
+    askSets: cloneAskSets(d.askSets),
+    followSteps: cloneFollowSteps(d.followSteps),
   };
   toast.info('Đã sao chép nội dung từ Mẫu chung — bạn có thể sửa riêng cho nick này rồi bấm Lưu.');
 }
@@ -282,7 +321,26 @@ function appendVariable(target: 'greeting' | 'timed', token: string) {
   }
 }
 
+/** Menu bật mà còn mục dở dang thì đưa tới đúng chỗ cần sửa, không lưu */
+function showMenuProblem(): boolean {
+  const { defaultRule, byAccount } = localSettings.value;
+  const rules: [string, string, AutoReplyRuleConfig][] = [['default', 'Mẫu chung', defaultRule]];
+  for (const acc of accountsStore.orderedAccounts) {
+    const r = byAccount[acc.id];
+    if (r?.useDefault === false) rules.push([acc.id, acc.nick, r]);
+  }
+  for (const [scope, name, rule] of rules) {
+    const problem = findMenuProblem(rule) || findAskProblem(rule) || findFollowProblem(rule);
+    if (!problem) continue;
+    selectedScope.value = scope;
+    toast.error(`Chưa lưu được. ${name}: ${problem} Sửa chỗ đó hoặc tắt phần đó rồi lưu lại.`);
+    return true;
+  }
+  return false;
+}
+
 async function saveAll() {
+  if (showMenuProblem()) return;
   saving.value = true;
   try {
     // Clamp delay bounds cleanly before persisting
@@ -291,6 +349,11 @@ async function saveAll() {
       r.delayMaxSec = Math.max(r.delayMinSec, Math.min(180, Number(r.delayMaxSec) || r.delayMinSec));
       r.returningDays = Math.max(1, Math.min(365, Number(r.returningDays) || 14));
       r.timedCooldownHours = Math.max(0.5, Math.min(168, Number(r.timedCooldownHours) || 6));
+      r.waitAlertMinutes = Math.max(1, Math.min(1440, Math.round(Number(r.waitAlertMinutes)) || 10));
+      r.followDailyMax = Math.max(1, Math.min(200, Math.round(Number(r.followDailyMax)) || 30));
+      for (const k of ['check', 'yes', 'no'] as const) {
+        r.askReplies[k] = r.askReplies[k].trim() || DEFAULT_ASK_REPLIES[k];
+      }
     };
     fixDelay(localSettings.value.defaultRule);
     Object.values(localSettings.value.byAccount).forEach(fixDelay);
@@ -315,6 +378,10 @@ async function fetchWorkerStats() {
       pendingCount?: number;
       totalGreetingsSent?: number;
       totalTimedSent?: number;
+      totalMenuSent?: number;
+      menuSupported?: boolean;
+      askSupported?: boolean;
+      followSupported?: boolean;
       recentActivity?: AutoReplyActivityItem[];
     }>('get_auto_reply_status', {}, undefined, 8_000);
 
@@ -322,11 +389,15 @@ async function fetchWorkerStats() {
       localSettings.value = cloneSettings(res.settings);
       savedSnapshot.value = serializeForDirty(localSettings.value);
     }
+    workerLacksMenu.value = !res.menuSupported;
+    workerLacksAsk.value = !res.askSupported;
+    workerLacksFollow.value = !res.followSupported;
     stats.value = {
       trackedPeers: res.trackedPeers || 0,
       pendingCount: res.pendingCount || 0,
       totalGreetingsSent: res.totalGreetingsSent || 0,
       totalTimedSent: res.totalTimedSent || 0,
+      totalMenuSent: res.totalMenuSent || 0,
       recentActivity: Array.isArray(res.recentActivity) ? res.recentActivity : [],
     };
   } catch {
@@ -339,6 +410,11 @@ async function fetchWorkerStats() {
 function formatKindLabel(kind: AutoReplyActivityItem['kind']): string {
   if (kind === 'greeting_new') return 'Chào khách mới';
   if (kind === 'greeting_returning') return 'Chào khách quay lại';
+  if (kind === 'menu') return 'Menu';
+  if (kind === 'menu_human') return 'Cần gặp người thật';
+  if (kind === 'wait_alert') return 'Nhắc khách chờ';
+  if (kind === 'ask') return 'Khách hỏi';
+  if (kind === 'follow') return 'Hỏi lại khách im lặng';
   return 'Tin khung giờ chỉ định';
 }
 
@@ -367,7 +443,7 @@ onBeforeRouteLeave(async () => {
 </script>
 
 <template>
-  <div class="flex h-full flex-col overflow-hidden bg-slate-950 text-xs text-slate-100">
+  <div class="flex h-full flex-col overflow-hidden bg-slate-950 text-xs text-slate-100 lg:text-[13px]">
     <!-- Header: Save is always reachable here -->
     <header class="flex shrink-0 items-center justify-between gap-3 border-b border-slate-800/80 bg-slate-900/90 px-4 py-3 sm:px-6">
       <div class="min-w-0">
@@ -386,7 +462,7 @@ onBeforeRouteLeave(async () => {
           </span>
         </div>
         <p class="mt-0.5 hidden truncate text-slate-400 sm:block">
-          Chào khách mới, khách cũ quay lại và trả lời theo khung giờ. Chỉ áp dụng cho tin nhắn riêng.
+          Chào khách, gửi menu cho khách chọn và trả lời theo khung giờ. Chỉ áp dụng cho tin nhắn riêng.
         </p>
       </div>
 
@@ -493,7 +569,10 @@ onBeforeRouteLeave(async () => {
       </aside>
 
       <div class="min-w-0 flex-1 overflow-y-auto bg-[#0b121c] p-3.5 lg:p-5">
-        <div class="mx-auto max-w-3xl space-y-4">
+        <!-- PC: dùng gần hết bề ngang, ô soạn thảo cao hơn -->
+        <div
+          class="mx-auto max-w-[1600px] space-y-4 lg:[&_[contenteditable]]:max-h-[60vh] lg:[&_[contenteditable]]:min-h-[180px]"
+        >
           <!-- 1. Selected scope (Shared Default + Individual Accounts) -->
           <div class="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
             <!-- Mobile: account picker (desktop uses the list on the left) -->
@@ -796,6 +875,14 @@ onBeforeRouteLeave(async () => {
               </div>
             </div>
 
+            <AutoReplyMenuCard :rule="activeRule" :worker-outdated="workerLacksMenu" />
+            <AutoReplyAskCard :rule="activeRule" :worker-outdated="workerLacksAsk" />
+            <AutoReplyHandoffCard
+              v-if="activeRule.menuEnabled || activeRule.askEnabled"
+              :rule="activeRule"
+            />
+            <AutoReplyFollowCard :key="selectedScope" :rule="activeRule" :worker-outdated="workerLacksFollow" />
+
             <!-- 3. CARD 2: Scheduled Time-Window Auto-Reply (Custom Hours & Weekdays) -->
             <div class="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/80 p-4 lg:p-5">
               <div class="flex items-center justify-between gap-3">
@@ -804,7 +891,7 @@ onBeforeRouteLeave(async () => {
                     <Clock class="h-4.5 w-4.5" />
                   </div>
                   <div>
-                    <h3 class="text-sm font-bold text-white">2. Tin nhắn tự động theo khung giờ chỉ định</h3>
+                    <h3 class="text-sm font-bold text-white">6. Tin nhắn tự động theo khung giờ chỉ định</h3>
                     <p class="text-[11px] text-slate-400">
                       Tự động trả lời khi khách nhắn trong đúng khung giờ bạn cài sẵn (VD: giờ nghỉ đêm, nghỉ trưa, cuối tuần...).
                     </p>
@@ -980,7 +1067,7 @@ onBeforeRouteLeave(async () => {
                   <Shield class="h-4 w-4" />
                 </div>
                 <div>
-                  <h3 class="text-sm font-bold text-white">3. Độ trễ tự nhiên & Bộ lọc chống Spam</h3>
+                  <h3 class="text-sm font-bold text-white">7. Độ trễ tự nhiên & Bộ lọc chống Spam</h3>
                   <p class="text-[11px] text-slate-400">
                     Mô phỏng tốc độ người thật đang gõ và chặn tuyệt đối lặp tin giữa các nick hoặc bot.
                   </p>
@@ -1135,7 +1222,7 @@ onBeforeRouteLeave(async () => {
                   Hoạt động tự động trả lời gần đây
                 </h3>
                 <span class="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-slate-300">
-                  {{ stats.totalGreetingsSent }} chào · {{ stats.totalTimedSent }} theo giờ
+                  {{ stats.totalGreetingsSent }} chào · {{ stats.totalTimedSent }} theo giờ · {{ stats.totalMenuSent }} menu
                 </span>
               </div>
 
@@ -1179,7 +1266,7 @@ onBeforeRouteLeave(async () => {
                       <span class="text-sky-300">[{{ item.accountNick }}]</span>
                       → {{ item.peerName }}
                       <span class="ml-1 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
-                        {{ formatKindLabel(item.kind) }}
+                        {{ formatKindLabel(item.kind) }}{{ item.detail ? `: ${item.detail}` : '' }}
                       </span>
                     </p>
                     <p class="text-[10.5px] text-slate-400">

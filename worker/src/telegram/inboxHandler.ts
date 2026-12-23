@@ -389,7 +389,7 @@ async function handleIncomingMessage(
   // BEFORE archive/muted/quota skips so muted marketing groups are scanned in 0.001ms RAM!
   if (isPrivate) {
     if (isOutgoing) {
-      notifyManualOutgoingDm(accountId, chatId);
+      notifyManualOutgoingDm(accountId, chatId, msg.id);
     } else {
       void handleAutoReplyForIncomingDm({
         accountId,

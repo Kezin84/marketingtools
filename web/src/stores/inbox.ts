@@ -28,6 +28,7 @@ import type {
   NotificationSettingsDoc,
   QuickReplyDoc,
 } from '@/types';
+import { DEFAULT_ASK_REPLIES, DEFAULT_FOLLOW_HTML, DEFAULT_MENU_FOOTER, DEFAULT_MENU_INTRO } from '@/utils/autoReplyMenu';
 import { dispatchWorkerCommand } from '@/utils/commands';
 import {
   createDefaultNotificationDisplaySettings,
@@ -77,6 +78,26 @@ export function createDefaultAutoReplyRule(): AutoReplyRuleConfig {
     skipOwnAccounts: true,
     excludedTargets: [],
     timezone: 'Asia/Ho_Chi_Minh',
+    menuEnabled: false,
+    menuIntro: DEFAULT_MENU_INTRO,
+    menuAttachments: [],
+    menuOptions: [],
+    menuFooter: DEFAULT_MENU_FOOTER,
+    menuPauseHours: 12,
+    waitAlertEnabled: true,
+    waitAlertMinutes: 10,
+    waitAlertTimes: 3,
+    askEnabled: false,
+    askDefault: 'check',
+    askReplies: { ...DEFAULT_ASK_REPLIES },
+    askPhotos: true,
+    askSets: [],
+    followEnabled: false,
+    followAfter: 'auto',
+    followSteps: [{ delayMinutes: 180, html: DEFAULT_FOLLOW_HTML, attachments: [] }],
+    followStartTime: '08:00',
+    followEndTime: '21:00',
+    followDailyMax: 30,
   };
 }
 

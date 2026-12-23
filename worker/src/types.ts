@@ -244,6 +244,41 @@ export interface NotificationSettings {
   displayFormat?: NotificationDisplaySettings;
 }
 
+export interface AutoReplyAskSet {
+  id: string;
+  name: string;
+  keywords: string[];
+  /** true: chỉ trả lời khi khách đặt câu hỏi; false: cứ nhắn có từ khoá là trả lời */
+  onlyQuestions: boolean;
+  replyHtml: string;
+  replyAttachments: MediaAttachment[];
+  /** Trả lời xong vẫn coi như khách đang chờ người thật */
+  handoff: boolean;
+}
+
+export interface AutoReplyFollowStep {
+  /** Tính từ tin cuối của mình (lần đầu) hoặc từ lần hỏi lại trước */
+  delayMinutes: number;
+  html: string;
+  attachments: MediaAttachment[];
+}
+
+/** check: báo chờ kiểm tra; yes/no: trả lời có/không */
+export type AutoReplyAskAnswer = 'check' | 'yes' | 'no';
+
+export type AutoReplyMenuAction = 'reply' | 'submenu' | 'human';
+
+export interface AutoReplyMenuOption {
+  id: string;
+  title: string;
+  keywords: string[];
+  /** reply: trả lời; submenu: mở menu con; human: trả lời rồi dừng menu, báo chủ nick */
+  action: AutoReplyMenuAction;
+  replyHtml: string;
+  replyAttachments: MediaAttachment[];
+  children: AutoReplyMenuOption[];
+}
+
 export interface AutoReplyRuleConfig {
   enabled: boolean;
   useDefault?: boolean;
@@ -276,6 +311,37 @@ export interface AutoReplyRuleConfig {
   skipOwnAccounts: boolean;
   excludedTargets: string[];
   timezone: string;
+
+  // 4. Numbered menu: customer replies with a number/keyword
+  menuEnabled: boolean;
+  menuIntro: string;
+  menuAttachments: MediaAttachment[];
+  menuOptions: AutoReplyMenuOption[];
+  menuFooter: string;
+  menuPauseHours: number;
+  /** Khách chọn mục chuyển người thật mà chưa ai rep thì báo lại */
+  waitAlertEnabled: boolean;
+  waitAlertMinutes: number;
+  waitAlertTimes: number;
+
+  // 5. Khách hỏi còn hàng không, hỏi giá, gửi ảnh món
+  askEnabled: boolean;
+  /** Câu trả lời mặc định khi khách hỏi còn hàng; câu hỏi khác luôn dùng 'check' */
+  askDefault: AutoReplyAskAnswer;
+  askReplies: Record<AutoReplyAskAnswer, string>;
+  askPhotos: boolean;
+  /** Bộ từ khoá riêng, được ưu tiên hơn câu trả lời mặc định */
+  askSets: AutoReplyAskSet[];
+
+  // 6. Hỏi lại khi khách im lặng
+  followEnabled: boolean;
+  /** auto: chỉ khi tin cuối là nick tự gửi; all: cả khi chủ nick rep tay xong */
+  followAfter: 'auto' | 'all';
+  followSteps: AutoReplyFollowStep[];
+  followStartTime: string; // HH:mm
+  followEndTime: string; // HH:mm
+  /** Số tin hỏi lại tối đa mỗi nick trong 24 giờ */
+  followDailyMax: number;
 }
 
 export interface AutoReplySettingsDoc {
@@ -284,13 +350,25 @@ export interface AutoReplySettingsDoc {
   updatedAt: number;
 }
 
+export type AutoReplyKind =
+  | 'greeting_new'
+  | 'greeting_returning'
+  | 'timed'
+  | 'menu'
+  | 'menu_human'
+  | 'wait_alert'
+  | 'ask'
+  | 'follow';
+
 export interface AutoReplyActivityItem {
   id: string;
   accountId: string;
   accountNick: string;
   chatId: string;
   peerName: string;
-  kind: 'greeting_new' | 'greeting_returning' | 'timed';
+  kind: AutoReplyKind;
+  /** Tên mục khách đã chọn trong menu */
+  detail?: string;
   status: 'sent' | 'cancelled_manual' | 'failed';
   error?: string;
   createdAt: number;
