@@ -68,6 +68,8 @@ class AccountManager {
   private runtime = new Map<string, RuntimeAccountState>();
   private pendingAuth = new Map<string, PendingAuthFlow>();
   private onConnectedHooks: OnClientConnectedHook[] = [];
+  private publicDocSeq = new Map<string, number>();
+  private publicDocQueue = new Map<string, Promise<void>>();
 
   onClientConnected(hook: OnClientConnectedHook): void {
     this.onConnectedHooks.push(hook);
@@ -156,6 +158,24 @@ class AccountManager {
     }
   }
 
+  /**
+   * Mạng chớp (đổi Wi-Fi) làm "offline" và "online" được ghi gần như cùng lúc. Ghi lần lượt từng nick
+   * và bỏ bản đã cũ, để trạng thái cuối trên web luôn là trạng thái mới nhất.
+   */
+  private enqueuePublicDocWrite(accountId: string, write: () => Promise<void>): Promise<void> {
+    const seq = (this.publicDocSeq.get(accountId) || 0) + 1;
+    this.publicDocSeq.set(accountId, seq);
+    const run = (this.publicDocQueue.get(accountId) || Promise.resolve()).then(() =>
+      this.publicDocSeq.get(accountId) === seq ? write() : undefined
+    );
+    // Lượt sau vẫn chạy dù lượt này lỗi; nơi gọi vẫn nhận được lỗi qua `run`
+    this.publicDocQueue.set(
+      accountId,
+      run.catch(() => undefined)
+    );
+    return run;
+  }
+
   async pushPublicDoc(accountId: string, patch?: Partial<RuntimeAccountState>): Promise<void> {
     const acc = localVault.getById(accountId);
     if (!acc) return;
@@ -201,21 +221,23 @@ class AccountManager {
       updatedAt: Date.now(),
     };
 
-    if (isFirestoreQuotaExceeded()) return;
-    try {
-      const db = getDb();
-      await Promise.race([
-        db.collection('accounts').doc(acc.id).set(stripUndefined(doc), { merge: true }),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error('pushPublicDoc timeout (5000ms)')), 5_000)
-        ),
-      ]);
-      clearFirestoreQuotaExceeded();
-    } catch (err) {
-      if (isQuotaError(err)) {
-        markFirestoreQuotaExceeded();
+    await this.enqueuePublicDocWrite(accountId, async () => {
+      if (isFirestoreQuotaExceeded()) return;
+      try {
+        const db = getDb();
+        await Promise.race([
+          db.collection('accounts').doc(acc.id).set(stripUndefined(doc), { merge: true }),
+          new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error('pushPublicDoc timeout (5000ms)')), 5_000)
+          ),
+        ]);
+        clearFirestoreQuotaExceeded();
+      } catch (err) {
+        if (isQuotaError(err)) {
+          markFirestoreQuotaExceeded();
+        }
       }
-    }
+    });
   }
 
   async connectSavedAccountsStaggered(): Promise<void> {
