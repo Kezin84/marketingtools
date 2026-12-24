@@ -20,6 +20,7 @@ import {
 import { stopPersonalInboxes } from './facebook/personalInbox';
 import { stopPersonalPosts } from './facebook/personalPosts';
 import { stopStories } from './facebook/storyQueue';
+import { stopZaloAutoReply } from './zalo/zaloAutoReply';
 import { stopZaloChats } from './zalo/zaloChat';
 import { stopAiReply } from './ai/aiReply';
 import { stopFacebookAutoReply } from './facebook/facebookAutoReply';
@@ -216,6 +217,7 @@ async function main(): Promise<void> {
     stopStories();
     stopFacebookAutoReply();
     stopAiReply();
+    stopZaloAutoReply();
     stopZaloChats();
     await stopPersonalInboxes();
     flushKeywordMonitorToDisk();

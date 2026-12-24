@@ -47,6 +47,7 @@ import { useConfirmStore } from '@/stores/confirm';
 import { useCrmStore } from '@/stores/crm';
 import { useInboxStore } from '@/stores/inbox';
 import { useLayoutStore } from '@/stores/layout';
+import { useTelegramPresenceStore } from '@/stores/telegramPresence';
 import { useToastStore } from '@/stores/toast';
 import type { ConversationDoc, CrmReminderDoc, MessageReaderItem, OutboxReadStatusItem } from '@/types';
 import { dispatchWorkerCommand } from '@/utils/commands';
@@ -69,6 +70,7 @@ const crmStore = useCrmStore();
 const confirmModal = useConfirmStore();
 const layoutStore = useLayoutStore();
 const toast = useToastStore();
+const presence = useTelegramPresenceStore();
 
 const search = ref('');
 const folderView = ref<'main' | 'archived' | 'all'>('main');
@@ -689,6 +691,8 @@ const convListScrollRef = ref<HTMLDivElement | null>(null);
 const displayedConversations = computed(() =>
   filteredConversations.value.slice(0, visibleConvLimit.value)
 );
+
+watch(displayedConversations, (list) => (presence.listed = list), { immediate: true });
 
 const hasMoreConversations = computed(
   () => visibleConvLimit.value < filteredConversations.value.length
@@ -1403,6 +1407,13 @@ async function openDirectTargetInInbox() {
             size="md"
           />
           <span
+            v-if="presence.of(conv.id)?.on"
+            role="img"
+            class="absolute top-0 right-0 h-3 w-3 rounded-full bg-emerald-500 ring-2 ring-slate-900"
+            title="Đang hoạt động"
+            aria-label="Đang hoạt động"
+          />
+          <span
             class="pointer-events-none absolute -right-0.5 -bottom-0.5 rounded-full ring-2 ring-slate-900"
             :title="`Nick: ${accountsStore.getAccountById(conv.accountId)?.nick || conv.accountNick}`"
           >
@@ -1499,7 +1510,10 @@ async function openDirectTargetInInbox() {
           </div>
 
           <div class="mt-1 flex items-center justify-between gap-2">
-            <p class="truncate text-xs text-slate-400">
+            <p v-if="presence.of(conv.id)?.typing" class="truncate text-xs text-emerald-400">
+              Đang nhập...
+            </p>
+            <p v-else class="truncate text-xs text-slate-400">
               <span v-if="conv.lastMessageOut" class="text-sky-400">Bạn: </span>
               <span v-else-if="conv.chatType !== 'private' && conv.lastMessageSender" class="text-slate-300">
                 {{ conv.lastMessageSender }}:

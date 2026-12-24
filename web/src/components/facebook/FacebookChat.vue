@@ -25,6 +25,7 @@ import {
   Zap,
 } from 'lucide-vue-next';
 import AppleEmoji from '@/components/common/AppleEmoji.vue';
+import ChatAutoBar from '@/components/common/ChatAutoBar.vue';
 import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
 import FacebookConversationMenu from '@/components/facebook/FacebookConversationMenu.vue';
 import { buildUploadedMediaUrl } from '@/config/firebase';
@@ -360,6 +361,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
         <MoreHorizontal class="h-4 w-4" />
       </button>
     </header>
+    <ChatAutoBar
+      platform="page"
+      :account="fb.activeConversation.pageId"
+      :chat="`${fb.activeConversation.id}:${fb.activeConversation.customerId}`"
+      :name="fb.activeConversation.customerName"
+      :nick="fb.activeConversation.pageName"
+      :last-message="fb.messages.at(-1)?.id"
+    />
 
     <div class="relative min-h-0 flex-1 overflow-hidden">
       <div

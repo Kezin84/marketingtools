@@ -34,7 +34,9 @@ const KIND = {
   ignored: { label: 'Không cần trả lời', cls: 'bg-slate-700/70 text-slate-300' },
 };
 
-const tab = ref<(typeof TABS)[number]['id']>('drafts');
+const tab = ref<(typeof TABS)[number]['id']>(
+  TABS.find((t) => t.id === route.query.tab)?.id || 'drafts'
+);
 const group = ref<AiGroup | 'all'>('all');
 // Mở từ menu của nền tảng nào thì xem nền tảng đó trước
 watch(

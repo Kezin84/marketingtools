@@ -13,7 +13,7 @@ import type {
 export const PLAIN_TEXT_EDITOR: InjectionKey<boolean> = Symbol('plainTextEditor');
 
 /** Nơi gửi tin. facebook = Mẫu chung, dùng cho cả Trang lẫn nick Facebook */
-export type AutoReplyChannel = 'telegram' | 'facebook' | 'page' | 'nick';
+export type AutoReplyChannel = 'telegram' | 'facebook' | 'page' | 'nick' | 'zalo';
 
 export interface AutoReplyAccount {
   id: string;

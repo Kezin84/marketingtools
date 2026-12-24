@@ -718,6 +718,13 @@ export function muteAiChat(
   saveState();
 }
 
+/** AI đang thế nào với một khách */
+export const aiChatState = (platform: AiPlatform, account: string, chat: string) => ({
+  hasKey: Boolean(getSettings().apiKey),
+  mode: modeOf(platform, account),
+  chat: getState().muted[chatKey(platform, account, chat)] === undefined,
+});
+
 function splitAccount(key: string): [AiPlatform, string] | null {
   const at = key.indexOf(':');
   const platform = AI_PLATFORMS.find((p) => p === key.slice(0, at));

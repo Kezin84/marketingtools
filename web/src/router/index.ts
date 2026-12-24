@@ -131,6 +131,11 @@ const router = createRouter({
       component: () => import('@/views/AiReplyView.vue'),
     })),
     {
+      path: '/zalo/auto-reply',
+      name: 'zalo-auto-reply',
+      component: () => import('@/views/ZaloAutoReplyView.vue'),
+    },
+    {
       path: '/zalo/chat',
       name: 'zalo-chat',
       component: () => import('@/views/ZaloChatView.vue'),

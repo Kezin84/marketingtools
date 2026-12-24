@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue';
-import { onBeforeRouteLeave } from 'vue-router';
+import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue';
+import { onBeforeRouteLeave, useRoute } from 'vue-router';
 import {
   Check,
   CheckCircle2,
@@ -47,9 +47,9 @@ import {
 } from '@/utils/autoReplyMenu';
 import { formatDateTimeVN } from '@/utils/time';
 
-/** Phần soạn tự động trả lời, dùng chung cho nick Telegram và cho Trang, nick Facebook. */
+/** Phần soạn tự động trả lời, dùng chung cho nick Telegram, nick Zalo và cho Trang, nick Facebook. */
 const props = defineProps<{
-  platform: 'telegram' | 'facebook';
+  platform: 'telegram' | 'facebook' | 'zalo';
   accounts: AutoReplyAccount[];
   /** updatedAt = 0 là chưa tải được, lấy theo bản worker đang giữ */
   settings: AutoReplySettingsDoc;
@@ -72,12 +72,25 @@ defineSlots<{
 }>();
 
 const isFacebook = computed(() => props.platform === 'facebook');
-provide(PLAIN_TEXT_EDITOR, props.platform === 'facebook');
+/** Facebook và Zalo: phải bật tay từng cái, chỉ gửi được chữ thường */
+const isPlain = computed(() => props.platform !== 'telegram');
+provide(PLAIN_TEXT_EDITOR, props.platform !== 'telegram');
 const confirmModal = useConfirmStore();
 const toast = useToastStore();
 
 // Selected scope: 'default' (shared template) or specific accountId
 const selectedScope = ref<string>('default');
+// Mở từ một cuộc trò chuyện thì chọn sẵn nick đó, danh sách nick có thể về sau
+const route = useRoute();
+const stopPreselect = watch(
+  () => props.accounts.some((a) => a.id === route.query.acc),
+  (found) => {
+    if (!found) return;
+    selectedScope.value = String(route.query.acc);
+    void nextTick(() => stopPreselect());
+  },
+  { immediate: true }
+);
 
 // Local editable draft cloned from store so Save button tracks dirty state accurately
 const localSettings = ref<AutoReplySettingsDoc>({
@@ -193,8 +206,8 @@ watch(
 
 function isAccountEnabled(accountId: string): boolean {
   const r = localSettings.value.byAccount[accountId];
-  // Facebook phải bật tay từng cái, Mẫu chung không tự bật cho ai
-  if (!r) return !isFacebook.value && Boolean(localSettings.value.defaultRule.enabled);
+  // Facebook, Zalo phải bật tay từng cái, Mẫu chung không tự bật cho ai
+  if (!r) return !isPlain.value && Boolean(localSettings.value.defaultRule.enabled);
   return Boolean(r.enabled);
 }
 
@@ -247,8 +260,10 @@ const groups = computed(() => {
     items: props.accounts.filter((a) => (a.group || '') === title),
   }));
 });
-/** Những tài khoản được bật một lượt từ Mẫu chung. Nick Facebook thì phải bật từng nick */
-const bulkAccounts = computed(() => props.accounts.filter((a) => a.channel !== 'nick'));
+/** Những tài khoản được bật một lượt từ Mẫu chung. Nick Facebook, Zalo thì phải bật từng nick */
+const bulkAccounts = computed(() =>
+  props.accounts.filter((a) => a.channel !== 'nick' && a.channel !== 'zalo')
+);
 
 // Chỉ bấm xem một nick thì không tạo cấu hình riêng cho nick đó; các hàm sửa bên dưới mới tạo
 const activeRule = computed<AutoReplyRuleConfig>(() => {
@@ -552,7 +567,7 @@ onBeforeRouteLeave(async () => {
               </span>
             </button>
             <button
-              v-if="!isFacebook"
+              v-if="!isPlain"
               type="button"
               role="switch"
               :aria-checked="localSettings.defaultRule.enabled"
@@ -647,15 +662,15 @@ onBeforeRouteLeave(async () => {
                     {{
                       activeAccountMeta
                         ? `Tự động trả lời cho ${activeAccountMeta.name}`
-                        : isFacebook
+                        : isPlain
                           ? 'Mẫu chung'
                           : 'Kích hoạt Mẫu chung (Mặc định)'
                     }}
                   </p>
                   <p class="text-[11px] text-slate-400">
                     {{
-                      isFacebook && selectedScope === 'default'
-                        ? 'Trang, nick nào chọn theo Mẫu chung thì dùng nội dung này. Muốn chạy thì bật riêng từng cái.'
+                      isPlain && selectedScope === 'default'
+                        ? `${isFacebook ? 'Trang, nick' : 'Nick'} nào chọn theo Mẫu chung thì dùng nội dung này. Muốn chạy thì bật riêng từng cái.`
                         : activeRule.enabled
                         ? 'Đang BẬT — Worker sẽ tự trả lời tin nhắn riêng (DM) theo quy tắc bên dưới.'
                         : 'Đang TẮT — không gửi tin tự động.'
@@ -675,7 +690,7 @@ onBeforeRouteLeave(async () => {
                 </button>
 
                 <button
-                  v-if="!isFacebook || selectedScope !== 'default'"
+                  v-if="!isPlain || selectedScope !== 'default'"
                   type="button"
                   role="switch"
                   :aria-label="`Bật tự động trả lời cho ${activeAccountMeta?.name || 'Mẫu chung'}`"
@@ -781,7 +796,7 @@ onBeforeRouteLeave(async () => {
                   <div>
                     <h3 class="text-sm font-bold text-white">1. Tin nhắn chào mừng (Khách mới & Khách quay lại)</h3>
                     <p class="text-[11px] text-slate-400">
-                      {{ isFacebook ? 'Gửi khi khách nhắn lần đầu hoặc lâu ngày quay lại, kèm ảnh được.' : 'Giống Greeting Message của Telegram Business — miễn phí cho cả nick thường & gửi kèm ảnh/album menu.' }}
+                      {{ isPlain ? 'Gửi khi khách nhắn lần đầu hoặc lâu ngày quay lại, kèm ảnh được.' : 'Giống Greeting Message của Telegram Business — miễn phí cho cả nick thường & gửi kèm ảnh/album menu.' }}
                     </p>
                   </div>
                 </div>
@@ -1107,7 +1122,7 @@ onBeforeRouteLeave(async () => {
                 <div>
                   <h3 class="text-sm font-bold text-white">7. Độ trễ tự nhiên & Bộ lọc chống Spam</h3>
                   <p class="text-[11px] text-slate-400">
-                    {{ isFacebook ? 'Chờ vài giây rồi mới gửi cho tự nhiên, và chọn người không tự trả lời.' : 'Mô phỏng tốc độ người thật đang gõ và chặn tuyệt đối lặp tin giữa các nick hoặc bot.' }}
+                    {{ isPlain ? 'Chờ vài giây rồi mới gửi cho tự nhiên, và chọn người không tự trả lời.' : 'Mô phỏng tốc độ người thật đang gõ và chặn tuyệt đối lặp tin giữa các nick hoặc bot.' }}
                   </p>
                 </div>
               </div>
@@ -1119,7 +1134,7 @@ onBeforeRouteLeave(async () => {
                   <div>
                     <p class="font-semibold text-slate-100">Độ trễ ngẫu nhiên trước khi gửi</p>
                     <p class="text-[11px] text-slate-400">
-                      {{ channel === 'nick' ? 'Nick cá nhân luôn chờ ít nhất 5 giây, đặt thấp hơn cũng vậy' : 'Khuyến nghị 3 – 6 giây để tự nhiên như nhân viên thật' }}
+                      {{ channel === 'nick' || channel === 'zalo' ? `Nick cá nhân luôn chờ ít nhất ${channel === 'zalo' ? 3 : 5} giây, đặt thấp hơn cũng vậy` : 'Khuyến nghị 3 – 6 giây để tự nhiên như nhân viên thật' }}
                     </p>
                   </div>
                 </div>
@@ -1189,7 +1204,7 @@ onBeforeRouteLeave(async () => {
                   </button>
                 </div>
 
-                <div v-if="channel !== 'nick'" class="flex items-center justify-between gap-4 px-4 py-3">
+                <div v-if="channel !== 'nick' && channel !== 'zalo'" class="flex items-center justify-between gap-4 px-4 py-3">
                   <div>
                     <p class="font-medium text-slate-100">Bỏ qua hội thoại trong mục {{ isFacebook ? 'Lưu trữ' : 'Archive' }}</p>
                     <p class="mt-0.5 text-[11px] text-slate-400">
@@ -1211,7 +1226,7 @@ onBeforeRouteLeave(async () => {
                   </button>
                 </div>
 
-                <div v-if="!isFacebook" class="flex items-center justify-between gap-4 px-4 py-3">
+                <div v-if="!isPlain" class="flex items-center justify-between gap-4 px-4 py-3">
                   <div>
                     <p class="font-medium text-slate-100">Tự bỏ qua Bot & các nick nội bộ trong hệ thống</p>
                     <p class="mt-0.5 text-[11px] text-slate-400">
@@ -1240,12 +1255,12 @@ onBeforeRouteLeave(async () => {
                   Danh sách ngoại lệ — không bao giờ tự rep (cách nhau bằng dấu phẩy)
                 </label>
                 <p class="mb-2 text-[11px] text-slate-400">
-                  {{ isFacebook ? 'Nhập tên người thân, đối tác, đúng như tên hiện trong Hộp thư.' : 'Nhập @username hoặc User ID của sếp, người thân, đối tác thân thiết để tránh máy tự động chào.' }}
+                  {{ isPlain ? `Nhập tên người thân, đối tác, đúng như tên hiện trong ${isFacebook ? 'Hộp thư' : 'Tin nhắn'}.` : 'Nhập @username hoặc User ID của sếp, người thân, đối tác thân thiết để tránh máy tự động chào.' }}
                 </p>
                 <input
                   v-model="excludedTargetsInput"
                   type="text"
-                  :placeholder="isFacebook ? 'VD: Nguyễn Văn A, Trần Thị B' : 'VD: @sep_abc, @nguoi_quen, 123456789'"
+                  :placeholder="isPlain ? 'VD: Nguyễn Văn A, Trần Thị B' : 'VD: @sep_abc, @nguoi_quen, 123456789'"
                   class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-sky-500"
                 />
               </div>

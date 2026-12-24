@@ -35,6 +35,8 @@ export const inboxTiming = {
   hold: 25_000,
   /** Gom nhiều thay đổi liền nhau rồi mới báo web một lần */
   settle: 300,
+  typingGap: 3_000,
+  presence: 8_000,
 };
 
 export type InboxPhase = 'starting' | 'connecting' | 'connected' | 'logged_out' | 'error';
@@ -92,6 +94,10 @@ let callId = 0;
 const boot = crypto.randomBytes(6).toString('hex');
 const changedAt = new Map<string, { account: string; chat: string; seq: number }>();
 const recent: RecentEvent[] = [];
+const typing = new Map<
+  string,
+  { account: string; chat: string; on: boolean; seq: number; at: number }
+>();
 const waiters = new Set<() => void>();
 let seq = 1;
 let settleTimer: NodeJS.Timeout | null = null;
@@ -266,7 +272,10 @@ function onIncoming(
   const name = m.senderName || 'Người dùng Facebook';
   const chatName = ev.dm ? name : ev.chatName || 'Nhóm Messenger';
   const text = m.text || KIND_LABEL[m.kind] || '[Tin nhắn]';
-  if (ev.dm) listener?.onMessage(id, ev.chat, m);
+  if (ev.dm) {
+    onTyping(id, ev.chat, false);
+    listener?.onMessage(id, ev.chat, m);
+  }
   recent.push({
     type: 'message',
     seq: ++seq,
@@ -298,6 +307,15 @@ const PHASES: Record<string, InboxPhase> = {
   UNKNOWN_ERROR: 'error',
 };
 
+/** Đang gõ thì Facebook báo đi báo lại, chỉ chuyển cho web mỗi vài giây một lần */
+function onTyping(account: string, chat: string, on: boolean): void {
+  const key = `${account}|${chat}`;
+  const last = typing.get(key);
+  if (on ? last?.on && Date.now() - last.at < inboxTiming.typingGap : !last?.on) return;
+  typing.set(key, { account, chat, on, seq: ++seq, at: Date.now() });
+  wake();
+}
+
 function onEvent(s: Session, ev: Record<string, unknown>): void {
   const id = s.id;
   switch (ev.event) {
@@ -307,6 +325,9 @@ function onEvent(s: Session, ev: Record<string, unknown>): void {
       break;
     case 'message':
       onIncoming(id, ev as unknown as Parameters<typeof onIncoming>[1]);
+      break;
+    case 'typing':
+      onTyping(id, String(ev.chat), Number(ev.ms) > 0);
       break;
     case 'error':
       recent.push({
@@ -617,6 +638,7 @@ async function wipe(id: string): Promise<void> {
   });
   states.delete(id);
   for (const [key, c] of changedAt) if (c.account === id) changedAt.delete(key);
+  for (const [key, t] of typing) if (t.account === id) typing.delete(key);
   bump(id);
 }
 
@@ -717,6 +739,37 @@ export async function inboxMedia(
   return res;
 }
 
+/**
+ * Ai đang hoạt động, theo từng nick đang nối. lastSeen = 0 là không rõ.
+ * Bản fbmsg cũ chưa có lệnh này, nick lỗi hay chậm thì coi như không biết.
+ */
+export async function inboxPresence(
+  account: string,
+  chat: string
+): Promise<{ online: Record<string, string[]>; lastSeen: number }> {
+  const online: Record<string, string[]> = {};
+  let lastSeen = 0;
+  const all = [...sessions].filter(([id]) => inboxReady(id));
+  await Promise.all(
+    all.map(async ([id, s]) => {
+      let timer: NodeJS.Timeout | undefined;
+      const res = await Promise.race([
+        call<{ online: string[]; lastSeen: number }>(s, 'presence', {
+          chat: id === account ? chat : '',
+        }).catch(() => null),
+        new Promise<null>((resolve) => {
+          timer = setTimeout(() => resolve(null), inboxTiming.presence);
+        }),
+      ]);
+      clearTimeout(timer);
+      if (!res) return;
+      online[id] = res.online;
+      if (id === account) lastSeen = res.lastSeen;
+    })
+  );
+  return { online, lastSeen };
+}
+
 export interface InboxEvents {
   boot: string;
   seq: number;
@@ -724,6 +777,8 @@ export interface InboxEvents {
   /** chat rỗng = trạng thái của nick thay đổi */
   changes: Array<{ account: string; chat: string }>;
   recent: RecentEvent[];
+  /** Ai vừa gõ (on) hoặc vừa dừng */
+  typing: Array<{ account: string; chat: string; on: boolean }>;
 }
 
 function collect(since: number, sameBoot: boolean): InboxEvents {
@@ -740,6 +795,11 @@ function collect(since: number, sameBoot: boolean): InboxEvents {
           .map(({ account, chat }) => ({ account, chat }))
       : on.map((r) => ({ account: r.id, chat: '' })),
     recent: sameBoot ? recent.filter((e) => e.seq > since) : [],
+    typing: sameBoot
+      ? [...typing.values()]
+          .filter((t) => t.seq > since)
+          .map(({ account, chat, on }) => ({ account, chat, on }))
+      : [],
   };
 }
 
@@ -751,7 +811,8 @@ export async function waitForInboxEvents(
 ): Promise<InboxEvents> {
   const sameBoot = clientBoot === boot;
   const now = collect(since, sameBoot);
-  if (!sameBoot || now.changes.length > 0 || now.recent.length > 0) return now;
+  const news = now.changes.length + now.recent.length + now.typing.length;
+  if (!sameBoot || news > 0) return now;
   await new Promise<void>((resolve) => {
     const done = () => {
       clearTimeout(hold);

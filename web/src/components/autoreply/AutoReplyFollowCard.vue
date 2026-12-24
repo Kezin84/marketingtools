@@ -204,7 +204,7 @@ const AFTER = [
         <li>Khách nhắn lại bất cứ câu gì là dừng ngay.</li>
         <li>Không hỏi lại khi khách đang chờ bạn trả lời, hoặc đã nhắn kiểu "cảm ơn", "ok", "không cần", "để sau".</li>
         <li>Chỉ hỏi người đã nhắn cho {{ who }} trong 7 ngày qua. Hỏi xong một đợt thì ít nhất 3 ngày sau mới có đợt mới.</li>
-        <li>Mỗi {{ who }} gửi cách nhau ít nhất 1 phút. {{ channel === 'telegram' ? 'Telegram' : 'Facebook' }} báo hạn chế thì {{ who }} tự nghỉ hỏi lại 24 giờ.</li>
+        <li>Mỗi {{ who }} gửi cách nhau ít nhất 1 phút. {{ channel === 'telegram' ? 'Telegram' : channel === 'zalo' ? 'Zalo' : 'Facebook' }} báo hạn chế thì {{ who }} tự nghỉ hỏi lại 24 giờ.</li>
       </ul>
     </div>
   </div>

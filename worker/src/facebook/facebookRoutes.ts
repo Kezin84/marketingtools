@@ -57,6 +57,7 @@ import {
   inboxChats,
   inboxMedia,
   inboxMessages,
+  inboxPresence,
   inboxReact,
   inboxRead,
   inboxRemove,
@@ -547,6 +548,10 @@ export function createFacebookRouter(): Router {
         void req.res?.once('close', fn)
       )
     )
+  );
+  router.get(
+    '/personal/inbox/presence',
+    handle((req) => inboxPresence(str(req.query.id), str(req.query.chat)))
   );
   router.get('/personal/inbox/chats', handle((req) => inboxChats(str(req.query.id))));
   router.get(

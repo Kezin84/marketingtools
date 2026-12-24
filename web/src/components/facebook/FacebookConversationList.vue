@@ -490,7 +490,12 @@ const errorRows = computed(() =>
       </div>
 
       <template v-for="{ key, c, r } in visible" :key="key">
-        <MessengerChatRow v-if="r" :row="r" />
+        <MessengerChatRow
+          v-if="r"
+          :row="r"
+          :online="messenger.isOnline(r.account, r.id)"
+          :typing="messenger.isTyping(r.account, r.id)"
+        />
         <div
           v-else-if="c"
           class="group relative flex items-center border-b border-slate-800/60 transition select-none"

@@ -7,19 +7,30 @@ import {
   removeZaloAccount,
 } from './zaloAccounts';
 import {
+  deleteZaloChat,
+  deleteZaloMessage,
+  flagZaloChat,
+  isZaloLocked,
+  lockZaloHidden,
   openZaloChat,
   reactZalo,
   readZalo,
   reconnectZalo,
   removeZaloMessage,
   sendZalo,
+  unlockZaloHidden,
   waitForZaloEvents,
   zaloChats,
   zaloContacts,
   zaloMessages,
+  zaloPresence,
+  type ZaloMute,
 } from './zaloChat';
+import { getZaloAutoReply, saveZaloAutoReply } from './zaloAutoReply';
 import { cancelZaloQr, startZaloQr, zaloQrStatus } from './zaloQr';
 
+const MUTES: ZaloMute[] = ['1h', '4h', '8am', 'forever', 'off'];
+const bool = (v: unknown): boolean | undefined => (typeof v === 'boolean' ? v : undefined);
 const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
 
 export function createZaloRouter(): Router {
@@ -73,6 +84,29 @@ export function createZaloRouter(): Router {
     handle((req) => removeZaloAccount(str(req.body?.id)))
   );
 
+  // Tự động trả lời
+  router.get(
+    '/auto-reply',
+    handle(() => getZaloAutoReply())
+  );
+  router.post(
+    '/auto-reply/settings',
+    handle((req) => saveZaloAutoReply(req.body?.settings))
+  );
+
+  /** Các lệnh lên một cuộc trò chuyện: đang ẩn thì phải kèm chìa khóa lấy được khi nhập đúng mã PIN */
+  const onChat = (fn: (req: Request) => unknown) =>
+    handle((req) => {
+      const { id, chat, key } = (req.method === 'GET' ? req.query : req.body || {}) as Record<
+        string,
+        unknown
+      >;
+      if (isZaloLocked(str(id), str(chat), str(key))) {
+        throw new Error('Cuộc trò chuyện này đang ẩn. Mở tab Ẩn và nhập mã PIN trước.');
+      }
+      return fn(req);
+    });
+
   // Tin nhắn
   router.get(
     '/chat/events',
@@ -87,11 +121,19 @@ export function createZaloRouter(): Router {
   );
   router.get(
     '/chat/chats',
-    handle((req) => zaloChats(str(req.query.id)))
+    handle((req) => zaloChats(str(req.query.id), str(req.query.key)))
+  );
+  router.post(
+    '/chat/unlock',
+    handle((req) => unlockZaloHidden(str(req.body?.id), str(req.body?.pin)))
+  );
+  router.post(
+    '/chat/lock',
+    handle((req) => lockZaloHidden(str(req.body?.key)))
   );
   router.get(
     '/chat/messages',
-    handle((req) =>
+    onChat((req) =>
       zaloMessages(
         str(req.query.id),
         str(req.query.chat),
@@ -101,12 +143,19 @@ export function createZaloRouter(): Router {
     )
   );
   router.get(
+    '/chat/presence',
+    handle((req) => {
+      const [id, chat, key] = [str(req.query.id), str(req.query.chat), str(req.query.key)];
+      return zaloPresence(id, isZaloLocked(id, chat, key) ? '' : chat);
+    })
+  );
+  router.get(
     '/chat/contacts',
     handle((req) => zaloContacts(str(req.query.id)))
   );
   router.post(
     '/chat/open',
-    handle((req) => openZaloChat(str(req.body?.id), str(req.body?.chat)))
+    onChat((req) => openZaloChat(str(req.body?.id), str(req.body?.chat)))
   );
   router.post(
     '/chat/reconnect',
@@ -114,7 +163,7 @@ export function createZaloRouter(): Router {
   );
   router.post(
     '/chat/send',
-    handle((req) => {
+    onChat((req) => {
       const file = req.body?.file;
       return sendZalo(str(req.body?.id), {
         chat: str(req.body?.chat),
@@ -134,13 +183,13 @@ export function createZaloRouter(): Router {
   );
   router.post(
     '/chat/react',
-    handle((req) =>
+    onChat((req) =>
       reactZalo(str(req.body?.id), str(req.body?.chat), str(req.body?.message), str(req.body?.emoji))
     )
   );
   router.post(
     '/chat/remove',
-    handle((req) =>
+    onChat((req) =>
       removeZaloMessage(
         str(req.body?.id),
         str(req.body?.chat),
@@ -150,8 +199,28 @@ export function createZaloRouter(): Router {
     )
   );
   router.post(
+    '/chat/delete-message',
+    onChat((req) => deleteZaloMessage(str(req.body?.id), str(req.body?.chat), str(req.body?.message)))
+  );
+  router.post(
+    '/chat/delete-chat',
+    onChat((req) => deleteZaloChat(str(req.body?.id), str(req.body?.chat)))
+  );
+  router.post(
+    '/chat/flag',
+    onChat((req) =>
+      flagZaloChat(str(req.body?.id), str(req.body?.chat), {
+        pinned: bool(req.body?.pinned),
+        hidden: bool(req.body?.hidden),
+        blocked: bool(req.body?.blocked),
+        unread: bool(req.body?.unread),
+        mute: MUTES.find((m) => m === req.body?.mute),
+      })
+    )
+  );
+  router.post(
     '/chat/read',
-    handle((req) => readZalo(str(req.body?.id), str(req.body?.chat), req.body?.seen === true))
+    onChat((req) => readZalo(str(req.body?.id), str(req.body?.chat), req.body?.seen === true))
   );
   return router;
 }

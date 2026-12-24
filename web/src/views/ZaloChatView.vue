@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   CheckCheck,
   Loader2,
+  Lock,
   MessageCircle,
   RotateCcw,
   Search,
@@ -14,13 +15,16 @@ import AccountPicture from '@/components/facebook/FacebookAvatar.vue';
 import ChatPane from '@/components/facebook/MessengerChat.vue';
 import ChatRow from '@/components/facebook/MessengerChatRow.vue';
 import PaneResizer from '@/components/layout/PaneResizer.vue';
+import ZaloChatMenu from '@/components/zalo/ZaloChatMenu.vue';
 import ZaloContactPicker from '@/components/zalo/ZaloContactPicker.vue';
+import ZaloHiddenGate from '@/components/zalo/ZaloHiddenGate.vue';
 import { useConfirmStore } from '@/stores/confirm';
 import { LAYOUT_DEFAULTS, useLayoutStore } from '@/stores/layout';
 import { useToastStore } from '@/stores/toast';
 import { useZaloStore } from '@/stores/zalo';
 import { useZaloChatStore } from '@/stores/zaloChat';
 import { messengerPreview } from '@/utils/messengerApi';
+import type { PersonalChatRow } from '@/utils/personalChat';
 
 const zalo = useZaloStore();
 const chat = useZaloChatStore();
@@ -35,11 +39,13 @@ const TABS = [
   { id: 'unread', label: 'Chưa đọc' },
   { id: 'dm', label: 'Riêng' },
   { id: 'group', label: 'Nhóm' },
+  { id: 'hidden', label: 'Ẩn' },
 ] as const;
 const tab = ref<(typeof TABS)[number]['id']>('all');
 const search = ref('');
 const picking = ref(false);
 const markingAll = ref(false);
+const menu = ref<InstanceType<typeof ZaloChatMenu> | null>(null);
 
 const nicks = computed(() =>
   chat.enabledIds.map((id) => ({
@@ -62,10 +68,41 @@ const normalize = (s: string): string =>
     .replace(/đ/gi, 'd')
     .toLowerCase();
 
-const inNick = computed(() =>
+const ofNick = computed(() =>
   chat.rows.filter((r) => chat.selectedAccount === 'all' || r.account === chat.selectedAccount)
 );
+/** Tab Ẩn chỉ hiện của nick đã nhập đúng mã PIN, các tab khác không bao giờ hiện trò chuyện ẩn */
+const inNick = computed(() =>
+  tab.value === 'hidden'
+    ? ofNick.value.filter((r) => r.hidden && chat.isUnlocked(r.account))
+    : ofNick.value.filter((r) => !r.hidden)
+);
+const hiddenNicks = computed(() =>
+  nicks.value.filter(
+    (n) =>
+      (chat.selectedAccount === 'all' || n.id === chat.selectedAccount) &&
+      (chat.hasHidden(n.id) || chat.isUnlocked(n.id))
+  )
+);
+const allLocked = computed(() => !hiddenNicks.value.some((n) => chat.isUnlocked(n.id)));
+
+// Như app Zalo: rời khỏi mục ẩn, hoặc bỏ đó không dùng, là khóa lại
+watch(tab, (now, before) => {
+  if (before === 'hidden' && now !== 'hidden') chat.lock();
+});
+const IDLE_LOCK_MS = 10 * 60_000;
+const ACTIVITY = ['pointerdown', 'keydown', 'wheel', 'touchmove'] as const;
+let lastUsed = Date.now();
+let idleTimer = 0;
+const touch = (): void => {
+  lastUsed = Date.now();
+};
+function lockIfIdle(): void {
+  if (Date.now() - lastUsed > IDLE_LOCK_MS) chat.lock();
+}
 const unread = computed(() => inNick.value.filter((r) => r.unread > 0));
+/** Số trên tab Chưa đọc, không tính trò chuyện ẩn */
+const unreadTab = computed(() => ofNick.value.filter((r) => !r.hidden && r.unread > 0).length);
 const visible = computed(() => {
   const q = normalize(search.value.trim());
   return inNick.value.filter((r) => {
@@ -75,6 +112,10 @@ const visible = computed(() => {
     return !q || normalize(`${r.name} ${messengerPreview(r.last)}`).includes(q);
   });
 });
+
+function openMenu(row: PersonalChatRow, x: number, y: number): void {
+  menu.value?.open(row, x, y);
+}
 
 async function markAllRead(): Promise<void> {
   const rows = unread.value;
@@ -113,8 +154,20 @@ watch(
   { immediate: true }
 );
 
-onMounted(() => chat.setViewing(true));
-onBeforeUnmount(() => chat.setViewing(false));
+onMounted(() => {
+  chat.setViewing(true);
+  for (const e of ACTIVITY) window.addEventListener(e, touch, { passive: true, capture: true });
+  // Máy vừa ngủ dậy thì khóa ngay khi mở lại trang, không chờ tới nhịp sau
+  document.addEventListener('visibilitychange', lockIfIdle);
+  idleTimer = window.setInterval(lockIfIdle, 15_000);
+});
+onBeforeUnmount(() => {
+  chat.lock();
+  chat.setViewing(false);
+  for (const e of ACTIVITY) window.removeEventListener(e, touch, { capture: true });
+  document.removeEventListener('visibilitychange', lockIfIdle);
+  window.clearInterval(idleTimer);
+});
 
 const primaryBtn =
   'inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-500';
@@ -251,11 +304,12 @@ const primaryBtn =
               "
               @click="tab = t.id"
             >
+              <Lock v-if="t.id === 'hidden'" class="h-3 w-3 shrink-0" />
               {{ t.label }}
               <span
-                v-if="t.id === 'unread' && unread.length"
+                v-if="t.id === 'unread' && unreadTab"
                 class="rounded-full bg-red-500 px-1.5 text-[10px] text-white"
-                >{{ unread.length > 99 ? '99+' : unread.length }}</span
+                >{{ unreadTab > 99 ? '99+' : unreadTab }}</span
               >
             </button>
           </div>
@@ -299,21 +353,35 @@ const primaryBtn =
             <Loader2 class="h-3.5 w-3.5 animate-spin text-sky-400" /> Đang kết nối với Zalo...
           </p>
 
+          <ZaloHiddenGate v-if="tab === 'hidden' && hiddenNicks.length" :nicks="hiddenNicks" />
+
           <ChatRow
             v-for="r in visible"
             :key="`${r.account}|${r.id}`"
             :row="r"
             platform="zalo"
             :hide-nick="nicks.length === 1"
+            :online="chat.isOnline(r.account, r.id)"
+            :typing="chat.isTyping(r.account, r.id)"
+            @menu="openMenu"
           />
           <p
-            v-if="visible.length === 0 && !connecting"
+            v-if="tab === 'hidden' && hiddenNicks.length === 0"
+            class="px-6 py-10 text-center text-xs text-slate-400"
+          >
+            Chưa ẩn cuộc trò chuyện nào. Bấm chuột phải hoặc nhấn giữ một cuộc trò chuyện rồi chọn
+            Ẩn trò chuyện.
+          </p>
+          <p
+            v-else-if="visible.length === 0 && !connecting && !(tab === 'hidden' && allLocked)"
             class="px-6 py-10 text-center text-xs text-slate-400"
           >
             {{
               inNick.length
                 ? 'Không có cuộc trò chuyện nào khớp.'
-                : 'Chưa có tin nhắn. Tin mới sẽ hiện ở đây, hoặc bấm nút bút chì để nhắn trước.'
+                : tab === 'hidden'
+                  ? 'Các cuộc trò chuyện ẩn chưa có tin nào trên TeleHub. Tin mới sẽ hiện ở đây.'
+                  : 'Chưa có tin nhắn. Tin mới sẽ hiện ở đây, hoặc bấm nút bút chì để nhắn trước.'
             }}
           </p>
         </div>
@@ -327,10 +395,16 @@ const primaryBtn =
       tooltip="Kéo đổi rộng danh sách hội thoại · Nhấn đúp để mặc định"
     />
     <div class="min-h-0 min-w-0 flex-1 lg:flex" :class="chat.active ? 'flex' : 'hidden'">
-      <ChatPane platform="zalo" />
+      <ChatPane
+        platform="zalo"
+        :activity="chat.activity.text"
+        :online="chat.activity.on"
+        @menu="openMenu"
+      />
     </div>
   </div>
 
+  <ZaloChatMenu ref="menu" />
   <ZaloContactPicker
     v-if="picking"
     :nicks="readyNicks"

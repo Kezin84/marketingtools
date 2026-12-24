@@ -8,6 +8,7 @@ import {
   type ChannelMessage,
   type IncomingDm,
 } from '../autoReply/engine';
+import { registerChatSwitch } from '../autoReply/chatSwitch';
 import { aiIncoming, aiOutgoing, aiWants, registerAiChannel } from '../ai/aiReply';
 import { env } from '../config/env';
 import { getDb, isQuotaError, markFirestoreQuotaExceeded } from '../db/firebase';
@@ -72,6 +73,8 @@ const engine = createAutoReplyEngine({
   pushTarget: (accountId, _chatId, key) => ({ conversationId: key, accountId }),
   isBlocked: (error) => /PEER_FLOOD|FLOOD/i.test(error),
 });
+
+registerChatSwitch('telegram', engine);
 
 export const loadAutoReplyFromDisk = engine.load;
 export const applyAutoReplySettings = engine.applySettings;

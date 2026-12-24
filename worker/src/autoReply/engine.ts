@@ -150,6 +150,22 @@ export interface PeerAutoReplyState {
   lastFollowAt?: number;
   /** Lúc gửi tin hỏi lại đầu tiên của đợt gần nhất */
   followSeqAt?: number;
+  /** Tắt riêng cho khách này */
+  off?: boolean;
+  /** Lần cuối bật lại bằng tay, các lần nghỉ trước đó hết hiệu lực */
+  resumedAt?: number;
+}
+
+/** Tự động trả lời đang thế nào với một khách */
+export interface ChatAutoState {
+  /** Nick đang bật */
+  account: boolean;
+  /** Khách này không bị tắt riêng */
+  chat: boolean;
+  /** Menu và câu hỏi hàng đang nghỉ tới lúc này, 0 = không nghỉ */
+  pausedUntil: number;
+  /** Cài đặt của nick làm khách này bị bỏ qua */
+  skip: '' | 'excluded' | 'archived';
 }
 
 interface FollowProgress {
@@ -512,10 +528,14 @@ function leavesCustomerWaiting(job: PendingAutoReplyJob): boolean {
   );
 }
 
-function isMenuPaused(state: PeerAutoReplyState, rule: AutoReplyRuleConfig, now: number): boolean {
+/** Menu nghỉ tới lúc nào vì chủ nick vừa rep hoặc khách xin gặp người thật, 0 = không nghỉ */
+function menuPausedUntil(state: PeerAutoReplyState, rule: AutoReplyRuleConfig, now: number): number {
   const since = Math.max(state.lastManualAt || 0, state.humanRequestedAt || 0);
-  return since > 0 && now - since < rule.menuPauseHours * 3600_000;
+  const until = since + rule.menuPauseHours * 3600_000;
+  return since > (state.resumedAt || 0) && until > now ? until : 0;
 }
+const isMenuPaused = (state: PeerAutoReplyState, rule: AutoReplyRuleConfig, now: number): boolean =>
+  menuPausedUntil(state, rule, now) > 0;
 
 function renderRootMenu(rule: AutoReplyRuleConfig): string {
   const intro = hasHtmlContent(rule.menuIntro) ? rule.menuIntro : '';
@@ -729,6 +749,23 @@ export function createAutoReplyEngine(channel: AutoReplyChannel) {
     return accRule;
   }
 
+  /** Khách bị tắt riêng thì coi như nick đang tắt */
+  function ruleFor(accountId: string, key: string): AutoReplyRuleConfig {
+    const rule = getEffectiveRuleForAccount(accountId);
+    return peerStates.get(key)?.off ? { ...rule, enabled: false } : rule;
+  }
+
+  /** Bỏ tin đang chờ gửi */
+  function dropPending(key: string): PendingAutoReplyJob | undefined {
+    const job = pendingJobs.get(key);
+    if (!job) return undefined;
+    job.cancelled = true;
+    if (job.typingTimer) clearTimeout(job.typingTimer);
+    clearTimeout(job.sendTimer);
+    pendingJobs.delete(key);
+    return job;
+  }
+
   /** Sửa thẳng trạng thái của khách trong RAM rồi hẹn ghi xuống ổ cứng */
   function updatePeerState(key: string, patch: Partial<PeerAutoReplyState>): PeerAutoReplyState {
     const next = { ...(peerStates.get(key) || emptyPeerState()), ...patch };
@@ -764,10 +801,7 @@ export function createAutoReplyEngine(channel: AutoReplyChannel) {
 
     const pending = pendingJobs.get(key);
     if (pending && (pending.cancelIfManualReply || isMenuKind(pending.kind) || pending.kind === 'follow')) {
-      pending.cancelled = true;
-      if (pending.typingTimer) clearTimeout(pending.typingTimer);
-      clearTimeout(pending.sendTimer);
-      pendingJobs.delete(key);
+      dropPending(key);
 
       const accountNick = channel.nick(accountId);
       pushActivity({
@@ -814,7 +848,7 @@ export function createAutoReplyEngine(channel: AutoReplyChannel) {
 
   /** Mình vừa nhắn xong và đang tới lượt khách: bắt đầu đếm giờ */
   function armFollow(accountId: string, key: string): void {
-    const rule = getEffectiveRuleForAccount(accountId);
+    const rule = ruleFor(accountId, key);
     const state = peerStates.get(key);
     const now = Date.now();
     if (
@@ -853,7 +887,7 @@ export function createAutoReplyEngine(channel: AutoReplyChannel) {
         const splitAt = key.indexOf('__');
         const accountId = key.slice(0, splitAt);
         const chatId = key.slice(splitAt + 2);
-        const rule = getEffectiveRuleForAccount(accountId);
+        const rule = ruleFor(accountId, key);
         const step = follow && rule.followSteps[follow.step];
         const now = Date.now();
 
@@ -969,7 +1003,7 @@ export function createAutoReplyEngine(channel: AutoReplyChannel) {
         const splitAt = key.indexOf('__');
         const accountId = key.slice(0, splitAt);
         const chatId = key.slice(splitAt + 2);
-        const rule = getEffectiveRuleForAccount(accountId);
+        const rule = ruleFor(accountId, key);
         const now = Date.now();
 
         if (
@@ -1059,18 +1093,12 @@ export function createAutoReplyEngine(channel: AutoReplyChannel) {
 
     // Khách nhắn lại rồi thì thôi hỏi, kể cả khi tin hỏi đang chờ gửi
     clearFollow(key);
-    const queued = pendingJobs.get(key);
-    if (queued?.kind === 'follow') {
-      queued.cancelled = true;
-      if (queued.typingTimer) clearTimeout(queued.typingTimer);
-      clearTimeout(queued.sendTimer);
-      pendingJobs.delete(key);
-    }
+    if (pendingJobs.get(key)?.kind === 'follow') dropPending(key);
 
     // Ignore very old catch-up messages on reconnect
     if (now - msg.at > channel.maxAgeMs(accountId)) return;
 
-    const rule = getEffectiveRuleForAccount(accountId);
+    const rule = ruleFor(accountId, key);
     if (!rule.enabled) {
       // Still track lastIncomingAt silently so returning-customer math stays accurate when enabled later
       const st = peerStates.get(key);
@@ -1457,8 +1485,9 @@ export function createAutoReplyEngine(channel: AutoReplyChannel) {
       for (let i = 0; i < job.parts.length; i++) {
         if (i > 0) {
           await new Promise((resolve) => setTimeout(resolve, MULTI_PART_GAP_MS));
-          // Chủ nick vừa rep tay giữa hai tin thì thôi phần còn lại
-          if ((peerStates.get(key)?.lastManualAt || 0) >= startedAt) break;
+          // Chủ nick vừa rep tay hoặc vừa tắt giữa hai tin thì thôi phần còn lại
+          const st = peerStates.get(key);
+          if (st?.off || (st?.lastManualAt || 0) >= startedAt) break;
         }
         const isLast = i === job.parts.length - 1;
         const buttons = isLast && channel.hasButtons?.(accountId) ? job.buttons : [];
@@ -1525,7 +1554,7 @@ export function createAutoReplyEngine(channel: AutoReplyChannel) {
     const key = `${accountId}__${chatId}`;
     const now = Date.now();
     if (now - msg.at > channel.maxAgeMs(accountId)) return null;
-    const rule = getEffectiveRuleForAccount(accountId);
+    const rule = ruleFor(accountId, key);
     if (!rule.enabled) return null;
     const who = await msg.describe(rule);
     if (!who || isExcluded(rule, chatId, who.username, who.peerName)) return null;
@@ -1539,13 +1568,7 @@ export function createAutoReplyEngine(channel: AutoReplyChannel) {
 
     clearFollow(key);
     clearWaiting(key);
-    const queued = pendingJobs.get(key);
-    if (queued) {
-      queued.cancelled = true;
-      if (queued.typingTimer) clearTimeout(queued.typingTimer);
-      clearTimeout(queued.sendTimer);
-      pendingJobs.delete(key);
-    }
+    dropPending(key);
     updatePeerState(key, {
       lastIncomingAt: now,
       lastOutgoingAt: now,
@@ -1561,9 +1584,39 @@ export function createAutoReplyEngine(channel: AutoReplyChannel) {
     if (at > (peerStates.get(key)?.lastManualAt || 0)) updatePeerState(key, { lastManualAt: at });
   }
 
+  function chatState(accountId: string, chatId: string): ChatAutoState {
+    const rule = getEffectiveRuleForAccount(accountId);
+    const st = peerStates.get(`${accountId}__${chatId}`) || emptyPeerState();
+    return {
+      account: rule.enabled,
+      chat: !st.off,
+      pausedUntil: rule.menuEnabled || rule.askEnabled ? menuPausedUntil(st, rule, Date.now()) : 0,
+      skip: isExcluded(rule, chatId, st.username, st.peerName)
+        ? 'excluded'
+        : rule.skipArchived && channel.isArchived(accountId, chatId)
+          ? 'archived'
+          : '',
+    };
+  }
+
+  /** Bật, tắt cho riêng một khách. Bật lại thì menu cũng hết nghỉ. */
+  function setChat(accountId: string, chatId: string, on: boolean): void {
+    const key = `${accountId}__${chatId}`;
+    if (on) {
+      updatePeerState(key, { off: undefined, resumedAt: Date.now() });
+      return;
+    }
+    updatePeerState(key, { off: true });
+    dropPending(key);
+    clearWaiting(key);
+    clearFollow(key);
+  }
+
   return {
     load,
     stop,
+    chatState,
+    setChat,
     applySettings,
     snapshot,
     incoming,
@@ -1574,6 +1627,7 @@ export function createAutoReplyEngine(channel: AutoReplyChannel) {
     checkWaitingCustomers,
     isEnabled: (accountId: string): boolean => getEffectiveRuleForAccount(accountId).enabled,
     knows: (accountId: string, chatId: string): boolean => peerStates.has(`${accountId}__${chatId}`),
+    isArchived: channel.isArchived,
     /** Có tin tự động đang chờ gửi cho khách này */
     isBusy: (accountId: string, chatId: string): boolean =>
       pendingJobs.has(`${accountId}__${chatId}`),

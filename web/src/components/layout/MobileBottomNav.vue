@@ -91,6 +91,7 @@ const facebookNavItems = computed(() => [
 
 const zaloNavItems = computed(() => [
   { to: '/zalo/chat', label: 'Tin nhắn', icon: Inbox, badge: zaloChat.unreadCount },
+  { to: '/zalo/auto-reply', label: 'Tự rep', icon: MessageSquareHeart, badge: 0 },
   { to: '/zalo/ai', label: 'Phản hồi AI', icon: Bot, badge: aiReply.draftCount('zalo') },
   { to: '/zalo', label: 'Nick Zalo', icon: UserRound, badge: 0 },
 ]);
@@ -424,7 +425,7 @@ function getRowBadge(accountId: string): { value: number; colorClass: string } |
     <div class="px-2 pt-1.5">
       <PlatformTabs />
     </div>
-    <div v-if="onZalo" class="grid h-15 grid-cols-3 items-center px-1">
+    <div v-if="onZalo" class="grid h-15 grid-cols-4 items-center px-1">
       <RouterLink
         v-for="item in zaloNavItems"
         :key="item.to"

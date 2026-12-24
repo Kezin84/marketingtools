@@ -181,6 +181,13 @@ const zaloSections = computed<NavSection[]>(() => [
         badgeTone: 'alert',
       },
       {
+        to: '/zalo/auto-reply',
+        label: 'Tự động trả lời',
+        icon: MessageSquareHeart,
+        badge: null,
+        badgeTone: 'muted',
+      },
+      {
         to: '/zalo/ai',
         label: 'Phản hồi AI',
         icon: Bot,

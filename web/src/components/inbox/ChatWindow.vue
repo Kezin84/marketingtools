@@ -57,6 +57,7 @@ import {
   Zap,
 } from 'lucide-vue-next';
 import AppleEmoji from '@/components/common/AppleEmoji.vue';
+import ChatAutoBar from '@/components/common/ChatAutoBar.vue';
 import ChatTypeIcon from '@/components/common/ChatTypeIcon.vue';
 import ImageEditModal from '@/components/common/ImageEditModal.vue';
 import TelegramAvatar from '@/components/common/TelegramAvatar.vue';
@@ -79,6 +80,7 @@ import { useConfirmStore } from '@/stores/confirm';
 import { useCrmStore } from '@/stores/crm';
 import { useInboxStore } from '@/stores/inbox';
 import { useLayoutStore } from '@/stores/layout';
+import { useTelegramPresenceStore } from '@/stores/telegramPresence';
 import { useToastStore } from '@/stores/toast';
 import type {
   ConversationDoc,
@@ -103,6 +105,7 @@ const authStore = useAuthStore();
 const confirmModal = useConfirmStore();
 const layoutStore = useLayoutStore();
 const toast = useToastStore();
+const presence = useTelegramPresenceStore();
 
 const scrollContainerRef = ref<HTMLDivElement | null>(null);
 const fileInputRef = ref<HTMLInputElement | null>(null);
@@ -2456,13 +2459,18 @@ async function deleteOrLeaveActiveChat() {
                 </span>
               </div>
               <p class="truncate text-[11px] text-slate-400">
-                {{
+                <span
+                  v-if="presence.activity.text"
+                  :class="presence.activity.on ? 'text-emerald-400' : ''"
+                  >{{ presence.activity.text }}</span
+                >
+                <template v-else>{{
                   isSavedMessagesChat
                     ? 'Tin tự lưu của nick này'
                     : conv.chatType === 'private'
                       ? 'Tin nhắn riêng (DM)'
                       : `Nhóm (${conv.chatType})`
-                }}
+                }}</template>
                 <span v-if="conv.chatUsername && !isSavedMessagesChat"> · @{{ conv.chatUsername }}</span>
                 <span v-if="conv.note" class="ml-1.5 inline-flex items-center gap-1 text-amber-300">
                   · <StickyNote class="inline h-3 w-3 shrink-0" /> {{ conv.note }}
@@ -2623,7 +2631,7 @@ async function deleteOrLeaveActiveChat() {
           </div>
         </div>
 
-        <!-- Desktop Header Controls (unchanged) -->
+        <!-- Màn hẹp thì chỉ hiện biểu tượng để còn chỗ cho tên khách, ghim và lưu trữ nằm trong nút ⋮ -->
         <div class="hidden items-center gap-1.5 lg:flex">
           <button
             type="button"
@@ -2639,11 +2647,11 @@ async function deleteOrLeaveActiveChat() {
           >
             <BellOff v-if="conv.muted" class="h-3.5 w-3.5" />
             <Bell v-else class="h-3.5 w-3.5" />
-            <span>{{ conv.muted ? 'Đã tắt TB' : 'Tắt TB' }}</span>
+            <span class="hidden 2xl:inline">{{ conv.muted ? 'Đã tắt TB' : 'Tắt TB' }}</span>
           </button>
           <button
             type="button"
-            class="rounded-lg border border-slate-700/80 p-1.5 text-slate-300 hover:bg-slate-800 hover:text-sky-300 disabled:opacity-50"
+            class="hidden rounded-lg border border-slate-700/80 p-1.5 text-slate-300 hover:bg-slate-800 hover:text-sky-300 disabled:opacity-50 2xl:block"
             :title="conv.pinned ? 'Bỏ ghim trên Telegram' : 'Ghim lên đầu trên Telegram'"
             :disabled="togglingMeta"
             @click="togglePin"
@@ -2653,7 +2661,7 @@ async function deleteOrLeaveActiveChat() {
           </button>
           <button
             type="button"
-            class="rounded-lg border border-slate-700/80 p-1.5 text-slate-300 hover:bg-slate-800 hover:text-amber-300 disabled:opacity-50"
+            class="hidden rounded-lg border border-slate-700/80 p-1.5 text-slate-300 hover:bg-slate-800 hover:text-amber-300 disabled:opacity-50 2xl:block"
             :title="conv.archived ? 'Đưa ra ngoài (Unarchive)' : 'Chuyển vào Archive trên Telegram'"
             :disabled="togglingMeta"
             @click="toggleArchive"
@@ -2673,7 +2681,7 @@ async function deleteOrLeaveActiveChat() {
             @click="showCrmPanel = !showCrmPanel"
           >
             <Tag class="h-3.5 w-3.5" />
-            <span>CRM</span>
+            <span class="hidden 2xl:inline">CRM</span>
             <span
               v-if="activeCrmTags.length > 0"
               class="rounded-full bg-sky-500/30 px-1.5 text-[10px] font-bold"
@@ -2695,7 +2703,7 @@ async function deleteOrLeaveActiveChat() {
             @click="showReminderModal = true"
           >
             <AlarmClock class="h-3.5 w-3.5" :class="activeConvDueCount > 0 ? 'animate-pulse text-rose-400' : ''" />
-            <span>Hẹn nhắc</span>
+            <span class="hidden 2xl:inline">Hẹn nhắc</span>
             <span
               v-if="activeConvReminders.length > 0"
               class="rounded-full px-1.5 text-[10px] font-bold"
@@ -2707,11 +2715,12 @@ async function deleteOrLeaveActiveChat() {
           <button
             type="button"
             class="flex items-center gap-1.5 rounded-lg border border-slate-700/80 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+            title="Làm mới tin nhắn"
             :disabled="loadingHistory"
             @click="refreshHistory"
           >
             <RefreshCw class="h-3.5 w-3.5" :class="loadingHistory ? 'animate-spin' : ''" />
-            <span>Làm mới</span>
+            <span class="hidden 2xl:inline">Làm mới</span>
           </button>
           <button
             type="button"
@@ -2752,6 +2761,27 @@ async function deleteOrLeaveActiveChat() {
                 <User v-if="conv.chatType === 'private'" class="h-4 w-4 text-sky-400" />
                 <Info v-else class="h-4 w-4 text-sky-400" />
                 <span>{{ conv.chatType === 'private' ? 'Xem hồ sơ người dùng' : 'Thông tin nhóm / kênh' }}</span>
+              </button>
+
+              <button
+                type="button"
+                class="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-slate-100 transition hover:bg-slate-800 disabled:opacity-50 2xl:hidden"
+                :disabled="togglingMeta"
+                @click="desktopHeaderMenuOpen = false; togglePin()"
+              >
+                <PinOff v-if="conv.pinned" class="h-4 w-4 text-sky-400" />
+                <Pin v-else class="h-4 w-4 text-sky-400" />
+                <span>{{ conv.pinned ? 'Bỏ ghim hội thoại' : 'Ghim lên đầu' }}</span>
+              </button>
+              <button
+                type="button"
+                class="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-slate-100 transition hover:bg-slate-800 disabled:opacity-50 2xl:hidden"
+                :disabled="togglingMeta"
+                @click="desktopHeaderMenuOpen = false; toggleArchive()"
+              >
+                <ArchiveRestore v-if="conv.archived" class="h-4 w-4 text-amber-300" />
+                <Archive v-else class="h-4 w-4 text-amber-300" />
+                <span>{{ conv.archived ? 'Đưa ra ngoài (Unarchive)' : 'Chuyển vào Archive' }}</span>
               </button>
 
               <button
@@ -2826,6 +2856,16 @@ async function deleteOrLeaveActiveChat() {
           </div>
         </div>
       </header>
+
+      <ChatAutoBar
+        v-if="conv.chatType === 'private' && !isSavedMessagesChat && !selectionMode"
+        platform="telegram"
+        :account="conv.accountId"
+        :chat="conv.chatId"
+        :name="conv.chatTitle"
+        :nick="activeAccountNick"
+        :last-message="inboxStore.messages.at(-1)?.id"
+      />
 
       <div
         v-if="isViewingHidden"

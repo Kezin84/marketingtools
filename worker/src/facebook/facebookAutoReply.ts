@@ -1,15 +1,23 @@
-import crypto from 'node:crypto';
-import fs from 'node:fs';
 import path from 'node:path';
 import {
   createAutoReplyEngine,
   type AutoReplySnapshot,
   type ChannelMessage,
-  type IsAutoMessage,
   type MsgId,
   type OutgoingPart,
   type PeerAutoReplyState,
 } from '../autoReply/engine';
+import {
+  createNickGuard,
+  createSerial,
+  escapeHtml,
+  matchAuto,
+  readEncrypted,
+  sendParts,
+  wait,
+  writeEncrypted,
+} from '../autoReply/plainSend';
+import { registerChatSwitch } from '../autoReply/chatSwitch';
 import {
   aiHasDraft,
   aiIncoming,
@@ -19,9 +27,7 @@ import {
   type AiLine,
 } from '../ai/aiReply';
 import { env } from '../config/env';
-import { applyVariables } from '../telegram/formatHelper';
-import { decryptJson, encryptJson, type EncryptedBlob } from '../crypto/vault';
-import type { AutoReplySettingsDoc, MediaAttachment } from '../types';
+import type { AutoReplySettingsDoc } from '../types';
 import { getPersonalRecord, listPersonalRecords } from './facebookPersonalStore';
 import {
   flagsOf,
@@ -60,31 +66,15 @@ export const autoReplyTiming = {
   nickGap: 4_000,
   nickPause: 30 * 60_000,
 };
-export const NICK_LIMITS = { hour: 20, day: 100, strikes: 3 };
-const HOUR = 3600_000;
-const DAY = 24 * HOUR;
+export { NICK_LIMITS } from '../autoReply/plainSend';
 /** Facebook chỉ cho Trang nhắn trong 24 giờ từ tin cuối của khách, chừa sẵn ít phút cho chắc */
-const PAGE_WINDOW_MS = DAY - 15 * 60_000;
-const MAX_TEXT = 2000;
-/** Tin ảnh không có chữ để đối chiếu, nên so theo giờ gửi */
-const FILE_MATCH_MS = 90_000;
+const PAGE_WINDOW_MS = 24 * 3600_000 - 15 * 60_000;
 
 const settingsFile = path.join(env.dataDir, 'facebook-auto-reply.enc');
 const stateFile = path.join(env.dataDir, 'facebook-auto-reply-state.enc');
 interface SavedState {
   peers: Record<string, PeerAutoReplyState>;
   sends: Record<string, number[]>;
-}
-
-function readEncrypted<T>(file: string): T | null {
-  if (!fs.existsSync(file)) return null;
-  return decryptJson<T>(JSON.parse(fs.readFileSync(file, 'utf8')) as EncryptedBlob);
-}
-
-function writeEncrypted(file: string, value: unknown): void {
-  const tmp = `${file}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(encryptJson(value)), { encoding: 'utf8', mode: 0o600 });
-  fs.renameSync(tmp, file);
 }
 
 const isPage = (accountId: string): boolean => accountId.startsWith('page:');
@@ -94,91 +84,8 @@ function splitPageChat(chatId: string): { conversationId: string; customerId: st
   const at = chatId.lastIndexOf(':');
   return { conversationId: chatId.slice(0, at), customerId: chatId.slice(at + 1) };
 }
-const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
-
-/** Messenger không có chữ đậm, nghiêng: bỏ hết thẻ, đường dẫn thì ghi ra cạnh chữ */
-export function htmlToPlain(html: string): string {
-  const decode = (s: string): string =>
-    s
-      .replace(/&nbsp;/g, ' ')
-      .replace(/&quot;/g, '"')
-      .replace(/&#(\d+);/g, (_, n: string) => String.fromCodePoint(Math.min(Number(n), 0x10ffff)))
-      .replace(/&lt;/g, '<')
-      .replace(/&gt;/g, '>')
-      .replace(/&amp;/g, '&');
-  const strip = (s: string): string => s.replace(/<[^>]+>/g, '');
-  return decode(
-    strip(
-      html
-        .replace(/\r\n/g, '\n')
-        .replace(/<br\s*\/?>/gi, '\n')
-        .replace(/<a\s[^>]*?href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi, (_, url: string, inner: string) => {
-          const label = strip(inner).trim();
-          return !label || label === url ? url : `${label} (${url})`;
-        })
-    )
-  ).trim();
-}
-
-export function splitText(text: string, max = MAX_TEXT): string[] {
-  const parts: string[] = [];
-  let rest = text.trim();
-  while (rest.length > max) {
-    const head = rest.slice(0, max);
-    const at = [head.lastIndexOf('\n'), head.lastIndexOf(' ')].find((i) => i > max / 2) ?? max;
-    parts.push(rest.slice(0, at).trim());
-    rest = rest.slice(at).trim();
-  }
-  if (rest) parts.push(rest);
-  return parts;
-}
-
-const textMark = (text: string): string =>
-  `t:${crypto.createHash('sha256').update(text.replace(/\s+/g, ' ').trim()).digest('base64url').slice(0, 12)}`;
-
-/** Nhận ra tin máy tự gửi: theo mã, theo nội dung, tin chỉ có ảnh thì theo giờ gửi */
-const matchAuto =
-  (m: { id: string; text: string; at: number }): IsAutoMessage =>
-  (ids) =>
-    ids.includes(m.id) ||
-    (m.text.trim()
-      ? ids.includes(textMark(m.text))
-      : ids.some(
-          (x) =>
-            typeof x === 'string' &&
-            x.startsWith('f:') &&
-            Math.abs(Number(x.slice(2)) - m.at) < FILE_MATCH_MS
-        ));
-
-const toUpload = (a: MediaAttachment): UploadedFile => ({
-  filename: a.filename,
-  mimeType: a.mimeType,
-  name: a.originalName || a.filename,
-});
-
-/** Gửi ảnh trước, chữ sau để nút bấm nằm dưới cùng. Ghi dấu trước khi gửi, lỡ mất mạng vẫn nhận ra tin của mình. */
-async function sendParts(
-  part: OutgoingPart,
-  onSent: (ids: MsgId[]) => void,
-  send: {
-    file: (file: UploadedFile) => Promise<string>;
-    text: (text: string, buttons: string[]) => Promise<string>;
-  }
-): Promise<void> {
-  for (const a of part.attachments) {
-    try {
-      onSent([await send.file(toUpload(a))]);
-    } finally {
-      onSent([`f:${Date.now()}`]);
-    }
-  }
-  // {date} và {time} chèn từ ô soạn
-  const texts = splitText(htmlToPlain(applyVariables(part.html)));
-  for (const [i, text] of texts.entries()) {
-    onSent([textMark(text)]);
-    onSent([await send.text(text, i === texts.length - 1 ? part.buttons : [])]);
-  }
-}
+const guard = createNickGuard(autoReplyTiming);
+const serial = createSerial();
 
 function sendFromPage(
   pageId: string,
@@ -201,71 +108,24 @@ function sendFromPage(
   });
 }
 
-// Giới hạn cho nick cá nhân: gửi dồn dập là dễ bị Facebook khóa nhất
-let nickSends: Record<string, number[]> = {};
-const nickHealth = new Map<string, { strikes: number; pausedUntil: number }>();
-
-function checkNickLimits(id: string): void {
-  const now = Date.now();
-  const sends = (nickSends[id] || []).filter((t) => now - t < DAY);
-  nickSends[id] = sends;
-  const pausedUntil = nickHealth.get(id)?.pausedUntil || 0;
-  if (now < pausedUntil) {
-    const minutes = Math.ceil((pausedUntil - now) / 60_000);
-    throw new Error(`Nick gửi lỗi liên tiếp nên tạm nghỉ, còn ${minutes} phút`);
-  }
-  if (sends.length >= NICK_LIMITS.day) {
-    throw new Error(`Nick đã tự gửi đủ ${NICK_LIMITS.day} tin trong 24 giờ`);
-  }
-  if (sends.filter((t) => now - t < HOUR).length >= NICK_LIMITS.hour) {
-    throw new Error(`Nick đã tự gửi đủ ${NICK_LIMITS.hour} tin trong một giờ`);
-  }
-}
-
 const sendFromNick = (
   id: string,
   chat: string,
   part: OutgoingPart,
   onSent: (ids: MsgId[]) => void
 ): Promise<void> =>
-  serial(`send:${id}`, async () => {
-    checkNickLimits(id);
+  guard.run(id, async (turn) => {
     const send = async (text: string, file?: UploadedFile): Promise<string> => {
-      const sends = (nickSends[id] ??= []);
-      const gap = (sends.at(-1) || 0) + autoReplyTiming.nickGap - Date.now();
-      if (gap > 0) await wait(gap);
-      sends.push(Date.now());
+      await turn();
       const res = (await inboxSend(id, { chat, text, replyTo: '', file })) as InboxMessage;
       if (res.status === 'failed') throw new Error(res.error || 'Facebook không nhận tin');
       return res.id;
     };
-    try {
-      await sendParts(part, onSent, {
-        file: (file) => send('', file),
-        text: (text) => send(text),
-      });
-      nickHealth.delete(id);
-    } catch (err) {
-      const strikes = (nickHealth.get(id)?.strikes || 0) + 1;
-      const paused = strikes >= NICK_LIMITS.strikes;
-      nickHealth.set(id, {
-        strikes: paused ? 0 : strikes,
-        pausedUntil: paused ? Date.now() + autoReplyTiming.nickPause : 0,
-      });
-      throw err;
-    }
+    await sendParts(part, onSent, {
+      file: (file) => send('', file),
+      text: (text) => send(text),
+    });
   });
-
-const chains = new Map<string, Promise<unknown>>();
-/** Việc cùng khóa thì làm lần lượt, việc trước lỗi không ảnh hưởng việc sau */
-function serial<T>(key: string, fn: () => Promise<T>): Promise<T> {
-  const next = (chains.get(key) || Promise.resolve()).then(fn, fn);
-  const settled = next.catch(() => undefined).then(() => {
-    if (chains.get(key) === settled) chains.delete(key);
-  });
-  chains.set(key, settled);
-  return next;
-}
 
 const nickLabel = (id: string): string => {
   const r = getPersonalRecord(id);
@@ -287,10 +147,10 @@ const engine = createAutoReplyEngine({
     saveSettings: (settings) => writeEncrypted(settingsFile, settings),
     loadState() {
       const saved = readEncrypted<SavedState>(stateFile);
-      nickSends = saved?.sends || {};
+      guard.load(saved?.sends);
       return saved?.peers || null;
     },
-    saveState: (peers) => writeEncrypted(stateFile, { peers, sends: nickSends }),
+    saveState: (peers) => writeEncrypted(stateFile, { peers, sends: guard.dump() }),
   },
   hasButtons: isPage,
   maxAgeMs: (accountId) => (isPage(accountId) ? 10 * 60_000 : 3 * 60_000),
@@ -337,9 +197,10 @@ const engine = createAutoReplyEngine({
   isBlocked: (error) => /giới hạn|đang chặn|rate.?limit|spam|blocked/i.test(error),
 });
 
+registerChatSwitch('page', engine, (id) => `page:${id}`);
+registerChatSwitch('messenger', engine, (id) => `nick:${id}`);
+
 // ---- Phản hồi bằng AI ----
-const escapeHtml = (s: string): string =>
-  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const FILE_LABELS: Record<string, string> = {
   image: '[Ảnh]',
   video: '[Video]',

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import AccountTopicRail from '@/components/inbox/AccountTopicRail.vue';
 import ChatWindow from '@/components/inbox/ChatWindow.vue';
@@ -8,11 +8,13 @@ import PaneResizer from '@/components/layout/PaneResizer.vue';
 import { useInboxStore } from '@/stores/inbox';
 import { LAYOUT_DEFAULTS, useLayoutStore } from '@/stores/layout';
 import { useMobileAccountStore } from '@/stores/mobileAccount';
+import { useTelegramPresenceStore } from '@/stores/telegramPresence';
 
 const route = useRoute();
 const inboxStore = useInboxStore();
 const layoutStore = useLayoutStore();
 const mobileAcc = useMobileAccountStore();
+const presence = useTelegramPresenceStore();
 
 const selectedAccountId = computed(() => mobileAcc.inboxAccountId || 'all');
 
@@ -46,7 +48,9 @@ function applyRouteQueryTarget() {
 
 onMounted(() => {
   applyRouteQueryTarget();
+  presence.setViewing(true);
 });
+onBeforeUnmount(() => presence.setViewing(false));
 
 watch(
   () => [route.query.conv, route.query.msgId],

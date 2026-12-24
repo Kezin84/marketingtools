@@ -8,6 +8,7 @@ import {
   Clock,
   Copy,
   Eye,
+  EyeOff,
   FileText,
   Loader2,
   MessageCircle,
@@ -21,6 +22,7 @@ import {
   X,
 } from 'lucide-vue-next';
 import AppleEmoji from '@/components/common/AppleEmoji.vue';
+import ChatAutoBar from '@/components/common/ChatAutoBar.vue';
 import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
 import FacebookEmojiButton from '@/components/facebook/FacebookEmojiButton.vue';
 import { buildUploadedMediaUrl } from '@/config/firebase';
@@ -31,11 +33,24 @@ import { useChatPlatform, type ChatPlatformId } from '@/utils/chatPlatform';
 import { renderFacebookText } from '@/utils/facebookText';
 import { clampToScreen } from '@/utils/menuPosition';
 import { messengerPreview, type MessengerMessage } from '@/utils/messengerApi';
+import type { PersonalChatRow, RemoveScope } from '@/utils/personalChat';
 import { formatDateTimeVN, formatFileSize } from '@/utils/time';
 
-const props = withDefaults(defineProps<{ platform?: ChatPlatformId }>(), { platform: 'messenger' });
+const props = withDefaults(
+  defineProps<{
+    platform?: ChatPlatformId;
+    /** Trạng thái hoạt động của người kia, rỗng = không biết */
+    activity?: string;
+    /** Đang hoạt động hoặc đang gõ */
+    online?: boolean;
+  }>(),
+  { platform: 'messenger', activity: '' }
+);
+
+const emit = defineEmits<{ menu: [row: PersonalChatRow, x: number, y: number] }>();
 
 const MENU_WIDTH = 264;
+const isZalo = props.platform === 'zalo';
 
 const platform = useChatPlatform(props.platform);
 const messenger = platform.store;
@@ -170,7 +185,9 @@ function retry(m: MessengerMessage): void {
 }
 
 async function openMenu(e: MouseEvent, message: MessengerMessage): Promise<void> {
-  if (message.deleted || message.kind === 'notice' || message.status === 'sending') return;
+  if (message.kind === 'notice' || message.status === 'sending') return;
+  // Bấm vào liên kết thì để trình duyệt hiện bảng của nó
+  if ((e.target as HTMLElement).closest('.tg-html a')) return;
   e.preventDefault();
   const sheet = !window.matchMedia('(min-width: 1024px)').matches;
   menu.value = { message, x: e.clientX, y: e.clientY, sheet };
@@ -199,26 +216,37 @@ async function menuCopy(): Promise<void> {
   }
 }
 
-async function menuRemove(all: boolean): Promise<void> {
+function openChatMenu(e: MouseEvent): void {
+  if (!row.value) return;
+  const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  emit('menu', row.value, r.right, r.bottom + 6);
+}
+
+const REMOVE_TEXT: Record<RemoveScope, { title: string; message: string; confirmText: string }> = {
+  all: {
+    title: 'Thu hồi tin nhắn này?',
+    message: `Tin biến mất với tất cả mọi người trên ${platform.name}. Người kia có thể đã đọc rồi.`,
+    confirmText: 'Thu hồi',
+  },
+  mine: {
+    title: 'Xóa tin này ở phía bạn?',
+    message: 'Mất trên TeleHub và cả trong app Zalo của bạn, không lấy lại được. Người kia vẫn thấy.',
+    confirmText: 'Xóa',
+  },
+  local: {
+    title: isZalo ? 'Ẩn tin này khỏi TeleHub?' : 'Xóa tin này khỏi TeleHub?',
+    message: `Chỉ mất trên TeleHub, không lấy lại được. Trên ${platform.name} tin vẫn còn.`,
+    confirmText: isZalo ? 'Ẩn' : 'Xóa',
+  },
+};
+
+async function menuRemove(scope: RemoveScope): Promise<void> {
   const message = menu.value?.message;
   menu.value = null;
   if (!message) return;
-  const ok = await confirm.ask(
-    all
-      ? {
-          title: 'Thu hồi tin nhắn này?',
-          message: `Tin biến mất với tất cả mọi người trên ${platform.name}. Người kia có thể đã đọc rồi.`,
-          confirmText: 'Thu hồi',
-          variant: 'danger',
-        }
-      : {
-          title: 'Xóa tin này khỏi TeleHub?',
-          message: `Chỉ mất trên TeleHub, không lấy lại được. Trên ${platform.name} tin vẫn còn.`,
-          confirmText: 'Xóa',
-          variant: 'danger',
-        }
-  );
-  if (ok) await messenger.remove(message, all);
+  if (await confirm.ask({ ...REMOVE_TEXT[scope], variant: 'danger' })) {
+    await messenger.remove(message, scope);
+  }
 }
 
 function onEscape(e: KeyboardEvent): void {
@@ -251,7 +279,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
       <div class="min-w-0 flex-1">
         <h3 class="truncate text-sm font-bold text-white">{{ row.name }}</h3>
         <p class="truncate text-[11px] text-slate-400">
-          {{ row.dm ? 'Tin nhắn riêng' : 'Nhóm' }} · nick {{ row.accountName }}
+          <span v-if="activity" :class="online ? 'text-emerald-400' : ''">{{ activity }}</span>
+          <template v-else>{{ row.dm ? 'Tin nhắn riêng' : 'Nhóm' }}</template>
+          · nick {{ row.accountName }}
         </p>
       </div>
       <button
@@ -263,7 +293,26 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
       >
         <Eye class="h-4 w-4" />
       </button>
+      <button
+        v-if="isZalo"
+        type="button"
+        class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-slate-300 transition hover:bg-slate-800 hover:text-white"
+        title="Ghim, ẩn, tắt thông báo, xóa"
+        aria-label="Tuỳ chọn cuộc trò chuyện"
+        @click="openChatMenu"
+      >
+        <MoreHorizontal class="h-4 w-4" />
+      </button>
     </header>
+    <ChatAutoBar
+      v-if="row.dm && !row.hidden && !row.blocked"
+      :platform="props.platform"
+      :account="row.account"
+      :chat="row.id"
+      :name="row.name"
+      :nick="row.accountName"
+      :last-message="messenger.messages.at(-1)?.id"
+    />
 
     <div class="relative min-h-0 flex-1 overflow-hidden">
       <div
@@ -310,6 +359,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
             v-else
             class="group flex items-end gap-1.5"
             :class="e.m.mine ? 'flex-row-reverse' : ''"
+            @contextmenu="openMenu($event, e.m)"
           >
             <div
               class="flex min-w-0 flex-col"
@@ -331,7 +381,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
                       : 'rounded-bl-[5px] bg-[#182533] text-slate-100',
                   e.m.status === 'failed' ? 'ring-1 ring-rose-500/70' : '',
                 ]"
-                @contextmenu="openMenu($event, e.m)"
               >
                 <div
                   v-if="e.quoted"
@@ -446,7 +495,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
               </p>
             </div>
             <button
-              v-if="!e.m.deleted && e.m.status !== 'sending'"
+              v-if="e.m.status !== 'sending'"
               type="button"
               class="mb-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-800 hover:text-white lg:opacity-0 lg:group-hover:opacity-100 lg:focus-visible:opacity-100"
               title="Trả lời, thả cảm xúc"
@@ -588,6 +637,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
           "
         >
           <div
+            v-if="!menu.message.deleted"
             class="mb-2 flex justify-between rounded-xl border border-slate-800 bg-slate-950/85 p-1.5"
           >
             <button
@@ -607,6 +657,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
             </button>
           </div>
           <button
+            v-if="!menu.message.deleted"
             type="button"
             role="menuitem"
             class="flex w-full items-center gap-2.5 rounded-xl px-3 text-left font-medium text-slate-100 transition hover:bg-slate-800"
@@ -627,23 +678,33 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
             <Copy class="h-4 w-4 text-slate-300" /> Sao chép văn bản
           </button>
           <button
-            v-if="menu.message.mine && menu.message.status !== 'failed'"
+            v-if="menu.message.mine && !menu.message.deleted && menu.message.status !== 'failed'"
             type="button"
             role="menuitem"
             class="flex w-full items-center gap-2.5 rounded-xl px-3 text-left font-medium text-amber-300 transition hover:bg-amber-500/10"
             :class="menu.sheet ? 'py-3 text-sm' : 'py-2 text-xs'"
-            @click="menuRemove(true)"
+            @click="menuRemove('all')"
           >
             <Undo2 class="h-4 w-4 shrink-0" /> Thu hồi với mọi người
+          </button>
+          <button
+            v-if="isZalo"
+            type="button"
+            role="menuitem"
+            class="flex w-full items-center gap-2.5 rounded-xl px-3 text-left font-medium text-slate-100 transition hover:bg-slate-800"
+            :class="menu.sheet ? 'py-3 text-sm' : 'py-2 text-xs'"
+            @click="menuRemove('local')"
+          >
+            <EyeOff class="h-4 w-4 shrink-0 text-slate-300" /> Ẩn khỏi TeleHub
           </button>
           <button
             type="button"
             role="menuitem"
             class="flex w-full items-center gap-2.5 rounded-xl px-3 text-left font-medium text-rose-400 transition hover:bg-rose-500/10"
             :class="menu.sheet ? 'py-3 text-sm' : 'py-2 text-xs'"
-            @click="menuRemove(false)"
+            @click="menuRemove(isZalo ? 'mine' : 'local')"
           >
-            <Trash2 class="h-4 w-4 shrink-0" /> Xóa khỏi TeleHub
+            <Trash2 class="h-4 w-4 shrink-0" /> {{ isZalo ? 'Xóa chỉ ở phía tôi' : 'Xóa khỏi TeleHub' }}
           </button>
         </div>
       </div>

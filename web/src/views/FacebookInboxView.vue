@@ -178,7 +178,11 @@ onBeforeUnmount(() => {
         tooltip="Kéo đổi rộng danh sách hội thoại · Nhấn đúp để mặc định"
       />
       <div class="min-h-0 min-w-0 flex-1 lg:flex" :class="chatOpen ? 'flex' : 'hidden'">
-        <MessengerChat v-if="messenger.active" />
+        <MessengerChat
+          v-if="messenger.active"
+          :activity="messenger.activity.text"
+          :online="messenger.activity.on"
+        />
         <FacebookChat v-else />
       </div>
     </div>

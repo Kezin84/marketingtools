@@ -53,6 +53,7 @@ type app struct {
 	outLock   sync.Mutex
 	loginLock sync.Mutex
 	login     bridgev2.LoginProcess
+	presence  presence
 }
 
 func (a *app) write(v any) {
@@ -192,6 +193,8 @@ func run(conn bridgev2.NetworkConnector) error {
 	defer br.StopWithTimeout(8 * time.Second)
 	a.write(map[string]any{"event": "ready", "version": protocolVersion, "loggedIn": self != "", "uid": self})
 
+	go a.runPresence(ctx)
+
 	lines := make(chan []byte)
 	go func() {
 		defer close(lines)
@@ -312,6 +315,8 @@ func (a *app) handle(ctx context.Context, req *request) (result any, err error) 
 		return nil, a.remove(ctx, &p)
 	case "read":
 		return nil, a.read(ctx, &p)
+	case "presence":
+		return a.getPresence(ctx, p.Chat)
 	case "media":
 		path, mimeType, name, err := a.media(ctx, p.Media)
 		if err != nil {

@@ -1,5 +1,6 @@
 import { getWorkerBaseUrl } from '@/config/firebase';
 import { call, qs, type UploadedFile } from '@/utils/facebookApi';
+import type { PersonalPresence } from '@/utils/personalChat';
 
 export type MessengerPhase = 'starting' | 'connecting' | 'connected' | 'logged_out' | 'error';
 
@@ -40,6 +41,10 @@ export interface MessengerChat {
   dm: boolean;
   muted: boolean;
   unread: number;
+  /** Ba mục dưới chỉ có ở Zalo */
+  pinned?: boolean;
+  hidden?: boolean;
+  blocked?: boolean;
   /** Người kia đã xem tới giờ này */
   otherReadTs: number;
   last: MessengerMessage;
@@ -79,6 +84,8 @@ export const messengerApi = {
       45_000,
       abort
     ),
+  presence: (id: string, chat: string) =>
+    call<PersonalPresence>(`personal/inbox/presence?${qs({ id, chat })}`),
   chats: (id: string) => call<MessengerChat[]>(`personal/inbox/chats?${qs({ id })}`),
   messages: (id: string, chat: string, before?: MessengerMessage) =>
     call<MessengerMessage[]>(

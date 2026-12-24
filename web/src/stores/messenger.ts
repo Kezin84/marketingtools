@@ -18,7 +18,8 @@ export const useMessengerStore = defineStore('messenger', () => {
     api: {
       ...messengerApi,
       react: (account, _chat, message, emoji) => messengerApi.react(account, message, emoji),
-      remove: (account, _chat, message, all) => messengerApi.remove(account, message, all),
+      remove: (account, _chat, message, scope) =>
+        messengerApi.remove(account, message, scope === 'all'),
     },
     nickName: (id) => {
       const a = personal.accounts.find((x) => x.id === id);

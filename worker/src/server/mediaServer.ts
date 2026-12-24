@@ -9,12 +9,15 @@ import { env } from '../config/env';
 import { getAuth, isFirestoreQuotaExceeded } from '../db/firebase';
 import { executeCommandDirect } from '../commands/commandProcessor';
 import { createFacebookRouter } from '../facebook/facebookRoutes';
+import { chatSwitchView, setChatSwitch } from '../autoReply/chatSwitch';
+import { startZaloAutoReply } from '../zalo/zaloAutoReply';
 import { startZaloChats } from '../zalo/zaloChat';
 import { createZaloRouter } from '../zalo/zaloRoutes';
 import { createAiRouter } from '../ai/aiRoutes';
 import { startFacebookAutoReply } from '../facebook/facebookAutoReply';
 import { startFacebookWatcher } from '../facebook/facebookWatcher';
 import { startPersonalInboxes } from '../facebook/personalInbox';
+import { formatUserStatusLabel, getTelegramPresence } from '../telegram/presence';
 import { startPersonalPosts } from '../facebook/personalPosts';
 import { startStories } from '../facebook/storyQueue';
 import { accountManager } from '../telegram/accountManager';
@@ -94,41 +97,6 @@ interface CachedEntityProfileEntry {
   profile: Record<string, unknown>;
 }
 const entityProfileCache = new Map<string, CachedEntityProfileEntry>();
-
-function formatUserStatusLabel(status?: Api.TypeUserStatus): {
-  label: string;
-  isOnline: boolean;
-} {
-  if (!status) return { label: 'Ngoại tuyến', isOnline: false };
-  if (status instanceof Api.UserStatusOnline) {
-    return { label: 'Đang hoạt động', isOnline: true };
-  }
-  if (status instanceof Api.UserStatusOffline) {
-    const sec = Number(status.wasOnline || 0);
-    if (!sec) return { label: 'Ngoại tuyến', isOnline: false };
-    const diffMin = Math.floor((Date.now() - sec * 1000) / 60_000);
-    if (diffMin < 1) return { label: 'Vừa mới truy cập', isOnline: false };
-    if (diffMin < 60) return { label: `Truy cập ${diffMin} phút trước`, isOnline: false };
-    const d = new Date(sec * 1000);
-    const fmt = new Intl.DateTimeFormat('vi-VN', {
-      hour: '2-digit',
-      minute: '2-digit',
-      day: '2-digit',
-      month: '2-digit',
-    }).format(d);
-    return { label: `Truy cập lần cuối ${fmt}`, isOnline: false };
-  }
-  if (status instanceof Api.UserStatusRecently) {
-    return { label: 'Truy cập gần đây', isOnline: false };
-  }
-  if (status instanceof Api.UserStatusLastWeek) {
-    return { label: 'Truy cập trong tuần qua', isOnline: false };
-  }
-  if (status instanceof Api.UserStatusLastMonth) {
-    return { label: 'Truy cập trong tháng qua', isOnline: false };
-  }
-  return { label: 'Lâu không hoạt động', isOnline: false };
-}
 
 const MAX_MEDIA_CACHE_BYTES = 300 * 1024 * 1024; // Cap worker/data/cache at 300 MB (safe for 15 GB VPS)
 const MAX_SINGLE_CACHE_FILE_BYTES = 25 * 1024 * 1024; // Do not persist huge videos (> 25 MB) to disk cache
@@ -240,7 +208,11 @@ export function startMediaServer(): void {
   );
 
   // Nội dung trả lời riêng của nhiều Trang gộp lại lớn hơn các lệnh khác
-  app.use('/api/facebook/auto-reply', requireFirebaseAuth, express.json({ limit: '4mb' }));
+  app.use(
+    ['/api/facebook/auto-reply', '/api/zalo/auto-reply'],
+    requireFirebaseAuth,
+    express.json({ limit: '4mb' })
+  );
   app.use(express.json({ limit: '256kb' }));
 
   app.get('/api/health', (_req, res) => {
@@ -261,6 +233,19 @@ export function startMediaServer(): void {
 
   // Phản hồi khách bằng AI, dùng chung cho mọi nền tảng
   app.use('/api/ai', requireFirebaseAuth, createAiRouter());
+
+  // Hai nút trong cuộc trò chuyện: trả lời AI, trả lời tự động
+  const chatSwitch =
+    (fn: (raw: Record<string, unknown>) => unknown) =>
+    (req: express.Request, res: express.Response): void => {
+      try {
+        res.json({ ok: true, result: fn({ ...(req.method === 'GET' ? req.query : req.body) }) });
+      } catch (err) {
+        res.status(400).json({ ok: false, error: (err as Error).message });
+      }
+    };
+  app.get('/api/chat-auto', requireFirebaseAuth, chatSwitch(chatSwitchView));
+  app.post('/api/chat-auto', requireFirebaseAuth, chatSwitch(setChatSwitch));
 
   // Upload attachments for posts / schedules / chat replies
   app.post(
@@ -704,6 +689,21 @@ export function startMediaServer(): void {
     }
   );
 
+  // Ai đang hoạt động, đang nhập trong các cuộc trò chuyện riêng đang hiện trên web
+  app.post('/api/telegram/presence', requireFirebaseAuth, async (req, res) => {
+    try {
+      const items = (Array.isArray(req.body?.items) ? (req.body.items as unknown[]) : [])
+        .slice(0, 300)
+        .map((it) => {
+          const { accountId, chatId } = (it || {}) as { accountId?: unknown; chatId?: unknown };
+          return { accountId: String(accountId || ''), chatId: String(chatId || '') };
+        });
+      res.json({ result: await getTelegramPresence(items) });
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  });
+
   // On-demand cached Telegram media proxy for Inbox (Zero Firebase Storage cost!)
   app.get(
     '/api/media/telegram/:accountId/:chatId/:msgId',
@@ -825,6 +825,7 @@ export function startMediaServer(): void {
   startFacebookAutoReply();
   startFacebookWatcher();
   startPersonalInboxes();
+  startZaloAutoReply();
   startZaloChats();
   startPersonalPosts();
   startStories();

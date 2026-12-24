@@ -30,6 +30,7 @@ import {
 } from './dialogSync';
 import { buildSnippet, entitiesToTelegramHtml, SAVED_MESSAGES_TITLE } from './formatHelper';
 import { extractMessageReactions } from './messageSender';
+import { attachPresenceListener, clearTyping } from './presence';
 import { invalidateReadReceiptsCache } from './readReceipts';
 import { formatExternalPushNotification } from '../utils/notificationFormat';
 
@@ -199,6 +200,7 @@ function isChatRecentlyOpened(accountId: string, chatId: string): boolean {
 export function attachInboxListener(accountId: string, client: TelegramClient): void {
   if (attachedClients.has(client)) return;
   attachedClients.add(client);
+  attachPresenceListener(accountId, client);
 
   client.addEventHandler(
     async (event: NewMessageEvent) => {
@@ -391,6 +393,7 @@ async function handleIncomingMessage(
     if (isOutgoing) {
       notifyManualOutgoingDm(accountId, chatId, msg.id);
     } else {
+      clearTyping(accountId, chatId);
       void handleAutoReplyForIncomingDm({
         accountId,
         client: _client,

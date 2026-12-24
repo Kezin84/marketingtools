@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { BellOff, CheckCheck, Users } from 'lucide-vue-next';
+import { onBeforeUnmount } from 'vue';
+import { Ban, BellOff, CheckCheck, Pin, Users } from 'lucide-vue-next';
 import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
 import MessengerNickAvatar from '@/components/facebook/MessengerNickAvatar.vue';
 import { useZaloStore } from '@/stores/zalo';
@@ -9,21 +10,78 @@ import type { PersonalChatRow } from '@/utils/personalChat';
 import { formatShortTime } from '@/utils/time';
 
 const props = withDefaults(
-  defineProps<{ row: PersonalChatRow; platform?: ChatPlatformId; hideNick?: boolean }>(),
+  defineProps<{
+    row: PersonalChatRow;
+    platform?: ChatPlatformId;
+    hideNick?: boolean;
+    online?: boolean;
+    typing?: boolean;
+  }>(),
   { platform: 'messenger' }
 );
+
+const emit = defineEmits<{ menu: [row: PersonalChatRow, x: number, y: number] }>();
+
+const LONG_PRESS_MS = 420;
 
 const platform = useChatPlatform(props.platform);
 const messenger = platform.store;
 const zalo = useZaloStore();
+const hasMenu = props.platform === 'zalo';
+
+let pressTimer: number | null = null;
+let pressAt = { x: 0, y: 0 };
+let longPressed = false;
+
+function onContextMenu(e: MouseEvent): void {
+  if (!hasMenu) return;
+  e.preventDefault();
+  cancelPress();
+  emit('menu', props.row, e.clientX, e.clientY);
+}
+function cancelPress(): void {
+  if (pressTimer) window.clearTimeout(pressTimer);
+  pressTimer = null;
+}
+/** Nhấn giữ trên điện thoại thay cho chuột phải */
+function onTouchStart(e: TouchEvent): void {
+  cancelPress();
+  longPressed = false;
+  const t = e.touches[0];
+  if (!hasMenu || !t) return;
+  pressAt = { x: t.clientX, y: t.clientY };
+  pressTimer = window.setTimeout(() => {
+    pressTimer = null;
+    longPressed = true;
+    navigator.vibrate?.(15);
+    emit('menu', props.row, pressAt.x, pressAt.y);
+  }, LONG_PRESS_MS);
+}
+function onTouchMove(e: TouchEvent): void {
+  const t = e.touches[0];
+  if (t && Math.hypot(t.clientX - pressAt.x, t.clientY - pressAt.y) > 10) cancelPress();
+}
+/** Nhả tay sau khi nhấn giữ: chặn cú bấm đi kèm, không thì bảng vừa mở đã đóng */
+function onTouchEnd(e: TouchEvent): void {
+  cancelPress();
+  if (longPressed && e.cancelable) e.preventDefault();
+  longPressed = false;
+}
+onBeforeUnmount(cancelPress);
 </script>
 
 <template>
   <div
     class="group relative flex items-center border-b border-slate-800/60 transition"
-    :class="
-      messenger.activeKey === `${row.account}|${row.id}` ? 'bg-sky-500/12' : 'hover:bg-slate-800/40'
-    "
+    :class="[
+      messenger.activeKey === `${row.account}|${row.id}` ? 'bg-sky-500/12' : 'hover:bg-slate-800/40',
+      hasMenu ? 'select-none [-webkit-touch-callout:none]' : '',
+    ]"
+    @contextmenu="onContextMenu"
+    @touchstart.passive="onTouchStart"
+    @touchmove.passive="onTouchMove"
+    @touchend="onTouchEnd"
+    @touchcancel="cancelPress"
   >
     <button
       type="button"
@@ -34,6 +92,13 @@ const zalo = useZaloStore();
         <FacebookAvatar
           :src="platform.mediaUrl(row.account, row.avatar)"
           :name="row.name"
+        />
+        <span
+          v-if="online"
+          role="img"
+          class="absolute top-0 right-0 h-3 w-3 rounded-full bg-emerald-500 ring-2 ring-slate-900"
+          title="Đang hoạt động"
+          aria-label="Đang hoạt động"
         />
         <span
           v-if="!hideNick"
@@ -59,6 +124,8 @@ const zalo = useZaloStore();
               class="h-3 w-3 shrink-0 text-slate-400"
               :aria-label="`Đang tắt thông báo trên ${platform.service}`"
             />
+            <Pin v-if="row.pinned" class="h-3 w-3 shrink-0 text-sky-400" aria-label="Đã ghim" />
+            <Ban v-if="row.blocked" class="h-3 w-3 shrink-0 text-rose-400" aria-label="Đã chặn" />
           </span>
           <span
             class="shrink-0 text-[10px] text-slate-400"
@@ -72,7 +139,9 @@ const zalo = useZaloStore();
           Nick {{ row.accountName }}
         </span>
         <span class="mt-1 flex items-center justify-between gap-2">
+          <span v-if="typing" class="min-w-0 truncate text-xs text-emerald-400">Đang nhập...</span>
           <span
+            v-else
             class="min-w-0 truncate text-xs"
             :class="row.unread ? 'font-semibold text-slate-100' : 'text-slate-400'"
           >

@@ -19,12 +19,27 @@ export interface ZaloThread {
   /** Mở từ danh bạ khi chưa có tin nào */
   openedAt: number;
   messages: ZaloMessage[];
+  pinned?: boolean;
+  /** Ẩn trò chuyện như trong app Zalo */
+  hidden?: boolean;
+  /** Tắt thông báo tới lúc này, -1 = tới khi bật lại */
+  mutedUntil?: number;
+  blocked?: boolean;
+  /** Tự tay đánh dấu chưa đọc */
+  marked?: boolean;
+  /** Vừa kết bạn lúc này, trong khi TeleHub đang chạy */
+  friendAt?: number;
+  /** Đã xóa cuộc trò chuyện: tin tới mốc này không nhận lại nữa */
+  clearedTs?: number;
+  /** Mã các tin đã xóa, vì mỗi lần nối lại Zalo gửi lại tin gần đây */
+  gone?: string[];
 }
 
 const ROOT = path.join(env.dataDir, 'zalo-chat');
 const KEEP = 300;
 /** Kéo tin cũ lên thì bộ nhớ được giữ nhiều hơn trên đĩa, nhưng không quá mức này */
 const MAX_IN_MEMORY = 1_500;
+const MAX_GONE = 500;
 const WRITE_DELAY_MS = 2_000;
 
 const cache = new Map<string, Map<string, ZaloThread>>();
@@ -113,6 +128,7 @@ function findTwin(list: ZaloMessage[], m: ZaloMessage): number {
  * khi Zalo báo lại thì bản đầy đủ thay vào chỗ đó.
  */
 export function putMessage(thread: ZaloThread, m: ZaloMessage): boolean {
+  if (m.ts <= (thread.clearedTs || 0) || thread.gone?.includes(m.id)) return false;
   const list = thread.messages;
   let at = list.findIndex((x) => x.id === m.id);
   if (at < 0 && m.mine) at = findTwin(list, m);
@@ -128,6 +144,22 @@ export function putMessage(thread: ZaloThread, m: ZaloMessage): boolean {
   if (list.length > MAX_IN_MEMORY) list.splice(0, list.length - KEEP);
   return true;
 }
+
+/** Bỏ một tin và không nhận lại nó nữa */
+export function dropMessage(thread: ZaloThread, m: ZaloMessage): void {
+  thread.messages = thread.messages.filter((x) => x !== m);
+  thread.gone = [...(thread.gone || []), m.id].slice(-MAX_GONE);
+}
+
+export function clearThread(thread: ZaloThread): void {
+  thread.clearedTs = Math.max(thread.clearedTs || 0, thread.messages.at(-1)?.ts || 0);
+  thread.messages = [];
+  thread.gone = [];
+  thread.openedAt = 0;
+  thread.marked = false;
+}
+
+export const isMuted = (t: ZaloThread): boolean => t.mutedUntil === -1 || (t.mutedUntil || 0) > Date.now();
 
 export const unreadOf = (t: ZaloThread): number =>
   t.messages.reduce((n, m) => n + (!m.mine && !m.deleted && m.ts > t.readTs ? 1 : 0), 0);
