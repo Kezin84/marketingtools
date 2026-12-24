@@ -18,7 +18,8 @@
     "express": "^4.21.2",
     "firebase-admin": "^13.0.2",
     "multer": "^2.5.0",
-    "teleproto": "^1.237.0"
+    "teleproto": "^1.237.0",
+    "zca-js": "2.4.0"
   },
   "devDependencies": {
     "@types/cors": "^2.8.17",

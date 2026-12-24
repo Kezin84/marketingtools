@@ -2,15 +2,20 @@
 import { BellOff, CheckCheck, Users } from 'lucide-vue-next';
 import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
 import MessengerNickAvatar from '@/components/facebook/MessengerNickAvatar.vue';
-import { useAuthStore } from '@/stores/auth';
-import { useMessengerStore, type MessengerRow } from '@/stores/messenger';
-import { messengerMediaUrl, messengerPreview } from '@/utils/messengerApi';
+import { useZaloStore } from '@/stores/zalo';
+import { useChatPlatform, type ChatPlatformId } from '@/utils/chatPlatform';
+import { messengerPreview } from '@/utils/messengerApi';
+import type { PersonalChatRow } from '@/utils/personalChat';
 import { formatShortTime } from '@/utils/time';
 
-defineProps<{ row: MessengerRow }>();
+const props = withDefaults(
+  defineProps<{ row: PersonalChatRow; platform?: ChatPlatformId; hideNick?: boolean }>(),
+  { platform: 'messenger' }
+);
 
-const messenger = useMessengerStore();
-const authStore = useAuthStore();
+const platform = useChatPlatform(props.platform);
+const messenger = platform.store;
+const zalo = useZaloStore();
 </script>
 
 <template>
@@ -27,14 +32,21 @@ const authStore = useAuthStore();
     >
       <span class="relative shrink-0">
         <FacebookAvatar
-          :src="messengerMediaUrl(row.account, row.avatar, authStore.idToken || '')"
+          :src="platform.mediaUrl(row.account, row.avatar)"
           :name="row.name"
         />
         <span
+          v-if="!hideNick"
           class="absolute -right-0.5 -bottom-0.5 rounded-full ring-2 ring-slate-900"
           :title="`Nick: ${row.accountName}`"
         >
-          <MessengerNickAvatar :id="row.account" size="badge" />
+          <FacebookAvatar
+            v-if="props.platform === 'zalo'"
+            :src="zalo.accounts.find((a) => a.id === row.account)?.avatarUrl"
+            :name="row.accountName"
+            size="badge"
+          />
+          <MessengerNickAvatar v-else :id="row.account" size="badge" />
         </span>
       </span>
       <span class="min-w-0 flex-1">
@@ -45,7 +57,7 @@ const authStore = useAuthStore();
             <BellOff
               v-if="row.muted"
               class="h-3 w-3 shrink-0 text-slate-400"
-              aria-label="Đang tắt thông báo trên Facebook"
+              :aria-label="`Đang tắt thông báo trên ${platform.service}`"
             />
           </span>
           <span
@@ -54,6 +66,7 @@ const authStore = useAuthStore();
             >{{ formatShortTime(row.last.ts) }}</span>
         </span>
         <span
+          v-if="!hideNick"
           class="mt-0.5 inline-block max-w-full truncate rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-violet-300"
         >
           Nick {{ row.accountName }}

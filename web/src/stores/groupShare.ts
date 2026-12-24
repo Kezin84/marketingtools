@@ -31,11 +31,14 @@ export interface ShareLog {
 export interface SharePost {
   id: string;
   pageName: string;
+  /** Tên acc có bài, dạng "Trang ..." hoặc "Nick ..." */
+  owner: string;
   message: string;
   permalink: string;
   picture?: string;
 }
 interface RunItem {
+  postId: string;
   groupId: string;
   identity: string;
   caption: string;
@@ -47,7 +50,7 @@ export interface ShareGap {
   max: number;
 }
 export interface ShareRun {
-  post: SharePost;
+  posts: SharePost[];
   items: RunItem[];
   /** Lượt share từ bản cũ không có hai mục này */
   gap?: ShareGap;
@@ -64,7 +67,13 @@ const settingsDoc = () => doc(db, 'settings', 'facebook_groups');
 
 function readRun(): ShareRun | null {
   try {
-    return JSON.parse(localStorage.getItem(RUN_KEY) || 'null') as ShareRun | null;
+    const saved = JSON.parse(localStorage.getItem(RUN_KEY) || 'null') as
+      | (ShareRun & { post?: SharePost })
+      | null;
+    // Lượt dở từ bản cũ chỉ có một bài chung cho mọi nhóm
+    const { post, ...run } = saved || {};
+    if (post) return { ...(run as ShareRun), posts: [post], items: saved!.items.map((i) => ({ ...i, postId: post.id })) };
+    return saved;
   } catch {
     return null;
   }
@@ -99,7 +108,7 @@ export const useGroupShareStore = defineStore('groupShare', () => {
   const log = ref<ShareLog[]>([]);
   const ready = ref(false);
   const error = ref('');
-  const post = ref<SharePost | null>(null);
+  const posts = ref<SharePost[]>([]);
   /** Lượt share đang làm dở, giữ lại vì điện thoại hay tải lại trang khi từ Facebook quay về */
   const run = ref<ShareRun | null>(readRun());
   const gap = ref<ShareGap>(readGap());
@@ -183,15 +192,30 @@ export const useGroupShareStore = defineStore('groupShare', () => {
     return fresh.length;
   }
 
-  function pick(p: SharePost): void {
-    post.value = { id: p.id, pageName: p.pageName, message: p.message, permalink: p.permalink, picture: p.picture };
+  const toSharePost = (p: Omit<SharePost, 'owner'> & { owner?: string }): SharePost => ({
+    id: p.id,
+    pageName: p.pageName,
+    message: p.message,
+    permalink: p.permalink,
+    picture: p.picture,
+    owner: p.owner || `Trang ${p.pageName}`,
+  });
+  /** Chỉ share một bài này */
+  function pick(p: Parameters<typeof toSharePost>[0]): void {
+    posts.value = [toSharePost(p)];
+  }
+  /** Thêm vào hoặc bỏ khỏi các bài sẽ share */
+  function toggle(p: Parameters<typeof toSharePost>[0]): void {
+    posts.value = posts.value.some((x) => x.id === p.id)
+      ? posts.value.filter((x) => x.id !== p.id)
+      : [...posts.value, toSharePost(p)];
   }
 
   function begin(items: Omit<RunItem, 'state'>[]): void {
-    if (!post.value || items.length === 0) return;
+    if (posts.value.length === 0 || items.length === 0) return;
     localStorage.setItem(GAP_KEY, JSON.stringify(gap.value));
     run.value = {
-      post: post.value,
+      posts: posts.value,
       items: items.map((i) => ({ ...i, state: 'todo' })),
       gap: { ...gap.value },
       waitUntil: 0,
@@ -207,7 +231,7 @@ export const useGroupShareStore = defineStore('groupShare', () => {
     if (!ready.value) throw new Error('lịch sử share chưa tải xong, thử lại sau vài giây.');
     if (state === 'done') {
       const entry: ShareLog = {
-        postId: run.value.post.id,
+        postId: item.postId,
         groupId: item.groupId,
         identity: item.identity,
         at: Date.now(),
@@ -222,7 +246,7 @@ export const useGroupShareStore = defineStore('groupShare', () => {
   }
 
   return {
-    groups, log, ready, error, post, run, gap, current,
-    start, stop, lastAt, alreadyShared, nextAt, saveGroups, importGroups, pick, begin, finish,
+    groups, log, ready, error, posts, run, gap, current,
+    start, stop, lastAt, alreadyShared, nextAt, saveGroups, importGroups, pick, toggle, begin, finish,
   };
 });

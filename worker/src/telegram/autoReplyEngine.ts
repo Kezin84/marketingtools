@@ -3,16 +3,19 @@ import path from 'node:path';
 import { Api, TelegramClient } from 'teleproto';
 import {
   createAutoReplyEngine,
+  createDefaultAutoReplyRule,
   type AutoReplySnapshot,
   type ChannelMessage,
   type IncomingDm,
 } from '../autoReply/engine';
+import { aiIncoming, aiOutgoing, aiWants, registerAiChannel } from '../ai/aiReply';
 import { env } from '../config/env';
 import { getDb, isQuotaError, markFirestoreQuotaExceeded } from '../db/firebase';
 import { localVault } from '../db/localStore';
 import type { AutoReplyRuleConfig, AutoReplySettingsDoc } from '../types';
 import { accountManager } from './accountManager';
-import { getCachedDialogMeta } from './dialogSync';
+import { detectMediaKind, getCachedDialogMeta } from './dialogSync';
+import { buildSnippet } from './formatHelper';
 import { sendTelegramPost } from './messageSender';
 import { classifyQuestion, isClosingMessage } from './autoReplyMenu';
 import { handleOrderIncoming, isOrderBotMessage, stopCollecting } from './orderEngine';
@@ -77,6 +80,64 @@ export const checkFollowUps = engine.checkFollowUps;
 export const checkWaitingCustomers = engine.checkWaitingCustomers;
 export const getAutoReplyStatusSnapshot = (): AutoReplySnapshot => engine.snapshot();
 
+const escapeHtml = (s: string): string =>
+  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+registerAiChannel('telegram', {
+  label: 'Telegram',
+  accounts: () =>
+    localVault
+      .getAll()
+      .filter((a) => a.sessionString)
+      .map((a) => ({
+        id: a.id,
+        name: a.nick,
+        ready: accountManager.getRuntime(a.id).status === 'online',
+      })),
+  async history(accountId, chatId, limit) {
+    const client = accountManager.requireOnlineClient(accountId);
+    const peer = await accountManager.resolveInputPeer(client, chatId);
+    const list = await client.getMessages(peer, { limit });
+    return list
+      .filter((m): m is Api.Message => m instanceof Api.Message)
+      .map((m) => ({
+        id: String(m.id),
+        mine: Boolean(m.out),
+        auto:
+          isOrderBotMessage(accountId, chatId, m.id) ||
+          engine.isAuto(accountId, chatId, (ids) => ids.includes(m.id)),
+        at: m.date * 1000,
+        // Có ảnh kèm chữ thì ghi cả hai để AI biết là có ảnh
+        text: [
+          m.message
+            ? m.media instanceof Api.MessageMediaPhoto && '[Ảnh]'
+            : buildSnippet('', detectMediaKind(m.media)),
+          m.message,
+        ]
+          .filter(Boolean)
+          .join(' '),
+      }))
+      .reverse();
+  },
+  async send(accountId, chatId, text) {
+    const res = await sendTelegramPost(accountId, chatId, {
+      html: escapeHtml(text),
+      attachments: [],
+      linkPreview: true,
+    });
+    return (res.messageIds || []).map(String);
+  },
+  async typing(accountId, chatId) {
+    const client = accountManager.requireOnlineClient(accountId);
+    const peer = await accountManager.resolveInputPeer(client, chatId);
+    await client.invoke(
+      new Api.messages.SetTyping({ peer, action: new Api.SendMessageTypingAction() })
+    );
+  },
+  busy: engine.isBusy,
+  url: (accountId, chatId) => `/inbox?conv=${encodeURIComponent(`${accountId}__${chatId}`)}`,
+});
+
 export function watchAutoReplySettings(): () => void {
   const db = getDb();
   return db
@@ -99,7 +160,10 @@ export function notifyManualOutgoingDm(accountId: string, chatId: string, msgId?
   if (isOrderBotMessage(accountId, chatId, msgId)) return;
   const isOwnAutoReply =
     msgId !== undefined && engine.isAuto(accountId, chatId, (ids) => ids.includes(msgId));
-  if (!isOwnAutoReply) stopCollecting(accountId, chatId);
+  if (!isOwnAutoReply) {
+    stopCollecting(accountId, chatId);
+    aiOutgoing('telegram', accountId, chatId, { id: msgId === undefined ? undefined : String(msgId) });
+  }
   engine.manual(
     accountId,
     chatId,
@@ -146,7 +210,11 @@ export async function handleAutoReplyForIncomingDm(params: {
     console.warn(`[Orders][${accountId}] Lỗi bot đơn hàng:`, (err as Error).message);
     return false;
   });
-  if (!taken) await engine.incoming(incoming);
+  if (taken) return;
+  await engine.incoming(incoming);
+  if (!aiWants('telegram', accountId)) return;
+  const who = await describeSender(accountId, chatId, msg, isArchived, createDefaultAutoReplyRule());
+  if (who) aiIncoming('telegram', accountId, chatId, { name: who.peerName, at: incoming.at });
 }
 
 async function describeSender(

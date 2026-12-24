@@ -24,15 +24,17 @@ const items = computed(() => store.run?.items || []);
 const handled = computed(() => items.value.filter((i) => i.state !== 'todo').length);
 const doneCount = computed(() => items.value.filter((i) => i.state === 'done').length);
 const groupOf = (id: string) => store.groups.find((g) => g.id === id);
+const postOf = (id: string) => store.run?.posts.find((p) => p.id === id);
 const nameOf = (id: string): string => groupOf(id)?.name || 'Nhóm đã xóa khỏi danh sách';
 const group = computed(() => (store.current ? groupOf(store.current.groupId) : undefined));
 const identity = computed<AccountOption>(() => {
   const name = store.current?.identity || 'Nick đang mở';
   return props.identities.find((o) => o.value === name) || { value: name, kind: 'other', id: '', name };
 });
-const pasteText = computed(() =>
-  store.run && store.current ? [store.current.caption, store.run.post.permalink].filter(Boolean).join('\n\n') : ''
-);
+const post = computed(() => (store.current ? postOf(store.current.postId) : undefined));
+const pasteText = computed(() => [store.current?.caption, post.value?.permalink].filter(Boolean).join('\n\n'));
+/** Tên acc không kèm chữ Trang hay Nick ở đầu */
+const accName = (name: string): string => props.identities.find((o) => o.value === name)?.name || name;
 
 const waitLeft = computed(() => Math.max(0, (store.run?.waitUntil || 0) - now.value));
 const waitText = computed(() => {
@@ -53,7 +55,7 @@ function skipWait(): void {
 /** Đã mở nhóm rồi thì nút nổi bật chuyển sang "Đã đăng" */
 const opened = ref(false);
 watch(
-  () => store.current?.groupId,
+  () => store.current,
   () => (opened.value = false)
 );
 function copyText(): void {
@@ -75,7 +77,7 @@ async function finish(state: 'done' | 'skipped'): Promise<void> {
 async function abort(): Promise<void> {
   const ok = await confirm.ask({
     title: 'Dừng share?',
-    message: 'Các nhóm chưa đăng sẽ bị bỏ khỏi lượt này. Nhóm đã đăng vẫn được ghi lại.',
+    message: 'Các lượt chưa đăng sẽ bị bỏ khỏi lượt này. Nhóm đã đăng vẫn được ghi lại.',
     confirmText: 'Dừng lại',
     cancelText: 'Share tiếp',
     variant: 'warning',
@@ -95,7 +97,7 @@ const link = 'min-h-11 rounded-lg px-3 text-xs font-semibold text-slate-400 tran
   <div class="grid items-start gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
     <section :class="card">
       <div class="flex items-center justify-between gap-3 text-xs text-slate-400">
-        <span>{{ store.current ? `Nhóm ${handled + 1} trên ${items.length}` : 'Đã đi hết các nhóm' }}</span>
+        <span>{{ store.current ? `Lượt ${handled + 1} trên ${items.length}` : 'Đã đi hết các lượt' }}</span>
         <span>Đã đăng {{ doneCount }}</span>
       </div>
       <div
@@ -127,10 +129,10 @@ const link = 'min-h-11 rounded-lg px-3 text-xs font-semibold text-slate-400 tran
 
         <div class="mt-4 rounded-xl bg-slate-950/70 p-3">
           <div class="flex items-center justify-between gap-2">
-            <p class="text-xs text-slate-400">Nội dung sẽ dán</p>
+            <p class="min-w-0 truncate text-xs text-slate-400">Bài của {{ post?.owner }}{{ post?.message ? `: ${post.message}` : '' }}</p>
             <button
               type="button"
-              class="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-sky-400 hover:bg-slate-800"
+              class="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-sky-400 hover:bg-slate-800"
               @click="copyText"
             >
               <Copy class="h-3.5 w-3.5" />Chép
@@ -168,7 +170,7 @@ const link = 'min-h-11 rounded-lg px-3 text-xs font-semibold text-slate-400 tran
         </div>
 
         <div class="mt-3 flex justify-between border-t border-slate-800 pt-2">
-          <button type="button" :class="link" @click="finish('skipped')">Bỏ qua nhóm này</button>
+          <button type="button" :class="link" @click="finish('skipped')">Bỏ qua lượt này</button>
           <button type="button" :class="[link, 'hover:!text-rose-300']" @click="abort">Dừng share</button>
         </div>
       </template>
@@ -177,18 +179,18 @@ const link = 'min-h-11 rounded-lg px-3 text-xs font-semibold text-slate-400 tran
         <span class="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-300">
           <Check class="h-6 w-6" />
         </span>
-        <h2 class="mt-3 text-lg font-bold text-white">Đã đăng {{ doneCount }}/{{ items.length }} nhóm</h2>
+        <h2 class="mt-3 text-lg font-bold text-white">Đã đăng {{ doneCount }}/{{ items.length }} lượt</h2>
         <button type="button" :class="[primary, 'mt-4 max-w-xs']" @click="emit('close')">Xong</button>
       </div>
     </section>
 
     <section :class="card">
-      <h2 class="font-semibold text-white">Các nhóm trong lượt này</h2>
-      <ol class="mt-3 space-y-1">
+      <h2 class="font-semibold text-white">Thứ tự đăng</h2>
+      <ol class="mt-3 max-h-[70dvh] space-y-1 overflow-y-auto">
         <li
-          v-for="i in items"
-          :key="i.groupId"
-          class="flex min-h-10 items-center gap-3 rounded-lg px-2"
+          v-for="(i, n) in items"
+          :key="n"
+          class="flex min-h-12 items-center gap-3 rounded-lg px-2"
           :class="i === store.current ? 'bg-blue-500/15' : ''"
           :aria-current="i === store.current ? 'step' : undefined"
         >
@@ -204,9 +206,14 @@ const link = 'min-h-11 rounded-lg px-3 text-xs font-semibold text-slate-400 tran
             <Check v-if="i.state === 'done'" class="h-3 w-3" />
             <Minus v-else-if="i.state === 'skipped'" class="h-3 w-3" />
           </span>
-          <span class="min-w-0 flex-1 truncate" :class="i === store.current ? 'font-semibold text-white' : 'text-slate-300'">{{
-            nameOf(i.groupId)
-          }}</span>
+          <span class="min-w-0 flex-1 py-1">
+            <span class="block truncate" :class="i === store.current ? 'font-semibold text-white' : 'text-slate-300'">{{
+              nameOf(i.groupId)
+            }}</span>
+            <span class="block truncate text-xs text-slate-400">
+              {{ accName(i.identity) }}{{ store.run && store.run.posts.length > 1 ? `, bài: ${postOf(i.postId)?.message || 'không có chữ'}` : '' }}
+            </span>
+          </span>
           <span class="shrink-0 text-xs text-slate-400">{{
             i.state === 'done' ? 'Đã đăng' : i.state === 'skipped' ? 'Bỏ qua' : ''
           }}</span>

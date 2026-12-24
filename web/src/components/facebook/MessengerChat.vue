@@ -26,18 +26,19 @@ import FacebookEmojiButton from '@/components/facebook/FacebookEmojiButton.vue';
 import { buildUploadedMediaUrl } from '@/config/firebase';
 import { useAuthStore } from '@/stores/auth';
 import { useConfirmStore } from '@/stores/confirm';
-import { useMessengerStore } from '@/stores/messenger';
 import { useToastStore } from '@/stores/toast';
+import { useChatPlatform, type ChatPlatformId } from '@/utils/chatPlatform';
 import { renderFacebookText } from '@/utils/facebookText';
 import { clampToScreen } from '@/utils/menuPosition';
-import { messengerMediaUrl, messengerPreview, type MessengerMessage } from '@/utils/messengerApi';
+import { messengerPreview, type MessengerMessage } from '@/utils/messengerApi';
 import { formatDateTimeVN, formatFileSize } from '@/utils/time';
 
-/** Đúng bộ cảm xúc mặc định của Messenger */
-const REACTIONS = ['❤️', '😆', '😮', '😢', '😡', '👍', '👎'];
+const props = withDefaults(defineProps<{ platform?: ChatPlatformId }>(), { platform: 'messenger' });
+
 const MENU_WIDTH = 264;
 
-const messenger = useMessengerStore();
+const platform = useChatPlatform(props.platform);
+const messenger = platform.store;
 const authStore = useAuthStore();
 const toast = useToastStore();
 const confirm = useConfirmStore();
@@ -59,7 +60,7 @@ const draft = computed({
 const offline = computed(() => {
   const s = row.value && messenger.states[row.value.account];
   if (!s || s.phase === 'connected') return '';
-  return s.error || 'Đang kết nối lại với Facebook...';
+  return s.error || `Đang kết nối lại với ${platform.service}...`;
 });
 const canSend = computed(
   () =>
@@ -68,7 +69,7 @@ const canSend = computed(
     (draft.value.trim().length > 0 || messenger.activeStaged.length > 0)
 );
 const mediaUrl = (m: MessengerMessage): string =>
-  messengerMediaUrl(messenger.active?.account || '', m.media, authStore.idToken || '', m.fileName);
+  platform.mediaUrl(messenger.active?.account || '', m.media, m.fileName);
 
 const entries = computed(() => {
   const list = messenger.messages;
@@ -79,13 +80,13 @@ const entries = computed(() => {
     const reactions = new Map<string, { emoji: string; names: string[]; mine: boolean }>();
     for (const r of m.reactions || []) {
       const x = reactions.get(r.emoji) || { emoji: r.emoji, names: [], mine: false };
-      x.names.push(r.mine ? 'Bạn' : r.name || 'Người dùng Facebook');
+      x.names.push(r.mine ? 'Bạn' : r.name || platform.stranger);
       x.mine ||= r.mine;
       reactions.set(r.emoji, x);
     }
     return {
       m,
-      quoted: m.replyTo ? (quoted ? messengerPreview(quoted) : 'Tin nhắn cũ') : '',
+      quoted: m.replyTo ? (quoted ? messengerPreview(quoted) : m.replyText || 'Tin nhắn cũ') : '',
       reactions: [...reactions.values()],
       html: m.text && !m.deleted ? renderFacebookText(m.text) : '',
       visual: !m.deleted && ['image', 'video', 'sticker'].includes(m.kind) && Boolean(m.media),
@@ -206,13 +207,13 @@ async function menuRemove(all: boolean): Promise<void> {
     all
       ? {
           title: 'Thu hồi tin nhắn này?',
-          message: 'Tin biến mất với tất cả mọi người trên Messenger. Người kia có thể đã đọc rồi.',
+          message: `Tin biến mất với tất cả mọi người trên ${platform.name}. Người kia có thể đã đọc rồi.`,
           confirmText: 'Thu hồi',
           variant: 'danger',
         }
       : {
           title: 'Xóa tin này khỏi TeleHub?',
-          message: 'Chỉ mất trên TeleHub, không lấy lại được. Trên Messenger tin vẫn còn.',
+          message: `Chỉ mất trên TeleHub, không lấy lại được. Trên ${platform.name} tin vẫn còn.`,
           confirmText: 'Xóa',
           variant: 'danger',
         }
@@ -244,7 +245,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
         <ArrowLeft class="h-5 w-5" />
       </button>
       <FacebookAvatar
-        :src="messengerMediaUrl(row.account, row.avatar, authStore.idToken || '')"
+        :src="platform.mediaUrl(row.account, row.avatar)"
         :name="row.name"
       />
       <div class="min-w-0 flex-1">
@@ -294,6 +295,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
           <Loader2 v-if="messenger.olderLoading" class="h-3.5 w-3.5 animate-spin" />
           Xem tin cũ hơn
         </button>
+        <p
+          v-else-if="platform.name === 'Zalo' && messenger.messages.length"
+          class="px-6 py-1 text-center text-[11px] text-slate-500"
+        >
+          Tin cũ hơn xem trong app Zalo
+        </p>
 
         <template v-for="e in entries" :key="e.m.id">
           <p v-if="e.m.kind === 'notice'" class="px-6 py-1 text-center text-[11px] text-slate-500">
@@ -312,7 +319,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
               ]"
             >
               <p v-if="e.showName" class="mb-1 px-1 text-[11px] font-semibold text-sky-300">
-                {{ e.m.senderName || 'Người dùng Facebook' }}
+                {{ e.m.senderName || platform.stranger }}
               </p>
               <div
                 class="max-w-full min-w-0 overflow-hidden rounded-2xl text-sm shadow-md"
@@ -358,6 +365,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
                       :src="mediaUrl(e.m)"
                       :alt="e.m.fileName || 'Ảnh'"
                       loading="lazy"
+                      referrerpolicy="no-referrer"
                       :width="e.m.width || undefined"
                       :height="e.m.height || undefined"
                       class="h-auto object-contain"
@@ -390,7 +398,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
                     Tin nhắn đã thu hồi
                   </p>
                   <p v-else-if="!e.m.media" class="text-[13px] italic opacity-75">
-                    [Nội dung chỉ xem được trên Messenger]
+                    [Nội dung chỉ xem được trên {{ platform.name }}]
                   </p>
                   <div class="mt-0.5 flex items-center justify-end gap-1 text-[10px] opacity-80">
                     <span v-if="e.m.edited">đã sửa ·</span>
@@ -583,7 +591,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
             class="mb-2 flex justify-between rounded-xl border border-slate-800 bg-slate-950/85 p-1.5"
           >
             <button
-              v-for="em in REACTIONS"
+              v-for="em in platform.reactions"
               :key="em"
               type="button"
               class="flex h-8 w-8 items-center justify-center rounded-full transition hover:bg-slate-800"
@@ -646,7 +654,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
         class="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4"
         @click="lightboxUrl = ''"
       >
-        <img :src="lightboxUrl" alt="Ảnh trong tin nhắn" class="max-h-full max-w-full object-contain" />
+        <img :src="lightboxUrl" alt="Ảnh trong tin nhắn" referrerpolicy="no-referrer" class="max-h-full max-w-full object-contain" />
         <button
           type="button"
           class="absolute right-4 flex h-10 w-10 items-center justify-center rounded-full bg-slate-800 text-white"

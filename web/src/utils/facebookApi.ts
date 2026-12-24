@@ -294,14 +294,15 @@ export interface PersonalWall {
 /** Không nhận được trả lời của worker, nên không biết việc đã xong hay chưa. */
 export class WorkerUnreachableError extends Error {}
 
-/** Worker trên điện thoại đang chạy bản cũ, chưa có phần Facebook. */
+/** Worker trên điện thoại đang chạy bản cũ, chưa có phần được gọi. */
 export class WorkerOutdatedError extends Error {
   constructor() {
-    super('Worker trên điện thoại chưa cập nhật phần Facebook');
+    super('Worker trên điện thoại đang là bản cũ, chưa có phần này');
   }
 }
 
-export async function call<T>(
+/** path tính từ /api/ của worker */
+export async function callWorker<T>(
   path: string,
   body?: unknown,
   timeoutMs = 60_000,
@@ -310,7 +311,7 @@ export async function call<T>(
   let res: Response;
   const timer = window.setTimeout(() => abort.abort(), timeoutMs);
   try {
-    res = await fetchWithAuth(`${getWorkerBaseUrl()}/api/facebook/${path}`, {
+    res = await fetchWithAuth(`${getWorkerBaseUrl()}/api/${path}`, {
       method: body === undefined ? 'GET' : 'POST',
       headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -327,6 +328,13 @@ export async function call<T>(
   if (!res.ok) throw new Error(data.error || `Worker báo lỗi HTTP ${res.status}`);
   return data.result as T;
 }
+
+export const call = <T>(
+  path: string,
+  body?: unknown,
+  timeoutMs?: number,
+  abort?: AbortController
+): Promise<T> => callWorker<T>(`facebook/${path}`, body, timeoutMs, abort);
 
 export const qs = (params: Record<string, string>) => new URLSearchParams(params).toString();
 

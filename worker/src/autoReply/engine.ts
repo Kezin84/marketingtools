@@ -1574,6 +1574,9 @@ export function createAutoReplyEngine(channel: AutoReplyChannel) {
     checkWaitingCustomers,
     isEnabled: (accountId: string): boolean => getEffectiveRuleForAccount(accountId).enabled,
     knows: (accountId: string, chatId: string): boolean => peerStates.has(`${accountId}__${chatId}`),
+    /** Có tin tự động đang chờ gửi cho khách này */
+    isBusy: (accountId: string, chatId: string): boolean =>
+      pendingJobs.has(`${accountId}__${chatId}`),
     /** Tin này có phải do máy tự gửi không */
     isAuto: (accountId: string, chatId: string, isAuto: IsAutoMessage): boolean =>
       isAuto(peerStates.get(`${accountId}__${chatId}`)?.autoMsgIds || []),

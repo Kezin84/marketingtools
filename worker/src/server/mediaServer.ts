@@ -9,6 +9,9 @@ import { env } from '../config/env';
 import { getAuth, isFirestoreQuotaExceeded } from '../db/firebase';
 import { executeCommandDirect } from '../commands/commandProcessor';
 import { createFacebookRouter } from '../facebook/facebookRoutes';
+import { startZaloChats } from '../zalo/zaloChat';
+import { createZaloRouter } from '../zalo/zaloRoutes';
+import { createAiRouter } from '../ai/aiRoutes';
 import { startFacebookAutoReply } from '../facebook/facebookAutoReply';
 import { startFacebookWatcher } from '../facebook/facebookWatcher';
 import { startPersonalInboxes } from '../facebook/personalInbox';
@@ -252,6 +255,12 @@ export function startMediaServer(): void {
 
   // Facebook Pages: đăng nhập, danh sách Trang, đọc & trả lời tin nhắn
   app.use('/api/facebook', requireFirebaseAuth, createFacebookRouter());
+
+  // Nick Zalo cá nhân: đăng nhập, đọc và trả lời tin nhắn
+  app.use('/api/zalo', requireFirebaseAuth, createZaloRouter());
+
+  // Phản hồi khách bằng AI, dùng chung cho mọi nền tảng
+  app.use('/api/ai', requireFirebaseAuth, createAiRouter());
 
   // Upload attachments for posts / schedules / chat replies
   app.post(
@@ -816,6 +825,7 @@ export function startMediaServer(): void {
   startFacebookAutoReply();
   startFacebookWatcher();
   startPersonalInboxes();
+  startZaloChats();
   startPersonalPosts();
   startStories();
   app.listen(env.mediaServerPort, () => {

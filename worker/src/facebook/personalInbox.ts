@@ -659,6 +659,8 @@ function active(id: string): Session {
   return s;
 }
 
+export const inboxReady = (id: string): boolean => states.get(id)?.phase === 'connected';
+
 export const inboxHasHistory = (id: string): boolean => Boolean(states.get(id)?.history);
 
 const isChat = (v: string): boolean => /^![^\s]{1,200}$/.test(v);

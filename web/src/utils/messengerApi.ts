@@ -24,6 +24,8 @@ export interface MessengerMessage {
   width?: number;
   height?: number;
   replyTo?: string;
+  /** Nội dung tin được trả lời, có khi tin đó không nằm trong danh sách */
+  replyText?: string;
   status?: 'sending' | 'sent' | 'delivered' | 'failed';
   error?: string;
   edited?: boolean;

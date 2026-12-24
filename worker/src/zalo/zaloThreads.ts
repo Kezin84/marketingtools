@@ -1,0 +1,133 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { env } from '../config/env';
+import { decryptJson, encryptJson, type EncryptedBlob } from '../crypto/vault';
+import type { ZaloMessage } from './zaloMessage';
+
+/**
+ * Tin nhắn Zalo lưu trên điện thoại, mã hóa, mỗi cuộc trò chuyện một tệp.
+ * Zalo Web chỉ trả về tin gần đây nên TeleHub phải tự giữ.
+ */
+export interface ZaloThread {
+  id: string;
+  name: string;
+  avatar: string;
+  /** Tin của người khác sau mốc này là chưa đọc */
+  readTs: number;
+  /** Người kia đã xem tới mốc này */
+  otherReadTs: number;
+  /** Mở từ danh bạ khi chưa có tin nào */
+  openedAt: number;
+  messages: ZaloMessage[];
+}
+
+const ROOT = path.join(env.dataDir, 'zalo-chat');
+const KEEP = 300;
+/** Kéo tin cũ lên thì bộ nhớ được giữ nhiều hơn trên đĩa, nhưng không quá mức này */
+const MAX_IN_MEMORY = 1_500;
+const WRITE_DELAY_MS = 2_000;
+
+const cache = new Map<string, Map<string, ZaloThread>>();
+const dirty = new Map<string, { account: string; chat: string }>();
+let timer: NodeJS.Timeout | null = null;
+
+function dirOf(account: string): string {
+  if (!/^[\w-]+$/.test(account)) throw new Error('Mã nick không hợp lệ');
+  return path.join(ROOT, account);
+}
+
+export function threadsOf(account: string): Map<string, ZaloThread> {
+  const known = cache.get(account);
+  if (known) return known;
+  const dir = dirOf(account);
+  const threads = new Map<string, ZaloThread>();
+  for (const name of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
+    if (!name.endsWith('.enc')) continue;
+    try {
+      const blob = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8')) as EncryptedBlob;
+      const thread = decryptJson<ZaloThread>(blob);
+      threads.set(thread.id, thread);
+    } catch (err) {
+      console.warn(`[zalo] Không đọc được tệp tin nhắn ${name}:`, (err as Error).message);
+    }
+  }
+  cache.set(account, threads);
+  return threads;
+}
+
+export function getThread(account: string, chat: string): ZaloThread {
+  const threads = threadsOf(account);
+  let thread = threads.get(chat);
+  if (!thread) {
+    thread = { id: chat, name: '', avatar: '', readTs: 0, otherReadTs: 0, openedAt: 0, messages: [] };
+    threads.set(chat, thread);
+  }
+  return thread;
+}
+
+/** Ghi trễ một chút để nhiều tin liền nhau chỉ ghi một lần */
+export function touchThread(account: string, chat: string): void {
+  dirty.set(`${account}|${chat}`, { account, chat });
+  timer ??= setTimeout(flushZaloThreads, WRITE_DELAY_MS);
+}
+
+export function flushZaloThreads(): void {
+  if (timer) clearTimeout(timer);
+  timer = null;
+  for (const { account, chat } of dirty.values()) {
+    const thread = cache.get(account)?.get(chat);
+    if (!thread) continue;
+    const dir = dirOf(account);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const file = path.join(dir, `${chat}.enc`);
+    const body = JSON.stringify(encryptJson({ ...thread, messages: thread.messages.slice(-KEEP) }));
+    fs.writeFileSync(`${file}.tmp`, body, { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(`${file}.tmp`, file);
+  }
+  dirty.clear();
+}
+
+export function forgetThreads(account: string): void {
+  for (const key of [...dirty.keys()]) if (key.startsWith(`${account}|`)) dirty.delete(key);
+  cache.delete(account);
+  fs.rmSync(dirOf(account), { recursive: true, force: true });
+}
+
+const ECHO_MS = 60_000;
+/** Zalo báo lại trước cả khi lệnh gửi trả lời */
+const EARLY_ECHO_MS = 5_000;
+
+/** Mã tin lúc gửi và lúc Zalo báo lại có thể lệch nhau, khi đó so nội dung */
+function findTwin(list: ZaloMessage[], m: ZaloMessage): number {
+  const within = m.raw ? ECHO_MS : EARLY_ECHO_MS;
+  for (let i = list.length - 1; i >= 0; i--) {
+    const x = list[i];
+    const twin = x.mine && !x.raw === Boolean(m.raw) && x.kind === m.kind && x.text === m.text;
+    if (twin && Math.abs(x.ts - m.ts) < within) return i;
+  }
+  return -1;
+}
+
+/**
+ * Thêm tin, trả về false nếu tin đã có đủ. Tin mình vừa gửi được ghi tạm trước,
+ * khi Zalo báo lại thì bản đầy đủ thay vào chỗ đó.
+ */
+export function putMessage(thread: ZaloThread, m: ZaloMessage): boolean {
+  const list = thread.messages;
+  let at = list.findIndex((x) => x.id === m.id);
+  if (at < 0 && m.mine) at = findTwin(list, m);
+  if (at >= 0) {
+    const old = list[at];
+    if (old.raw || !m.raw) return false;
+    list[at] = { ...m, reactions: old.reactions, deleted: old.deleted };
+    return true;
+  }
+  let i = list.length;
+  while (i > 0 && (list[i - 1].ts > m.ts || (list[i - 1].ts === m.ts && list[i - 1].id > m.id))) i--;
+  list.splice(i, 0, m);
+  if (list.length > MAX_IN_MEMORY) list.splice(0, list.length - KEEP);
+  return true;
+}
+
+export const unreadOf = (t: ZaloThread): number =>
+  t.messages.reduce((n, m) => n + (!m.mine && !m.deleted && m.ts > t.readTs ? 1 : 0), 0);

@@ -698,7 +698,7 @@ export async function resolveUpload(
   const filePath = path.join(env.uploadsDir, file.filename);
   const stat = await fs.promises.stat(filePath).catch(() => null);
   if (!stat?.isFile()) throw new Error('Không tìm thấy tệp, hãy chọn lại');
-  if (stat.size > maxMb * 1024 * 1024) throw new Error(`Facebook chỉ nhận tệp tối đa ${maxMb} MB`);
+  if (stat.size > maxMb * 1024 * 1024) throw new Error(`Chỉ gửi được tệp tối đa ${maxMb} MB`);
   return { path: filePath, mime };
 }
 

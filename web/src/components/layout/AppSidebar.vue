@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
+  Bot,
   CalendarClock,
   ClipboardList,
   Flag,
@@ -28,6 +29,7 @@ import {
 import PaneResizer from '@/components/layout/PaneResizer.vue';
 import PlatformTabs from '@/components/layout/PlatformTabs.vue';
 import { useAccountsStore } from '@/stores/accounts';
+import { useAiReplyStore } from '@/stores/aiReply';
 import { useAuthStore } from '@/stores/auth';
 import { useBulkDmStore } from '@/stores/bulkDm';
 import { useFacebookStore } from '@/stores/facebook';
@@ -41,12 +43,15 @@ import { useOrdersStore } from '@/stores/orders';
 import { usePlaybooksStore } from '@/stores/playbooks';
 import { useSeedingStore } from '@/stores/seeding';
 import { useStoriesStore } from '@/stores/stories';
-import { isFacebookPath } from '@/utils/platform';
+import { useZaloStore } from '@/stores/zalo';
+import { useZaloChatStore } from '@/stores/zaloChat';
+import { isFacebookPath, isZaloPath } from '@/utils/platform';
 
 const route = useRoute();
 const router = useRouter();
 const authStore = useAuthStore();
 const accountsStore = useAccountsStore();
+const aiReply = useAiReplyStore();
 const bulkDmStore = useBulkDmStore();
 const facebookStore = useFacebookStore();
 const facebookComments = useFacebookCommentsStore();
@@ -58,6 +63,8 @@ const ordersStore = useOrdersStore();
 const playbooksStore = usePlaybooksStore();
 const seedingStore = useSeedingStore();
 const storiesStore = useStoriesStore();
+const zaloStore = useZaloStore();
+const zaloChat = useZaloChatStore();
 const layoutStore = useLayoutStore();
 
 const NAV_COLLAPSED_WIDTH = 68;
@@ -110,6 +117,13 @@ const facebookSections = computed<NavSection[]>(() => [
         badgeTone: 'muted',
       },
       {
+        to: '/facebook/ai',
+        label: 'Phản hồi AI',
+        icon: Bot,
+        badge: aiReply.draftCount('facebook') || null,
+        badgeTone: 'alert',
+      },
+      {
         to: '/facebook/posts',
         label: 'Đăng bài',
         icon: PenSquare,
@@ -154,12 +168,43 @@ const facebookSections = computed<NavSection[]>(() => [
   },
 ]);
 
-const navSections = computed<NavSection[]>(() =>
-  isFacebookPath(route.path) ? facebookSections.value : telegramSections.value
-);
+const zaloSections = computed<NavSection[]>(() => [
+  {
+    id: 'zalo',
+    title: 'Zalo',
+    items: [
+      {
+        to: '/zalo/chat',
+        label: 'Tin nhắn',
+        icon: Inbox,
+        badge: zaloChat.unreadCount || null,
+        badgeTone: 'alert',
+      },
+      {
+        to: '/zalo/ai',
+        label: 'Phản hồi AI',
+        icon: Bot,
+        badge: aiReply.draftCount('zalo') || null,
+        badgeTone: 'alert',
+      },
+      {
+        to: '/zalo',
+        label: 'Nick Zalo',
+        icon: UserRound,
+        badge: zaloStore.accounts.length || null,
+        badgeTone: 'muted',
+      },
+    ],
+  },
+]);
+
+const navSections = computed<NavSection[]>(() => {
+  if (isFacebookPath(route.path)) return facebookSections.value;
+  return isZaloPath(route.path) ? zaloSections.value : telegramSections.value;
+});
 
 function isActive(to: string): boolean {
-  return to === '/facebook' ? route.path === to : route.path.startsWith(to);
+  return to === '/facebook' || to === '/zalo' ? route.path === to : route.path.startsWith(to);
 }
 
 const telegramSections = computed<NavSection[]>(() => [
@@ -201,6 +246,13 @@ const telegramSections = computed<NavSection[]>(() => [
         icon: MessageSquareHeart,
         badge: inboxStore.autoReplyEnabledCount || null,
         badgeTone: 'muted',
+      },
+      {
+        to: '/ai-reply',
+        label: 'Phản hồi AI',
+        icon: Bot,
+        badge: aiReply.draftCount('telegram') || null,
+        badgeTone: 'alert',
       },
     ],
   },

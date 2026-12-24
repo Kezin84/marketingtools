@@ -7,6 +7,7 @@ import MessagePopupBanner from '@/components/layout/MessagePopupBanner.vue';
 import MobileBottomNav from '@/components/layout/MobileBottomNav.vue';
 import ToastContainer from '@/components/layout/ToastContainer.vue';
 import { useAccountsStore } from '@/stores/accounts';
+import { useAiReplyStore } from '@/stores/aiReply';
 import { useAuthStore } from '@/stores/auth';
 import { useBulkDmStore } from '@/stores/bulkDm';
 import { useCrmStore } from '@/stores/crm';
@@ -22,6 +23,8 @@ import { useRingtonesStore } from '@/stores/ringtones';
 import { useSchedulesStore } from '@/stores/schedules';
 import { useSeedingStore } from '@/stores/seeding';
 import { useStoriesStore } from '@/stores/stories';
+import { useZaloStore } from '@/stores/zalo';
+import { useZaloChatStore } from '@/stores/zaloChat';
 import { initPwaListeners, syncAppBadge } from '@/utils/pwa';
 import { initAudioUnlock } from '@/utils/sound';
 
@@ -29,6 +32,7 @@ const route = useRoute();
 const router = useRouter();
 const authStore = useAuthStore();
 const accountsStore = useAccountsStore();
+const aiReply = useAiReplyStore();
 const bulkDmStore = useBulkDmStore();
 const crmStore = useCrmStore();
 const facebookStore = useFacebookStore();
@@ -43,12 +47,15 @@ const ringtonesStore = useRingtonesStore();
 const schedulesStore = useSchedulesStore();
 const seedingStore = useSeedingStore();
 const storiesStore = useStoriesStore();
+const zaloStore = useZaloStore();
+const zaloChat = useZaloChatStore();
 
 // On mobile (< lg), hide bottom tab bar when inside an active chat conversation
 const hideMobileNav = computed(
   () =>
     (route.path.startsWith('/inbox') && Boolean(inboxStore.activeConversationId)) ||
     (route.path === '/facebook' && Boolean(facebookStore.activeId || messengerStore.active)) ||
+    (route.path === '/zalo/chat' && Boolean(zaloChat.active)) ||
     (route.path === '/facebook/comments' && facebookComments.viewing && Boolean(facebookComments.activeId))
 );
 
@@ -70,6 +77,8 @@ watch(
       schedulesStore.start();
       seedingStore.start();
       storiesStore.start();
+      zaloChat.start();
+      aiReply.start();
     } else {
       accountsStore.stop();
       bulkDmStore.stop();
@@ -85,6 +94,9 @@ watch(
       schedulesStore.stop();
       seedingStore.stop();
       storiesStore.stop();
+      aiReply.stop();
+      zaloChat.stop();
+      zaloStore.stop();
     }
   },
   { immediate: true }
@@ -110,7 +122,7 @@ onMounted(() => {
   // Handle Service Worker notification click deep-linking
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.addEventListener('message', (ev) => {
-      if (ev.data?.type === 'OPEN_URL' && /^\/facebook(\/(comments|messages|posts|stories))?\?/.test(String(ev.data.url))) {
+      if (ev.data?.type === 'OPEN_URL' && /^\/(facebook(\/(comments|messages|posts|stories))?|zalo\/chat)\?/.test(String(ev.data.url))) {
         void router.push(ev.data.url);
         return;
       }

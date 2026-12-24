@@ -120,6 +120,21 @@ const router = createRouter({
       name: 'facebook-personal',
       component: () => import('@/views/FacebookPersonalView.vue'),
     },
+    {
+      path: '/zalo',
+      name: 'zalo',
+      component: () => import('@/views/ZaloView.vue'),
+    },
+    // Một trang chung, ba đường dẫn để menu vẫn đứng ở nền tảng đang xem
+    ...['/ai-reply', '/facebook/ai', '/zalo/ai'].map((path) => ({
+      path,
+      component: () => import('@/views/AiReplyView.vue'),
+    })),
+    {
+      path: '/zalo/chat',
+      name: 'zalo-chat',
+      component: () => import('@/views/ZaloChatView.vue'),
+    },
   ],
 });
 

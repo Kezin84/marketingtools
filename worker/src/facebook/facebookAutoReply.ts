@@ -10,6 +10,14 @@ import {
   type OutgoingPart,
   type PeerAutoReplyState,
 } from '../autoReply/engine';
+import {
+  aiHasDraft,
+  aiIncoming,
+  aiOutgoing,
+  aiWants,
+  registerAiChannel,
+  type AiLine,
+} from '../ai/aiReply';
 import { env } from '../config/env';
 import { applyVariables } from '../telegram/formatHelper';
 import { decryptJson, encryptJson, type EncryptedBlob } from '../crypto/vault';
@@ -30,6 +38,7 @@ import { setChatListener } from './facebookWatcher';
 import { FacebookError } from './graphClient';
 import {
   inboxHasHistory,
+  inboxReady,
   inboxMessages,
   inboxSend,
   setInboxListener,
@@ -328,6 +337,82 @@ const engine = createAutoReplyEngine({
   isBlocked: (error) => /giới hạn|đang chặn|rate.?limit|spam|blocked/i.test(error),
 });
 
+// ---- Phản hồi bằng AI ----
+const escapeHtml = (s: string): string =>
+  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const FILE_LABELS: Record<string, string> = {
+  image: '[Ảnh]',
+  video: '[Video]',
+  audio: '[Tin thoại]',
+  file: '[Tệp]',
+  sticker: '[Nhãn dán]',
+};
+const withLabel = (text: string, kinds: string[]): string =>
+  [...new Set(kinds.map((k) => FILE_LABELS[k] || ''))].concat(text).filter(Boolean).join(' ');
+
+async function collectIds(send: (onSent: (ids: MsgId[]) => void) => Promise<void>): Promise<string[]> {
+  const ids: MsgId[] = [];
+  await send((next) => ids.push(...next));
+  return ids.map(String).filter((id) => !/^[tf]:/.test(id));
+}
+const pageLines = (pageId: string, chatId: string, list: FacebookMessage[]): AiLine[] =>
+  list.map((m) => ({
+    id: m.id,
+    mine: !m.fromCustomer,
+    auto: engine.isAuto(`page:${pageId}`, chatId, matchAuto({ id: m.id, text: m.text, at: m.createdAt })),
+    at: m.createdAt,
+    text: withLabel(m.text, m.sticker ? ['sticker'] : m.attachments.map((a) => a.kind)),
+  }));
+const nickLines = (id: string, chat: string, list: InboxMessage[]): AiLine[] =>
+  list.map((m) => ({
+    id: m.id,
+    mine: m.mine,
+    auto: engine.isAuto(`nick:${id}`, chat, matchAuto({ id: m.id, text: m.text, at: m.ts })),
+    at: m.ts,
+    text: withLabel(m.text, [m.kind]),
+  }));
+
+registerAiChannel('page', {
+  label: 'Trang Facebook',
+  accounts: () => {
+    const s = getFacebookState();
+    return s.pages
+      .filter((p) => p.enabled)
+      .map((p) => ({ id: p.id, name: p.name, ready: !s.needsReconnect }));
+  },
+  history: async (pageId, chat, limit) =>
+    pageLines(pageId, chat, await listMessages(pageId, splitPageChat(chat).conversationId)).slice(-limit),
+  send: (pageId, chat, text) =>
+    collectIds((onSent) =>
+      sendFromPage(pageId, chat, { html: escapeHtml(text), attachments: [], buttons: [] }, onSent)
+    ),
+  typing: (pageId, chat) => sendTyping(pageId, splitPageChat(chat).customerId),
+  busy: (pageId, chat) => engine.isBusy(`page:${pageId}`, chat),
+  url: (_pageId, chat) => `/facebook?conv=${encodeURIComponent(splitPageChat(chat).conversationId)}`,
+});
+registerAiChannel('messenger', {
+  label: 'Messenger',
+  accounts: () =>
+    listPersonalRecords()
+      .filter((r) => r.inboxEnabled)
+      .map((r) => ({ id: r.id, name: nickLabel(r.id), ready: inboxReady(r.id) })),
+  history: async (id, chat, limit) =>
+    nickLines(id, chat, await readNickMessages(id, chat)).slice(-limit),
+  async send(id, chat, text, approved) {
+    if (!approved) {
+      return collectIds((onSent) =>
+        sendFromNick(id, chat, { html: escapeHtml(text), attachments: [], buttons: [] }, onSent)
+      );
+    }
+    // Chủ nick tự bấm gửi thì như nhắn tay, không tính vào giới hạn tự gửi
+    const res = (await inboxSend(id, { chat, text, replyTo: '' })) as InboxMessage;
+    if (res.status === 'failed') throw new Error(res.error || 'Facebook không nhận tin');
+    return [res.id];
+  },
+  busy: (id, chat) => engine.isBusy(`nick:${id}`, chat),
+  url: (id, chat) => `/facebook?acc=${encodeURIComponent(id)}&chat=${encodeURIComponent(chat)}`,
+});
+
 /** Đã xét tới tin nào của một cuộc trò chuyện */
 interface Cursor {
   at: number;
@@ -370,11 +455,14 @@ const pageStart = new Map<string, number>();
 const seenUpdate = new Map<string, number>();
 const chatOfCustomer = new Map<string, string>();
 
+const pageWanted = (pageId: string): boolean =>
+  engine.isEnabled(`page:${pageId}`) || aiWants('page', pageId);
+
 function onChats(pageId: string, items: FacebookConversation[]): void {
   const accountId = `page:${pageId}`;
   const newest = Math.max(0, ...items.map((c) => c.updatedAt));
   const start = pageStart.get(pageId);
-  if (start === undefined || !engine.isEnabled(accountId)) {
+  if (start === undefined || !pageWanted(pageId)) {
     pageStart.set(pageId, newest);
     for (const c of items) {
       cursors.delete(pageChat(c));
@@ -385,6 +473,10 @@ function onChats(pageId: string, items: FacebookConversation[]): void {
   for (const c of [...items].sort((a, b) => a.updatedAt - b.updatedAt)) {
     const chatId = pageChat(c);
     chatOfCustomer.set(`${pageId}:${c.customerId}`, chatId);
+    // Trang đã trả lời, kể cả trả lời ngoài TeleHub: lúc này mới đọc tin để xem có phải AI gửi không
+    if (!c.lastFromCustomer && aiHasDraft('page', pageId, chatId)) {
+      aiOutgoing('page', pageId, chatId, { text: c.lastText });
+    }
     if (c.updatedAt <= (seenUpdate.get(chatId) ?? start)) continue;
     seenUpdate.set(chatId, c.updatedAt);
     void serial(accountId, () => readConversation(c, start)).catch((err) => {
@@ -412,6 +504,7 @@ async function readConversation(c: FacebookConversation, start: number): Promise
   const chatId = pageChat(c);
   const list = await listWithRetry(c);
   const all = list.map((m) => ({ id: m.id, text: m.text, at: m.createdAt, mine: !m.fromCustomer }));
+  let askedAt = 0;
   for (const m of takeNew(chatId, start, list, (x) => x.createdAt)) {
     if (!m.fromCustomer) {
       if (engine.knows(accountId, chatId)) {
@@ -419,6 +512,7 @@ async function readConversation(c: FacebookConversation, start: number): Promise
       }
       continue;
     }
+    askedAt = m.createdAt;
     const earlier = all.slice(0, list.indexOf(m));
     noteEarlierReply(accountId, chatId, earlier);
     await engine.incoming({
@@ -436,12 +530,17 @@ async function readConversation(c: FacebookConversation, start: number): Promise
       olderAt: async () => earlier.at(-1)?.at ?? null,
     });
   }
+  const flags = flagsOf(c.pageId)[c.id];
+  if (askedAt && !flags?.blocked && !flags?.spam && !flags?.archived) {
+    aiIncoming('page', c.pageId, chatId, { name: c.customerName, at: askedAt });
+  }
 }
 
 /** Vừa trả lời khách từ TeleHub: dừng máy ngay, không chờ lượt kiểm tra tin tiếp theo */
 export function notePageReply(pageId: string, customerId: string): void {
   const chatId = chatOfCustomer.get(`${pageId}:${customerId}`);
   const accountId = `page:${pageId}`;
+  if (chatId) aiOutgoing('page', pageId, chatId);
   if (chatId && engine.isEnabled(accountId) && engine.knows(accountId, chatId)) {
     engine.manual(accountId, chatId);
   }
@@ -470,6 +569,9 @@ function noticeNickReplies(id: string, chat: string, list: InboxMessage[]): void
 
 function onNickMessage(id: string, chat: string, m: InboxMessage): void {
   const accountId = `nick:${id}`;
+  if (!isOurs(uidOf(m.sender))) {
+    aiIncoming('messenger', id, chat, { name: m.senderName || 'Khách', at: m.ts });
+  }
   const enabled = engine.isEnabled(accountId);
   if (!enabled && !engine.knows(accountId, chat)) return;
   void serial(`${id}|${chat}`, async () => {
@@ -505,7 +607,8 @@ function onNickMessage(id: string, chat: string, m: InboxMessage): void {
 
 function onNickChange(id: string, chat: string): void {
   const accountId = `nick:${id}`;
-  if (!engine.isEnabled(accountId) || !engine.knows(accountId, chat)) return;
+  const forAi = aiHasDraft('messenger', id, chat);
+  if (!forAi && (!engine.isEnabled(accountId) || !engine.knows(accountId, chat))) return;
   const key = `${id}|${chat}`;
   if (changeTimers.has(key)) return;
   changeTimers.set(
@@ -513,7 +616,13 @@ function onNickChange(id: string, chat: string): void {
     setTimeout(() => {
       changeTimers.delete(key);
       void readNickMessages(id, chat)
-        .then((list) => noticeNickReplies(id, chat, list))
+        .then((list) => {
+          const last = list.at(-1);
+          if (last?.mine && aiHasDraft('messenger', id, chat)) {
+            aiOutgoing('messenger', id, chat, last);
+          }
+          if (engine.isEnabled(accountId)) noticeNickReplies(id, chat, list);
+        })
         .catch(() => undefined);
     }, autoReplyTiming.nickChange)
   );
@@ -536,7 +645,7 @@ export function startFacebookAutoReply(): void {
   if (!env.allowedAdminEmail) return;
   startedAt = Date.now();
   engine.load();
-  setChatListener({ wants: (pageId) => engine.isEnabled(`page:${pageId}`), onChats });
+  setChatListener({ wants: pageWanted, onChats });
   setInboxListener({ onMessage: onNickMessage, onChange: onNickChange });
 }
 

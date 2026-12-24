@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
+  Bot,
   CalendarClock,
   Check,
   ClipboardList,
@@ -41,7 +42,9 @@ import { usePlaybooksStore } from '@/stores/playbooks';
 import { useSchedulesStore } from '@/stores/schedules';
 import { useSeedingStore } from '@/stores/seeding';
 import { useStoriesStore } from '@/stores/stories';
-import { isFacebookPath } from '@/utils/platform';
+import { useAiReplyStore } from '@/stores/aiReply';
+import { useZaloChatStore } from '@/stores/zaloChat';
+import { isFacebookPath, isZaloPath } from '@/utils/platform';
 
 const route = useRoute();
 const router = useRouter();
@@ -51,6 +54,8 @@ const facebookStore = useFacebookStore();
 const facebookComments = useFacebookCommentsStore();
 const facebookPersonal = useFacebookPersonalStore();
 const messengerStore = useMessengerStore();
+const zaloChat = useZaloChatStore();
+const aiReply = useAiReplyStore();
 const inboxStore = useInboxStore();
 const monitorStore = useMonitorStore();
 const ordersStore = useOrdersStore();
@@ -62,6 +67,7 @@ const mobileAcc = useMobileAccountStore();
 
 const moreSheetOpen = ref(false);
 const onFacebook = computed(() => isFacebookPath(route.path));
+const onZalo = computed(() => isZaloPath(route.path));
 
 const facebookNavItems = computed(() => [
   {
@@ -81,6 +87,12 @@ const facebookNavItems = computed(() => [
   { to: '/facebook/posts', label: 'Đăng bài', icon: PenSquare, badge: 0, badgeClass: '' },
   { to: '/facebook/stories', label: 'Story', icon: GalleryVerticalEnd, badge: 0, badgeClass: '' },
   { to: '/facebook/auto-reply', label: 'Tự rep', icon: MessageSquareHeart, badge: 0, badgeClass: '' },
+]);
+
+const zaloNavItems = computed(() => [
+  { to: '/zalo/chat', label: 'Tin nhắn', icon: Inbox, badge: zaloChat.unreadCount },
+  { to: '/zalo/ai', label: 'Phản hồi AI', icon: Bot, badge: aiReply.draftCount('zalo') },
+  { to: '/zalo', label: 'Nick Zalo', icon: UserRound, badge: 0 },
 ]);
 
 type SwitcherContext = 'inbox' | 'outreach' | 'composer' | 'scheduler' | 'other';
@@ -206,6 +218,15 @@ const primaryNavItems = computed(() => [
 
 const facebookMoreItems = computed(() => [
   {
+    to: '/facebook/ai',
+    label: 'Phản hồi AI',
+    desc: 'AI soạn hoặc tự trả lời khách',
+    icon: Bot,
+    badge: aiReply.draftCount('facebook') || null,
+    badgeColor: 'bg-red-500 text-white',
+    statusDot: '',
+  },
+  {
     to: '/facebook/groups',
     label: 'Share vào nhóm',
     desc: 'Đưa bài của Trang vào nhóm Facebook',
@@ -253,6 +274,15 @@ const moreNavItems = computed(() => [
     icon: MessageSquareHeart,
     badge: null,
     badgeColor: '',
+  },
+  {
+    to: '/ai-reply',
+    label: 'Phản hồi AI',
+    desc: 'AI soạn hoặc tự trả lời khách',
+    icon: Bot,
+    badge: aiReply.draftCount('telegram') || null,
+    badgeColor: 'bg-red-500 text-white',
+    statusDot: '',
   },
   {
     to: '/seeding',
@@ -315,7 +345,11 @@ const isMoreRouteActive = computed(() =>
 );
 
 const moreBadgeTotal = computed(
-  () => monitorStore.unreadCount + seedingStore.runningCount + ordersStore.todoCount
+  () =>
+    monitorStore.unreadCount +
+    seedingStore.runningCount +
+    ordersStore.todoCount +
+    aiReply.draftCount(onFacebook.value ? 'facebook' : 'telegram')
 );
 
 function navigateFromMore(to: string) {
@@ -390,7 +424,27 @@ function getRowBadge(accountId: string): { value: number; colorClass: string } |
     <div class="px-2 pt-1.5">
       <PlatformTabs />
     </div>
-    <div v-if="onFacebook" class="grid h-15 grid-cols-6 items-center px-1">
+    <div v-if="onZalo" class="grid h-15 grid-cols-3 items-center px-1">
+      <RouterLink
+        v-for="item in zaloNavItems"
+        :key="item.to"
+        :to="item.to"
+        class="flex h-full min-w-0 flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-medium transition-colors"
+        :class="route.path === item.to ? 'text-cyan-300' : 'text-slate-400 active:bg-slate-800/60'"
+      >
+        <span class="relative">
+          <component :is="item.icon" class="h-4.5 w-4.5" />
+          <span
+            v-if="item.badge"
+            class="absolute -top-1.5 left-3 rounded-full bg-red-500 px-1 text-[9px] leading-4 font-bold text-white ring-2 ring-slate-900"
+          >
+            {{ item.badge > 99 ? '99+' : item.badge }}
+          </span>
+        </span>
+        <span class="truncate">{{ item.label }}</span>
+      </RouterLink>
+    </div>
+    <div v-else-if="onFacebook" class="grid h-15 grid-cols-6 items-center px-1">
       <RouterLink
         v-for="item in facebookNavItems"
         :key="item.to"
