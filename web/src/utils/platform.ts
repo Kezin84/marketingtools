@@ -32,5 +32,6 @@ export const lastPlatformPath = reactive<Record<PlatformTab, string>>({
 });
 
 export function rememberPlatformPath(path: string): void {
-  if (path !== '/login') lastPlatformPath[platformOf(path)] = path;
+  // Trang Hướng dẫn mở được từ mọi nền tảng nên không tính là chỗ đang xem
+  if (path !== '/login' && path !== '/guide') lastPlatformPath[platformOf(path)] = path;
 }

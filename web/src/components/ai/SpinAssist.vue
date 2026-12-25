@@ -26,22 +26,44 @@ const route = useRoute();
 const button = ref<{ left: number; top: number } | null>(null);
 const WIDTH = 104;
 const HEIGHT = 36;
-let pointer: { x: number; y: number; at: number } | null = null;
+/** Chỗ đặt nút tính từ góc trên bên trái của ô. Chốt một lần khi bôi xong, nên nút không chạy theo chuột */
+let anchor: { field: HTMLElement; x: number; y: number } | null = null;
+/** Đang giữ chuột kéo bôi trong ô này */
+let dragging: HTMLElement | null = null;
 let timer = 0;
+
+/** Phần của ô còn nhìn thấy, sau khi bị các khung cuộn che bớt */
+function visibleBox(field: HTMLElement): { top: number; bottom: number } | null {
+  const own = field.getBoundingClientRect();
+  let top = Math.max(0, own.top);
+  let bottom = Math.min(window.innerHeight, own.bottom);
+  for (let el = field.parentElement; el && el !== document.body; el = el.parentElement) {
+    if (getComputedStyle(el).overflowY === 'visible') continue;
+    const box = el.getBoundingClientRect();
+    top = Math.max(top, box.top);
+    bottom = Math.min(bottom, box.bottom);
+  }
+  return bottom - top > 8 ? { top, bottom } : null;
+}
 
 function place(): void {
   const field = spinField();
-  if (target.value || !field || !hasSpinText(field)) {
+  if (target.value || dragging || !field || !hasSpinText(field)) {
+    button.value = null;
+    if (!dragging && !target.value) anchor = null;
+    return;
+  }
+  const seen = visibleBox(field);
+  if (!seen) {
     button.value = null;
     return;
   }
   const box = field.getBoundingClientRect();
-  const byMouse =
-    pointer && pointer.x >= box.left && pointer.x <= box.right && pointer.y >= box.top && pointer.y <= box.bottom;
-  const left = byMouse ? pointer!.x + 8 : box.right - WIDTH;
-  const top = byMouse ? pointer!.y + 14 : box.top - HEIGHT - 6;
+  // Bôi bằng bàn phím hoặc chạm tay: để nút ở góc ô, vì menu của điện thoại hiện ngay chỗ bôi
+  if (anchor?.field !== field) anchor = { field, x: box.width - WIDTH, y: -HEIGHT - 6 };
+  const top = Math.min(seen.bottom, Math.max(seen.top - HEIGHT - 6, box.top + anchor.y));
   button.value = {
-    left: Math.min(window.innerWidth - WIDTH - 8, Math.max(8, left)),
+    left: Math.min(window.innerWidth - WIDTH - 8, Math.max(8, box.left + anchor.x)),
     top: Math.min(window.innerHeight - HEIGHT - 8, Math.max(8, top)),
   };
 }
@@ -49,14 +71,34 @@ function plan(): void {
   window.clearTimeout(timer);
   timer = window.setTimeout(place, 120);
 }
+function onPointerDown(e: PointerEvent): void {
+  const field =
+    e.target instanceof Element ? e.target.closest<HTMLElement>('[data-spin]') : null;
+  if (e.pointerType !== 'mouse' || e.button !== 0 || !field) return;
+  dragging = field;
+  anchor = null;
+  button.value = null;
+}
 function onPointerUp(e: PointerEvent): void {
-  // Chạm tay thì menu của điện thoại hiện ngay chỗ bôi, nên để nút ở góc ô
-  pointer = e.pointerType === 'mouse' ? { x: e.clientX, y: e.clientY, at: Date.now() } : null;
+  if (dragging) {
+    const box = dragging.getBoundingClientRect();
+    // Thả chuột ngoài ô thì lấy chỗ gần nhất trong ô
+    anchor = {
+      field: dragging,
+      x: Math.min(box.width, Math.max(0, e.clientX - box.left)) + 8,
+      y: Math.min(box.height, Math.max(0, e.clientY - box.top)) + 14,
+    };
+    dragging = null;
+  }
   plan();
 }
-function onScroll(): void {
-  pointer = null;
-  if (button.value) plan();
+function onDragLost(): void {
+  dragging = null;
+  plan();
+}
+/** Cuộn hoặc đổi cỡ màn hình thì nút đi theo ô ngay, không chờ */
+function follow(): void {
+  if (button.value || anchor) place();
 }
 
 // ---- Hộp chọn câu ----
@@ -169,8 +211,12 @@ onMounted(() => {
   document.addEventListener('selectionchange', plan);
   document.addEventListener('select', plan, true);
   document.addEventListener('focusout', plan);
+  document.addEventListener('pointerdown', onPointerDown, true);
   document.addEventListener('pointerup', onPointerUp, true);
-  document.addEventListener('scroll', onScroll, { capture: true, passive: true });
+  document.addEventListener('pointercancel', onDragLost, true);
+  document.addEventListener('scroll', follow, { capture: true, passive: true });
+  window.addEventListener('resize', follow);
+  window.addEventListener('blur', onDragLost);
   window.addEventListener('keydown', onKeydown, true);
   window.addEventListener(SPIN_EVENT, open);
 });
@@ -180,8 +226,12 @@ onBeforeUnmount(() => {
   document.removeEventListener('selectionchange', plan);
   document.removeEventListener('select', plan, true);
   document.removeEventListener('focusout', plan);
+  document.removeEventListener('pointerdown', onPointerDown, true);
   document.removeEventListener('pointerup', onPointerUp, true);
-  document.removeEventListener('scroll', onScroll, { capture: true });
+  document.removeEventListener('pointercancel', onDragLost, true);
+  document.removeEventListener('scroll', follow, { capture: true });
+  window.removeEventListener('resize', follow);
+  window.removeEventListener('blur', onDragLost);
   window.removeEventListener('keydown', onKeydown, true);
   window.removeEventListener(SPIN_EVENT, open);
 });

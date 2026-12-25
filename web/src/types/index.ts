@@ -113,6 +113,24 @@ export interface MessageReactionItem {
   recentPeerIds?: string[];
 }
 
+/** Thông tin tệp kèm trong tin Telegram, worker bản cũ chưa gửi phần này */
+export interface MessageMedia {
+  kind: 'photo' | 'sticker' | 'gif' | 'round' | 'video' | 'voice' | 'audio' | 'file';
+  docId?: string;
+  w?: number;
+  h?: number;
+  duration?: number;
+  size?: number;
+  name?: string;
+  mime?: string;
+  thumb?: boolean;
+  /** Sóng âm: mỗi ký tự là một cột, cao 0 tới 31 viết theo hệ 32 */
+  wave?: string;
+  alt?: string;
+  /** Mã bộ của nhãn dán */
+  set?: string;
+}
+
 export interface MessageDoc {
   id: string;
   telegramMsgId: number;
@@ -127,6 +145,7 @@ export interface MessageDoc {
   html: string;
   mediaKind?: string | null;
   hasMedia?: boolean;
+  media?: MessageMedia;
   groupedId?: string | null;
   replyToMsgId?: number | null;
   replyPreview?: string | null;
@@ -150,6 +169,8 @@ export interface MessageDoc {
     attachments: MediaAttachment[];
     replyToMsgId: number | null;
     replyPreview: string | null;
+    /** Nhãn dán hoặc GIF gửi hụt */
+    media?: MessageMedia;
   };
 }
 

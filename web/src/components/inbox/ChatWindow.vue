@@ -3,7 +3,6 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router';
 import {
   AlarmClock,
-  AlertCircle,
   Archive,
   ArchiveRestore,
   ArrowDown,
@@ -18,7 +17,6 @@ import {
   CheckSquare,
   ChevronLeft,
   ChevronRight,
-  Clock,
   Copy,
   Eraser,
   ExternalLink,
@@ -47,6 +45,7 @@ import {
   Send,
   SlidersHorizontal,
   Smile,
+  Star,
   StickyNote,
   Tag,
   Trash2,
@@ -65,6 +64,14 @@ import TelegramMediaGrid, { type MediaGridItem } from '@/components/common/Teleg
 import ChatRichInput from '@/components/inbox/ChatRichInput.vue';
 import CustomerCrmPanel from '@/components/inbox/CustomerCrmPanel.vue';
 import ForwardMessageModal from '@/components/inbox/ForwardMessageModal.vue';
+import FileBubble from '@/components/telegram/FileBubble.vue';
+import MessageMeta from '@/components/telegram/MessageMeta.vue';
+import PackModal from '@/components/telegram/PackModal.vue';
+import StickerBubble from '@/components/telegram/StickerBubble.vue';
+import StickerPanel from '@/components/telegram/StickerPanel.vue';
+import TgSticker from '@/components/telegram/TgSticker.vue';
+import VideoBubble from '@/components/telegram/VideoBubble.vue';
+import VoiceBubble from '@/components/telegram/VoiceBubble.vue';
 import ReminderModal from '@/components/inbox/ReminderModal.vue';
 import TelegramProfileModal from '@/components/inbox/TelegramProfileModal.vue';
 import {
@@ -81,22 +88,29 @@ import { useCrmStore } from '@/stores/crm';
 import { useInboxStore } from '@/stores/inbox';
 import { useLayoutStore } from '@/stores/layout';
 import { useTelegramPresenceStore } from '@/stores/telegramPresence';
+import { useTelegramStickersStore } from '@/stores/telegramStickers';
 import { useToastStore } from '@/stores/toast';
 import type {
   ConversationDoc,
   GroupMemberItem,
   MediaAttachment,
   MessageDoc,
+  MessageMedia,
   MessageReactionItem,
   MessageReaderItem,
   OutboxReadStatusItem,
   QuickReplyDoc,
 } from '@/types';
 import { fadeIn, glideUp, useArrivals } from '@/utils/chatMotion';
+import { dayKey, dayLabel, isBigEmoji, nameColor, sameRun } from '@/utils/chatLook';
 import { dispatchWorkerCommand } from '@/utils/commands';
+import { WorkerOutdatedError } from '@/utils/facebookApi';
+import { stickerApi, type StickerItem } from '@/utils/telegramStickers';
 import { extractPlainText, renderTelegramHtmlSafe } from '@/utils/telegramFormat';
-import { COMPOSER_EMOJIS, MORE_REACTIONS, QUICK_REACTIONS } from '@/utils/composerEmojis';
+import { MORE_REACTIONS, QUICK_REACTIONS } from '@/utils/composerEmojis';
 import { formatDateTimeVN } from '@/utils/time';
+// Thẻ icon động <tg-cemoji> trong nội dung tin nhắn
+import '@/utils/stickerPlayer';
 
 const router = useRouter();
 const accountsStore = useAccountsStore();
@@ -107,6 +121,7 @@ const confirmModal = useConfirmStore();
 const layoutStore = useLayoutStore();
 const toast = useToastStore();
 const presence = useTelegramPresenceStore();
+const stickers = useTelegramStickersStore();
 
 const scrollContainerRef = ref<HTMLDivElement | null>(null);
 const messagesRef = ref<HTMLDivElement | null>(null);
@@ -151,6 +166,57 @@ const quickReplyManualOpen = ref(false);
 
 function insertComposerEmoji(emoji: string) {
   richInputRef.value?.insertEmoji(emoji);
+}
+
+/** Bộ nhãn dán hoặc icon đang mở xem từ một tin nhắn */
+const packView = ref<{ set: string; id: string } | null>(null);
+
+function openStickerPack(msg: MessageDoc) {
+  if (selectionMode.value || !msg.media?.set) return;
+  packView.value = { set: msg.media.set, id: msg.media.docId || '' };
+}
+
+async function openEmojiPack(accountId: string, emojiId: string) {
+  try {
+    const set = await stickerApi.packOfEmoji(accountId, emojiId);
+    if (set) packView.value = { set, id: emojiId };
+  } catch (err) {
+    if (!(err instanceof WorkerOutdatedError)) toast.error((err as Error).message);
+  }
+}
+
+function pickFromPack(item: StickerItem) {
+  packView.value = null;
+  const isEmoji = inPackEmoji(item);
+  if (!conv.value) return;
+  if (stickers.isLocked(conv.value.accountId, item) && !(isEmoji && isSavedMessagesChat.value)) {
+    toast.info(`Telegram chỉ cho nick có Premium gửi hình này, ${conv.value.accountNick} chưa có.`);
+  } else if (isEmoji) {
+    stickers.noteEmoji(conv.value.accountId, item);
+    richInputRef.value?.insertCustomEmoji(item.id, item.alt);
+  } else {
+    stickers.noteSticker(conv.value.accountId, item);
+    sendStickerItem(item, 'sticker');
+  }
+}
+/** Icon động có khung 100x100, nhãn dán là 512 */
+const inPackEmoji = (item: StickerItem): boolean => item.w > 0 && item.w <= 128 && item.h <= 128;
+
+/** Tên gọi của tệp trong tin, dùng khi tin không có chữ */
+function mediaLabel(msg: MessageDoc): string {
+  const kind = msg.media?.kind || msg.mediaKind || '';
+  const names: Record<string, string> = {
+    photo: 'Ảnh',
+    sticker: `${msg.media?.alt ? `${msg.media.alt} ` : ''}Nhãn dán`,
+    gif: 'GIF',
+    round: 'Video tròn',
+    video: 'Video',
+    voice: 'Tin thoại',
+    audio: 'Bài nhạc',
+    file: msg.media?.name || 'Tệp',
+    document: 'Tệp',
+  };
+  return names[kind] || 'Tin nhắn';
 }
 
 // Telegram-style Scroll to Bottom & Jump-to-Message Spotlight state
@@ -265,9 +331,16 @@ async function handleImageEditorSave(file: File) {
   }
 }
 
+/** Video tròn hiện riêng một kiểu nên không tính vào ảnh và video thường */
 function isVisualMediaMsg(msg: MessageDoc): boolean {
-  return Boolean(msg.hasMedia && (msg.mediaKind === 'photo' || msg.mediaKind === 'video'));
+  return Boolean(
+    msg.hasMedia &&
+      (msg.mediaKind === 'photo' || msg.mediaKind === 'video') &&
+      msg.media?.kind !== 'round'
+  );
 }
+
+const isGif = (msg: MessageDoc): boolean => msg.media?.kind === 'gif';
 
 function hasBubbleText(msg: MessageDoc): boolean {
   return Boolean((msg.html || msg.text || '').trim());
@@ -275,7 +348,15 @@ function hasBubbleText(msg: MessageDoc): boolean {
 
 interface DisplayChatEntry {
   key: string;
-  showAvatar: boolean;
+  /** Tin đầu và tin cuối trong một lượt nhắn liền của cùng một người */
+  first: boolean;
+  last: boolean;
+  /** Có chữ khi đây là tin đầu tiên của một ngày */
+  day: string;
+  /** Nhãn dán, video tròn, tin toàn icon: hiện thẳng, không có bong bóng */
+  bare: '' | 'sticker' | 'round' | 'emoji';
+  widthPx: number;
+  metaPx: number;
   messages: MessageDoc[];
   primaryMsg: MessageDoc;
   lastMsg: MessageDoc;
@@ -315,6 +396,7 @@ function canGroupIntoAlbum(group: MessageDoc[], next: MessageDoc): boolean {
   const first = group[0];
   const prev = group[group.length - 1];
   if (!isVisualMediaMsg(first) || !isVisualMediaMsg(next)) return false;
+  if (isGif(first) || isGif(next)) return false;
 
   if (first.groupedId && next.groupedId) {
     return first.groupedId === next.groupedId;
@@ -360,21 +442,49 @@ const displayEntries = computed<DisplayChatEntry[]>(() => {
           src: telegramMediaSrc(x),
           kind: x.mediaKind === 'video' ? 'video' : 'photo',
           alt: x.text || undefined,
+          poster: telegramThumbSrc(x),
+          duration: x.media?.duration,
+          ratio: x.media?.w && x.media.h ? x.media.w / x.media.h : undefined,
         }))
       : [];
-    const hasSingleInlineVideo = !isAlbum && primaryMsg.mediaKind === 'video';
     const isPending = msgs.some((x) => x.pending);
     const isFailed = msgs.some((x) => x.failed);
     const renderedHtml = hasBubbleText(primaryMsg)
       ? renderTelegramHtmlSafe(primaryMsg.html || primaryMsg.text)
       : '';
     const useFloatingTimestamp =
-      isVisual && !hasSingleInlineVideo && !hasBubbleText(primaryMsg) && reactions.length === 0;
+      isVisual && !hasBubbleText(primaryMsg) && reactions.length === 0;
+
+    const before = groups[i - 1]?.[0];
+    const after = groups[i + 1]?.[0];
+    const newDay = !before || dayKey(before.createdAt) !== dayKey(msgs[0].createdAt);
+    const plainText = primaryMsg.text || '';
+    const bare: DisplayChatEntry['bare'] =
+      primaryMsg.mediaKind === 'sticker'
+        ? 'sticker'
+        : primaryMsg.media?.kind === 'round'
+          ? 'round'
+          : !primaryMsg.hasMedia &&
+              !primaryMsg.replyToMsgId &&
+              reactions.length === 0 &&
+              typeof primaryMsg.forwardFrom !== 'string' &&
+              isBigEmoji(plainText)
+            ? 'emoji'
+            : '';
 
     return {
       key: msgs.map((x) => x.viewKey || x.id).join('_'),
-      // Nhắn liền nhau thì chỉ tin cuối có ảnh đại diện
-      showAvatar: groups[i + 1]?.[0].isOutgoing !== msgs[0].isOutgoing,
+      first: newDay || !sameRun(before, msgs[0]),
+      last: !after || !sameRun(lastMsg, after),
+      day: newDay ? dayLabel(msgs[0].createdAt) : '',
+      bare,
+      widthPx: isVisual && !isAlbum ? mediaWidth(primaryMsg.media) : 0,
+      // Chừa chỗ cuối dòng chữ cho giờ gửi và dấu tích
+      metaPx:
+        42 +
+        (primaryMsg.isOutgoing ? 18 : 0) +
+        (primaryMsg.editedAt ? 40 : 0) +
+        (views ? 20 + formatViewCount(views).length * 7 : 0),
       messages: msgs,
       primaryMsg,
       lastMsg,
@@ -393,6 +503,47 @@ const displayEntries = computed<DisplayChatEntry[]>(() => {
     };
   });
 });
+
+/** Khung ảnh theo đúng tỉ lệ, để lúc ảnh tải xong khung chat không bị giật */
+function mediaWidth(media?: MessageMedia): number {
+  if (!media?.w || !media.h) return 0;
+  return Math.round(Math.max(190, Math.min(330, 380 * (media.w / media.h))));
+}
+
+function entryState(entry: DisplayChatEntry): '' | 'pending' | 'failed' | 'sent' | 'read' {
+  if (!entry.primaryMsg.isOutgoing) return '';
+  if (entry.isPending) return 'pending';
+  if (entry.isFailed) return 'failed';
+  return isOutgoingMsgRead(entry.lastMsg) ? 'read' : 'sent';
+}
+
+function metaOf(entry: DisplayChatEntry) {
+  return {
+    at: entry.lastMsg.createdAt,
+    edited: Boolean(entry.primaryMsg.editedAt),
+    views: entry.views ? formatViewCount(entry.views) : '',
+    viewsTitle: entry.views ? formatViewsTooltip(entry.views, entry.forwards) : '',
+    state: entryState(entry),
+    canOpenReaders: conv.value?.chatType !== 'channel',
+  };
+}
+
+/** Tin được trả lời, lấy từ các tin đang có trong khung chat */
+const messagesById = computed(() => new Map(inboxStore.messages.map((m) => [m.telegramMsgId, m])));
+function replySource(msg: MessageDoc): { name: string; color: string; text: string } {
+  const source = msg.replyToMsgId ? messagesById.value.get(msg.replyToMsgId) : undefined;
+  return {
+    name: source?.senderName || '',
+    color: source && !source.isOutgoing ? nameColor(source.senderId || source.senderName) : '',
+    text: source
+      ? getMessagePlainText(source) || mediaLabel(source)
+      : msg.replyPreview || 'Tin nhắn cũ hơn',
+  };
+}
+function jumpToReplied(msg: MessageDoc) {
+  if (selectionMode.value || !msg.replyToMsgId) return;
+  void jumpToMessage(msg.accountId, msg.chatId, msg.replyToMsgId);
+}
 
 const justArrived = useArrivals(
   () => inboxStore.activeConversationId || '',
@@ -604,6 +755,13 @@ function handleMessageBubbleClick(ev: MouseEvent, entry: DisplayChatEntry) {
     return;
   }
 
+  const customEmoji = target?.closest('tg-cemoji');
+  if (customEmoji && !selectionMode.value) {
+    ev.stopPropagation();
+    void openEmojiPack(entry.primaryMsg.accountId, customEmoji.getAttribute('emoji-id') || '');
+    return;
+  }
+
   if (selectionMode.value) {
     if (target?.closest('a, video, audio')) return;
     ev.stopPropagation();
@@ -789,7 +947,17 @@ function handleMenuReaction(emoji: string) {
 }
 
 function handleMenuAction(
-  action: 'reply' | 'tag' | 'readers' | 'edit' | 'forward' | 'copy' | 'select' | 'delete'
+  action:
+    | 'reply'
+    | 'tag'
+    | 'readers'
+    | 'edit'
+    | 'forward'
+    | 'copy'
+    | 'select'
+    | 'delete'
+    | 'pack'
+    | 'gif'
 ) {
   const msg = activeMenuMsg.value;
   const groupMsgs = activeMenuGroup.value.length > 0 ? [...activeMenuGroup.value] : msg ? [msg] : [];
@@ -811,6 +979,14 @@ function handleMenuAction(
     forwardingMessages.value = groupMsgs;
   } else if (action === 'copy') {
     void copyMessageText(msg, selSnippet);
+  } else if (action === 'pack') {
+    openStickerPack(msg);
+  } else if (action === 'gif' && msg.media?.docId) {
+    void stickers.saveGif(
+      msg.accountId,
+      { id: msg.media.docId, chat: msg.chatId, msg: msg.telegramMsgId },
+      true
+    );
   } else if (action === 'select') {
     enterSelectionMode(groupMsgs.map((m) => m.telegramMsgId));
   } else if (action === 'delete') {
@@ -870,6 +1046,14 @@ function handleMessagesScroll() {
     void loadOlderMessages();
   }
 }
+
+/** Trên điện thoại bảng nhãn dán đẩy khung chat lên, nên phải kéo lại xuống cuối */
+watch(emojiPickerOpen, async () => {
+  const el = scrollContainerRef.value;
+  const atBottom = el ? el.scrollHeight - el.scrollTop - el.clientHeight < 80 : false;
+  await nextTick();
+  if (atBottom) scrollToBottom(false);
+});
 
 function scrollToBottom(smooth = true) {
   const el = scrollContainerRef.value;
@@ -1154,6 +1338,7 @@ watch(
     closeMessageMenu();
     exitSelectionMode();
     emojiPickerOpen.value = false;
+    packView.value = null;
     quickReplyManualOpen.value = false;
     formatBarOpen.value = false;
 
@@ -1484,6 +1669,12 @@ function telegramMediaSrc(m: MessageDoc): string {
     authStore.idToken,
     m.editedAt
   );
+}
+
+/** Ảnh bìa của video, chỉ có khi worker đã gửi thông tin tệp */
+function telegramThumbSrc(m: MessageDoc): string | undefined {
+  if (!m.media?.thumb || m.media.kind === 'photo' || m.telegramMsgId < 0) return undefined;
+  return `${buildTelegramMediaUrl(m.accountId, m.chatId, m.telegramMsgId, authStore.idToken, m.editedAt)}&thumb=1`;
 }
 
 function uploadPreviewSrc(att: MediaAttachment): string {
@@ -1853,28 +2044,116 @@ function dispatchOptimisticSend(params: {
     },
     params.accountId
   )
-    .then((res) => {
-      // Đã rep thì không cần giấu nữa
-      if (inboxStore.keptUnread[params.convId]) {
-        inboxStore.dropKeptUnread(params.convId);
-        dispatchWorkerCommand('mark_read', { chatId: params.chatId }, params.accountId).catch(
-          () => undefined
-        );
-      }
-      if (res.sentMessages && res.sentMessages.length > 0) {
-        inboxStore.replaceOptimisticMessages(params.convId, tempIds, res.sentMessages);
-      } else {
-        inboxStore.removeMessagesByDocIds(params.convId, tempIds);
-      }
-      if (params.isMain && conv.value?.id === params.convId) {
-        window.setTimeout(() => void refreshChatReadReceipts(true), 1200);
-      }
+    .then((res) => settleSent(params, tempIds, res.sentMessages))
+    .catch((err) => settleFailed(params.convId, tempIds, err));
+}
+
+interface SendTarget {
+  convId: string;
+  accountId: string;
+  accountNick: string;
+  chatId: string;
+  isMain: boolean;
+}
+
+function settleSent(target: SendTarget, tempIds: string[], sent?: MessageDoc[]) {
+  // Đã rep thì không cần giấu nữa
+  if (inboxStore.keptUnread[target.convId]) {
+    inboxStore.dropKeptUnread(target.convId);
+    dispatchWorkerCommand('mark_read', { chatId: target.chatId }, target.accountId).catch(
+      () => undefined
+    );
+  }
+  if (sent && sent.length > 0) {
+    inboxStore.replaceOptimisticMessages(target.convId, tempIds, sent);
+  } else {
+    inboxStore.removeMessagesByDocIds(target.convId, tempIds);
+  }
+  if (target.isMain && conv.value?.id === target.convId) {
+    window.setTimeout(() => void refreshChatReadReceipts(true), 1200);
+  }
+}
+
+function settleFailed(convId: string, tempIds: string[], err: unknown) {
+  const msg =
+    err instanceof WorkerOutdatedError
+      ? 'Cần cài gói mới trên điện thoại mới gửi được nhãn dán và GIF'
+      : (err as Error).message || 'Gửi tin nhắn thất bại';
+  inboxStore.markOptimisticFailed(convId, tempIds, msg);
+  toast.error(msg);
+}
+
+function sendStickerItem(item: StickerItem, kind: 'sticker' | 'gif') {
+  dispatchMediaSend(
+    {
+      kind,
+      docId: item.id,
+      set: item.set,
+      alt: item.alt,
+      w: item.w,
+      h: item.h,
+      thumb: item.thumb,
+    },
+    replyingTo.value?.telegramMsgId || null,
+    replyingTo.value ? replyingTo.value.text || mediaLabel(replyingTo.value) : null
+  );
+  replyingTo.value = null;
+}
+
+/** Nhãn dán và GIF có sẵn trên Telegram, chỉ cần gửi mã chứ không tải lên */
+function dispatchMediaSend(
+  media: MessageMedia,
+  replyToMsgId: number | null,
+  replyPreview: string | null
+) {
+  if (!conv.value || !media.docId) return;
+  const target: SendTarget = {
+    convId: conv.value.id,
+    accountId: conv.value.accountId,
+    accountNick: activeAccountNick.value || conv.value.accountNick,
+    chatId: conv.value.chatId,
+    isMain: isMainChat.value,
+  };
+  const now = Date.now();
+  const id = `opt_${now}_${++optimisticCounter}_0`;
+  const isSticker = media.kind === 'sticker';
+  inboxStore.appendOptimisticMessages(
+    target.convId,
+    [
+      {
+        id,
+        telegramMsgId: -(now * 10 + (optimisticCounter % 10)),
+        accountId: target.accountId,
+        chatId: target.chatId,
+        senderId: null,
+        senderName: target.accountNick || 'Bạn',
+        senderHasPhoto: false,
+        isOutgoing: true,
+        text: '',
+        html: '',
+        mediaKind: isSticker ? 'sticker' : 'video',
+        hasMedia: true,
+        media,
+        replyToMsgId,
+        replyPreview,
+        createdAt: now,
+        pending: true,
+        retryPayload: { html: '', attachments: [], replyToMsgId, replyPreview, media },
+      },
+    ],
+    isSticker ? `${media.alt || ''} Nhãn dán`.trim() : 'GIF'
+  );
+  void nextTick(() => scrollToBottom(false));
+  stickerApi
+    .send({
+      account: target.accountId,
+      chat: target.chatId,
+      item: { id: media.docId, set: media.set },
+      replyToMsgId,
+      replyPreview,
     })
-    .catch((err) => {
-      const msg = (err as Error).message || 'Gửi tin nhắn thất bại';
-      inboxStore.markOptimisticFailed(params.convId, tempIds, msg);
-      toast.error(msg);
-    });
+    .then((res) => settleSent(target, [id], res.sentMessages))
+    .catch((err) => settleFailed(target.convId, [id], err));
 }
 
 function retryFailedEntry(entry: DisplayChatEntry) {
@@ -1883,6 +2162,10 @@ function retryFailedEntry(entry: DisplayChatEntry) {
   const docIds = entry.messages.map((m) => m.id);
   inboxStore.removeMessagesByDocIds(conv.value.id, docIds);
   if (!payload) return;
+  if (payload.media) {
+    dispatchMediaSend(payload.media, payload.replyToMsgId, payload.replyPreview);
+    return;
+  }
 
   dispatchOptimisticSend({
     convId: conv.value.id,
@@ -1925,6 +2208,7 @@ async function sendReply() {
         editedAt?: number;
         hasMedia?: boolean;
         mediaKind?: string | null;
+        media?: MessageMedia;
       }>(
         'edit_message',
         {
@@ -1942,6 +2226,7 @@ async function sendReply() {
         editedAt: edited.editedAt ?? Date.now(),
         ...(edited.hasMedia !== undefined ? { hasMedia: edited.hasMedia } : {}),
         ...(edited.mediaKind !== undefined ? { mediaKind: edited.mediaKind } : {}),
+        ...(edited.media || replacement ? { media: edited.media } : {}),
       });
       editingMessage.value = null;
       attachments.value = [];
@@ -1970,7 +2255,7 @@ async function sendReply() {
   const attsToSend = [...attachments.value];
   const replyToMsgId = replyingTo.value?.telegramMsgId || null;
   const replyPreview = replyingTo.value
-    ? replyingTo.value.text || `[${replyingTo.value.mediaKind || 'Media'}]`
+    ? replyingTo.value.text || mediaLabel(replyingTo.value)
     : null;
 
   // Clear input & restore focus in < 1ms
@@ -2396,7 +2681,7 @@ async function deleteOrLeaveActiveChat() {
       <!-- Normal Chat Header -->
       <header
         v-else
-        class="relative flex items-center justify-between gap-2 border-b border-slate-800 bg-slate-900 px-3 py-3 lg:px-5"
+        class="relative flex items-center justify-between gap-2 border-b border-black/25 bg-[#17212b] px-3 py-3 lg:px-5"
       >
         <div class="flex min-w-0 flex-1 items-center gap-2 lg:gap-2.5">
           <!-- Desktop Restore Controls when Left Panes are Collapsed -->
@@ -2972,11 +3257,12 @@ async function deleteOrLeaveActiveChat() {
       <div class="relative min-h-0 flex-1 overflow-hidden">
         <div
           ref="scrollContainerRef"
-          class="h-full overflow-x-hidden overflow-y-auto bg-[#0b121c] px-3 py-3 lg:px-5 lg:py-4"
+          class="tg-chat-bg h-full overflow-x-hidden overflow-y-auto px-2.5 py-3 lg:px-5 lg:py-4"
+          :data-tg-account="conv.accountId"
           @scroll="handleMessagesScroll"
           @click="closeMessageMenu(); mobileMenuOpen = false; emojiPickerOpen = false; quickReplyManualOpen = false; formatBarOpen = false"
         >
-        <div ref="messagesRef" class="space-y-2.5">
+        <div ref="messagesRef" class="mx-auto max-w-[880px]">
         <div
           v-if="loadingHistory && inboxStore.messages.length === 0"
           class="late-in flex items-center justify-center gap-2 py-12 text-xs text-slate-400"
@@ -3020,12 +3306,17 @@ async function deleteOrLeaveActiveChat() {
           </span>
         </div>
 
+        <template v-for="entry in displayEntries" :key="entry.key">
+        <div v-if="entry.day" class="flex justify-center pt-3 pb-1">
+          <span class="rounded-full bg-[#1e2c3a] px-3 py-1 text-xs font-medium text-slate-200">
+            {{ entry.day }}
+          </span>
+        </div>
         <div
-          v-for="entry in displayEntries"
-          :key="entry.key"
           :data-entry-key="entry.key"
-          class="relative space-y-1 rounded-2xl transition-[background-color,box-shadow,padding] duration-300"
+          class="relative rounded-2xl transition-[background-color,box-shadow,padding] duration-300"
           :class="[
+            entry.first ? 'mt-2.5' : 'mt-[3px]',
             entry.primaryMsg.isOutgoing ? 'origin-bottom-right' : 'origin-bottom-left',
             justArrived(entry.key) ? 'msg-in' : '',
             selectionMode ? 'cursor-pointer px-2 py-1 select-none' : '',
@@ -3059,27 +3350,27 @@ async function deleteOrLeaveActiveChat() {
               class="flex min-w-0 flex-1 items-end gap-1.5 lg:gap-2"
               :class="entry.primaryMsg.isOutgoing ? 'justify-end' : 'justify-start'"
             >
-              <!-- Incoming group sender real avatar (click to view profile) -->
-              <button
-                v-if="!entry.primaryMsg.isOutgoing && conv.chatType !== 'private' && entry.primaryMsg.senderId"
-                type="button"
-                class="shrink-0 rounded-full transition hover:opacity-85 active:scale-95"
-                :title="`Xem hồ sơ ${entry.primaryMsg.senderName}`"
-                @click.stop="openEntityProfile(entry.primaryMsg.senderUsername ? `@${entry.primaryMsg.senderUsername}` : entry.primaryMsg.senderId)"
-              >
+              <!-- Nhắn liền nhau thì chỉ tin cuối có ảnh đại diện -->
+              <template v-if="!entry.primaryMsg.isOutgoing">
+                <span v-if="!entry.last" class="w-8 shrink-0" />
+                <button
+                  v-else-if="conv.chatType !== 'private' && entry.primaryMsg.senderId"
+                  type="button"
+                  class="shrink-0 cursor-pointer rounded-full transition hover:opacity-85 active:scale-95"
+                  :title="`Xem hồ sơ ${entry.primaryMsg.senderName}`"
+                  @click.stop="openEntityProfile(entry.primaryMsg.senderUsername ? `@${entry.primaryMsg.senderUsername}` : entry.primaryMsg.senderId)"
+                >
+                  <TelegramAvatar
+                    :account-id="entry.primaryMsg.accountId"
+                    :entity-id="entry.primaryMsg.senderId"
+                    :has-photo="entry.primaryMsg.senderHasPhoto !== false"
+                    :name="entry.primaryMsg.senderName"
+                    :fallback-color="nameColor(entry.primaryMsg.senderId)"
+                    size="sm"
+                  />
+                </button>
                 <TelegramAvatar
-                  :account-id="entry.primaryMsg.accountId"
-                  :entity-id="entry.primaryMsg.senderId"
-                  :has-photo="entry.primaryMsg.senderHasPhoto !== false"
-                  :name="entry.primaryMsg.senderName"
-                  fallback-color="#334155"
-                  size="sm"
-                />
-              </button>
-
-              <template v-else-if="!entry.primaryMsg.isOutgoing">
-                <TelegramAvatar
-                  v-if="entry.showAvatar || conv.chatType !== 'private'"
+                  v-else
                   :account-id="conv.accountId"
                   :entity-id="conv.chatId"
                   :has-photo="conv.hasPhoto !== false"
@@ -3087,14 +3378,13 @@ async function deleteOrLeaveActiveChat() {
                   :fallback-color="conv.accountColor"
                   size="sm"
                 />
-                <span v-else class="w-8 shrink-0" />
               </template>
 
               <!-- Clean 3-Dot Tool Trigger (Outgoing Left) -->
               <button
                 v-if="entry.primaryMsg.isOutgoing && !selectionMode && !entry.isPending && !entry.isFailed"
                 type="button"
-                class="mb-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-slate-500 transition hover:bg-slate-800 hover:text-white active:bg-slate-800 lg:opacity-0 lg:group-hover:opacity-100"
+                class="mb-1 flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-slate-500 transition hover:bg-slate-800 hover:text-white active:bg-slate-800 lg:opacity-0 lg:group-hover:opacity-100"
                 :class="activeMenuMsg?.telegramMsgId === entry.primaryMsg.telegramMsgId ? '!opacity-100 bg-slate-800 text-white' : ''"
                 title="Tuỳ chọn tin nhắn (hoặc click chuột phải / chuột giữa)"
                 @click="openMenuFromDotButton($event, entry)"
@@ -3104,20 +3394,39 @@ async function deleteOrLeaveActiveChat() {
               </button>
 
               <div
-                class="min-w-0 overflow-hidden rounded-2xl text-sm shadow-md transition active:opacity-90 lg:active:opacity-100"
+                class="relative min-w-0 text-[15px] transition active:opacity-90 lg:active:opacity-100"
                 :class="[
-                  entry.isAlbum
-                    ? 'w-[285px] max-w-[85%] p-0 sm:w-[332px] lg:w-[376px]'
-                    : entry.isVisual
-                      ? 'w-min min-w-[220px] max-w-[285px] p-0 sm:max-w-[330px] lg:max-w-[360px]'
-                      : 'max-w-[82%] px-3.5 py-2.5 lg:max-w-[72%]',
-                  entry.isFailed
-                    ? 'tg-out rounded-br-[5px] bg-rose-900/75 text-white ring-1 ring-rose-500/50'
-                    : entry.primaryMsg.isOutgoing
-                      ? 'tg-out rounded-br-[5px] bg-sky-600/90 text-white'
-                      : 'rounded-bl-[5px] bg-[#182533] text-slate-100',
+                  entry.primaryMsg.isOutgoing ? 'tg-out' : '',
+                  entry.bare
+                    ? `flex max-w-[82%] flex-col ${entry.primaryMsg.isOutgoing ? 'items-end' : 'items-start'}`
+                    : 'overflow-hidden rounded-[14px] text-slate-100',
+                  entry.bare
+                    ? ''
+                    : entry.isFailed
+                      ? 'bg-rose-900/75 ring-1 ring-rose-500/50'
+                      : entry.primaryMsg.isOutgoing
+                        ? 'bg-[#2b5278]'
+                        : 'bg-[#182533]',
+                  !entry.bare && entry.last
+                    ? entry.primaryMsg.isOutgoing
+                      ? 'rounded-br-[4px]'
+                      : 'rounded-bl-[4px]'
+                    : '',
+                  entry.bare
+                    ? ''
+                    : entry.isAlbum
+                      ? 'w-[285px] max-w-[85%] sm:w-[332px] lg:w-[376px]'
+                      : entry.isVisual
+                        ? entry.widthPx
+                          ? 'max-w-[82%]'
+                          : 'w-min max-w-[285px] min-w-[220px] sm:max-w-[330px]'
+                        : 'max-w-[82%] px-2.5 py-1.5 lg:max-w-[72%]',
                   entry.isPending ? 'opacity-85' : '',
                 ]"
+                :style="{
+                  '--meta-w': `${entry.metaPx}px`,
+                  ...(entry.widthPx ? { width: `${entry.widthPx}px` } : {}),
+                }"
                 @click="handleMessageBubbleClick($event, entry)"
                 @contextmenu="handleBubbleContextMenu($event, entry)"
                 @mousedown="handleBubbleMouseDown"
@@ -3127,225 +3436,219 @@ async function deleteOrLeaveActiveChat() {
                 @touchend="cancelLongPress"
                 @touchcancel="cancelLongPress"
               >
-            <!-- Top Meta (Group Sender Name & Reply Preview) -->
-            <div
-              v-if="(!entry.primaryMsg.isOutgoing && conv.chatType !== 'private') || entry.primaryMsg.replyToMsgId || entry.forwardFrom !== undefined"
-              :class="entry.isVisual ? 'px-3 pt-2 pb-1.5' : ''"
-            >
-              <!-- Sender name for groups (click to @tag) -->
-              <button
-                v-if="!entry.primaryMsg.isOutgoing && conv.chatType !== 'private'"
-                type="button"
-                class="mb-1 block max-w-full truncate text-left text-[11px] font-semibold text-sky-400 hover:underline"
-                title="Nhấn để tag @ người dùng này"
-                @click="tagMessageSender(entry.primaryMsg)"
-              >
-                {{ entry.primaryMsg.senderName }}
-                <span v-if="entry.primaryMsg.senderUsername" class="font-normal text-sky-300/70">
-                  @{{ entry.primaryMsg.senderUsername }}
-                </span>
-              </button>
-
-              <p
-                v-if="entry.forwardFrom !== undefined"
-                class="flex items-center gap-1 text-[11px] font-medium"
-                :class="[
-                  entry.isVisual && !entry.primaryMsg.replyToMsgId ? '' : 'mb-1',
-                  entry.primaryMsg.isOutgoing ? 'text-sky-100' : 'text-emerald-300',
-                ]"
-              >
-                <Forward class="h-3 w-3 shrink-0" />
-                <span class="min-w-0 break-words">{{
-                  entry.forwardFrom ? `Chuyển tiếp từ ${entry.forwardFrom}` : 'Tin chuyển tiếp'
-                }}</span>
-              </p>
-
-              <!-- Reply Preview -->
-              <div
-                v-if="entry.primaryMsg.replyToMsgId"
-                class="overflow-hidden break-words rounded-lg border-l-2 px-2 py-1 text-[11px]"
-                :class="[
-                  entry.isVisual ? '' : 'mb-1.5',
-                  entry.primaryMsg.isOutgoing
-                    ? 'border-white/70 bg-black/15 text-sky-100'
-                    : 'border-sky-400 bg-sky-500/10 text-slate-300',
-                ]"
-              >
-                ↩ {{ entry.primaryMsg.replyPreview || `Trả lời tin nhắn #${entry.primaryMsg.replyToMsgId}` }}
-              </div>
-            </div>
-
-            <!-- Visual Media: Single Edge-to-Edge OR True Telegram Mosaic Album Grid (2–10 photos/videos) -->
-            <TelegramMediaGrid
-              v-if="entry.isVisual"
-              :items="entry.mediaItems"
-              @select="(idx, _item, ev) => openAlbumLightbox(ev, entry, idx)"
-            >
-              <template v-if="entry.useFloatingTimestamp" #overlay>
+                <!-- Tên người gửi, nguồn chuyển tiếp, tin được trả lời -->
                 <div
-                  class="pointer-events-none absolute right-2 bottom-2 flex items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-medium text-white backdrop-blur-xs"
+                  v-if="(entry.first && !entry.primaryMsg.isOutgoing && conv.chatType !== 'private') || entry.primaryMsg.replyToMsgId || entry.forwardFrom !== undefined"
+                  class="max-w-full"
+                  :class="entry.isVisual ? 'px-2.5 pt-1.5 pb-1.5' : entry.bare ? 'mb-1 rounded-xl bg-[#182533]/90 px-2.5 py-1.5' : ''"
                 >
-                  <span
-                    v-if="entry.views"
-                    class="inline-flex items-center gap-0.5"
-                    :title="formatViewsTooltip(entry.views, entry.forwards)"
-                  >
-                    <Eye class="h-3 w-3 opacity-90" />
-                    <span>{{ formatViewCount(entry.views) }}</span>
-                    <span class="opacity-65">·</span>
-                  </span>
-                  <span v-if="entry.primaryMsg.editedAt" class="italic">đã sửa ·</span>
-                  <span>{{ formatDateTimeVN(entry.lastMsg.createdAt) }}</span>
-                  <template v-if="entry.primaryMsg.isOutgoing">
-                    <Clock
-                      v-if="entry.isPending"
-                      class="h-3 w-3 animate-pulse opacity-85"
-                      title="Đang gửi..."
-                    />
-                    <AlertCircle
-                      v-else-if="entry.isFailed"
-                      class="h-3 w-3 text-rose-300"
-                      title="Gửi thất bại"
-                    />
-                    <CheckCheck
-                      v-else-if="isOutgoingMsgRead(entry.lastMsg)"
-                      class="h-3.5 w-3.5 text-sky-300"
-                      title="Đã xem"
-                    />
-                    <Check
-                      v-else
-                      class="h-3 w-3 opacity-85"
-                      title="Đã gửi (chưa xem)"
-                    />
-                  </template>
-                </div>
-              </template>
-            </TelegramMediaGrid>
-
-            <!-- Non-Visual Document Attachment -->
-            <div v-else-if="entry.primaryMsg.hasMedia" class="mb-2">
-              <a
-                :href="telegramMediaSrc(entry.primaryMsg)"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="inline-flex items-center gap-2 rounded-xl bg-black/25 px-3 py-2 text-xs font-medium transition hover:bg-black/35"
-              >
-                <Paperclip class="h-4 w-4 shrink-0 text-sky-300" />
-                <span class="underline">Mở tệp đính kèm ({{ entry.primaryMsg.mediaKind || 'file' }})</span>
-              </a>
-            </div>
-
-            <!-- Caption, Reactions & Footer -->
-            <div
-              v-if="!entry.useFloatingTimestamp"
-              :class="entry.isVisual ? 'px-3 pt-2 pb-2' : ''"
-            >
-              <!-- Text HTML (Pre-rendered & Memoized for zero typing jank) -->
-              <div
-                v-if="entry.renderedHtml"
-                class="tg-html text-[13.5px]"
-                v-html="entry.renderedHtml"
-              />
-
-              <!-- Telegram Reaction Pills (Apple iPhone Emojis + mini reactor avatars) -->
-              <div
-                v-if="entry.reactions.length > 0"
-                class="flex flex-wrap items-center gap-1"
-                :class="hasBubbleText(entry.primaryMsg) || !entry.isVisual ? 'mt-1.5' : ''"
-              >
-                <button
-                  v-for="r in entry.reactions"
-                  :key="r.emoji"
-                  type="button"
-                  :disabled="reactingMsgId === entry.primaryMsg.telegramMsgId"
-                  class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold transition active:scale-95 disabled:opacity-60"
-                  :class="
-                    r.chosen
-                      ? entry.primaryMsg.isOutgoing
-                        ? 'bg-white/25 text-white ring-1 ring-white/55 hover:bg-white/35'
-                        : 'bg-sky-500/25 text-sky-100 ring-1 ring-sky-400/55 hover:bg-sky-500/35'
-                      : entry.primaryMsg.isOutgoing
-                        ? 'bg-black/20 text-sky-50 hover:bg-black/30'
-                        : 'bg-slate-950/60 text-slate-200 ring-1 ring-slate-700/70 hover:bg-slate-800'
-                  "
-                  :title="r.chosen ? `Bấm để bỏ ${r.emoji}` : `Thả ${r.emoji}`"
-                  @click.stop="handleToggleReaction(entry.primaryMsg, r.emoji)"
-                >
-                  <AppleEmoji :emoji="r.emoji" :size="16" />
-                  <div
-                    v-if="r.recentPeerIds && r.recentPeerIds.length > 0 && r.count <= 3"
-                    class="flex items-center -space-x-1"
-                  >
-                    <TelegramAvatar
-                      v-for="pid in r.recentPeerIds.slice(0, 3)"
-                      :key="pid"
-                      :account-id="conv.accountId"
-                      :entity-id="pid"
-                      :name="pid"
-                      fallback-color="#334155"
-                      size="xxs"
-                      class="ring-1 ring-slate-900"
-                    />
-                  </div>
-                  <span v-else-if="r.count > 0" class="text-[11px] leading-none">
-                    {{ r.count }}
-                  </span>
-                </button>
-              </div>
-
-              <!-- Standard Timestamp Footer -->
-              <div class="mt-1 flex items-center justify-end gap-1 text-[10px] opacity-80">
-                <span
-                  v-if="entry.views"
-                  class="inline-flex items-center gap-0.5 font-medium"
-                  :title="formatViewsTooltip(entry.views, entry.forwards)"
-                >
-                  <Eye class="h-3 w-3 opacity-85" />
-                  <span>{{ formatViewCount(entry.views) }}</span>
-                  <span class="opacity-60">·</span>
-                </span>
-                <span v-if="entry.primaryMsg.editedAt" class="italic">đã sửa ·</span>
-                <span>{{ formatDateTimeVN(entry.lastMsg.createdAt) }}</span>
-                <template v-if="entry.primaryMsg.isOutgoing">
-                  <Clock
-                    v-if="entry.isPending"
-                    class="h-3 w-3 animate-pulse opacity-85"
-                    title="Đang gửi..."
-                  />
-                  <AlertCircle
-                    v-else-if="entry.isFailed"
-                    class="h-3 w-3 text-rose-300"
-                    title="Gửi thất bại"
-                  />
                   <button
-                    v-else-if="isOutgoingMsgRead(entry.lastMsg) && conv.chatType !== 'channel'"
+                    v-if="entry.first && !entry.primaryMsg.isOutgoing && conv.chatType !== 'private'"
                     type="button"
-                    class="inline-flex items-center gap-0.5 rounded px-0.5 transition hover:bg-white/15"
-                    title="Đã xem — bấm để xem danh sách người đã xem"
-                    @click.stop="openReadersModal(entry.lastMsg, true)"
+                    class="block max-w-full cursor-pointer truncate text-left text-[13px] leading-5 font-semibold hover:underline"
+                    :style="{ color: nameColor(entry.primaryMsg.senderId || entry.primaryMsg.senderName) }"
+                    :title="`Nhấn để tag ${entry.primaryMsg.senderUsername ? `@${entry.primaryMsg.senderUsername}` : entry.primaryMsg.senderName}`"
+                    @click="tagMessageSender(entry.primaryMsg)"
                   >
-                    <CheckCheck class="h-3.5 w-3.5 text-sky-200" />
+                    {{ entry.primaryMsg.senderName }}
                   </button>
-                  <CheckCheck
-                    v-else-if="isOutgoingMsgRead(entry.lastMsg)"
-                    class="h-3.5 w-3.5 text-sky-200"
-                    title="Đã xem"
+
+                  <p
+                    v-if="entry.forwardFrom !== undefined"
+                    class="flex items-center gap-1 text-[12px] font-medium text-[#8fd0ff]"
+                    :class="entry.isVisual && !entry.primaryMsg.replyToMsgId ? '' : 'mb-0.5'"
+                  >
+                    <Forward class="h-3 w-3 shrink-0" />
+                    <span class="min-w-0 break-words">{{
+                      entry.forwardFrom ? `Chuyển tiếp từ ${entry.forwardFrom}` : 'Tin chuyển tiếp'
+                    }}</span>
+                  </p>
+
+                  <button
+                    v-if="entry.primaryMsg.replyToMsgId"
+                    type="button"
+                    class="block w-full max-w-full cursor-pointer overflow-hidden rounded-md border-l-[3px] border-[#8fd0ff] bg-white/[0.07] px-2 py-1 text-left text-[13px] leading-[18px] hover:bg-white/10"
+                    :class="entry.isVisual || entry.bare ? '' : 'mt-0.5 mb-1'"
+                    title="Tới tin được trả lời"
+                    @click.stop="jumpToReplied(entry.primaryMsg)"
+                  >
+                    <span
+                      v-if="replySource(entry.primaryMsg).name"
+                      class="block truncate font-semibold text-[#8fd0ff]"
+                      :style="{ color: replySource(entry.primaryMsg).color || undefined }"
+                    >
+                      {{ replySource(entry.primaryMsg).name }}
+                    </span>
+                    <span class="block truncate text-slate-300">
+                      {{ replySource(entry.primaryMsg).text }}
+                    </span>
+                  </button>
+                </div>
+
+                <!-- Nhãn dán, video tròn, tin toàn icon -->
+                <template v-if="entry.bare">
+                  <StickerBubble
+                    v-if="entry.bare === 'sticker'"
+                    :msg="entry.primaryMsg"
+                    :src="telegramMediaSrc(entry.primaryMsg)"
+                    @open="openStickerPack(entry.primaryMsg)"
                   />
-                  <Check
+                  <VideoBubble
+                    v-else-if="entry.bare === 'round'"
+                    round
+                    :src="telegramMediaSrc(entry.primaryMsg)"
+                    :poster="telegramThumbSrc(entry.primaryMsg)"
+                    :duration="entry.primaryMsg.media?.duration"
+                    :class="selectionMode ? 'pointer-events-none' : ''"
+                  />
+                  <div
                     v-else
-                    class="h-3 w-3 opacity-75"
-                    title="Đã gửi (chưa xem)"
+                    class="tg-html px-1 text-[44px] !leading-[1.3]"
+                    v-html="entry.renderedHtml"
                   />
                 </template>
+
+                <!-- Ảnh, video, GIF, album -->
+                <template v-else-if="entry.isVisual">
+                  <div
+                    v-if="isGif(entry.primaryMsg)"
+                    class="relative w-full overflow-hidden bg-black/30"
+                    :style="{ aspectRatio: Math.min(2.4, Math.max(0.7, (entry.primaryMsg.media?.w || 4) / (entry.primaryMsg.media?.h || 3))) }"
+                  >
+                    <TgSticker
+                      v-if="entry.primaryMsg.media?.docId"
+                      gif
+                      :account="entry.primaryMsg.accountId"
+                      :item="{ id: entry.primaryMsg.media.docId, chat: entry.primaryMsg.chatId, msg: entry.primaryMsg.telegramMsgId }"
+                      :thumb="entry.primaryMsg.media.thumb"
+                      class="tg-gif h-full w-full"
+                    />
+                    <span class="absolute top-2 left-2 rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-medium text-white">
+                      GIF
+                    </span>
+                  </div>
+                  <VideoBubble
+                    v-else-if="!entry.isAlbum && entry.primaryMsg.mediaKind === 'video'"
+                    :src="telegramMediaSrc(entry.primaryMsg)"
+                    :poster="telegramThumbSrc(entry.primaryMsg)"
+                    :duration="entry.primaryMsg.media?.duration"
+                    :w="entry.primaryMsg.media?.w"
+                    :h="entry.primaryMsg.media?.h"
+                    :class="selectionMode ? 'pointer-events-none' : ''"
+                  >
+                    <MessageMeta
+                      v-if="entry.useFloatingTimestamp"
+                      class="pointer-events-none absolute right-2 bottom-2 rounded-full bg-black/60 px-2 py-1 text-white"
+                      v-bind="metaOf(entry)"
+                    />
+                  </VideoBubble>
+                  <TelegramMediaGrid
+                    v-else
+                    :items="entry.mediaItems"
+                    @select="(idx, _item, ev) => openAlbumLightbox(ev, entry, idx)"
+                  />
+                </template>
+
+                <!-- Tin thoại, bài nhạc, tệp -->
+                <template v-else-if="entry.primaryMsg.hasMedia">
+                  <VoiceBubble
+                    v-if="entry.primaryMsg.mediaKind === 'voice' || entry.primaryMsg.media?.kind === 'audio'"
+                    :src="telegramMediaSrc(entry.primaryMsg)"
+                    :duration="entry.primaryMsg.media?.duration"
+                    :wave="entry.primaryMsg.media?.wave"
+                    :name="entry.primaryMsg.media?.kind === 'audio' ? entry.primaryMsg.media.name || 'Bài nhạc' : undefined"
+                    class="py-0.5"
+                    :class="selectionMode ? 'pointer-events-none' : ''"
+                  />
+                  <FileBubble
+                    v-else
+                    :src="telegramMediaSrc(entry.primaryMsg)"
+                    :name="entry.primaryMsg.media?.name"
+                    :size="entry.primaryMsg.media?.size"
+                    class="py-0.5"
+                    :class="entry.renderedHtml ? 'mb-1' : ''"
+                  />
+                </template>
+
+                <!-- Chữ và cảm xúc -->
+                <div
+                  v-if="!entry.bare && (entry.renderedHtml || entry.reactions.length > 0)"
+                  :class="entry.isVisual ? 'px-2.5 pt-1.5 pb-1.5' : ''"
+                >
+                  <div
+                    v-if="entry.renderedHtml"
+                    class="tg-html"
+                    :class="entry.reactions.length === 0 ? 'tg-meta-space' : ''"
+                    v-html="entry.renderedHtml"
+                  />
+                  <div
+                    v-if="entry.reactions.length > 0"
+                    class="tg-meta-space flex flex-wrap items-center gap-1"
+                    :class="entry.renderedHtml || !entry.isVisual ? 'mt-1' : ''"
+                  >
+                    <button
+                      v-for="r in entry.reactions"
+                      :key="r.emoji"
+                      type="button"
+                      :disabled="reactingMsgId === entry.primaryMsg.telegramMsgId"
+                      class="inline-flex cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold transition active:scale-95 disabled:opacity-60"
+                      :class="
+                        r.chosen
+                          ? 'bg-[#5288c1] text-white hover:bg-[#6297cf]'
+                          : 'bg-white/10 text-slate-100 hover:bg-white/20'
+                      "
+                      :title="r.chosen ? `Bấm để bỏ ${r.emoji}` : `Thả ${r.emoji}`"
+                      @click.stop="handleToggleReaction(entry.primaryMsg, r.emoji)"
+                    >
+                      <AppleEmoji :emoji="r.emoji" :size="16" />
+                      <div
+                        v-if="r.recentPeerIds && r.recentPeerIds.length > 0 && r.count <= 3"
+                        class="flex items-center -space-x-1"
+                      >
+                        <TelegramAvatar
+                          v-for="pid in r.recentPeerIds.slice(0, 3)"
+                          :key="pid"
+                          :account-id="conv.accountId"
+                          :entity-id="pid"
+                          :name="pid"
+                          fallback-color="#334155"
+                          size="xxs"
+                          class="ring-1 ring-slate-900"
+                        />
+                      </div>
+                      <span v-else-if="r.count > 0" class="text-[11px] leading-none">
+                        {{ r.count }}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Giờ gửi và dấu tích -->
+                <MessageMeta
+                  v-if="entry.bare"
+                  class="mt-0.5 rounded-full bg-black/55 px-2 py-1 text-white"
+                  :class="entry.bare === 'sticker' ? '-mt-4' : ''"
+                  v-bind="metaOf(entry)"
+                  @readers="openReadersModal(entry.lastMsg, true)"
+                />
+                <MessageMeta
+                  v-else-if="!entry.useFloatingTimestamp"
+                  class="absolute right-2.5 bottom-[7px] text-white/55"
+                  v-bind="metaOf(entry)"
+                  @readers="openReadersModal(entry.lastMsg, true)"
+                />
+                <MessageMeta
+                  v-else-if="entry.isAlbum || isGif(entry.primaryMsg) || entry.primaryMsg.mediaKind !== 'video'"
+                  class="pointer-events-none absolute right-2 bottom-2 rounded-full bg-black/60 px-2 py-1 text-white"
+                  v-bind="metaOf(entry)"
+                />
               </div>
-            </div>
-          </div>
 
               <!-- Clean 3-Dot Tool Trigger (Incoming Right) -->
               <button
                 v-if="!entry.primaryMsg.isOutgoing && !selectionMode"
                 type="button"
-                class="mb-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-slate-500 transition hover:bg-slate-800 hover:text-white active:bg-slate-800 lg:opacity-0 lg:group-hover:opacity-100"
+                class="mb-1 flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-slate-500 transition hover:bg-slate-800 hover:text-white active:bg-slate-800 lg:opacity-0 lg:group-hover:opacity-100"
                 :class="activeMenuMsg?.telegramMsgId === entry.primaryMsg.telegramMsgId ? '!opacity-100 bg-slate-800 text-white' : ''"
                 title="Tuỳ chọn tin nhắn (hoặc click chuột phải / chuột giữa)"
                 @click="openMenuFromDotButton($event, entry)"
@@ -3353,28 +3656,15 @@ async function deleteOrLeaveActiveChat() {
                 <Loader2 v-if="deletingMsgId && entry.allIds.includes(deletingMsgId)" class="h-3.5 w-3.5 animate-spin text-rose-400" />
                 <MoreHorizontal v-else class="h-4 w-4" />
               </button>
-
-              <template v-if="entry.primaryMsg.isOutgoing">
-                <TelegramAvatar
-                  v-if="entry.showAvatar"
-                  :account-id="conv.accountId"
-                  entity-id="me"
-                  :has-photo="accountsStore.getAccountById(conv.accountId)?.hasPhoto !== false"
-                  :name="conv.accountNick"
-                  :fallback-color="conv.accountColor"
-                  size="sm"
-                />
-                <span v-else class="w-8 shrink-0" />
-              </template>
             </div>
           </div>
 
-          <!-- Retry / Dismiss Bar for Failed Optimistic Messages (right padding = avatar 32px + row gap, so it ends at the bubble edge) -->
-          <div v-if="entry.isFailed" class="flex items-center justify-end gap-1.5 pr-[38px] text-[11px] lg:pr-10">
+          <!-- Retry / Dismiss Bar for Failed Optimistic Messages -->
+          <div v-if="entry.isFailed" class="mt-1 flex items-center justify-end gap-1.5 text-[11px]">
             <span class="text-rose-400">Gửi thất bại</span>
             <button
               type="button"
-              class="inline-flex items-center gap-1 rounded-full bg-rose-500/20 px-2.5 py-0.5 font-semibold text-rose-200 ring-1 ring-rose-500/40 transition hover:bg-rose-500/30"
+              class="inline-flex cursor-pointer items-center gap-1 rounded-full bg-rose-500/20 px-2.5 py-0.5 font-semibold text-rose-200 ring-1 ring-rose-500/40 transition hover:bg-rose-500/30"
               @click="retryFailedEntry(entry)"
             >
               <RotateCcw class="h-3 w-3" />
@@ -3382,31 +3672,26 @@ async function deleteOrLeaveActiveChat() {
             </button>
             <button
               type="button"
-              class="rounded-full px-2 py-0.5 text-slate-400 transition hover:bg-slate-800 hover:text-white"
+              class="cursor-pointer rounded-full px-2 py-0.5 text-slate-400 transition hover:bg-slate-800 hover:text-white"
               @click="dismissFailedEntry(entry)"
             >
               Huỷ
             </button>
           </div>
 
-          <!-- Seen-by bar with Reader Avatars right below the latest outgoing message (Main / Bên ngoài only) -->
+          <!-- Ảnh những người đã xem tin mới nhất của mình -->
           <div
-            v-if="isMainChat && entry.primaryMsg.isOutgoing && latestOutgoingMsg && entry.messages.some((m) => m.id === latestOutgoingMsg?.id)"
-            class="flex justify-end pr-[38px] lg:pr-10"
+            v-if="isMainChat && isGroupChat && latestOutgoingReaders.length > 0 && entry.primaryMsg.isOutgoing && latestOutgoingMsg && isOutgoingMsgRead(entry.lastMsg) && entry.messages.some((m) => m.id === latestOutgoingMsg?.id)"
+            class="mt-1 flex justify-end"
           >
             <button
-              v-if="isOutgoingMsgRead(entry.lastMsg)"
               type="button"
-              class="inline-flex items-center gap-1.5 rounded-full bg-slate-900/90 px-2.5 py-0.5 text-[11px] text-sky-300 ring-1 ring-slate-800 transition hover:bg-slate-800 hover:ring-sky-500/40"
-              title="Nhấn để xem danh sách người đã xem & thời gian xem"
+              class="flex cursor-pointer items-center gap-1.5 text-[11px] text-[#8a9bac] transition hover:text-slate-200"
+              title="Xem ai đã xem và lúc nào"
               @click="openReadersModal(entry.lastMsg, true)"
             >
-              <CheckCheck class="h-3 w-3 shrink-0 text-sky-400" />
-              <span class="font-medium">Đã xem</span>
-              <div
-                v-if="latestOutgoingReaders.length > 0"
-                class="flex items-center -space-x-1"
-              >
+              <span>Đã xem</span>
+              <span class="flex items-center -space-x-1">
                 <TelegramAvatar
                   v-for="reader in latestOutgoingReaders.slice(0, 5)"
                   :key="reader.id"
@@ -3414,36 +3699,19 @@ async function deleteOrLeaveActiveChat() {
                   :entity-id="reader.id"
                   :has-photo="reader.hasPhoto"
                   :name="reader.name"
-                  fallback-color="#334155"
+                  :fallback-color="nameColor(reader.id)"
                   size="xxs"
-                  class="ring-1 ring-slate-950"
+                  class="ring-1 ring-[#0e1621]"
                   :title="reader.name"
                 />
-                <span
-                  v-if="latestOutgoingReaders.length > 5"
-                  class="pl-1.5 text-[10px] font-semibold text-slate-400"
-                >
-                  +{{ latestOutgoingReaders.length - 5 }}
-                </span>
-              </div>
-              <span
-                v-if="latestOutgoingReaders.length === 1"
-                class="max-w-36 truncate text-[10px] text-slate-400"
-              >
-                {{ latestOutgoingReaders[0].name }}
               </span>
-              <Loader2 v-if="loadingReadReceipts" class="h-2.5 w-2.5 animate-spin text-slate-500" />
+              <span v-if="latestOutgoingReaders.length > 5">
+                +{{ latestOutgoingReaders.length - 5 }}
+              </span>
             </button>
-
-            <span
-              v-else
-              class="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] text-slate-500"
-            >
-              <Check class="h-3 w-3" />
-              <span>Đã gửi · chưa xem</span>
-            </span>
           </div>
         </div>
+        </template>
         </div>
       </div>
 
@@ -3520,7 +3788,7 @@ async function deleteOrLeaveActiveChat() {
       <!-- Reply Input Area (Unified Telegram-style Capsule Dock for PC & Mobile) -->
       <div
         v-else
-        class="relative border-t border-slate-800/80 bg-[#0d1520]/95 px-2.5 pt-2 backdrop-blur-md lg:px-4 lg:pt-2.5"
+        class="relative border-t border-black/25 bg-[#17212b] px-2.5 pt-2 lg:px-4 lg:pt-2.5"
         style="padding-bottom: max(0.625rem, env(safe-area-inset-bottom))"
       >
         <!-- @Mention Autocomplete Popup for Groups -->
@@ -3626,34 +3894,21 @@ async function deleteOrLeaveActiveChat() {
           </button>
         </div>
 
-        <!-- Compact Emoji Picker Popover -->
-        <div
+        <!-- Bảng Biểu cảm, Nhãn dán, GIF: điện thoại nằm trên ô nhập, máy tính nổi lên -->
+        <StickerPanel
           v-if="emojiPickerOpen"
-          class="absolute right-3 bottom-full z-20 mb-2 w-72 max-w-[calc(100vw-1.5rem)] rounded-2xl border border-slate-700/90 bg-slate-900/95 p-2.5 shadow-2xl backdrop-blur"
+          :key="conv.accountId"
+          :account="conv.accountId"
+          :nick="activeAccountNick || conv.accountNick"
+          :saved-chat="isSavedMessagesChat"
+          class="z-20 mb-2 lg:absolute lg:right-3 lg:bottom-full lg:w-[440px]"
           @click.stop
-        >
-          <div class="mb-1.5 flex items-center justify-between px-1 text-[11px] font-semibold text-slate-300">
-            <span>Biểu cảm nhanh</span>
-            <button
-              type="button"
-              class="rounded-md p-0.5 text-slate-400 hover:text-white"
-              @click="emojiPickerOpen = false"
-            >
-              <X class="h-3.5 w-3.5" />
-            </button>
-          </div>
-          <div class="grid grid-cols-8 gap-0.5">
-            <button
-              v-for="em in COMPOSER_EMOJIS"
-              :key="em"
-              type="button"
-              class="flex h-8 w-8 items-center justify-center rounded-lg transition hover:scale-110 hover:bg-slate-800 active:scale-95"
-              @click="insertComposerEmoji(em)"
-            >
-              <AppleEmoji :emoji="em" :size="22" />
-            </button>
-          </div>
-        </div>
+          @emoji="insertComposerEmoji"
+          @custom-emoji="richInputRef?.insertCustomEmoji($event.id, $event.alt)"
+          @sticker="sendStickerItem($event, 'sticker')"
+          @gif="sendStickerItem($event, 'gif')"
+          @close="emojiPickerOpen = false"
+        />
 
         <!-- Editing Message Banner (supports editing caption + editing/replacing photo/media!) -->
         <div
@@ -3721,7 +3976,7 @@ async function deleteOrLeaveActiveChat() {
           <Reply class="h-4 w-4 shrink-0 text-sky-400" />
           <div class="min-w-0 flex-1 border-l-2 border-sky-400 pl-2.5">
             <p class="font-semibold text-sky-300">Trả lời {{ replyingTo.senderName }}</p>
-            <p class="truncate text-slate-400">{{ replyingTo.text || '[Media]' }}</p>
+            <p class="truncate text-slate-400">{{ replyingTo.text || mediaLabel(replyingTo) }}</p>
           </div>
           <button
             type="button"
@@ -3787,7 +4042,7 @@ async function deleteOrLeaveActiveChat() {
           />
 
           <div
-            class="relative flex min-w-0 flex-1 items-end gap-0.5 rounded-[22px] border border-slate-700/75 bg-[#131d2b] px-1.5 py-1 shadow-inner transition focus-within:border-sky-500/75 focus-within:bg-[#152030] focus-within:ring-2 focus-within:ring-sky-500/15"
+            class="relative flex min-w-0 flex-1 items-end gap-0.5 rounded-[22px] border border-transparent bg-[#0e1621] px-1.5 py-1 transition focus-within:border-[#5288c1]/70"
           >
             <!-- Attach Image / File -->
             <button
@@ -3877,7 +4132,8 @@ async function deleteOrLeaveActiveChat() {
                     ? 'bg-sky-500/20 text-amber-300'
                     : 'text-slate-400 hover:bg-slate-800/90 hover:text-amber-300'
                 "
-                title="Chèn biểu cảm"
+                title="Biểu cảm, nhãn dán, GIF"
+                aria-label="Biểu cảm, nhãn dán, GIF"
                 @click.stop="quickReplyManualOpen = false; formatBarOpen = false; emojiPickerOpen = !emojiPickerOpen"
               >
                 <Smile class="h-4.5 w-4.5" />
@@ -3895,7 +4151,7 @@ async function deleteOrLeaveActiveChat() {
                 ? 'cursor-not-allowed bg-slate-800/80 text-slate-500'
                 : editingMessage
                   ? 'bg-amber-500 text-slate-950 shadow-lg shadow-amber-500/25 hover:bg-amber-400'
-                  : 'bg-sky-500 text-white shadow-lg shadow-sky-500/30 hover:bg-sky-400'
+                  : 'cursor-pointer bg-[#5288c1] text-white hover:bg-[#6297cf]'
             "
             :title="editingMessage ? 'Lưu chỉnh sửa (Enter)' : 'Gửi tin nhắn (Enter)'"
             @click="sendReply"
@@ -4032,7 +4288,27 @@ async function deleteOrLeaveActiveChat() {
             </button>
 
             <button
-              v-if="activeMenuMsg.isOutgoing"
+              v-if="activeMenuMsg.media?.set"
+              type="button"
+              class="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-slate-100 transition hover:bg-slate-800"
+              @click="handleMenuAction('pack')"
+            >
+              <Smile class="h-4 w-4 text-amber-300" />
+              <span>Xem bộ nhãn dán</span>
+            </button>
+
+            <button
+              v-if="activeMenuMsg.media?.kind === 'gif'"
+              type="button"
+              class="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-slate-100 transition hover:bg-slate-800"
+              @click="handleMenuAction('gif')"
+            >
+              <Star class="h-4 w-4 text-amber-300" />
+              <span>Lưu GIF vào nick</span>
+            </button>
+
+            <button
+              v-if="activeMenuMsg.isOutgoing && !['sticker', 'round'].includes(activeMenuMsg.media?.kind || activeMenuMsg.mediaKind || '')"
               type="button"
               class="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-slate-100 transition hover:bg-slate-800"
               @click="handleMenuAction('edit')"
@@ -4141,7 +4417,7 @@ async function deleteOrLeaveActiveChat() {
               {{ activeMenuMsg.isOutgoing ? activeAccountNick : activeMenuMsg.senderName }}
             </p>
             <p class="mt-0.5 line-clamp-2 text-slate-400">
-              {{ getMessagePlainText(activeMenuMsg) || (activeMenuMsg.hasMedia ? `[${activeMenuMsg.mediaKind || 'Media'}]` : 'Tin nhắn') }}
+              {{ getMessagePlainText(activeMenuMsg) || (activeMenuMsg.hasMedia ? mediaLabel(activeMenuMsg) : 'Tin nhắn') }}
             </p>
           </div>
 
@@ -4187,7 +4463,27 @@ async function deleteOrLeaveActiveChat() {
             </button>
 
             <button
-              v-if="activeMenuMsg.isOutgoing"
+              v-if="activeMenuMsg.media?.set"
+              type="button"
+              class="flex w-full items-center gap-3 px-4 py-3 text-left text-slate-100 active:bg-slate-800"
+              @click="handleMenuAction('pack')"
+            >
+              <Smile class="h-4 w-4 text-amber-300" />
+              <span>Xem bộ nhãn dán</span>
+            </button>
+
+            <button
+              v-if="activeMenuMsg.media?.kind === 'gif'"
+              type="button"
+              class="flex w-full items-center gap-3 px-4 py-3 text-left text-slate-100 active:bg-slate-800"
+              @click="handleMenuAction('gif')"
+            >
+              <Star class="h-4 w-4 text-amber-300" />
+              <span>Lưu GIF vào nick</span>
+            </button>
+
+            <button
+              v-if="activeMenuMsg.isOutgoing && !['sticker', 'round'].includes(activeMenuMsg.media?.kind || activeMenuMsg.mediaKind || '')"
               type="button"
               class="flex w-full items-center gap-3 px-4 py-3 text-left text-slate-100 active:bg-slate-800"
               @click="handleMenuAction('edit')"
@@ -4226,6 +4522,15 @@ async function deleteOrLeaveActiveChat() {
         </div>
       </div>
     </Teleport>
+
+    <PackModal
+      v-if="packView && conv"
+      :account="conv.accountId"
+      :set="packView.set"
+      :picked-id="packView.id"
+      @close="packView = null"
+      @pick="pickFromPack"
+    />
 
     <!-- Fullscreen Telegram Photo / Album Lightbox Viewer -->
     <Teleport to="body">

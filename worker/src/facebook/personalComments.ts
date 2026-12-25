@@ -115,7 +115,8 @@ function requireNick(id: string): PersonalAccountRecord {
 }
 
 /** Mỗi nick chỉ làm một việc một lúc */
-async function exclusive<T>(id: string, fn: () => Promise<T>): Promise<T> {
+export const isNickBusy = (id: string): boolean => busy.has(id);
+export async function exclusive<T>(id: string, fn: () => Promise<T>): Promise<T> {
   if (busy.has(id)) throw new Error('Nick này đang đọc hoặc gửi bình luận, chờ một chút');
   busy.add(id);
   try {
@@ -187,8 +188,11 @@ const decodeId = (id: string): string => {
 };
 const encodeId = (plain: string): string => Buffer.from(plain, 'utf8').toString('base64');
 
-interface FoundStory extends Omit<PersonalWallPost, 'readAt' | 'error' | 'comments'> {
+export interface FoundStory extends Omit<PersonalWallPost, 'readAt' | 'error' | 'comments'> {
   owner: string;
+  /** Rỗng = không phải bài trong nhóm */
+  groupId: string;
+  groupName: string;
 }
 
 /** Tách bài viết và bình luận từ HTML của Facebook. */
@@ -217,6 +221,9 @@ export function readFacebookHtml(
           deep(o, 'actors', (v) => (Array.isArray(v) ? str(dig(v[0], 'id')) || undefined : undefined)) ||
           deep(o, 'owning_profile', (v) => str(dig(v, 'id')) || undefined) ||
           '',
+        groupId: old?.groupId || deep(o, 'associated_group', (v) => str(dig(v, 'id')) || undefined) || '',
+        groupName:
+          old?.groupName || deep(o, 'associated_group', (v) => str(dig(v, 'name')) || undefined) || '',
       });
     }
 
@@ -309,7 +316,7 @@ export function refreshPersonalWall(id: string): Promise<PersonalWall> {
     let posts = wallOf(id).posts;
     for (const s of readFacebookHtml(html, rec.uid).stories) {
       if (s.owner !== rec.uid || posts.some((p) => p.id === s.id)) continue;
-      const { owner: _owner, ...story } = s;
+      const { owner: _owner, groupId: _group, groupName: _name, ...story } = s;
       posts = put(posts, {
         ...story,
         url: story.url || wallUrl(rec.uid, story.id),
@@ -350,7 +357,7 @@ export function refreshPersonalWall(id: string): Promise<PersonalWall> {
 }
 
 /** Chỉ nhận link bài trên facebook.com */
-function cleanPostUrl(raw: string): string {
+export function cleanPostUrl(raw: string): string {
   let url: URL;
   try {
     url = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
@@ -387,6 +394,51 @@ export function reloadPersonalWallPost(id: string, postId: string): Promise<Pers
   });
 }
 
+/** Giờ của các bình luận nick đã gửi trong 24 giờ qua */
+const sentToday = (id: string): number[] =>
+  (load().replies[id] || []).filter((at) => Date.now() - at < DAY_MS);
+
+/** Ghi trước khi gửi, để lần gửi không rõ kết quả cũng được tính */
+export const noteSent = (id: string): void =>
+  save({ ...load(), replies: { ...load().replies, [id]: [...sentToday(id), Date.now()] } });
+
+export const tooManySent = (id: string): boolean => sentToday(id).length >= REPLIES_PER_DAY;
+
+/** Gửi đúng lệnh mà trang web Facebook gửi khi bấm đăng bình luận. Trả về link bình luận nếu có. */
+export async function createComment(
+  rec: PersonalAccountRecord,
+  input: { feedbackId: string; groupId: string; text: string; mediaId: string }
+): Promise<string> {
+  const { lines, res } = await mutate(rec, 'useCometUFICreateCommentMutation', COMMENT_DOC_ID, {
+    feedLocation: input.groupId ? 'GROUP_PERMALINK' : 'PERMALINK',
+    feedbackSource: 2,
+    groupID: input.groupId || null,
+    input: {
+      client_mutation_id: '1',
+      actor_id: rec.uid,
+      attachments: input.mediaId ? [{ media: { id: input.mediaId } }] : null,
+      feedback_id: input.feedbackId,
+      formatting_style: null,
+      message: { ranges: [], text: input.text },
+      is_tracking_encrypted: true,
+      tracking: [],
+      feedback_source: 'OBJECT',
+      idempotence_token: `client:${crypto.randomUUID()}`,
+      session_id: crypto.randomUUID(),
+    },
+    inviteShortLinkKey: null,
+    renderLocation: null,
+    scale: 1,
+    useDefaultActor: false,
+    focusCommentID: null,
+    ...relayVars(COMMENT_PROVIDERS),
+  });
+  const made = lines.map((l) => dig(l, 'data', 'comment_create')).find(isObj);
+  if (!made) throw mutationError(lines, res);
+  const url = str(dig(made, 'feedback_comment_edge', 'node', 'url'));
+  return url.startsWith('https://') ? url : '';
+}
+
 /** commentId rỗng = bình luận mới dưới bài */
 export function replyPersonalComment(
   id: string,
@@ -404,8 +456,8 @@ export function replyPersonalComment(
   if (input.commentId && !target?.feedbackId) {
     throw new Error('Không tìm thấy bình luận này, hãy đọc lại bài');
   }
-  const recent = (load().replies[id] || []).filter((at) => Date.now() - at < DAY_MS);
-  if (recent.length >= REPLIES_PER_DAY) {
+  const recent = sentToday(id);
+  if (tooManySent(id)) {
     throw new Error(`Mỗi nick chỉ trả lời tối đa ${REPLIES_PER_DAY} lần trong 24 giờ để tránh bị khóa`);
   }
   const wait = Math.max(0, ...recent) + REPLY_GAP_MS - Date.now();
@@ -414,38 +466,13 @@ export function replyPersonalComment(
   return exclusive(id, async () => {
     const session = await openSession(id);
     const photoId = photo ? await uploadPhoto(session, photo) : '';
-    // Ghi trước khi gửi, để lần gửi không rõ kết quả cũng được tính
-    save({ ...load(), replies: { ...load().replies, [id]: [...recent, Date.now()] } });
-    const { lines, res } = await mutate(
-      session,
-      'useCometUFICreateCommentMutation',
-      COMMENT_DOC_ID,
-      {
-        feedLocation: 'PERMALINK',
-        feedbackSource: 2,
-        groupID: null,
-        input: {
-          client_mutation_id: '1',
-          actor_id: rec.uid,
-          attachments: photoId ? [{ media: { id: photoId } }] : null,
-          feedback_id: target?.feedbackId || post.feedbackId,
-          formatting_style: null,
-          message: { ranges: [], text },
-          is_tracking_encrypted: true,
-          tracking: [],
-          feedback_source: 'OBJECT',
-          idempotence_token: `client:${crypto.randomUUID()}`,
-          session_id: crypto.randomUUID(),
-        },
-        inviteShortLinkKey: null,
-        renderLocation: null,
-        scale: 1,
-        useDefaultActor: false,
-        focusCommentID: null,
-        ...relayVars(COMMENT_PROVIDERS),
-      }
-    );
-    if (!lines.some((l) => isObj(dig(l, 'data', 'comment_create')))) throw mutationError(lines, res);
+    noteSent(id);
+    await createComment(session, {
+      feedbackId: target?.feedbackId || post.feedbackId,
+      groupId: '',
+      text,
+      mediaId: photoId,
+    });
 
     const made: PersonalComment = {
       id: `local_${crypto.randomUUID()}`,

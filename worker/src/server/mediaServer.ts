@@ -25,6 +25,7 @@ import { threadsNicks } from '../threads/threads';
 import { whatsappNicks } from '../whatsapp/whatsapp';
 import { createWhatsAppRouter } from '../whatsapp/whatsappRoutes';
 import { formatUserStatusLabel, getTelegramPresence } from '../telegram/presence';
+import { startBump } from '../facebook/bumpPosts';
 import { startPersonalPosts } from '../facebook/personalPosts';
 import { startOutreach } from '../outreach/outreachEngine';
 import { createOutreachRouter } from '../outreach/outreachRoutes';
@@ -36,6 +37,8 @@ import {
   getChatOutboxReadStatus,
   type BatchOutboxRequestItem,
 } from '../telegram/readReceipts';
+import { documentThumb } from '../telegram/messageMedia';
+import { createStickerRouter } from '../telegram/stickerRoutes';
 import { downloadStoryMediaBuffer } from '../telegram/storyEngine';
 import type { MediaAttachment } from '../types';
 
@@ -108,7 +111,7 @@ interface CachedEntityProfileEntry {
 const entityProfileCache = new Map<string, CachedEntityProfileEntry>();
 
 const MAX_MEDIA_CACHE_BYTES = 300 * 1024 * 1024; // Cap worker/data/cache at 300 MB (safe for 15 GB VPS)
-const MAX_SINGLE_CACHE_FILE_BYTES = 25 * 1024 * 1024; // Do not persist huge videos (> 25 MB) to disk cache
+const MAX_SINGLE_CACHE_FILE_BYTES = 60 * 1024 * 1024; // Do not persist huge videos (> 60 MB) to disk cache
 let lastCachePruneAt = 0;
 
 function pruneMediaCache(force = false): void {
@@ -159,24 +162,81 @@ function pruneMediaCache(force = false): void {
   }
 }
 
+const mediaCacheKey = (accountId: string, chatId: string, msgId: number): string =>
+  `${path.basename(String(accountId || ''))}_${chatId.replace(/[^a-zA-Z0-9-]/g, '')}_${msgId}`;
+
+interface LoadedMedia {
+  mimeType: string;
+  /** Tệp đã nằm trong bộ nhớ đệm, còn tệp quá lớn thì chỉ có nội dung */
+  path?: string;
+  buffer?: Buffer;
+}
+const inflightMedia = new Map<string, Promise<LoadedMedia | null>>();
+
+/** Tệp hoặc ảnh nhỏ (thumb) của một tin nhắn, trình duyệt hỏi dồn thì chỉ tải một lần */
+function loadMessageMedia(
+  accountId: string,
+  chatId: string,
+  msgId: number,
+  thumb: boolean,
+  refresh: boolean
+): Promise<LoadedMedia | null> {
+  const cacheKey = mediaCacheKey(accountId, chatId, msgId) + (thumb ? '_thumb' : '');
+  const metaPath = path.join(env.cacheDir, `${cacheKey}.json`);
+  const binPath = path.join(env.cacheDir, `${cacheKey}.bin`);
+  if (!refresh && fs.existsSync(metaPath) && fs.existsSync(binPath)) {
+    const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8')) as { mimeType?: string };
+    return Promise.resolve({
+      mimeType: meta.mimeType || 'application/octet-stream',
+      path: binPath,
+    });
+  }
+  const running = inflightMedia.get(cacheKey);
+  if (running) return running;
+
+  const job = (async (): Promise<LoadedMedia | null> => {
+    const client = accountManager.requireOnlineClient(accountId);
+    const peer = await accountManager.resolveInputPeer(client, chatId);
+    const [msg] = await client.getMessages(peer, { ids: [msgId] });
+    if (!msg?.media) return null;
+    const doc =
+      msg.media instanceof Api.MessageMediaDocument && msg.media.document instanceof Api.Document
+        ? msg.media.document
+        : null;
+    const small = thumb && doc ? documentThumb(doc) : null;
+    if (thumb && !small) return null;
+
+    const isPhoto = Boolean(small) || msg.media instanceof Api.MessageMediaPhoto;
+    const mimeType = isPhoto ? 'image/jpeg' : doc?.mimeType || 'application/octet-stream';
+    const buffer = await client.downloadMedia(msg, small ? { thumb: small } : {});
+    if (!Buffer.isBuffer(buffer)) throw new Error('Không tải được media từ Telegram');
+    if (buffer.length > MAX_SINGLE_CACHE_FILE_BYTES) return { mimeType, buffer };
+    try {
+      fs.writeFileSync(binPath, buffer);
+      fs.writeFileSync(metaPath, JSON.stringify({ mimeType }));
+      pruneMediaCache(false);
+      return { mimeType, path: binPath };
+    } catch {
+      // Bộ nhớ điện thoại đầy thì trả thẳng nội dung
+      return { mimeType, buffer };
+    }
+  })().finally(() => inflightMedia.delete(cacheKey));
+  inflightMedia.set(cacheKey, job);
+  return job;
+}
+
 export function invalidateTelegramMediaCache(
   accountId: string,
   chatId: string,
   msgId: number
 ): void {
-  const safeAcc = path.basename(String(accountId || ''));
-  const cacheKey = `${safeAcc}_${chatId.replace(/[^a-zA-Z0-9-]/g, '')}_${msgId}`;
-  const cachedMetaPath = path.join(env.cacheDir, `${cacheKey}.json`);
-  const cachedBinPath = path.join(env.cacheDir, `${cacheKey}.bin`);
-  try {
-    if (fs.existsSync(cachedMetaPath)) fs.unlinkSync(cachedMetaPath);
-  } catch {
-    // Ignore cache unlink errors
-  }
-  try {
-    if (fs.existsSync(cachedBinPath)) fs.unlinkSync(cachedBinPath);
-  } catch {
-    // Ignore cache unlink errors
+  const cacheKey = mediaCacheKey(accountId, chatId, msgId);
+  for (const name of ['.json', '.bin', '_thumb.json', '_thumb.bin']) {
+    try {
+      fs.rmSync(path.join(env.cacheDir, cacheKey + name), { force: true });
+    } catch {
+      // Ignore cache unlink errors
+    }
   }
 }
 
@@ -247,6 +307,9 @@ export function startMediaServer(): void {
 
   // Nick Zalo cá nhân: đăng nhập, đọc và trả lời tin nhắn
   app.use('/api/zalo', requireFirebaseAuth, createZaloRouter());
+
+  // Nhãn dán, icon động và GIF của từng nick Telegram
+  app.use('/api/telegram/stickers', requireFirebaseAuth, createStickerRouter());
 
   // Phản hồi khách bằng AI, dùng chung cho mọi nền tảng
   app.use('/api/ai', requireFirebaseAuth, createAiRouter());
@@ -735,59 +798,30 @@ export function startMediaServer(): void {
           return;
         }
 
-        const cacheKey = `${accountId}_${chatId.replace(/[^a-zA-Z0-9-]/g, '')}_${msgId}`;
-        const cachedMetaPath = path.join(env.cacheDir, `${cacheKey}.json`);
-        const cachedBinPath = path.join(env.cacheDir, `${cacheKey}.bin`);
-        const forceRefresh = req.query.refresh === '1';
-
-        if (!forceRefresh && fs.existsSync(cachedMetaPath) && fs.existsSync(cachedBinPath)) {
-          const meta = JSON.parse(fs.readFileSync(cachedMetaPath, 'utf8')) as {
-            mimeType: string;
-          };
-          res.setHeader('Content-Type', meta.mimeType || 'application/octet-stream');
-          res.setHeader('Cache-Control', 'private, max-age=86400');
-          fs.createReadStream(cachedBinPath).pipe(res);
-          return;
-        }
-
-        const client = accountManager.requireOnlineClient(accountId);
-        const peer = await accountManager.resolveInputPeer(client, chatId);
-        const msgs = await client.getMessages(peer, { ids: [msgId] });
-        const msg = msgs[0];
-        if (!msg || !msg.media) {
+        const thumb = req.query.thumb === '1';
+        const found = await loadMessageMedia(
+          accountId,
+          chatId,
+          msgId,
+          thumb,
+          req.query.refresh === '1'
+        );
+        if (!found) {
           res.status(404).json({ error: 'Tin nhắn không có media' });
           return;
         }
-
-        let mimeType = 'application/octet-stream';
-        if (msg.media instanceof Api.MessageMediaPhoto) {
-          mimeType = 'image/jpeg';
-        } else if (
-          msg.media instanceof Api.MessageMediaDocument &&
-          msg.media.document instanceof Api.Document
-        ) {
-          mimeType = msg.media.document.mimeType || 'application/octet-stream';
-        }
-
-        const buffer = await client.downloadMedia(msg, {});
-        if (!buffer || !(buffer instanceof Buffer)) {
-          res.status(404).json({ error: 'Không tải được media từ Telegram' });
+        if (found.path) {
+          // sendFile trả được từng đoạn, iPhone cần vậy mới phát video và tin thoại
+          res.sendFile(found.path, {
+            headers: { 'Content-Type': found.mimeType, 'Cache-Control': 'private, max-age=86400' },
+            cacheControl: false,
+            dotfiles: 'allow',
+          });
           return;
         }
-
-        if (buffer.length <= MAX_SINGLE_CACHE_FILE_BYTES) {
-          try {
-            fs.writeFileSync(cachedBinPath, buffer);
-            fs.writeFileSync(cachedMetaPath, JSON.stringify({ mimeType }));
-            pruneMediaCache(false);
-          } catch {
-            // Skip disk caching if disk is temporarily full
-          }
-        }
-
-        res.setHeader('Content-Type', mimeType);
+        res.setHeader('Content-Type', found.mimeType);
         res.setHeader('Cache-Control', 'private, max-age=86400');
-        res.send(buffer);
+        res.send(found.buffer);
       } catch (err) {
         res.status(500).json({ error: (err as Error).message });
       }
@@ -852,6 +886,7 @@ export function startMediaServer(): void {
   startOutreach();
   startPersonalPosts();
   startStories();
+  startBump();
   app.listen(env.mediaServerPort, () => {
     console.log(
       `[MediaServer] Đang chạy tại http://localhost:${env.mediaServerPort} (sẵn sàng cho Local hoặc Cloudflare Tunnel)`

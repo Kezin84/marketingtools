@@ -7,6 +7,12 @@ import { formatProxySummary, type PersonalProxyConfig } from './facebookHttp';
 export type PersonalAuthMethod = 'cookie' | 'token' | 'both';
 export type PersonalAccountStatus = 'live' | 'checkpoint' | 'expired' | 'error';
 
+/** Nick có chuyển sang Trang được không, theo lần thử gần nhất */
+export interface PageRole {
+  manages: boolean;
+  at: number;
+}
+
 export interface PersonalAccountRecord {
   id: string;
   uid: string;
@@ -32,6 +38,8 @@ export interface PersonalAccountRecord {
   cookieUpdatedAt?: number;
   /** Đang nhận và gửi tin nhắn Messenger cho nick này */
   inboxEnabled?: boolean;
+  /** Theo mã Trang */
+  pageRoles?: Record<string, PageRole>;
 }
 
 /** Dữ liệu an toàn gửi ra web UI — không bao giờ lộ cookie, token hoặc mật khẩu proxy gốc. */
@@ -68,6 +76,7 @@ export interface PersonalAccountView {
   lastCheckedAt: number;
   cookieUpdatedAt: number;
   inboxEnabled: boolean;
+  pageRoles: Record<string, PageRole>;
 }
 
 interface PersonalStoreState {
@@ -174,6 +183,7 @@ export function toPersonalAccountView(r: PersonalAccountRecord): PersonalAccount
     lastCheckedAt: r.lastCheckedAt,
     cookieUpdatedAt: r.cookieUpdatedAt || 0,
     inboxEnabled: Boolean(r.inboxEnabled),
+    pageRoles: r.pageRoles || {},
   };
 }
 

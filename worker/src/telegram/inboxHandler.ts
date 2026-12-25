@@ -29,6 +29,7 @@ import {
   setCachedDialogMeta,
 } from './dialogSync';
 import { buildSnippet, entitiesToTelegramHtml, SAVED_MESSAGES_TITLE } from './formatHelper';
+import { mediaField, type MessageMediaInfo } from './messageMedia';
 import { extractMessageReactions } from './messageSender';
 import { attachPresenceListener, clearTyping } from './presence';
 import { invalidateReadReceiptsCache } from './readReceipts';
@@ -677,6 +678,7 @@ async function handleIncomingMessage(
         ...(extractMessageViews(msg) !== null ? { views: extractMessageViews(msg) } : {}),
         ...(extractMessageForwards(msg) !== null ? { forwards: extractMessageForwards(msg) } : {}),
         ...forwardField(msg),
+        ...mediaField(msg.media),
         triggerReason,
         createdAt: timestampMs,
       },
@@ -812,6 +814,7 @@ export async function fetchChatHistoryToFirestore(
       ...(views !== null ? { views } : {}),
       ...(forwards !== null ? { forwards } : {}),
       ...forwardField(m),
+      ...mediaField(m.media),
       createdAt,
     };
     collectedMessages.push(msgDoc);
@@ -950,6 +953,7 @@ export async function fetchOlderChatMessages(
       ...(views !== null ? { views } : {}),
       ...(forwards !== null ? { forwards } : {}),
       ...forwardField(m),
+      ...mediaField(m.media),
       createdAt,
     });
   }
@@ -970,6 +974,7 @@ export async function recordOutgoingMessagesToFirestore(params: {
   text: string;
   html: string;
   mediaKinds?: Array<string | null>;
+  medias?: Array<MessageMediaInfo | undefined>;
   /** Mỗi tin một nội dung riêng, dùng khi chuyển tiếp nhiều tin một lúc */
   parts?: Array<{ text: string; html: string; groupedId: string | null; forwardFrom: string | null }>;
   groupedId?: string | null;
@@ -1022,6 +1027,7 @@ export async function recordOutgoingMessagesToFirestore(params: {
         html: itemHtml,
         mediaKind: itemMediaKind,
         hasMedia: Boolean(itemMediaKind),
+        ...(params.medias?.[idx] ? { media: params.medias[idx] } : {}),
         groupedId: part ? part.groupedId : params.groupedId ?? null,
         ...(typeof part?.forwardFrom === 'string' ? { forwardFrom: part.forwardFrom } : {}),
         replyToMsgId: isPrimary ? params.replyToMsgId ?? null : null,

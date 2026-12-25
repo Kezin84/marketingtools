@@ -557,6 +557,7 @@ export const useInboxStore = defineStore('inbox', () => {
             ? { optimisticSrc: existing.optimisticSrc }
             : {}),
           ...(existing?.viewKey ? { viewKey: existing.viewKey } : {}),
+          ...(existing?.media && !m.media && m.hasMedia ? { media: existing.media } : {}),
         });
       }
     }

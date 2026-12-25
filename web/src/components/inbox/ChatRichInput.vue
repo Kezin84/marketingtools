@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-vue-next';
 import {
+  customEmojiEditorHtml,
   sanitizePastedHtmlToTelegramHtml,
   serializeEditorDomToTelegramHtml,
   telegramHtmlToEditorHtml,
@@ -457,19 +458,48 @@ function detectMentionAtCaret() {
   emit('mention-change', { open: true, query: match[1] || '' });
 }
 
-function insertEmoji(emoji: string) {
+/** Trên điện thoại không đặt con trỏ vào ô nhập, kẻo bàn phím bật lên che mất bảng icon */
+function insertNodeAtCaret(node: Node) {
+  const el = editorRef.value;
+  if (!el) return;
+  const sel = window.getSelection();
+  const inside = Boolean(sel?.rangeCount && el.contains(sel.anchorNode) && el.contains(sel.focusNode));
+  if (!inside && window.matchMedia('(pointer: coarse)').matches) {
+    el.append(node);
+    syncFromEditor();
+    return;
+  }
   const range = getEditorRange();
   if (!range) return;
   range.deleteContents();
-  const node = document.createTextNode(emoji);
+  // Mảnh nhiều nút sẽ rỗng sau khi chèn, nên nhớ trước nút cuối để đặt con trỏ
+  const last = node instanceof DocumentFragment ? node.lastChild : node;
+  if (!last) return;
   range.insertNode(node);
   const nextRange = document.createRange();
-  nextRange.setStartAfter(node);
+  nextRange.setStartAfter(last);
   nextRange.collapse(true);
-  const sel = window.getSelection();
   sel?.removeAllRanges();
   sel?.addRange(nextRange);
   syncFromEditor();
+}
+
+function insertEmoji(emoji: string) {
+  insertNodeAtCaret(document.createTextNode(emoji));
+}
+
+function insertCustomEmoji(id: string, alt: string) {
+  const holder = document.createElement('template');
+  // Ký tự rỗng phía sau để con trỏ có chỗ đứng sau icon
+  holder.innerHTML = `${customEmojiEditorHtml(id, alt)}\u200B`;
+  const [icon, caret] = Array.from(holder.content.childNodes);
+  const both = document.createDocumentFragment();
+  both.append(icon, caret);
+  insertNodeAtCaret(both);
+  const sel = window.getSelection();
+  if (sel && editorRef.value?.contains(sel.anchorNode) && caret.isConnected) {
+    sel.collapse(caret, 1);
+  }
 }
 
 function insertMention(member: { id: string; name: string; username?: string | null }) {
@@ -716,6 +746,7 @@ defineExpose({
   focus,
   clearAndFocus,
   insertEmoji,
+  insertCustomEmoji,
   insertMention,
   triggerManualMention,
 });

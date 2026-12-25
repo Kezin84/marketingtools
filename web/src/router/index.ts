@@ -77,6 +77,11 @@ const router = createRouter({
       component: () => import('@/views/SettingsView.vue'),
     },
     {
+      path: '/guide',
+      name: 'guide',
+      component: () => import('@/views/GuideView.vue'),
+    },
+    {
       path: '/facebook',
       name: 'facebook',
       component: () => import('@/views/FacebookInboxView.vue'),
@@ -90,6 +95,11 @@ const router = createRouter({
       path: '/facebook/groups',
       name: 'facebook-groups',
       component: () => import('@/views/FacebookGroupsView.vue'),
+    },
+    {
+      path: '/facebook/bump',
+      name: 'facebook-bump',
+      component: () => import('@/views/FacebookBumpView.vue'),
     },
     {
       path: '/facebook/stories',

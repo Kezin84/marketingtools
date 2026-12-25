@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "firebase": "^11.1.0",
+    "lottie-web": "5.13.0",
     "lucide-vue-next": "^0.469.0",
     "pinia": "^2.3.0",
     "uqr": "0.1.3",

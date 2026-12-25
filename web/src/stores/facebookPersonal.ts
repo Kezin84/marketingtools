@@ -86,6 +86,36 @@ export const useFacebookPersonalStore = defineStore('facebookPersonal', () => {
     return res.account;
   }
 
+  /** true = quản lý, false = không quản lý, undefined = chưa kiểm tra */
+  const managesPage = (nickId: string, pageId: string): boolean | undefined =>
+    accounts.value.find((a) => a.id === nickId)?.pageRoles?.[pageId]?.manages;
+
+  /** Trang đang được kiểm tra xem nick nào quản lý */
+  const roleCheck = ref<{ pageId: string; done: number; total: number } | null>(null);
+  /** Thử lần lượt từng nick, trả về các nick chưa rõ kết quả kèm lý do */
+  async function checkPageRoles(pageId: string): Promise<Array<{ id: string; error: string }>> {
+    if (roleCheck.value) return [];
+    const ids = accounts.value.filter((a) => a.hasCookie).map((a) => a.id);
+    const failed: Array<{ id: string; error: string }> = [];
+    roleCheck.value = { pageId, done: 0, total: ids.length };
+    try {
+      for (const [i, id] of ids.entries()) {
+        if (i > 0) await new Promise((resolve) => window.setTimeout(resolve, CHECK_ALL_GAP_MS));
+        if (loadState.value === 'idle') break; // stop() đã chạy
+        try {
+          accounts.value = await facebookApi.checkPageRole(id, pageId);
+        } catch (err) {
+          if (err instanceof WorkerUnreachableError || err instanceof WorkerOutdatedError) throw err;
+          failed.push({ id, error: (err as Error).message });
+        }
+        roleCheck.value = { pageId, done: i + 1, total: ids.length };
+      }
+    } finally {
+      roleCheck.value = null;
+    }
+    return failed;
+  }
+
   /** Mỗi nick một yêu cầu riêng: gộp chung thì nhiều nick sẽ quá thời gian chờ của Cloudflare */
   async function checkAll(): Promise<{ checked: number; skipped: number }> {
     if (checkAllProgress.value) return { checked: 0, skipped: 0 };
@@ -159,6 +189,9 @@ export const useFacebookPersonalStore = defineStore('facebookPersonal', () => {
     loadError,
     avatarVersion,
     checkAllProgress,
+    managesPage,
+    roleCheck,
+    checkPageRoles,
     liveCount,
     checkpointCount,
     expiredCount,

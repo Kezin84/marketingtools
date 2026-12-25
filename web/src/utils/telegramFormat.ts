@@ -99,7 +99,8 @@ function sanitizeNode(node: Node, insideInteractiveOrCode = false): string {
     return `<span class="tg-spoiler" onclick="this.classList.toggle('revealed')" title="Nhấn để xem spoiler">${childrenHtml}</span>`;
   }
   if (tag === 'tg-emoji') {
-    return `<span class="inline-block" title="Telegram Custom Emoji">${childrenHtml}</span>`;
+    const emojiId = customEmojiId(el);
+    return emojiId ? `<tg-cemoji emoji-id="${emojiId}">${childrenHtml}</tg-cemoji>` : childrenHtml;
   }
   if (tag === 'blockquote') {
     const expandable = el.hasAttribute('expandable');
@@ -164,6 +165,10 @@ function toEditorNode(node: Node, insidePre: boolean): string {
     .join('');
 
   if (tag === 'div') return children;
+  if (tag === 'tg-emoji' || tag === 'tg-cemoji') {
+    const emojiId = customEmojiId(el);
+    return emojiId ? customEmojiEditorHtml(emojiId, el.textContent || '') : children;
+  }
   if (tag === 'br') return '<br>';
   if (tag === 'b' || tag === 'strong') return `<b>${children}</b>`;
   if (tag === 'i' || tag === 'em') return `<i>${children}</i>`;
@@ -338,6 +343,10 @@ function serializeInlineNode(node: Node, isLastChild: boolean): string {
   const inner = serializeChildren(el);
   if (!inner) return '';
 
+  if (tag === 'tg-cemoji' || tag === 'tg-emoji') {
+    const emojiId = customEmojiId(el);
+    return emojiId ? `<tg-emoji emoji-id="${emojiId}">${inner}</tg-emoji>` : inner;
+  }
   if (tag === 'b' || tag === 'strong') return `<b>${inner}</b>`;
   if (tag === 'i' || tag === 'em') return `<i>${inner}</i>`;
   if (tag === 'u' || tag === 'ins') return `<u>${inner}</u>`;
@@ -375,6 +384,13 @@ function serializeInlineNode(node: Node, isLastChild: boolean): string {
 
   return inner;
 }
+
+/** Icon động của Telegram: thẻ mang mã icon, bên trong là icon thường để thay thế */
+const customEmojiId = (el: Element): string =>
+  /^\d{1,20}$/.exec(el.getAttribute('emoji-id') || '')?.[0] || '';
+
+export const customEmojiEditorHtml = (id: string, alt: string): string =>
+  `<tg-cemoji emoji-id="${escapeAttr(id)}" contenteditable="false" still>${escapeHtml(alt)}</tg-cemoji>`;
 
 /** Số ký tự người nhận thấy, nội dung có {câu 1|câu 2} thì tính câu dài nhất */
 export const sentLength = (html: string): number =>

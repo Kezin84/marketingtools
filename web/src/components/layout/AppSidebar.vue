@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
+  BookOpen,
   Bot,
   CalendarClock,
   ClipboardList,
@@ -22,6 +23,7 @@ import {
   Share2,
   SlidersHorizontal,
   Sparkles,
+  TrendingUp,
   UserPlus,
   UserRound,
   Users,
@@ -35,6 +37,7 @@ import { useAiReplyStore } from '@/stores/aiReply';
 import { useAuthStore } from '@/stores/auth';
 import { useBulkDmStore } from '@/stores/bulkDm';
 import { useFacebookStore } from '@/stores/facebook';
+import { useFacebookBumpStore } from '@/stores/facebookBump';
 import { useFacebookCommentsStore } from '@/stores/facebookComments';
 import { useFacebookPersonalStore } from '@/stores/facebookPersonal';
 import { useMessengerStore } from '@/stores/messenger';
@@ -58,6 +61,7 @@ const accountsStore = useAccountsStore();
 const aiReply = useAiReplyStore();
 const bulkDmStore = useBulkDmStore();
 const facebookStore = useFacebookStore();
+const facebookBump = useFacebookBumpStore();
 const facebookComments = useFacebookCommentsStore();
 const facebookPersonal = useFacebookPersonalStore();
 const messengerStore = useMessengerStore();
@@ -154,6 +158,13 @@ const facebookSections = computed<NavSection[]>(() => [
         icon: Share2,
         badge: null,
         badgeTone: 'muted',
+      },
+      {
+        to: '/facebook/bump',
+        label: 'Up bài',
+        icon: TrendingUp,
+        badge: facebookBump.dueCount || null,
+        badgeTone: 'alert',
       },
       {
         to: '/facebook/stories',
@@ -565,6 +576,20 @@ async function handleSignOut() {
 
     <!-- User Footer -->
     <div class="border-t border-slate-800/80" :class="layoutStore.navCollapsed ? 'p-2' : 'p-3'">
+      <RouterLink
+        to="/guide"
+        title="Hướng dẫn"
+        class="mb-2 flex items-center gap-2.5 rounded-xl py-2 text-sm font-medium transition-colors"
+        :class="[
+          layoutStore.navCollapsed ? 'justify-center' : 'px-3',
+          route.path === '/guide'
+            ? 'bg-sky-500/15 text-sky-300 ring-1 ring-inset ring-sky-500/30'
+            : 'text-slate-300 hover:bg-slate-800/70 hover:text-white',
+        ]"
+      >
+        <BookOpen class="h-4.5 w-4.5 shrink-0" />
+        <span :class="layoutStore.navCollapsed ? 'sr-only' : ''">Hướng dẫn</span>
+      </RouterLink>
       <div
         class="flex items-center rounded-xl bg-slate-800/50"
         :class="layoutStore.navCollapsed ? 'justify-center p-1.5' : 'justify-between gap-2 px-2.5 py-2'"

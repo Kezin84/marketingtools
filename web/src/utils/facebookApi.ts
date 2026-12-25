@@ -192,6 +192,8 @@ export interface FacebookPersonalAccount {
   cookieUpdatedAt: number;
   /** Worker bản cũ không gửi */
   inboxEnabled?: boolean;
+  /** Theo mã Trang: nick có quản lý Trang đó không. Worker bản cũ không gửi */
+  pageRoles?: Record<string, { manages: boolean; at: number }>;
 }
 
 export interface TaggedItem {
@@ -237,6 +239,79 @@ export interface PersonalPost {
   unsure: boolean;
   url: string;
   extras?: PostExtras;
+}
+
+/** Bài được bình luận định kỳ cho nổi lên lại */
+export type BumpPlace = 'group' | 'page' | 'nick';
+export interface BumpActor {
+  kind: 'nick' | 'page';
+  id: string;
+  /** Nick đang quản lý Trang */
+  via: string;
+}
+export interface Sticker {
+  id: string;
+  label: string;
+  url: string;
+}
+export interface StickerPack {
+  id: string;
+  name: string;
+  icon: string;
+}
+export interface BumpLine {
+  id: string;
+  text: string;
+  file: UploadedFile | null;
+  sticker: Sticker | null;
+}
+/** Phần người dùng sửa được */
+export interface BumpSetup {
+  mode: 'auto' | 'remind';
+  actors: BumpActor[];
+  lines: BumpLine[];
+  everyHours: number;
+  perDay: number;
+  fromHour: number;
+  toHour: number;
+}
+export interface BumpPost extends BumpSetup {
+  id: string;
+  url: string;
+  place: BumpPlace;
+  placeName: string;
+  pageId: string;
+  readerId: string;
+  text: string;
+  picture: string;
+  createdAt: number;
+  on: boolean;
+  nextAt: number;
+  lastAt: number;
+  error: string;
+  due: { actor: BumpActor | null; lineId: string; text: string } | null;
+}
+export interface BumpLog {
+  id: string;
+  postId: string;
+  actorKey: string;
+  actorName: string;
+  text: string;
+  media: '' | 'photo' | 'video' | 'sticker';
+  at: number;
+  state: 'done' | 'failed' | 'unsure' | 'skipped';
+  error: string;
+  url: string;
+  by: 'auto' | 'trial' | 'remind';
+}
+export interface BumpState {
+  posts: BumpPost[];
+  log: BumpLog[];
+  proven: Record<string, BumpPlace[]>;
+  stopped: Record<string, { at: number; reason: string }>;
+  /** Mã bài đang được chấm */
+  running: string;
+  limits: { perActorDay: number; perPostDay: number; minEveryHours: number };
 }
 
 export type StoryKind = 'story' | 'reel';
@@ -515,7 +590,22 @@ export const facebookApi = {
   ) => call<PersonalPost>('personal/posts/create', input),
   deletePersonalPost: (id: string) => call<null>('personal/posts/delete', { id }),
   donePersonalPost: (id: string) => call<null>('personal/posts/done', { id }),
+  bump: () => call<BumpState>('bump'),
+  addBump: (input: { pageId: string; postId: string } | { nickId: string; url: string }) =>
+    call<BumpPost>('bump/add', input, 90_000),
+  saveBump: (id: string, patch: Partial<BumpSetup> & { on?: boolean }) =>
+    call<BumpPost>('bump/save', { id, patch }),
+  deleteBump: (id: string) => call<null>('bump/delete', { id }),
+  /** Gửi thật một bình luận */
+  trialBump: (id: string, actor: BumpActor, lineId: string) =>
+    call<BumpLog>('bump/trial', { id, actor, lineId }, 240_000),
+  answerBump: (id: string, done: boolean) => call<BumpPost>('bump/answer', { id, done }),
+  resumeBump: (key: string) => call<null>('bump/resume', { key }),
+  stickers: (input: { nickId: string; packId?: string; query?: string }) =>
+    call<{ packs?: StickerPack[]; stickers?: Sticker[] }>('bump/stickers', input, 90_000),
   personalGroups: (id: string) => call<JoinedGroups>('personal/groups', { id }, 170_000),
+  checkPageRole: (id: string, pageId: string) =>
+    call<FacebookPersonalAccount[]>('personal/page-role', { id, pageId }, 170_000),
   /** id = nick đang quản lý Trang */
   pageGroups: (id: string, pageId: string) =>
     call<JoinedGroups>('personal/page-groups', { id, pageId }, 170_000),

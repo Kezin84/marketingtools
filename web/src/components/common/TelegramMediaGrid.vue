@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { EyeOff, FileText, Film, Play } from 'lucide-vue-next';
+import { durationText } from '@/utils/chatLook';
 
 export interface MediaGridItem {
   id: string;
@@ -8,6 +9,11 @@ export interface MediaGridItem {
   kind: 'photo' | 'video' | 'document';
   alt?: string;
   spoiler?: boolean;
+  /** Ảnh bìa và độ dài của video */
+  poster?: string;
+  duration?: number;
+  /** Tỉ lệ rộng chia cao của ảnh, biết trước thì khung không giật khi ảnh tải xong */
+  ratio?: number;
 }
 
 const props = withDefaults(
@@ -117,6 +123,11 @@ function handleTileClick(ev: MouseEvent, index: number, item: MediaGridItem) {
         <img
           v-if="visibleItems[0].kind === 'photo'"
           :src="visibleItems[0].src"
+          :style="
+            visibleItems[0].ratio
+              ? { aspectRatio: Math.min(2.4, Math.max(0.7, visibleItems[0].ratio)) }
+              : undefined
+          "
           :alt="visibleItems[0].alt || 'Ảnh Telegram'"
           loading="lazy"
           class="block w-full object-cover transition duration-300 group-hover:brightness-[1.03]"
@@ -183,7 +194,27 @@ function handleTileClick(ev: MouseEvent, index: number, item: MediaGridItem) {
           v-else-if="item.kind === 'video'"
           class="relative flex h-full w-full items-center justify-center bg-slate-950/90"
         >
-          <video :src="item.src" preload="none" muted playsinline class="h-full w-full object-cover opacity-75" />
+          <img
+            v-if="item.poster"
+            :src="item.poster"
+            alt=""
+            loading="lazy"
+            class="h-full w-full object-cover"
+          />
+          <video
+            v-else
+            :src="item.src"
+            preload="none"
+            muted
+            playsinline
+            class="h-full w-full object-cover opacity-75"
+          />
+          <span
+            v-if="item.duration"
+            class="absolute top-1.5 left-1.5 rounded-full bg-black/60 px-1.5 py-0.5 text-[10px] text-white"
+          >
+            {{ durationText(item.duration) }}
+          </span>
           <span class="absolute flex h-10 w-10 items-center justify-center rounded-full bg-black/60 text-white ring-1 ring-white/25 backdrop-blur">
             <Play class="h-4.5 w-4.5 translate-x-[1px] fill-current" />
           </span>
@@ -229,7 +260,27 @@ function handleTileClick(ev: MouseEvent, index: number, item: MediaGridItem) {
           v-else-if="item.kind === 'video'"
           class="relative flex h-full w-full items-center justify-center bg-slate-950/90"
         >
-          <video :src="item.src" preload="none" muted playsinline class="h-full w-full object-cover opacity-75" />
+          <img
+            v-if="item.poster"
+            :src="item.poster"
+            alt=""
+            loading="lazy"
+            class="h-full w-full object-cover"
+          />
+          <video
+            v-else
+            :src="item.src"
+            preload="none"
+            muted
+            playsinline
+            class="h-full w-full object-cover opacity-75"
+          />
+          <span
+            v-if="item.duration"
+            class="absolute top-1.5 left-1.5 rounded-full bg-black/60 px-1.5 py-0.5 text-[10px] text-white"
+          >
+            {{ durationText(item.duration) }}
+          </span>
           <span class="absolute flex h-9 w-9 items-center justify-center rounded-full bg-black/60 text-white ring-1 ring-white/25 backdrop-blur">
             <Play class="h-4 w-4 translate-x-[1px] fill-current" />
           </span>
@@ -286,7 +337,27 @@ function handleTileClick(ev: MouseEvent, index: number, item: MediaGridItem) {
           v-else-if="item.kind === 'video'"
           class="relative flex h-full w-full items-center justify-center bg-slate-950/90"
         >
-          <video :src="item.src" preload="none" muted playsinline class="h-full w-full object-cover opacity-75" />
+          <img
+            v-if="item.poster"
+            :src="item.poster"
+            alt=""
+            loading="lazy"
+            class="h-full w-full object-cover"
+          />
+          <video
+            v-else
+            :src="item.src"
+            preload="none"
+            muted
+            playsinline
+            class="h-full w-full object-cover opacity-75"
+          />
+          <span
+            v-if="item.duration"
+            class="absolute top-1.5 left-1.5 rounded-full bg-black/60 px-1.5 py-0.5 text-[10px] text-white"
+          >
+            {{ durationText(item.duration) }}
+          </span>
           <span class="absolute flex h-8 w-8 items-center justify-center rounded-full bg-black/60 text-white ring-1 ring-white/25 backdrop-blur">
             <Play class="h-3.5 w-3.5 translate-x-[1px] fill-current" />
           </span>
@@ -334,7 +405,27 @@ function handleTileClick(ev: MouseEvent, index: number, item: MediaGridItem) {
             v-else-if="entry.item.kind === 'video'"
             class="relative flex h-full w-full items-center justify-center bg-slate-950/90"
           >
-            <video :src="entry.item.src" preload="none" muted playsinline class="h-full w-full object-cover opacity-75" />
+            <img
+              v-if="entry.item.poster"
+              :src="entry.item.poster"
+              alt=""
+              loading="lazy"
+              class="h-full w-full object-cover"
+            />
+            <video
+              v-else
+              :src="entry.item.src"
+              preload="none"
+              muted
+              playsinline
+              class="h-full w-full object-cover opacity-75"
+            />
+            <span
+              v-if="entry.item.duration"
+              class="absolute top-1.5 left-1.5 rounded-full bg-black/60 px-1.5 py-0.5 text-[10px] text-white"
+            >
+              {{ durationText(entry.item.duration) }}
+            </span>
             <span class="absolute flex h-8 w-8 items-center justify-center rounded-full bg-black/60 text-white ring-1 ring-white/25 backdrop-blur">
               <Play class="h-3.5 w-3.5 translate-x-[1px] fill-current" />
             </span>

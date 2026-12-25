@@ -70,6 +70,7 @@ export async function openPage(
   return { html: res.html, finalUrl: res.finalUrl };
 }
 
+/** body rỗng và không có contentType = lệnh đọc (GET) */
 export async function send(
   rec: PersonalAccountRecord,
   url: string,
@@ -84,22 +85,27 @@ export async function send(
   delete headers['Upgrade-Insecure-Requests'];
   delete headers['Sec-Fetch-User'];
   delete headers['Cache-Control'];
+  const reading = !contentType;
   const res = await personalHttpRequest(url, {
-    method: 'POST',
+    method: reading ? 'GET' : 'POST',
     headers: {
       ...headers,
       Accept: '*/*',
-      Origin: 'https://www.facebook.com',
       Referer: 'https://www.facebook.com/',
       'Sec-Fetch-Dest': 'empty',
       'Sec-Fetch-Mode': 'cors',
       'Sec-Fetch-Site': url.startsWith('https://www.') ? 'same-origin' : 'same-site',
       'X-FB-LSD': rec.lsd,
-      'Content-Type': contentType,
-      'Content-Length': String(Buffer.byteLength(body)),
+      ...(reading
+        ? {}
+        : {
+            Origin: 'https://www.facebook.com',
+            'Content-Type': contentType,
+            'Content-Length': String(Buffer.byteLength(body)),
+          }),
       ...extra,
     },
-    body,
+    ...(reading ? {} : { body }),
     proxy: rec.proxy,
     timeoutMs,
   });

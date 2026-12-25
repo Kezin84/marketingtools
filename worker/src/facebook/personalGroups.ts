@@ -11,7 +11,7 @@ import {
   type PersonalAccountRecord,
 } from './facebookPersonalStore';
 import { getFacebookState } from './facebookStore';
-import { pageData, walk, type Obj } from './personalComments';
+import { exclusive, pageData, walk, type Obj } from './personalComments';
 import { dig, errorOf, mutate, openPage, openSession } from './personalWeb';
 
 /**
@@ -37,6 +37,7 @@ interface PageInfo {
 
 const GROUPS_URL = 'https://www.facebook.com/groups/joins/?nav_source=tab';
 const READ_GAP_MS = 2 * 60_000;
+const ROLE_GAP_MS = 30_000;
 /** Web chờ worker tối đa 170 giây */
 const BUDGET_MS = 110_000;
 const MAX_PAGES = 40;
@@ -136,12 +137,24 @@ export function findPageProfile(roots: unknown[], pageId: string): string {
   return found;
 }
 
+/** Facebook vẫn mở bằng nick, tức là nick không quản lý Trang */
+class NotManagerError extends Error {}
+
+function notePageRole(nickId: string, pageId: string, manages: boolean): void {
+  const rec = getPersonalRecord(nickId);
+  if (!rec) return;
+  updatePersonalRecord(nickId, {
+    pageRoles: { ...rec.pageRoles, [pageId]: { manages, at: Date.now() } },
+  });
+}
+
 /**
- * Mở trang nhóm với vai Trang. Chỉ thêm cookie i_user cho lần đọc này, cookie đã lưu của nick vẫn là nick chính.
+ * Mở một trang với vai Trang. Chỉ thêm cookie i_user cho lần đọc này, cookie đã lưu của nick vẫn là nick chính.
  */
-async function openAsPage(
+export async function openAsPage(
   nick: PersonalAccountRecord,
-  pageId: string
+  pageId: string,
+  url = GROUPS_URL
 ): Promise<{ rec: PersonalAccountRecord; html: string }> {
   const about = await openPage(nick.id, `https://www.facebook.com/${pageId}`);
   const profileId = findPageProfile(pageData(about.html), pageId);
@@ -150,7 +163,7 @@ async function openAsPage(
 
   const base = getPersonalRecord(nick.id)?.cookie || nick.cookie;
   const res = await fetchFacebookPageWithCookie(
-    GROUPS_URL,
+    url,
     `${base}; i_user=${profileId}`,
     nick.userAgent,
     nick.proxy
@@ -170,15 +183,36 @@ async function openAsPage(
   }
   if (res.status !== 200) throw new Error(`Facebook trả mã ${res.status}`);
   const sig = extractCookieHtmlSignals(res.html);
-  // Không chuyển được thì Facebook vẫn mở bằng nick, đọc tiếp sẽ ra nhóm của nick
+  // Không chuyển được thì Facebook vẫn mở bằng nick, làm tiếp sẽ nhầm sang nick
   if (sig.userId !== profileId) {
-    throw new Error('Nick này không chuyển sang Trang được. Hãy chọn nick đang quản lý Trang.');
+    const text = 'Nick này không chuyển sang Trang được. Hãy chọn nick đang quản lý Trang.';
+    if (sig.userId !== nick.uid) throw new Error(text);
+    notePageRole(nick.id, pageId, false);
+    throw new NotManagerError(text);
   }
+  notePageRole(nick.id, pageId, true);
   // Bỏ id để các lệnh sau dùng cookie này và không ghi đè cookie của nick
   return {
     html: res.html,
     rec: { ...nick, id: '', uid: profileId, cookie: res.cookieHeader, fbDtsg: sig.fbDtsg, lsd: sig.lsd },
   };
+}
+
+/** Thử chuyển nick sang Trang để biết nick có quản lý Trang không. Không đăng hay đổi gì. */
+export async function checkPageRole(id: string, pageId: string): Promise<void> {
+  if (!getFacebookState().pages.some((p) => p.id === pageId)) throw new Error('Không tìm thấy Trang này');
+  const known = getPersonalRecord(id);
+  if (!known) throw new Error('Không tìm thấy nick cá nhân này');
+  if (Date.now() - (known.pageRoles?.[pageId]?.at || 0) < ROLE_GAP_MS) return;
+  await exclusive(id, async () => {
+    const nick = await openSession(id);
+    await rest();
+    try {
+      await openAsPage(nick, pageId, `https://www.facebook.com/${pageId}`);
+    } catch (err) {
+      if (!(err instanceof NotManagerError)) throw err;
+    }
+  });
 }
 
 export const readJoinedGroups = (id: string): Promise<JoinedGroups> => readGroupsOf(id, '');

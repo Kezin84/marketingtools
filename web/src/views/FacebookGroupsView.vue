@@ -17,6 +17,7 @@ import {
 } from 'lucide-vue-next';
 import AccountAvatar from '@/components/facebook/AccountAvatar.vue';
 import AccountSelect from '@/components/facebook/AccountSelect.vue';
+import PageManagerSelect from '@/components/facebook/PageManagerSelect.vue';
 import GroupShareForm from '@/components/facebook/GroupShareForm.vue';
 import GroupShareRun from '@/components/facebook/GroupShareRun.vue';
 import { useConfirmStore } from '@/stores/confirm';
@@ -209,7 +210,9 @@ function setAdmin(pageId: string, nickId: string): void {
 function readerOf(acc: ShareAcc): string {
   const id = acc.page ? admins.value[acc.id] : acc.id;
   if (cookieNicks.value.some((a) => a.id === id)) return id;
-  return acc.page ? cookieNicks.value[0]?.id || '' : '';
+  if (!acc.page) return '';
+  const manager = cookieNicks.value.find((a) => personal.managesPage(a.id, acc.id));
+  return (manager || cookieNicks.value[0])?.id || '';
 }
 const accGroups = computed(() =>
   accs.value.length ? store.groups.filter((g) => accs.value.some((a) => g.accountIds?.includes(a.id))) : store.groups
@@ -361,9 +364,6 @@ const sourceOptions = computed<AccountOption[]>(() => [
   { value: 'all', kind: 'all', id: '', name: `Tất cả Trang (${fb.enabledPages.length})` },
   ...accOptions((id) => `page:${id}`, (id) => `nick:${id}`),
 ]);
-const adminOptions = computed<AccountOption[]>(() =>
-  cookieNicks.value.map((a) => ({ value: a.id, kind: 'nick', id: a.id, name: messenger.nickName(a.id) }))
-);
 /** Lịch sử lưu theo tên, nên giá trị ở đây là tên chứ không phải mã */
 const identityOptions = computed<AccountOption[]>(() => {
   const list = accOptions((_id, name) => `Trang ${name}`, nickLabel);
@@ -563,9 +563,9 @@ const small =
                     </button>
                     <button type="button" :disabled="importing === a.id" :class="iconBtn" :aria-label="`Bỏ ${a.option.name}`" title="Bỏ acc này" @click="removeAcc(a)"><X class="h-4 w-4" /></button>
                   </div>
-                  <div v-if="a.page && cookieNicks.length > 1" class="mt-2">
+                  <div v-if="a.page && cookieNicks.length" class="mt-2">
                     <p :class="label">Nick quản lý Trang, dùng để lấy nhóm</p>
-                    <AccountSelect :model-value="readerOf(a)" :label="`Nick quản lý ${a.option.name}`" :options="adminOptions" :disabled="Boolean(importing)" @update:model-value="setAdmin(a.id, $event)" />
+                    <PageManagerSelect :model-value="readerOf(a)" :page-id="a.id" :page-name="a.option.name" :disabled="Boolean(importing)" @update:model-value="setAdmin(a.id, $event)" />
                   </div>
                   <p v-if="!readerOf(a)" class="mt-1.5 text-xs text-amber-300">
                     {{ a.page ? 'Cần một nick quản lý Trang đã dán cookie mới lấy nhóm được' : 'Nick này chưa có cookie nên không lấy nhóm được' }}, chỉ thêm tay.

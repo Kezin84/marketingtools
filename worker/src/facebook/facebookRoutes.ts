@@ -60,6 +60,19 @@ import {
   submitInboxPin,
 } from './personalInbox';
 import {
+  addPagePost,
+  addPostByUrl,
+  answerReminder,
+  bumpState,
+  deletePost as deleteBump,
+  findStickers,
+  listStickerPacks,
+  listStickers,
+  resumeActor,
+  savePost as saveBump,
+  trial,
+} from './bumpPosts';
+import {
   addPersonalWallPost,
   forgetPersonalWall,
   getPersonalWall,
@@ -73,7 +86,7 @@ import {
   listPersonalPosts,
   markPersonalPostDone,
 } from './personalPosts';
-import { readJoinedGroups, readPageGroups } from './personalGroups';
+import { checkPageRole, readJoinedGroups, readPageGroups } from './personalGroups';
 import { findPages, readExtras } from './postExtras';
 import {
   createStories,
@@ -490,6 +503,15 @@ export function createFacebookRouter(): Router {
     handle((req) => readPageGroups(str(req.body?.id), str(req.body?.pageId)))
   );
 
+  // Nick có quản lý Trang không
+  router.post(
+    '/personal/page-role',
+    handle(async (req) => {
+      await checkPageRole(str(req.body?.id), str(req.body?.pageId));
+      return listPersonalAccounts();
+    })
+  );
+
   // Bình luận trên tường nick cá nhân
   router.get('/personal/comments', handle((req) => getPersonalWall(str(req.query.id))));
   router.post('/personal/comments/refresh', handle((req) => refreshPersonalWall(str(req.body?.id))));
@@ -511,6 +533,37 @@ export function createFacebookRouter(): Router {
         photo: req.body?.photo ? readFile(req.body.photo) : undefined,
       })
     )
+  );
+
+  // Bình luận cho bài đã đăng nổi lên lại
+  router.get('/bump', handle(() => bumpState()));
+  router.post(
+    '/bump/add',
+    handle((req) =>
+      str(req.body?.pageId)
+        ? addPagePost(str(req.body.pageId), str(req.body?.postId))
+        : addPostByUrl(str(req.body?.nickId), str(req.body?.url))
+    )
+  );
+  router.post('/bump/save', handle((req) => saveBump(str(req.body?.id), req.body?.patch || {})));
+  router.post('/bump/delete', handle((req) => deleteBump(str(req.body?.id))));
+  router.post(
+    '/bump/trial',
+    handle((req) => trial(str(req.body?.id), req.body?.actor, str(req.body?.lineId)))
+  );
+  router.post(
+    '/bump/answer',
+    handle((req) => answerReminder(str(req.body?.id), req.body?.done === true))
+  );
+  router.post('/bump/resume', handle((req) => resumeActor(str(req.body?.key))));
+  router.post(
+    '/bump/stickers',
+    handle(async (req) => {
+      const nickId = str(req.body?.nickId);
+      if (str(req.body?.packId)) return { stickers: await listStickers(nickId, str(req.body.packId)) };
+      if (str(req.body?.query)) return { stickers: await findStickers(nickId, str(req.body.query)) };
+      return { packs: await listStickerPacks(nickId) };
+    })
   );
 
   // Tin nhắn Messenger của nick cá nhân

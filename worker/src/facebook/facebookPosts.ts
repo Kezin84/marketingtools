@@ -107,6 +107,15 @@ export async function listPosts(
   };
 }
 
+/** Một bài đã đăng của Trang */
+export async function readPost(pageId: string, postId: string): Promise<FacebookPost> {
+  const page = requirePage(pageId);
+  assertGraphId(postId, 'Bài đăng');
+  const fields = 'id,message,story,created_time,permalink_url,full_picture';
+  const res = await guarded(() => graph<RawPost>(postId, { ...feedOptions(page), params: { fields } }));
+  return { ...toPost(res, page), scheduledAt: 0 };
+}
+
 export interface NewPost {
   pageId: string;
   message: string;

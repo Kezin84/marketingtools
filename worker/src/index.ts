@@ -21,6 +21,7 @@ import { stopPersonalInboxes } from './facebook/personalInbox';
 import { instagramNicks } from './instagram/instagram';
 import { threadsNicks } from './threads/threads';
 import { whatsappNicks } from './whatsapp/whatsapp';
+import { stopBump } from './facebook/bumpPosts';
 import { stopPersonalPosts } from './facebook/personalPosts';
 import { stopStories } from './facebook/storyQueue';
 import { stopZaloAutoReply } from './zalo/zaloAutoReply';
@@ -221,6 +222,7 @@ async function main(): Promise<void> {
     stopOrderReminders();
     stopPersonalPosts();
     stopStories();
+    stopBump();
     stopFacebookAutoReply();
     stopAiReply();
     stopZaloAutoReply();

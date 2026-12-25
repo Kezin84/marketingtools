@@ -25,6 +25,11 @@ const groups = computed(() =>
     }))
     .filter((g) => g.options.length > 0)
 );
+const TAG_TONE = {
+  good: 'bg-emerald-500/15 text-emerald-300',
+  bad: 'bg-rose-500/15 text-rose-300',
+  muted: 'bg-slate-800 text-slate-300',
+} as const;
 const current = computed(() => props.options.find((o) => o.value === model.value));
 
 function close(): void {
@@ -43,7 +48,7 @@ function pick(value: string): void {
       ref="trigger"
       type="button"
       :disabled="disabled"
-      class="flex min-h-11 w-full items-center gap-2.5 rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-left transition hover:border-slate-600 disabled:opacity-50"
+      class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-left transition hover:border-slate-600 disabled:cursor-default disabled:opacity-50"
       aria-haspopup="listbox"
       :aria-expanded="open"
       :aria-label="`${label}: ${current?.name || placeholder || 'chưa chọn'}`"
@@ -60,6 +65,12 @@ function pick(value: string): void {
           ACCOUNT_KINDS[current.kind]
         }}</span>
       </span>
+      <span
+        v-if="current?.tag"
+        class="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold"
+        :class="TAG_TONE[current.tag.tone]"
+        >{{ current.tag.text }}</span
+      >
       <ChevronDown
         class="h-4 w-4 shrink-0 text-slate-400 transition-transform"
         :class="open ? 'rotate-180' : ''"
@@ -81,12 +92,18 @@ function pick(value: string): void {
             type="button"
             role="option"
             :aria-selected="o.value === model"
-            class="flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 text-left transition"
+            class="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2 py-1.5 text-left transition"
             :class="o.value === model ? 'bg-sky-500/15' : 'hover:bg-slate-800'"
             @click="pick(o.value)"
           >
             <AccountAvatar :option="o" />
             <span class="min-w-0 flex-1 truncate text-sm font-medium text-slate-100">{{ o.name }}</span>
+            <span
+              v-if="o.tag"
+              class="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold"
+              :class="TAG_TONE[o.tag.tone]"
+              >{{ o.tag.text }}</span
+            >
             <Check v-if="o.value === model" class="h-4 w-4 shrink-0 text-sky-400" />
           </button>
         </template>

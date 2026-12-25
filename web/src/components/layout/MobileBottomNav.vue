@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
+  BookOpen,
   Bot,
   CalendarClock,
   Check,
@@ -23,6 +24,7 @@ import {
   Share2,
   SlidersHorizontal,
   Sparkles,
+  TrendingUp,
   UserPlus,
   UserRound,
   Users,
@@ -34,6 +36,7 @@ import PlatformTabs from '@/components/layout/PlatformTabs.vue';
 import { useAccountsStore } from '@/stores/accounts';
 import { useBulkDmStore } from '@/stores/bulkDm';
 import { useFacebookStore } from '@/stores/facebook';
+import { useFacebookBumpStore } from '@/stores/facebookBump';
 import { useFacebookCommentsStore } from '@/stores/facebookComments';
 import { useFacebookPersonalStore } from '@/stores/facebookPersonal';
 import { useMessengerStore } from '@/stores/messenger';
@@ -55,6 +58,7 @@ const router = useRouter();
 const accountsStore = useAccountsStore();
 const bulkDmStore = useBulkDmStore();
 const facebookStore = useFacebookStore();
+const facebookBump = useFacebookBumpStore();
 const facebookComments = useFacebookCommentsStore();
 const facebookPersonal = useFacebookPersonalStore();
 const messengerStore = useMessengerStore();
@@ -284,6 +288,15 @@ const facebookMoreItems = computed(() => [
     statusDot: '',
   },
   {
+    to: '/facebook/bump',
+    label: 'Up bài',
+    desc: 'Bình luận cho bài đã đăng nổi lên lại',
+    icon: TrendingUp,
+    badge: facebookBump.dueCount || null,
+    badgeColor: 'bg-rose-500 text-white',
+    statusDot: '',
+  },
+  {
     to: '/facebook/pages',
     label: 'Trang & kết nối',
     desc: `Đang bật ${facebookStore.enabledPages.length} Trang`,
@@ -396,7 +409,19 @@ const moreNavItems = computed(() => [
   },
 ]);
 
-const sheetItems = computed(() => (onFacebook.value ? facebookMoreItems.value : moreNavItems.value));
+const guideItem = {
+  to: '/guide',
+  label: 'Hướng dẫn',
+  desc: 'Cài đặt, cập nhật và sửa lỗi',
+  icon: BookOpen,
+  badge: null,
+  badgeColor: '',
+  statusDot: '',
+};
+const sheetItems = computed(() => [
+  ...(onFacebook.value ? facebookMoreItems.value : moreNavItems.value),
+  guideItem,
+]);
 const isMoreRouteActive = computed(() =>
   sheetItems.value.some((item) => route.path.startsWith(item.to))
 );
@@ -406,7 +431,8 @@ const moreBadgeTotal = computed(
     monitorStore.unreadCount +
     seedingStore.runningCount +
     ordersStore.todoCount +
-    aiReply.draftCount(onFacebook.value ? 'facebook' : 'telegram')
+    aiReply.draftCount(onFacebook.value ? 'facebook' : 'telegram') +
+    (onFacebook.value ? facebookBump.dueCount : 0)
 );
 
 function navigateFromMore(to: string) {

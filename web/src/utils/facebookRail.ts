@@ -19,4 +19,6 @@ export interface AccountOption {
   /** Mã Trang hoặc nick, rỗng khi không phải acc trong SUPER SONAI */
   id: string;
   name: string;
+  /** Nhãn nhỏ cạnh tên */
+  tag?: { text: string; tone: 'good' | 'bad' | 'muted' };
 }

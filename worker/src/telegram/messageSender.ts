@@ -21,6 +21,7 @@ import {
   validateTelegramLength,
 } from './formatHelper';
 import { forwardedFrom, recordOutgoingMessagesToFirestore } from './inboxHandler';
+import { describeMedia, mediaField, type MessageMediaInfo } from './messageMedia';
 
 export interface SendPostResult {
   ok: true;
@@ -226,6 +227,9 @@ export async function sendTelegramPost(
       const syncedHtml = entitiesToTelegramHtml(parsed.text, parsed.entities);
       const accountNick = localVault.getById(accountId)?.nick || accountId;
       const mediaKinds = attachments.slice(0, ids.length).map((a) => a.kind);
+      const medias = (Array.isArray(result) ? result : [result]).map((m) =>
+        m instanceof Api.Message ? (describeMedia(m.media) ?? undefined) : undefined
+      );
       sentMessages = ids.map((id, idx) => ({
         id: String(id),
         telegramMsgId: id,
@@ -239,6 +243,7 @@ export async function sendTelegramPost(
         html: idx === 0 ? syncedHtml : '',
         mediaKind: mediaKinds[idx] ?? null,
         hasMedia: Boolean(mediaKinds[idx]),
+        ...(medias[idx] ? { media: medias[idx] } : {}),
         groupedId,
         replyToMsgId: idx === 0 ? payload.replyToMsgId ?? null : null,
         replyPreview: idx === 0 ? payload.replyPreview ?? null : null,
@@ -253,6 +258,7 @@ export async function sendTelegramPost(
         text: parsed.text,
         html: syncedHtml,
         mediaKinds,
+        medias,
         groupedId,
         replyToMsgId: payload.replyToMsgId ?? null,
         replyPreview: payload.replyPreview ?? null,
@@ -401,6 +407,7 @@ export async function editTelegramMessage(
   editedAt: number;
   hasMedia?: boolean;
   mediaKind?: string | null;
+  media?: MessageMediaInfo;
 }> {
   const client = accountManager.requireOnlineClient(accountId);
   const runtime = accountManager.getRuntime(accountId);
@@ -463,6 +470,8 @@ export async function editTelegramMessage(
         ? Boolean(updatedMediaKind)
         : undefined;
 
+    const updatedMedia = edited instanceof Api.Message ? mediaField(edited.media) : {};
+
     if (!isFirestoreQuotaExceeded()) {
       try {
         const db = getDb();
@@ -471,6 +480,7 @@ export async function editTelegramMessage(
           text: parsed.text,
           html: syncedHtml,
           editedAt: now,
+          ...updatedMedia,
         };
         if (updatedHasMedia !== undefined) {
           patchDoc.hasMedia = updatedHasMedia;
@@ -502,6 +512,7 @@ export async function editTelegramMessage(
       editedAt: now,
       ...(updatedHasMedia !== undefined ? { hasMedia: updatedHasMedia } : {}),
       ...(updatedMediaKind !== undefined ? { mediaKind: updatedMediaKind } : {}),
+      ...updatedMedia,
     };
   } catch (err) {
     throw normalizeTelegramError(accountId, err);
@@ -699,6 +710,7 @@ export async function forwardTelegramMessages(params: {
           text,
           html,
           mediaKinds,
+          medias: validSent.map((m) => describeMedia(m.media) ?? undefined),
           parts: validSent.map((m) => ({
             text: m.message || '',
             html: entitiesToTelegramHtml(m.message || '', m.entities),
