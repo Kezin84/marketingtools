@@ -1,8 +1,23 @@
 #!/bin/sh
 # Biên dịch phần tin nhắn cá nhân cho điện thoại (Termux, arm64). Cần Go 1.27 trở lên.
 # Dùng: ./build.sh <thư-mục-dist-của-worker>   → tạo dist/bin/fbmsg
-# Phần kết nối Messenger là thư viện mautrix-meta (giấy phép AGPL-3.0).
+# Phần kết nối Messenger là thư viện mautrix-meta (giấy phép AGPL-3.0), có sửa theo
+# forwarded.patch để biết tin nào là tin chuyển tiếp.
 set -e
 out="${1:?Thiếu thư mục dist}/bin"
 mkdir -p "$out"
-CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o "$out/fbmsg" .
+out="$(cd "$out" && pwd)"
+cd "$(dirname "$0")"
+rm -rf .build
+trap 'rm -rf .build' EXIT
+mkdir .build
+go mod download go.mau.fi/mautrix-meta
+cp -r "$(go list -m -f '{{.Dir}}' go.mau.fi/mautrix-meta)" .build/meta
+chmod -R u+w .build/meta
+patch -s -d .build/meta -p1 < forwarded.patch
+cp go.mod .build/build.mod
+cp go.sum .build/build.sum
+go mod edit -replace go.mau.fi/mautrix-meta=./.build/meta .build/build.mod
+go vet -modfile=.build/build.mod .
+CGO_ENABLED=0 go test -modfile=.build/build.mod .
+CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -modfile=.build/build.mod -trimpath -ldflags="-s -w" -o "$out/fbmsg" .

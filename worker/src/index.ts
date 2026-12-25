@@ -22,6 +22,9 @@ import { stopPersonalPosts } from './facebook/personalPosts';
 import { stopStories } from './facebook/storyQueue';
 import { stopZaloAutoReply } from './zalo/zaloAutoReply';
 import { stopZaloChats } from './zalo/zaloChat';
+import { stopFriendQueue } from './zalo/zaloFriendQueue';
+import { stopZaloPosts } from './zalo/zaloPosts';
+import { stopOutreach } from './outreach/outreachEngine';
 import { stopAiReply } from './ai/aiReply';
 import { stopFacebookAutoReply } from './facebook/facebookAutoReply';
 import { startMediaServer } from './server/mediaServer';
@@ -73,7 +76,7 @@ import { attachInboxListener, fixSavedMessagesTitle } from './telegram/inboxHand
 
 async function main(): Promise<void> {
   console.log('======================================================');
-  console.log('  TeleHub Worker — MTProto 11-Account Manager');
+  console.log('  SUPER SONAI Worker — MTProto 11-Account Manager');
   console.log('======================================================');
 
   // 1. Load encrypted local vault & local dialog/auto-reply/keyword caches (0 Firestore reads!)
@@ -218,6 +221,9 @@ async function main(): Promise<void> {
     stopFacebookAutoReply();
     stopAiReply();
     stopZaloAutoReply();
+    stopFriendQueue();
+    stopZaloPosts();
+    stopOutreach();
     stopZaloChats();
     await stopPersonalInboxes();
     flushKeywordMonitorToDisk();

@@ -26,7 +26,8 @@ import { useMessengerStore, type MessengerRow } from '@/stores/messenger';
 import { useToastStore } from '@/stores/toast';
 import { facebookPagePicture, type FacebookConversation } from '@/utils/facebookApi';
 import { messengerPreview } from '@/utils/messengerApi';
-import { formatShortTime } from '@/utils/time';
+import { timeAgo } from '@/utils/clock';
+import { formatDateTimeVN } from '@/utils/time';
 
 defineEmits<{ manage: [] }>();
 
@@ -118,7 +119,7 @@ async function markAllRead(): Promise<void> {
     message: showPages.value
       ? `Áp dụng cho Trang và nick đang chọn, mục ${place}. Khách của Trang chưa được trả lời cũng ra khỏi mục "Chưa rep".`
       : 'Áp dụng cho nick đang chọn.',
-    detail: 'Chỉ xóa số đỏ trên TeleHub, người nhắn không thấy "đã xem". Họ nhắn thêm thì số hiện lại.',
+    detail: 'Chỉ xóa số đỏ trên SUPER SONAI, người nhắn không thấy "đã xem". Họ nhắn thêm thì số hiện lại.',
     confirmText: 'Đã xem hết',
   });
   if (!ok || markingAll.value) return;
@@ -509,7 +510,7 @@ const errorRows = computed(() =>
         >
           <button
             type="button"
-            class="flex min-w-0 flex-1 items-start gap-3 py-3 pl-3.5 text-left lg:pr-3.5"
+            class="flex min-w-0 flex-1 cursor-pointer items-start gap-3 py-3 pl-3.5 text-left lg:pr-3.5"
             @click="onRowClick(c)"
           >
             <span class="relative shrink-0">
@@ -543,7 +544,8 @@ const errorRows = computed(() =>
                 </span>
                 <span
                   class="shrink-0 text-[10px] text-slate-400 transition lg:group-has-[:focus-visible]:opacity-0 lg:group-hover:opacity-0"
-                  >{{ formatShortTime(c.updatedAt) }}</span
+                  :title="formatDateTimeVN(c.updatedAt)"
+                  >{{ timeAgo(c.updatedAt) }}</span
                 >
               </span>
               <span
@@ -581,7 +583,7 @@ const errorRows = computed(() =>
           <button
             v-if="fb.needsReply(c)"
             type="button"
-            class="flex h-9 w-8 shrink-0 items-center justify-center rounded-lg text-emerald-300 transition hover:bg-slate-700 lg:absolute lg:top-2 lg:right-9 lg:h-6 lg:w-7 lg:bg-slate-800 lg:opacity-0 lg:group-has-[:focus-visible]:opacity-100 lg:group-hover:opacity-100"
+            class="flex h-9 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-emerald-300 transition hover:bg-slate-700 lg:absolute lg:top-2 lg:right-9 lg:h-6 lg:w-7 lg:bg-slate-800 lg:opacity-0 lg:group-has-[:focus-visible]:opacity-100 lg:group-hover:opacity-100"
             title="Đánh dấu đã xem, khách không biết"
             :aria-label="`Đánh dấu đã xem ${c.customerName}`"
             @click="fb.markRead(c)"

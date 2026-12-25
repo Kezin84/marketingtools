@@ -2,6 +2,7 @@ import { getDb } from '../db/firebase';
 import type { ScheduledCampaignDoc } from '../types';
 import { accountManager, delay } from '../telegram/accountManager';
 import { sendTelegramPost, type TelegramSendError } from '../telegram/messageSender';
+import { expandSpin } from '../utils/spintax';
 
 const runningCampaignIds = new Set<string>();
 const cachedEnabledCampaigns = new Map<string, ScheduledCampaignDoc>();
@@ -194,7 +195,7 @@ async function executeCampaign(
           target.accountId,
           target.chatId,
           {
-            html: activeHtml,
+            html: expandSpin(activeHtml, { html: true }),
             attachments: activeAttachments,
             linkPreview: activeLinkPreview,
             silent: activeSilent,

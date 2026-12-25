@@ -4,9 +4,15 @@ import { callWorker } from '@/utils/facebookApi';
 export type AiPlatform = 'telegram' | 'page' | 'messenger' | 'zalo';
 /** draft = soạn sẵn chờ duyệt, auto = tự gửi */
 export type AiMode = 'off' | 'draft' | 'auto';
+export type SpinTone = 'same' | 'friendly' | 'polite' | 'short';
 /** Ba nền tảng như trên menu, Facebook gồm Trang và nick cá nhân */
 export type AiGroup = 'telegram' | 'facebook' | 'zalo';
 
+export const AI_GROUP_LABEL: Record<AiGroup, string> = {
+  telegram: 'Telegram',
+  facebook: 'Facebook',
+  zalo: 'Zalo',
+};
 export const AI_PLATFORM_LABEL: Record<AiPlatform, string> = {
   telegram: 'Telegram',
   page: 'Trang Facebook',
@@ -15,6 +21,16 @@ export const AI_PLATFORM_LABEL: Record<AiPlatform, string> = {
 };
 export const aiGroupOf = (p: AiPlatform): AiGroup =>
   p === 'page' || p === 'messenger' ? 'facebook' : p;
+
+/** Cách gọi một nick: Trang thì ghi là Trang */
+export const aiNickLabel = (p: AiPlatform, name: string): string =>
+  `${p === 'page' ? 'Trang' : 'Nick'} ${name}`;
+
+export interface AiUsage {
+  calls: number;
+  tokensIn: number;
+  tokensOut: number;
+}
 
 export interface AiAccount {
   key: string;
@@ -25,6 +41,15 @@ export interface AiAccount {
   mode: AiMode;
   note: string;
   sentToday: number;
+  /** Hai mục dưới worker cũ không gửi */
+  lastError?: string;
+  usage?: AiUsage;
+}
+
+/** Câu trả lời này từ kịch bản nào, lượt hỏi AI nào. Worker cũ không gửi */
+interface AiOrigin {
+  script?: string;
+  exchange?: string;
 }
 
 interface AiChatRef {
@@ -34,7 +59,7 @@ interface AiChatRef {
   name: string;
 }
 
-export interface AiDraft extends AiChatRef {
+export interface AiDraft extends AiChatRef, AiOrigin {
   id: string;
   question: string;
   text: string;
@@ -45,7 +70,7 @@ export interface AiDraft extends AiChatRef {
   url: string;
 }
 
-export interface AiLog extends AiChatRef {
+export interface AiLog extends AiChatRef, AiOrigin {
   id: string;
   question: string;
   text: string;
@@ -55,7 +80,13 @@ export interface AiLog extends AiChatRef {
 }
 
 export interface AiState {
+  /** Từ bản 2 có kịch bản và nhật ký gửi nhận, từ bản 3 có nhiều model */
+  version?: number;
+  /** Mã lượt hỏi AI mới nhất */
+  lastExchange?: string;
   hasKey: boolean;
+  /** Vì sao AI đang ngừng, rỗng = đang chạy. Worker cũ không gửi */
+  stopped?: string;
   hasKnowledge: boolean;
   lastError: string;
   accounts: AiAccount[];
@@ -63,7 +94,55 @@ export interface AiState {
   logs: AiLog[];
   muted: AiChatRef[];
   /** Tính trong hôm nay */
-  usage: { calls: number; tokensIn: number; tokensOut: number };
+  usage: AiUsage;
+}
+
+/** Khách rơi vào tình huống nào thì AI làm theo cách nào */
+export interface AiScript {
+  id: string;
+  group: AiGroup;
+  name: string;
+  when: string;
+  steps: string;
+  /** Mã nick được dùng, rỗng = mọi nick của nền tảng */
+  accounts: string[];
+  enabled: boolean;
+}
+
+export type AiAction = 'reply' | 'human' | 'ignore';
+export const AI_VERDICT: Record<AiAction, { label: string; cls: string }> = {
+  reply: { label: 'Trả lời được', cls: 'bg-emerald-500/15 text-emerald-300' },
+  human: { label: 'Chuyển cho bạn', cls: 'bg-amber-500/15 text-amber-300' },
+  ignore: { label: 'Không cần trả lời', cls: 'bg-slate-700 text-slate-200' },
+};
+
+/** Một lượt hỏi AI */
+export interface AiExchange extends AiChatRef {
+  id: string;
+  at: number;
+  ms: number;
+  /** customer = khách nhắn tới, redo = bấm soạn lại, test = hỏi thử */
+  kind: 'customer' | 'redo' | 'test';
+  question: string;
+  /** Rỗng = lượt này bị lỗi */
+  action: AiAction | '';
+  text: string;
+  reason: string;
+  script: string;
+  tokensIn: number;
+  tokensOut: number;
+  error: string;
+}
+export interface AiExchangeDetail extends AiExchange {
+  model: string;
+  tries: number;
+  /** Từng đoạn hướng dẫn đã gửi */
+  instructions: string[];
+  turns: Array<{ role: 'user' | 'assistant'; text: string }>;
+  /** Nguyên văn đã gửi, không có khóa API */
+  request: string;
+  /** Nguyên văn AI trả về */
+  raw: string;
 }
 
 export interface AiSettings {
@@ -79,8 +158,59 @@ export interface AiSettings {
   maxKnowledge: number;
 }
 
-export interface AiTestResult {
-  action: 'reply' | 'human' | 'ignore';
+/** Một bên cung cấp AI đang có khóa */
+export interface AiProvider {
+  id: string;
+  name: string;
+  baseUrl: string;
+  /** Mấy ký tự cuối của khóa */
+  keyTail: string;
+}
+
+export interface AiModel {
+  id: string;
+  provider: string;
+  model: string;
+  /** Số token được dùng, 0 = không giới hạn */
+  quota: number;
+  used: number;
+  enabled: boolean;
+  /** Đã hết token */
+  out: boolean;
+  /** Hết do bên cung cấp báo, không phải do số đếm */
+  spent: boolean;
+  /** Lượt hỏi kế tiếp sẽ dùng model này */
+  active: boolean;
+  /** Đang nghỉ vì vừa lỗi, 0 = không nghỉ */
+  restUntil: number;
+  lastError: string;
+  lastAt: number;
+}
+
+export interface AiModelsView {
+  /** Vì sao AI đang ngừng, rỗng = đang chạy */
+  stopped: string;
+  providers: AiProvider[];
+  /** Theo thứ tự dùng */
+  models: AiModel[];
+}
+
+export interface AiModelInput {
+  /** Có = sửa model này */
+  id?: string;
+  baseUrl: string;
+  /** Rỗng = dùng khóa đã lưu của địa chỉ này */
+  apiKey: string;
+  model: string;
+  quota: number;
+  /** Bỏ trống = giữ số đang đếm */
+  used?: number;
+  /** Lưu luôn dù gọi thử không được */
+  force?: boolean;
+}
+
+export interface AiTestResult extends AiOrigin {
+  action: AiAction;
   text: string;
   reason: string;
   tokensIn: number;
@@ -90,13 +220,29 @@ export interface AiTestResult {
 
 /** Hỏi AI có thể phải chờ và thử lại một lần */
 const ASK_TIMEOUT_MS = 110_000;
+/** Gọi thử một model, sai kiểu gọi thì worker thử thêm kiểu kia */
+const TRY_TIMEOUT_MS = 190_000;
+/** Spin có thể hỏi hai lượt vì lượt đầu viết sai số hoặc link */
+const SPIN_TIMEOUT_MS = 200_000;
 
 export const aiApi = {
   state: () => callWorker<AiState>('ai/state'),
   settings: () => callWorker<AiSettings>('ai/settings'),
-  /** apiKey rỗng = giữ khóa đang lưu */
-  saveSettings: (input: Omit<AiSettings, 'keyTail' | 'maxKnowledge'> & { apiKey: string }) =>
+  /** Khóa và model chỉ gửi cho worker cũ, apiKey rỗng = giữ khóa đang lưu */
+  saveSettings: (
+    input: Pick<AiSettings, 'knowledge' | 'style' | 'waitSec' | 'pauseMinutes' | 'dailyMax'> &
+      Partial<Pick<AiSettings, 'baseUrl' | 'model'>> & { apiKey?: string }
+  ) =>
     callWorker<AiSettings>('ai/settings', input),
+  models: () => callWorker<AiModelsView>('ai/models'),
+  saveModel: (input: AiModelInput) =>
+    callWorker<AiModelsView>('ai/models/save', input, TRY_TIMEOUT_MS),
+  switchModel: (id: string, on: boolean) => callWorker<AiModelsView>('ai/models/switch', { id, on }),
+  orderModels: (ids: string[]) => callWorker<AiModelsView>('ai/models/order', { ids }),
+  testModel: (id: string) => callWorker<AiModelsView>('ai/models/test', { id }, TRY_TIMEOUT_MS),
+  deleteModel: (id: string) => callWorker<AiModelsView>('ai/models/delete', { id }),
+  changeKey: (provider: string, apiKey: string) =>
+    callWorker<AiModelsView>('ai/models/key', { provider, apiKey }, TRY_TIMEOUT_MS),
   setAccounts: (keys: string[], patch: { mode?: AiMode; note?: string }) =>
     callWorker<AiState>('ai/accounts', { keys, ...patch }),
   send: (id: string, text: string) => callWorker<null>('ai/draft/send', { id, text }, 100_000),
@@ -104,6 +250,25 @@ export const aiApi = {
   redo: (id: string, hint: string) =>
     callWorker<AiDraft>('ai/draft/redo', { id, hint }, ASK_TIMEOUT_MS),
   mute: (chat: AiChatRef, on: boolean) => callWorker<null>('ai/mute', { ...chat, on }),
+  scripts: () => callWorker<{ items: AiScript[] }>('ai/scripts'),
+  saveScript: (script: Omit<AiScript, 'id'> & { id?: string }) =>
+    callWorker<{ items: AiScript[]; id: string }>('ai/scripts/save', script),
+  deleteScript: (id: string) => callWorker<{ items: AiScript[] }>('ai/scripts/delete', { id }),
+  /** account rỗng = mọi nick của nền tảng */
+  exchanges: (group: AiGroup, account: string) =>
+    callWorker<{ items: AiExchange[] }>('ai/exchanges', { group, account }),
+  exchange: (id: string) => callWorker<AiExchangeDetail>('ai/exchange', { id }),
+  /** Viết lại một đoạn thành nhiều câu cùng ý */
+  spin: (input: {
+    text: string;
+    count: number;
+    tone: SpinTone;
+    html: boolean;
+    oneLine: boolean;
+    many: boolean;
+    max: number;
+    avoid: string[];
+  }) => callWorker<{ options: string[] }>('ai/spin', input, SPIN_TIMEOUT_MS),
   test: (account: string, text: string) =>
     callWorker<AiTestResult>('ai/test', { account, text }, ASK_TIMEOUT_MS),
 };

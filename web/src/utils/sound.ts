@@ -6,7 +6,7 @@ import { decodeAudio, scheduleClip } from '@/utils/ringtoneClip';
  * In-app ringtones. Every built-in tone is synthesized with Web Audio (no audio files to download or
  * license); the melodies used are original or public domain.
  *
- * These only play while TeleHub is open: browsers do not let a website choose the sound of a
+ * These only play while SUPER SONAI is open: browsers do not let a website choose the sound of a
  * background push notification, so the OS notification sound is used there.
  */
 
@@ -217,7 +217,7 @@ function beats(voice: 'kick' | 'hat', ats: number[], vel = 1): Note[] {
   return ats.map((at) => ({ voice, at, midi: 60, len: 0.25, vel }));
 }
 
-/** The original TeleHub "ting". */
+/** The original SUPER SONAI "ting". */
 const renderClassic: ToneRenderer = (ctx, out, t) => {
   const gain = ctx.createGain();
   gain.gain.setValueAtTime(0.001, t);
@@ -394,7 +394,7 @@ export const RINGTONES: Ringtone[] = [
   {
     id: DEFAULT_RINGTONE_ID,
     name: 'Ting',
-    desc: 'Chuông mặc định của TeleHub',
+    desc: 'Chuông mặc định của SUPER SONAI',
     group: 'message',
     render: renderClassic,
   },

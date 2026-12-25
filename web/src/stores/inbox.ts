@@ -36,6 +36,7 @@ import {
   getEffectiveExternalFormat,
   normalizeNotificationDisplaySettings,
 } from '@/utils/notificationFormat';
+import { createChatCache } from '@/utils/outgoing';
 import { DEFAULT_RINGTONE_ID, playRingtone } from '@/utils/sound';
 import {
   detectIsAppleWebKit,
@@ -51,6 +52,7 @@ const STEALTH_READ_KEY = 'telehub_stealth_read';
 const FCM_DOC_KEY = 'telehub_fcm_doc_id';
 const FCM_WRITTEN_AT_KEY = 'telehub_fcm_written_at';
 const FCM_RECHECK_GAP_MS = 5 * 60 * 1000;
+const MAX_CACHED_MESSAGES = 60;
 
 export function createDefaultAutoReplyRule(): AutoReplyRuleConfig {
   return {
@@ -121,6 +123,7 @@ export const useInboxStore = defineStore('inbox', () => {
   /** Số tin chưa đọc của các hội thoại đã mở mà chưa báo đã xem */
   const keptUnread = ref<Record<string, number>>({});
   const messages = ref<MessageDoc[]>([]);
+  const messageCache = createChatCache<MessageDoc[]>();
   const quickReplies = ref<QuickReplyDoc[]>([]);
 
   // Unified global conversation list: ALWAYS includes ALL pinned conversations + top 150 recent
@@ -401,6 +404,7 @@ export const useInboxStore = defineStore('inbox', () => {
     unsubUnread = null;
     unsubMsgs?.();
     unsubMsgs = null;
+    messageCache.clear();
     unsubQuickReplies?.();
     unsubQuickReplies = null;
     unsubSettings?.();
@@ -415,16 +419,54 @@ export const useInboxStore = defineStore('inbox', () => {
     useMessagePopupStore().dismissAll();
   }
 
+  /** Giữ tin của hội thoại sắp rời đi, để mở lại là hiện ngay */
+  function rememberMessages(): void {
+    const id = activeConversationId.value;
+    const list = messages.value.filter((m) => !m.pending && !m.failed);
+    if (id && list.length > 0) {
+      messageCache.put(
+        id,
+        list.slice(-MAX_CACHED_MESSAGES).map(({ viewKey: _viewKey, optimisticSrc: _src, ...m }) => m)
+      );
+    }
+  }
+
+  /**
+   * Tin nhóm không được lưu đủ trong cơ sở dữ liệu nên không ghép tiếp được:
+   * chỉ dùng bản nhớ khi nhóm chưa có tin nào mới hơn.
+   */
+  function cachedMessages(convId: string): MessageDoc[] {
+    const list = messageCache.get(convId) || [];
+    const c = activeConversation.value;
+    if (c?.chatType === 'private' || list.at(-1)?.telegramMsgId === c?.lastMessageId) return list;
+    return [];
+  }
+
+  /** Bỏ tin đã xóa trong lúc không mở hội thoại, và cả bản nhớ nếu không nối liền với tin mới */
+  function dropGoneMessages(convId: string, fromDb: MessageDoc[]): void {
+    if (activeConversationId.value !== convId) return;
+    if (activeConversation.value?.chatType !== 'private') return;
+    const oldest = fromDb[0].createdAt || 0;
+    const ids = new Set(fromDb.map((m) => m.id));
+    const joined = messages.value.some((m) => ids.has(m.id));
+    messages.value = messages.value.filter(
+      (m) =>
+        m.pending || m.failed || ids.has(m.id) || (joined && (m.createdAt || 0) < oldest)
+    );
+  }
+
   function selectConversation(convId: string | null): void {
     if (convId) {
       useMessagePopupStore().dismiss(convId);
     }
     if (activeConversationId.value === convId) return;
+    rememberMessages();
     if (peekConvId.value !== convId) peekConvId.value = null;
     activeConversationId.value = convId;
     unsubMsgs?.();
     unsubMsgs = null;
-    messages.value = [];
+    messages.value = convId ? cachedMessages(convId) : [];
+    let fromCache = messages.value.length > 0;
 
     if (!convId) return;
 
@@ -441,6 +483,10 @@ export const useInboxStore = defineStore('inbox', () => {
             ...(d.data() as Omit<MessageDoc, 'id'>),
           }))
           .reverse();
+        if (fromCache && fromDb.length > 0) {
+          fromCache = false;
+          dropGoneMessages(convId, fromDb);
+        }
         if (fromDb.length > 0 || messages.value.length === 0) {
           mergeLocalMessages(convId, fromDb);
         }
@@ -510,6 +556,7 @@ export const useInboxStore = defineStore('inbox', () => {
           ...(existing?.optimisticSrc && !m.editedAt
             ? { optimisticSrc: existing.optimisticSrc }
             : {}),
+          ...(existing?.viewKey ? { viewKey: existing.viewKey } : {}),
         });
       }
     }
@@ -567,6 +614,7 @@ export const useInboxStore = defineStore('inbox', () => {
         pending: false,
         failed: false,
         ...(prevOpt?.optimisticSrc ? { optimisticSrc: prevOpt.optimisticSrc } : {}),
+        ...(prevOpt ? { viewKey: prevOpt.id } : {}),
       });
     });
 
@@ -684,6 +732,7 @@ export const useInboxStore = defineStore('inbox', () => {
   }
 
   function clearLocalMessages(convId: string): void {
+    messageCache.drop(convId);
     if (activeConversationId.value === convId) {
       messages.value = [];
     }
@@ -702,6 +751,7 @@ export const useInboxStore = defineStore('inbox', () => {
     if (activeConversationId.value === convId) {
       selectConversation(null);
     }
+    messageCache.drop(convId);
   }
 
   function triggerLocalAlert(c: ConversationDoc): void {
@@ -1002,7 +1052,7 @@ export const useInboxStore = defineStore('inbox', () => {
   async function enableBrowserAndFcmPush(customVapidKey?: string): Promise<string> {
     if (detectIsIos() && !detectIsStandalone()) {
       throw new Error(
-        'Trên iPhone/iPad: bấm nút Chia sẻ (↑) → "Thêm vào MH chính", sau đó mở app TeleHub từ biểu tượng ngoài màn hình chính rồi bấm bật lại thông báo.'
+        'Trên iPhone/iPad: bấm nút Chia sẻ (↑) → "Thêm vào MH chính", sau đó mở app SUPER SONAI từ biểu tượng ngoài màn hình chính rồi bấm bật lại thông báo.'
       );
     }
 

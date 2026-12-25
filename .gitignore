@@ -30,3 +30,6 @@ yarn-error.log*
 .DS_Store
 Thumbs.db
 .vscode/
+
+# Thư viện đã sửa, chỉ dùng lúc biên dịch
+messenger/.build/

@@ -12,7 +12,7 @@ import {
   type CommentThread,
 } from '@/stores/facebookComments';
 import { facebookPagePicture } from '@/utils/facebookApi';
-import { formatShortTime } from '@/utils/time';
+import { timeAgo } from '@/utils/clock';
 
 type Tab = 'waiting' | 'all' | 'hidden';
 const TABS: Array<{ id: Tab; label: string; match: (t: CommentThread) => boolean }> = [
@@ -61,7 +61,7 @@ async function doneAll(): Promise<void> {
   const ok = await confirm.ask({
     title: `Đánh dấu ${waiting.value} bình luận đã xử lý?`,
     message:
-      'Chỉ bỏ số đếm trong TeleHub, không gửi gì lên Facebook. Bình luận mới sau lúc này vẫn hiện số.',
+      'Chỉ bỏ số đếm trong SUPER SONAI, không gửi gì lên Facebook. Bình luận mới sau lúc này vẫn hiện số.',
     confirmText: 'Đã xử lý hết',
   });
   if (ok) await store.markAllDone(ids);
@@ -198,7 +198,7 @@ async function doneAll(): Promise<void> {
                 aria-label="Đang ẩn"
               />
             </span>
-            <span class="shrink-0 text-[10px] text-slate-400">{{ formatShortTime(t.lastAt) }}</span>
+            <span class="shrink-0 text-[10px] text-slate-400">{{ timeAgo(t.lastAt) }}</span>
           </span>
           <span class="mt-0.5 block truncate text-xs text-slate-200">{{
             t.comment.text || '[Ảnh hoặc nhãn dán]'

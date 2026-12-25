@@ -27,6 +27,7 @@ import { MAX_GAP_MIN, normalizeGroupUrl, useGroupShareStore, type ShareGroup } f
 import { useMessengerStore } from '@/stores/messenger';
 import { usePersonalCommentsStore } from '@/stores/personalComments';
 import { useToastStore } from '@/stores/toast';
+import { expandSpin } from '@/utils/spintax';
 import { facebookApi, WorkerOutdatedError } from '@/utils/facebookApi';
 import type { AccountOption } from '@/utils/facebookRail';
 import { buildSharePlan, seededRandom, SHARE_MODES, type ShareMode } from '@/utils/sharePlan';
@@ -340,7 +341,7 @@ const blocker = computed(() => {
 
 function begin(): void {
   store.begin(
-    plan.value.items.map((i) => ({ ...i, caption: custom[i.groupId]?.trim() || caption.value.trim() }))
+    plan.value.items.map((i) => ({ ...i, caption: expandSpin(custom[i.groupId]?.trim() || caption.value.trim()) }))
   );
   picked.value = [];
   showAll.value = false;
@@ -424,7 +425,7 @@ async function saveGroup(): Promise<void> {
 async function removeGroup(g: ShareGroup): Promise<void> {
   const ok = await confirm.ask({
     title: `Bỏ ${g.name} khỏi danh sách?`,
-    message: 'Chỉ xóa trong TeleHub, không ảnh hưởng nhóm trên Facebook.',
+    message: 'Chỉ xóa trong SUPER SONAI, không ảnh hưởng nhóm trên Facebook.',
     confirmText: 'Bỏ nhóm',
     cancelText: 'Giữ lại',
     variant: 'danger',
@@ -462,7 +463,7 @@ const small =
       <div class="mx-auto max-w-6xl space-y-4 p-3 lg:p-5">
         <div>
           <h1 class="text-lg font-bold text-white">Share vào nhóm</h1>
-          <p class="text-xs text-slate-400">TeleHub chép sẵn nội dung và mở từng nhóm, bạn dán rồi bấm Đăng.</p>
+          <p class="text-xs text-slate-400">SUPER SONAI chép sẵn nội dung và mở từng nhóm, bạn dán rồi bấm Đăng.</p>
         </div>
         <p v-if="store.error" role="alert" class="rounded-xl bg-rose-500/10 p-3 text-xs text-rose-200">{{ store.error }}</p>
 
@@ -529,7 +530,7 @@ const small =
             <template v-if="store.posts.length">
               <div>
                 <label for="share-caption" :class="label">Lời dẫn chung (không bắt buộc)</label>
-                <textarea id="share-caption" v-model="caption" rows="4" placeholder="Viết vài câu giới thiệu, link bài sẽ nằm ngay bên dưới" :class="input" />
+                <textarea data-spin="many" id="share-caption" v-model="caption" rows="4" placeholder="Viết vài câu giới thiệu, link bài sẽ nằm ngay bên dưới" :class="input" />
                 <p v-if="plan.items.length > 1" class="mt-1.5 text-xs text-slate-400">
                   Đăng y hệt nhau ở nhiều nhóm dễ bị Facebook chặn. Bấm Tùy chỉnh ở từng nhóm để viết lời dẫn riêng.
                 </p>
@@ -640,7 +641,7 @@ const small =
                     </div>
                     <div>
                       <label :for="`caption-${g.id}`" :class="label">Lời dẫn riêng</label>
-                      <textarea :id="`caption-${g.id}`" v-model="custom[g.id]" rows="2" placeholder="Bỏ trống thì dùng lời dẫn chung" :class="input" />
+                      <textarea data-spin="many" :id="`caption-${g.id}`" v-model="custom[g.id]" rows="2" placeholder="Bỏ trống thì dùng lời dẫn chung" :class="input" />
                     </div>
                   </div>
                 </template>
@@ -710,7 +711,7 @@ const small =
     <!-- Thanh bắt đầu, luôn thấy -->
     <div v-if="!store.run" class="shrink-0 border-t border-slate-800 bg-slate-900">
       <div class="mx-auto flex max-w-6xl flex-wrap items-center gap-x-6 gap-y-2 px-3 py-2.5 lg:px-5">
-        <div v-if="plan.items.length > 1" class="flex items-center gap-2 text-xs whitespace-nowrap text-slate-300" title="Mỗi lượt đăng xong, TeleHub chọn ngẫu nhiên một số trong khoảng này">
+        <div v-if="plan.items.length > 1" class="flex items-center gap-2 text-xs whitespace-nowrap text-slate-300" title="Mỗi lượt đăng xong, SUPER SONAI chọn ngẫu nhiên một số trong khoảng này">
           Nghỉ giữa lượt, từ
           <input v-model.number="store.gap.min" type="number" min="0" :max="MAX_GAP_MIN" step="any" aria-label="Nghỉ ít nhất, phút" :class="gapInput" />
           tới

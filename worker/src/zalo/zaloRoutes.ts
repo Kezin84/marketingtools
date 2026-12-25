@@ -27,9 +27,30 @@ import {
   type ZaloMute,
 } from './zaloChat';
 import { getZaloAutoReply, saveZaloAutoReply } from './zaloAutoReply';
+import {
+  addFriendBatch,
+  controlFriendQueue,
+  dropFriendItems,
+  listFriendQueues,
+  type FriendQueueAction,
+} from './zaloFriendQueue';
+import { acceptZaloFriend, addZaloFriend, findZaloPerson } from './zaloFriends';
+import { zaloGroupMembers, zaloGroups } from './zaloGroups';
+import {
+  controlZaloPost,
+  listZaloPosts,
+  readZaloPost,
+  saveZaloPost,
+  type NewZaloPost,
+  type ZaloPostAction,
+} from './zaloPosts';
 import { cancelZaloQr, startZaloQr, zaloQrStatus } from './zaloQr';
 
 const MUTES: ZaloMute[] = ['1h', '4h', '8am', 'forever', 'off'];
+const QUEUE_ACTIONS: FriendQueueAction[] = ['pause', 'resume', 'retry', 'clear'];
+const POST_ACTIONS: ZaloPostAction[] = ['pause', 'resume', 'now', 'retry', 'delete'];
+const strings = (v: unknown): string[] =>
+  Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
 const bool = (v: unknown): boolean | undefined => (typeof v === 'boolean' ? v : undefined);
 const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
 
@@ -82,6 +103,86 @@ export function createZaloRouter(): Router {
   router.post(
     '/delete',
     handle((req) => removeZaloAccount(str(req.body?.id)))
+  );
+
+  // Kết bạn qua số điện thoại
+  router.post(
+    '/friend/find',
+    handle((req) => findZaloPerson(str(req.body?.id), str(req.body?.phone)))
+  );
+  router.post(
+    '/friend/add',
+    handle((req) => addZaloFriend(str(req.body?.id), str(req.body?.uid), str(req.body?.message)))
+  );
+  router.post(
+    '/friend/accept',
+    handle((req) => acceptZaloFriend(str(req.body?.id), str(req.body?.uid)))
+  );
+  router.get(
+    '/friend/queue',
+    handle(() => listFriendQueues())
+  );
+  router.post(
+    '/friend/queue/add',
+    handle((req) =>
+      addFriendBatch({
+        id: str(req.body?.id),
+        phones: strings(req.body?.phones),
+        message: str(req.body?.message),
+        minMinutes: Number(req.body?.minMinutes),
+        maxMinutes: Number(req.body?.maxMinutes),
+      })
+    )
+  );
+  router.post(
+    '/friend/queue/control',
+    handle((req) => {
+      const action = QUEUE_ACTIONS.find((a) => a === req.body?.action);
+      if (!action) throw new Error('Lệnh không hợp lệ');
+      return controlFriendQueue(str(req.body?.id), action);
+    })
+  );
+  router.post(
+    '/friend/queue/drop',
+    handle((req) => dropFriendItems(str(req.body?.id), strings(req.body?.items)))
+  );
+
+  // Quét thành viên nhóm
+  router.get(
+    '/groups',
+    handle((req) => zaloGroups(str(req.query.id)))
+  );
+  router.get(
+    '/groups/members',
+    handle((req) => zaloGroupMembers(str(req.query.id), str(req.query.chat)))
+  );
+
+  // Đăng bài và chia sẻ tin vào nhiều nhóm
+  router.get(
+    '/posts',
+    handle(() => listZaloPosts())
+  );
+  router.get(
+    '/posts/one',
+    handle((req) => readZaloPost(str(req.query.post)))
+  );
+  router.post(
+    '/posts/save',
+    handle((req) => {
+      const from = (req.body?.from || null) as Record<string, unknown> | null;
+      if (from && isZaloLocked(str(from.id), str(from.chat), str(from.key))) {
+        throw new Error('Cuộc trò chuyện này đang ẩn. Mở tab Ẩn và nhập mã PIN trước.');
+      }
+      return saveZaloPost((req.body || {}) as NewZaloPost);
+    })
+  );
+  router.post(
+    '/posts/control',
+    handle((req) => {
+      const action = POST_ACTIONS.find((a) => a === req.body?.action);
+      if (!action) throw new Error('Lệnh không hợp lệ');
+      return controlZaloPost(str(req.body?.post), action);
+    })
   );
 
   // Tự động trả lời

@@ -92,6 +92,7 @@ import type {
   OutboxReadStatusItem,
   QuickReplyDoc,
 } from '@/types';
+import { fadeIn, glideUp, useArrivals } from '@/utils/chatMotion';
 import { dispatchWorkerCommand } from '@/utils/commands';
 import { extractPlainText, renderTelegramHtmlSafe } from '@/utils/telegramFormat';
 import { COMPOSER_EMOJIS, MORE_REACTIONS, QUICK_REACTIONS } from '@/utils/composerEmojis';
@@ -108,6 +109,7 @@ const toast = useToastStore();
 const presence = useTelegramPresenceStore();
 
 const scrollContainerRef = ref<HTMLDivElement | null>(null);
+const messagesRef = ref<HTMLDivElement | null>(null);
 const fileInputRef = ref<HTMLInputElement | null>(null);
 const richInputRef = ref<InstanceType<typeof ChatRichInput> | null>(null);
 
@@ -273,6 +275,7 @@ function hasBubbleText(msg: MessageDoc): boolean {
 
 interface DisplayChatEntry {
   key: string;
+  showAvatar: boolean;
   messages: MessageDoc[];
   primaryMsg: MessageDoc;
   lastMsg: MessageDoc;
@@ -284,6 +287,7 @@ interface DisplayChatEntry {
   reactions: MessageReactionItem[];
   views: number | null;
   forwards: number | null;
+  forwardFrom?: string;
   mediaItems: MediaGridItem[];
   renderedHtml: string;
   useFloatingTimestamp: boolean;
@@ -339,7 +343,7 @@ const displayEntries = computed<DisplayChatEntry[]>(() => {
     }
   }
 
-  return groups.map((msgs) => {
+  return groups.map((msgs, i) => {
     const isAlbum = msgs.length > 1;
     const isVisual = msgs.every((x) => isVisualMediaMsg(x));
     const primaryMsg = msgs.find((x) => hasBubbleText(x)) || msgs[0];
@@ -368,7 +372,9 @@ const displayEntries = computed<DisplayChatEntry[]>(() => {
       isVisual && !hasSingleInlineVideo && !hasBubbleText(primaryMsg) && reactions.length === 0;
 
     return {
-      key: msgs.map((x) => x.id).join('_'),
+      key: msgs.map((x) => x.viewKey || x.id).join('_'),
+      // Nhắn liền nhau thì chỉ tin cuối có ảnh đại diện
+      showAvatar: groups[i + 1]?.[0].isOutgoing !== msgs[0].isOutgoing,
       messages: msgs,
       primaryMsg,
       lastMsg,
@@ -380,12 +386,18 @@ const displayEntries = computed<DisplayChatEntry[]>(() => {
       reactions,
       views,
       forwards,
+      forwardFrom: msgs.find((x) => typeof x.forwardFrom === 'string')?.forwardFrom,
       mediaItems,
       renderedHtml,
       useFloatingTimestamp,
     };
   });
 });
+
+const justArrived = useArrivals(
+  () => inboxStore.activeConversationId || '',
+  () => displayEntries.value.map((e) => e.key)
+);
 
 function isEntrySelected(entry: DisplayChatEntry): boolean {
   return entry.allIds.some((id) => selectedMsgIds.value.includes(id));
@@ -1223,6 +1235,7 @@ watch(
 watch(
   () => [inboxStore.messages.length, inboxStore.messages[inboxStore.messages.length - 1]?.id] as const,
   async ([newLen, newLastId], [oldLen, oldLastId]) => {
+    const topBefore = scrollContainerRef.value?.scrollTop || 0;
     await nextTick();
     // Do NOT hijack scroll position while lazy-loading older messages or spotlighting a jump target
     if (
@@ -1235,18 +1248,24 @@ watch(
     }
     const el = scrollContainerRef.value;
     if (el) {
+      // Đang trượt dở thì chiều cao đo được bị lệch
+      for (const a of messagesRef.value?.getAnimations() || []) a.finish();
       const lastMsg = inboxStore.messages[inboxStore.messages.length - 1];
       const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
       if (forceScrollToBottomOnce) {
         el.scrollTop = el.scrollHeight;
         showScrollToBottom.value = false;
         newMessagesWhileScrolledUp.value = 0;
-        if (newLen > 0) forceScrollToBottomOnce = false;
+        if (newLen > 0) {
+          forceScrollToBottomOnce = false;
+          fadeIn(messagesRef.value);
+        }
       } else if (newLastId && newLastId !== oldLastId) {
         if (distanceFromBottom < 180 || lastMsg?.isOutgoing) {
           el.scrollTop = el.scrollHeight;
           showScrollToBottom.value = false;
           newMessagesWhileScrolledUp.value = 0;
+          if (newLen > (oldLen || 0)) glideUp(messagesRef.value, el.scrollTop - topBefore);
         } else if (newLen > (oldLen || 0)) {
           newMessagesWhileScrolledUp.value += Math.max(1, newLen - (oldLen || 0));
           showScrollToBottom.value = true;
@@ -2953,13 +2972,14 @@ async function deleteOrLeaveActiveChat() {
       <div class="relative min-h-0 flex-1 overflow-hidden">
         <div
           ref="scrollContainerRef"
-          class="h-full space-y-2.5 overflow-x-hidden overflow-y-auto bg-[#0b121c] px-3 py-3 lg:px-5 lg:py-4"
+          class="h-full overflow-x-hidden overflow-y-auto bg-[#0b121c] px-3 py-3 lg:px-5 lg:py-4"
           @scroll="handleMessagesScroll"
           @click="closeMessageMenu(); mobileMenuOpen = false; emojiPickerOpen = false; quickReplyManualOpen = false; formatBarOpen = false"
         >
+        <div ref="messagesRef" class="space-y-2.5">
         <div
           v-if="loadingHistory && inboxStore.messages.length === 0"
-          class="flex items-center justify-center gap-2 py-12 text-xs text-slate-400"
+          class="late-in flex items-center justify-center gap-2 py-12 text-xs text-slate-400"
         >
           <Loader2 class="h-4 w-4 animate-spin text-sky-400" />
           <span>Đang tải tin nhắn trực tiếp từ Telegram...</span>
@@ -2967,7 +2987,7 @@ async function deleteOrLeaveActiveChat() {
 
         <div
           v-else-if="inboxStore.messages.length === 0"
-          class="py-12 text-center text-xs text-slate-500"
+          class="late-in py-12 text-center text-xs text-slate-500"
         >
           Chưa có tin nhắn nào. Bấm <b>Làm mới</b> ở góc trên để tải từ Telegram.
         </div>
@@ -3004,8 +3024,10 @@ async function deleteOrLeaveActiveChat() {
           v-for="entry in displayEntries"
           :key="entry.key"
           :data-entry-key="entry.key"
-          class="relative space-y-1 rounded-2xl transition-all duration-300"
+          class="relative space-y-1 rounded-2xl transition-[background-color,box-shadow,padding] duration-300"
           :class="[
+            entry.primaryMsg.isOutgoing ? 'origin-bottom-right' : 'origin-bottom-left',
+            justArrived(entry.key) ? 'msg-in' : '',
             selectionMode ? 'cursor-pointer px-2 py-1 select-none' : '',
             highlightedMsgId && entry.allIds.includes(highlightedMsgId)
               ? 'bg-amber-500/20 px-2 py-1.5 ring-2 ring-inset ring-amber-400/80 shadow-lg shadow-amber-500/10'
@@ -3055,6 +3077,19 @@ async function deleteOrLeaveActiveChat() {
                 />
               </button>
 
+              <template v-else-if="!entry.primaryMsg.isOutgoing">
+                <TelegramAvatar
+                  v-if="entry.showAvatar || conv.chatType !== 'private'"
+                  :account-id="conv.accountId"
+                  :entity-id="conv.chatId"
+                  :has-photo="conv.hasPhoto !== false"
+                  :name="conv.chatTitle"
+                  :fallback-color="conv.accountColor"
+                  size="sm"
+                />
+                <span v-else class="w-8 shrink-0" />
+              </template>
+
               <!-- Clean 3-Dot Tool Trigger (Outgoing Left) -->
               <button
                 v-if="entry.primaryMsg.isOutgoing && !selectionMode && !entry.isPending && !entry.isFailed"
@@ -3094,7 +3129,7 @@ async function deleteOrLeaveActiveChat() {
               >
             <!-- Top Meta (Group Sender Name & Reply Preview) -->
             <div
-              v-if="(!entry.primaryMsg.isOutgoing && conv.chatType !== 'private') || entry.primaryMsg.replyToMsgId"
+              v-if="(!entry.primaryMsg.isOutgoing && conv.chatType !== 'private') || entry.primaryMsg.replyToMsgId || entry.forwardFrom !== undefined"
               :class="entry.isVisual ? 'px-3 pt-2 pb-1.5' : ''"
             >
               <!-- Sender name for groups (click to @tag) -->
@@ -3110,6 +3145,20 @@ async function deleteOrLeaveActiveChat() {
                   @{{ entry.primaryMsg.senderUsername }}
                 </span>
               </button>
+
+              <p
+                v-if="entry.forwardFrom !== undefined"
+                class="flex items-center gap-1 text-[11px] font-medium"
+                :class="[
+                  entry.isVisual && !entry.primaryMsg.replyToMsgId ? '' : 'mb-1',
+                  entry.primaryMsg.isOutgoing ? 'text-sky-100' : 'text-emerald-300',
+                ]"
+              >
+                <Forward class="h-3 w-3 shrink-0" />
+                <span class="min-w-0 break-words">{{
+                  entry.forwardFrom ? `Chuyển tiếp từ ${entry.forwardFrom}` : 'Tin chuyển tiếp'
+                }}</span>
+              </p>
 
               <!-- Reply Preview -->
               <div
@@ -3304,6 +3353,19 @@ async function deleteOrLeaveActiveChat() {
                 <Loader2 v-if="deletingMsgId && entry.allIds.includes(deletingMsgId)" class="h-3.5 w-3.5 animate-spin text-rose-400" />
                 <MoreHorizontal v-else class="h-4 w-4" />
               </button>
+
+              <template v-if="entry.primaryMsg.isOutgoing">
+                <TelegramAvatar
+                  v-if="entry.showAvatar"
+                  :account-id="conv.accountId"
+                  entity-id="me"
+                  :has-photo="accountsStore.getAccountById(conv.accountId)?.hasPhoto !== false"
+                  :name="conv.accountNick"
+                  :fallback-color="conv.accountColor"
+                  size="sm"
+                />
+                <span v-else class="w-8 shrink-0" />
+              </template>
             </div>
           </div>
 
@@ -3381,6 +3443,7 @@ async function deleteOrLeaveActiveChat() {
               <span>Đã gửi · chưa xem</span>
             </span>
           </div>
+        </div>
         </div>
       </div>
 

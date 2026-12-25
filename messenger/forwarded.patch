@@ -1,0 +1,40 @@
+diff --git a/pkg/msgconv/from-meta.go b/pkg/msgconv/from-meta.go
+index 9222db4..c0cfdfe 100644
+--- a/pkg/msgconv/from-meta.go
++++ b/pkg/msgconv/from-meta.go
+@@ -302,9 +302,22 @@ func (mc *MessageConverter) ToMatrix(
+ 	if len(urlPreviews) > 0 {
+ 		mc.reuploadURLPreviewImages(ctx, cm.Parts[len(cm.Parts)-1], urlPreviews)
+ 	}
++	if msg.IsForwarded || msg.ForwardScore > 0 {
++		markForwarded(cm)
++	}
+ 	return cm, nil
+ }
+ 
++// TeleHub: lets the inbox show that a message was forwarded.
++func markForwarded(cm *bridgev2.ConvertedMessage) {
++	for _, part := range cm.Parts {
++		if part.Extra == nil {
++			part.Extra = map[string]any{}
++		}
++		part.Extra["telehub.forwarded"] = true
++	}
++}
++
+ func errorToNotice(err error, attachmentContainerType string) *bridgev2.ConvertedMessagePart {
+ 	errMsg := "Failed to transfer attachment"
+ 	if errors.Is(err, mediadl.ErrURLNotFound) {
+diff --git a/pkg/msgconv/from-whatsapp.go b/pkg/msgconv/from-whatsapp.go
+index 7fd46d5..1b8c00c 100644
+--- a/pkg/msgconv/from-whatsapp.go
++++ b/pkg/msgconv/from-whatsapp.go
+@@ -972,5 +972,8 @@ func (mc *MessageConverter) WhatsAppToMatrix(
+ 			part.Content.Mentions = &event.Mentions{}
+ 		}
+ 	}
++	if meta := evt.FBApplication.GetMetadata(); meta.GetIsForwarded() || meta.GetForwardingScore() > 0 {
++		markForwarded(cm)
++	}
+ 	return cm
+ }

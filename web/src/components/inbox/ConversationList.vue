@@ -52,7 +52,8 @@ import { useToastStore } from '@/stores/toast';
 import type { ConversationDoc, CrmReminderDoc, MessageReaderItem, OutboxReadStatusItem } from '@/types';
 import { dispatchWorkerCommand } from '@/utils/commands';
 import { parseSingleTargetInput } from '@/utils/targetParser';
-import { formatDateTimeVN, formatShortTime } from '@/utils/time';
+import { timeAgo } from '@/utils/clock';
+import { formatDateTimeVN } from '@/utils/time';
 
 const props = withDefaults(
   defineProps<{
@@ -1444,8 +1445,11 @@ async function openDirectTargetInInbox() {
             </p>
             <div class="flex shrink-0 items-center gap-1">
               <Loader2 v-if="busyMenuConvId === conv.id" class="h-3.5 w-3.5 animate-spin text-sky-400" />
-              <span class="text-[10px] text-slate-500">
-                {{ formatShortTime(conv.lastMessageAt) }}
+              <span
+                class="text-[10px] whitespace-nowrap text-slate-500"
+                :title="formatDateTimeVN(conv.lastMessageAt)"
+              >
+                {{ timeAgo(conv.lastMessageAt) }}
               </span>
               <button
                 type="button"

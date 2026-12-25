@@ -1,6 +1,7 @@
 import { computed, ref, watch, type Ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { uploadMediaFiles } from '@/config/firebase';
+import { buildUploadedMediaUrl, uploadMediaFiles } from '@/config/firebase';
+import { useAuthStore } from '@/stores/auth';
 import { MAX_FACEBOOK_FILE_BYTES } from '@/stores/facebook';
 import { useToastStore } from '@/stores/toast';
 import type { MediaAttachment } from '@/types';
@@ -13,6 +14,13 @@ import type {
   MessengerRecent,
   MessengerState,
 } from '@/utils/messengerApi';
+import {
+  createChatCache,
+  createOutbox,
+  createPendingBook,
+  isTempId,
+  newTempId,
+} from '@/utils/outgoing';
 import { formatRelativeTime } from '@/utils/time';
 
 const RETRY_MS = 5_000;
@@ -31,7 +39,7 @@ export interface PersonalChatRow extends MessengerChat {
   account: string;
   accountName: string;
 }
-/** all = thu hồi với mọi người, mine = xóa ở phía mình trên Zalo, local = chỉ mất trên TeleHub */
+/** all = thu hồi với mọi người, mine = xóa ở phía mình trên Zalo, local = chỉ mất trên SUPER SONAI */
 export type RemoveScope = 'all' | 'mine' | 'local';
 export interface PersonalPresence {
   online: Record<string, string[]>;
@@ -83,12 +91,27 @@ export interface PersonalChatOptions<S extends PersonalChatState> {
   onEvents?: (events: PersonalChatEvents<S>) => void;
 }
 
+/** Một phần của lần bấm gửi: một tệp, hoặc phần chữ */
+interface OutgoingPart {
+  lane: string;
+  chat: string;
+  target: { account: string; chat: string };
+  tempId: string;
+  text: string;
+  file?: MediaAttachment;
+  reply: MessengerMessage | null;
+}
+
+const fileKind = (mime: string): MessengerMessage['kind'] =>
+  (['image', 'video', 'audio'] as const).find((k) => mime.startsWith(`${k}/`)) || 'file';
+
 const keyOf = (account: string, chat: string): string => `${account}|${chat}`;
 
 /** Phần tin nhắn nick cá nhân dùng chung cho Messenger và Zalo. */
 export function createPersonalChat<S extends PersonalChatState>(options: PersonalChatOptions<S>) {
   const { api } = options;
   const toast = useToastStore();
+  const authStore = useAuthStore();
   const router = useRouter();
 
   const loadState = ref<'idle' | 'ready' | 'outdated' | 'error'>('idle');
@@ -105,8 +128,15 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
   const drafts = ref<Record<string, string>>({});
   const staged = ref<Record<string, MediaAttachment[]>>({});
   const replyingTo = ref<MessengerMessage | null>(null);
-  const sending = ref(false);
   const uploading = ref(false);
+  const pending = createPendingBook<MessengerMessage>(
+    (real, temp) =>
+      real.mine &&
+      (temp.kind === 'text'
+        ? real.kind === 'text' && real.text.trim() === temp.text
+        : !['text', 'notice'].includes(real.kind))
+  );
+  const cache = createChatCache<{ messages: MessengerMessage[]; hasOlder: boolean }>();
   const viewing = ref(false);
   const enabledIds = computed(() => Object.keys(states.value));
   const rows = computed<PersonalChatRow[]>(() =>
@@ -215,9 +245,14 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
       const first = page[0];
       const ids = new Set(page.map((m) => m.id));
       // Giữ phần tin cũ đã kéo thêm phía trên
-      const older = first ? messages.value.filter((m) => m.ts <= first.ts && !ids.has(m.id)) : [];
+      // Trang mới không nối liền với phần đang có thì bỏ phần cũ, không thì thiếu tin ở giữa
+      const joined = page.length < PAGE || messages.value.some((m) => ids.has(m.id));
+      const older = first && joined
+        ? messages.value.filter((m) => m.ts <= first.ts && !ids.has(m.id) && !isTempId(m.id))
+        : [];
       if (older.length === 0) hasOlder.value = page.length >= PAGE;
-      messages.value = [...older, ...page];
+      pending.absorb(key, page);
+      messages.value = [...older, ...page, ...pending.of(key)];
       messagesError.value = '';
     } catch (err) {
       if (activeKey.value === key) messagesError.value = (err as Error).message;
@@ -247,23 +282,38 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
 
   function select(target: { account: string; chat: string } | null): void {
     if (target && activeKey.value === keyOf(target.account, target.chat)) return;
+    remember();
+    pending.release();
     active.value = target;
-    messages.value = [];
+    const row = activeRow.value;
+    const saved = row && !row.hidden ? cache.get(activeKey.value) : undefined;
+    messages.value = [...(saved?.messages || []), ...pending.of(activeKey.value)];
     messagesError.value = '';
     messagesLoading.value = false;
-    hasOlder.value = false;
+    hasOlder.value = saved?.hasOlder || false;
     replyingTo.value = null;
     if (target) void loadMessages();
   }
 
-  /** Mở xem chỉ xóa số chưa đọc trên TeleHub, người kia không thấy "Đã xem". */
+  /** Giữ lại tin của cuộc trò chuyện sắp rời đi. Trò chuyện ẩn thì không giữ. */
+  function remember(): void {
+    const key = activeKey.value;
+    const list = messages.value.filter((m) => !isTempId(m.id));
+    if (!activeRow.value || activeRow.value.hidden || list.length === 0) return cache.drop(key);
+    cache.put(key, {
+      messages: list.slice(-PAGE),
+      hasOlder: hasOlder.value || list.length > PAGE,
+    });
+  }
+
+  /** Mở xem chỉ xóa số chưa đọc trên SUPER SONAI, người kia không thấy "Đã xem". */
   async function markRead(): Promise<void> {
     const row = activeRow.value;
     if (!row || row.unread === 0 || !viewing.value || document.hidden) return;
     await api.read(row.account, row.id, false).catch(() => {});
   }
 
-  /** Bấm nút đã xem ở danh sách: cũng chỉ xóa số trên TeleHub */
+  /** Bấm nút đã xem ở danh sách: cũng chỉ xóa số trên SUPER SONAI */
   async function clearUnread(row: PersonalChatRow, quiet = false): Promise<boolean> {
     try {
       await api.read(row.account, row.id, false);
@@ -321,53 +371,83 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
     );
   }
 
-  function putMessage(key: string, m: MessengerMessage): void {
-    if (activeKey.value !== key) return;
-    // Worker có thể đã báo tin này trước khi lệnh gửi trả lời
-    if (!messages.value.some((x) => x.id === m.id)) messages.value = [...messages.value, m];
+  const post = createOutbox<OutgoingPart>(
+    async ({ chat, target, tempId, text, file, reply }) => {
+      const sent = await api.send(target.account, {
+        chat: target.chat,
+        text,
+        ...(file
+          ? { file: { filename: file.filename, mimeType: file.mimeType, name: file.originalName } }
+          : { replyTo: reply?.id }),
+      });
+      if (activeKey.value === chat) {
+        messages.value = pending.settle(chat, tempId, sent, messages.value);
+      } else pending.take(chat, tempId);
+    },
+    (parts, err) => {
+      const { chat } = parts[0];
+      // Phần nào đã thấy hiện lên rồi thì coi như đã gửi, không trả lại để khỏi gửi hai lần
+      const back = parts.filter((p) => pending.take(chat, p.tempId));
+      const gone = new Set(back.map((p) => p.tempId));
+      if (activeKey.value === chat) {
+        messages.value = messages.value.filter((m) => !gone.has(m.id));
+      }
+      // Phần chưa gửi trả về ô nhập, giữ cả phần vừa gõ thêm
+      const files = back.flatMap((p) => p.file || []);
+      if (files.length > 0) setStaged(chat, [...files, ...(staged.value[chat] || [])]);
+      const texts = [...back.map((p) => p.text), drafts.value[chat] || ''].filter(Boolean);
+      drafts.value = { ...drafts.value, [chat]: texts.join('\n') };
+      const reply = back.find((p) => p.reply)?.reply;
+      if (reply && activeKey.value === chat && !replyingTo.value) replyingTo.value = reply;
+      toast.error(err.message);
+    }
+  );
+
+  /** Hiện tin ngay rồi gửi lần lượt ở dưới nền, gõ và gửi tiếp được luôn */
+  function send(text: string): void {
+    const target = active.value;
+    const chat = activeKey.value;
+    const clean = text.trim();
+    const files = activeStaged.value;
+    if (!target || (!clean && files.length === 0) || uploading.value) return;
+    const base = { lane: target.account, chat, target };
+    const reply = replyingTo.value;
+    const parts: OutgoingPart[] = files.map((file) => ({
+      ...base,
+      tempId: newTempId(),
+      text: '',
+      file,
+      reply: null,
+    }));
+    if (clean) parts.push({ ...base, tempId: newTempId(), text: clean, reply });
+    const now = Date.now();
+    const shown = parts.map(
+      (p): MessengerMessage => ({
+        id: p.tempId,
+        ts: now,
+        senderName: '',
+        mine: true,
+        kind: p.file ? fileKind(p.file.mimeType) : 'text',
+        text: p.text,
+        status: 'sending',
+        ...(p.file ? { fileName: p.file.originalName } : {}),
+        ...(p.file
+          ? { localUrl: buildUploadedMediaUrl(p.file.filename, authStore.idToken || '') }
+          : {}),
+        ...(p.reply ? { replyTo: p.reply.id } : {}),
+      })
+    );
+    pending.add(chat, shown, messages.value);
+    messages.value = [...messages.value, ...shown];
+    drafts.value = { ...drafts.value, [chat]: '' };
+    setStaged(chat, []);
+    replyingTo.value = null;
+    post(parts);
   }
 
-  async function send(text: string): Promise<void> {
-    const target = active.value;
-    const key = activeKey.value;
-    const clean = text.trim();
-    let files = [...activeStaged.value];
-    if (!target || (!clean && files.length === 0) || sending.value || uploading.value) return;
-    const reply = replyingTo.value;
-    sending.value = true;
-    drafts.value = { ...drafts.value, [key]: '' };
-    setStaged(key, []);
-    replyingTo.value = null;
-    try {
-      while (files.length > 0) {
-        const f = files[0];
-        const file = { filename: f.filename, mimeType: f.mimeType, name: f.originalName };
-        putMessage(key, await api.send(target.account, { chat: target.chat, text: '', file }));
-        files = files.slice(1);
-      }
-      if (clean) {
-        putMessage(
-          key,
-          await api.send(target.account, {
-            chat: target.chat,
-            text: clean,
-            replyTo: reply?.id,
-          })
-        );
-      }
-    } catch (err) {
-      // Phần chưa gửi trả về ô nhập, giữ cả phần vừa gõ thêm
-      if (files.length > 0) setStaged(key, [...files, ...(staged.value[key] || [])]);
-      if (clean) {
-        const typed = drafts.value[key];
-        drafts.value = { ...drafts.value, [key]: typed ? `${clean}\n${typed}` : clean };
-        if (activeKey.value === key && !replyingTo.value) replyingTo.value = reply;
-      }
-      toast.error((err as Error).message);
-    } finally {
-      sending.value = false;
-    }
-  }
+  /** Ảnh, tệp vừa gửi thì dùng bản có sẵn, khỏi tải lại */
+  const localUrlOf = (m: MessengerMessage): string =>
+    m.localUrl || pending.tempOf(m.id)?.localUrl || '';
 
   async function react(message: MessengerMessage, emoji: string): Promise<void> {
     const target = active.value;
@@ -396,7 +476,7 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
         if (replyingTo.value?.id === message.id) replyingTo.value = null;
       }
       toast.success(
-        { all: 'Đã thu hồi tin nhắn', mine: 'Đã xóa ở phía bạn', local: 'Đã xóa khỏi TeleHub' }[
+        { all: 'Đã thu hồi tin nhắn', mine: 'Đã xóa ở phía bạn', local: 'Đã xóa khỏi SUPER SONAI' }[
           scope
         ]
       );
@@ -544,6 +624,8 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
     staged.value = {};
     selectedAccount.value = 'all';
     select(null);
+    cache.clear();
+    pending.clear();
   }
 
   return {
@@ -561,13 +643,14 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
     unreadCount,
     unreadByAccount,
     messages,
+    viewKey: pending.viewKey,
+    localUrlOf,
     messagesLoading,
     messagesError,
     hasOlder,
     olderLoading,
     drafts,
     replyingTo,
-    sending,
     uploading,
     activity,
     isOnline,

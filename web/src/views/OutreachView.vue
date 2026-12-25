@@ -49,7 +49,7 @@ import {
   personalizeHtmlPreview,
   type ParsedTargetEntry,
 } from '@/utils/targetParser';
-import { extractPlainText, getTelegramCharLimit } from '@/utils/telegramFormat';
+import { extractPlainText, sentLength, getTelegramCharLimit } from '@/utils/telegramFormat';
 
 interface ScopeDraft {
   campaignName: string;
@@ -265,7 +265,7 @@ const activeVariantOverLimit = computed(() => {
     v.attachments.length > 0,
     Boolean(previewSender.value?.isPremium)
   );
-  return extractPlainText(v.html).length > limit;
+  return sentLength(v.html) > limit;
 });
 
 const estimatedTimeLabel = computed(() => {
@@ -483,7 +483,7 @@ async function handleStartCampaign() {
       v.attachments.length > 0,
       Boolean(previewSender.value?.isPremium)
     );
-    if (extractPlainText(v.html).length > limit) {
+    if (sentLength(v.html) > limit) {
       toast.error(`${v.label} vượt quá giới hạn ${limit} ký tự của Telegram.`);
       return;
     }
@@ -1211,7 +1211,7 @@ async function handleStartCampaign() {
               :html="previewRenderedHtml"
               :attachments="activeVariant.attachments"
               :sender-account-id="previewSender?.id"
-              :sender-name="previewSender?.nick || 'TeleHub'"
+              :sender-name="previewSender?.nick || 'SUPER SONAI'"
               :sender-color="previewSender?.color"
               :sender-has-photo="previewSender?.hasPhoto"
               :target-title="previewSampleTarget?.customName || previewSampleTarget?.normalizedTarget || 'Khách hàng mẫu'"

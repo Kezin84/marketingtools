@@ -8,6 +8,7 @@ import {
 } from './facebookService';
 import { getFacebookState, type FacebookPage } from './facebookStore';
 import { withMentions, withoutMentions, type PostExtras } from './postExtras';
+import { expandSpin } from '../utils/spintax';
 
 const MAX_PHOTOS = 10;
 const MAX_PHOTO_MB = 10;
@@ -151,7 +152,8 @@ export function startPost(jobId: string, input: NewPost): PostJob {
   if (existing) return existing.job;
 
   const page = requirePage(input.pageId);
-  const message = input.message.trim();
+  const message = expandSpin(input.message).trim();
+  const firstComment = expandSpin(input.firstComment);
   assertMessage(message);
   if (!message && input.files.length === 0) throw new Error('Bài chưa có nội dung');
   if (input.scheduleAt) assertScheduleTime(input.scheduleAt);
@@ -181,7 +183,7 @@ export function startPost(jobId: string, input: NewPost): PostJob {
   jobs.set(jobId, { at: Date.now(), job });
   // Lần lượt từng bài, để điện thoại không phải giữ nhiều video trong bộ nhớ cùng lúc
   queue = queue
-    .then(() => publish(page, { ...input, message }, photos, videos[0], job))
+    .then(() => publish(page, { ...input, message, firstComment }, photos, videos[0], job))
     .catch((err) => {
       job.state = 'failed';
       job.error = (err as Error).message;

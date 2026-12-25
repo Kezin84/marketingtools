@@ -49,12 +49,12 @@ async function signInWithGoogle() {
           class="mb-3 flex h-14 w-14 items-center justify-center overflow-hidden rounded-2xl bg-white shadow-xl shadow-sky-500/20 ring-1 ring-white/15"
         >
           <img
-            src="/icon-192.png?v=2"
-            alt="TeleHub"
+            src="/icon-192.png?v=3"
+            alt="SUPER SONAI"
             class="h-full w-full object-cover"
           />
         </div>
-        <h1 class="text-xl font-bold text-white">TeleHub Admin</h1>
+        <h1 class="text-xl font-bold text-white">SUPER SONAI Admin</h1>
         <p class="mt-1 text-xs text-slate-400">
           Quản lý tập trung 11 tài khoản Telegram · Schedule · Rep tin nhắn
         </p>

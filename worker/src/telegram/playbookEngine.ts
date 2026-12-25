@@ -1948,7 +1948,7 @@ async function executeCurrentRunStep(
           const firstPost = scriptPosts[0];
           const expandedScriptPosts =
             scriptPosts.length > 1
-              ? scriptPosts.map((p) => ({ ...p, html: expandSpintax(p.html || '') }))
+              ? scriptPosts.map((p) => ({ ...p, html: p.html || '' }))
               : undefined;
 
           const nowMs = Date.now();
@@ -1957,7 +1957,8 @@ async function executeCurrentRunStep(
             name: baseName,
             mode: recurringType,
             enabled: true,
-            html: expandSpintax(firstPost.html || ''),
+            // Giữ nguyên {A|B}, bộ hẹn giờ chọn câu riêng cho từng nhóm mỗi lần đăng
+            html: firstPost.html || '',
             attachments: firstPost.attachments || [],
             linkPreview: firstPost.linkPreview !== false,
             silent: Boolean(firstPost.silent),

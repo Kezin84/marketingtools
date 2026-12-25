@@ -604,7 +604,7 @@ async function handleEditSubmit(): Promise<void> {
 async function handleDelete(acc: FacebookPersonalAccount): Promise<void> {
   const ok = await confirmModal.ask({
     title: `Xoá nick "${acc.name}"?`,
-    message: `Gỡ nick cá nhân ${acc.name} (UID ${acc.uid}) khỏi TeleHub?`,
+    message: `Gỡ nick cá nhân ${acc.name} (UID ${acc.uid}) khỏi SUPER SONAI?`,
     detail:
       'Cookie, Token và Proxy đã mã hoá trên worker sẽ bị xoá. Nick trên Facebook không bị ảnh hưởng.',
     confirmText: 'Xoá nick',
@@ -1388,7 +1388,7 @@ const secondaryBtn =
                 type="button"
                 :disabled="Boolean(busyById[acc.id])"
                 class="rounded-xl border border-slate-700/80 p-2 text-slate-400 transition hover:bg-slate-800 hover:text-rose-400"
-                title="Xoá nick khỏi TeleHub"
+                title="Xoá nick khỏi SUPER SONAI"
                 @click="handleDelete(acc)"
               >
                 <Trash2 class="h-4 w-4" />

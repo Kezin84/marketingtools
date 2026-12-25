@@ -134,8 +134,8 @@ export async function showSystemNotification(params: {
 
   const options: NotificationOptions & { vibrate?: number[]; renotify?: boolean } = {
     body: params.body,
-    icon: '/icon-192.png?v=2',
-    badge: '/icon-192.png?v=2',
+    icon: '/icon-192.png?v=3',
+    badge: '/icon-192.png?v=3',
     tag: params.tag || params.conversationId || 'telehub-msg',
     renotify: true,
     silent: false,
@@ -171,7 +171,7 @@ export async function showSystemNotification(params: {
   try {
     const n = new Notification(params.title, {
       body: params.body,
-      icon: '/icon-192.png?v=2',
+      icon: '/icon-192.png?v=3',
       tag: options.tag,
     });
     if (params.onClickFallback) {

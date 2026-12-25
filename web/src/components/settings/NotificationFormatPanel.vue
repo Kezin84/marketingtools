@@ -510,8 +510,8 @@ async function handleSave() {
           <div class="relative shrink-0">
             <img
               v-if="activeTab === 'external' || !draft.inApp.showAvatar || previewResult.hideAvatar"
-              src="/icon-192.png?v=2"
-              alt="TeleHub"
+              src="/icon-192.png?v=3"
+              alt="SUPER SONAI"
               class="h-10 w-10 rounded-[11px] bg-white object-cover shadow-sm"
             />
             <div
@@ -528,7 +528,7 @@ async function handleSave() {
                 draft.inApp.showAccountBadge &&
                 !previewResult.hideAvatar
               "
-              src="/icon-192.png?v=2"
+              src="/icon-192.png?v=3"
               alt=""
               class="absolute -right-0.5 -bottom-0.5 h-[17px] w-[17px] rounded-full bg-white object-cover ring-2 ring-[#1c1c1e]"
             />
@@ -750,7 +750,7 @@ async function handleSave() {
           v-model="activeProfile.maskedTitle"
           type="text"
           maxlength="60"
-          placeholder="TeleHub"
+          placeholder="SUPER SONAI"
           class="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white outline-none focus:border-sky-500"
         />
       </div>
@@ -1059,7 +1059,7 @@ async function handleSave() {
         <label class="flex cursor-pointer items-center justify-between gap-3 border-t border-slate-800/70 pt-2.5">
           <div>
             <p class="font-medium text-slate-200">Hiện ảnh đại diện khách / nhóm trên popup</p>
-            <p class="text-[11px] text-slate-400">Tắt đi sẽ dùng logo tên lửa TeleHub thay cho avatar.</p>
+            <p class="text-[11px] text-slate-400">Tắt đi sẽ dùng logo SUPER SONAI thay cho avatar.</p>
           </div>
           <input
             v-model="draft.inApp.showAvatar"

@@ -51,7 +51,7 @@ const notice = computed<Notice | null>(() => {
   if (fb.enabledPages.length === 0) {
     return {
       title: 'Chưa bật Trang nào',
-      text: 'Chọn những Trang muốn dùng trong TeleHub.',
+      text: 'Chọn những Trang muốn dùng trong SUPER SONAI.',
       action: 'pages',
     };
   }

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import SpinAssist from '@/components/ai/SpinAssist.vue';
 import AppSidebar from '@/components/layout/AppSidebar.vue';
 import ConfirmModal from '@/components/layout/ConfirmModal.vue';
 import MessagePopupBanner from '@/components/layout/MessagePopupBanner.vue';
@@ -108,8 +109,8 @@ watch(
   (count) => {
     document.title =
       count > 0
-        ? `(${count}) TeleHub — Quản lý 11 Tài Khoản Telegram`
-        : 'TeleHub — Quản lý 11 Tài Khoản Telegram';
+        ? `(${count}) SUPER SONAI — Quản lý 11 Tài Khoản Telegram`
+        : 'SUPER SONAI — Quản lý 11 Tài Khoản Telegram';
     void syncAppBadge(count);
   },
   { immediate: true }
@@ -137,7 +138,7 @@ onMounted(() => {
 
 <template>
   <div v-if="!authStore.ready" class="flex min-h-dvh items-center justify-center bg-slate-950 text-sm text-slate-400">
-    Đang khởi tạo TeleHub...
+    Đang khởi tạo SUPER SONAI...
   </div>
 
   <div v-else-if="route.meta.public" class="min-h-dvh bg-slate-950">
@@ -165,6 +166,7 @@ onMounted(() => {
     </main>
     <MobileBottomNav v-if="!hideMobileNav" />
     <ConfirmModal />
+    <SpinAssist />
     <MessagePopupBanner />
     <ToastContainer />
   </div>

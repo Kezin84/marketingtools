@@ -25,9 +25,10 @@ export interface ZaloMessage {
   width?: number;
   height?: number;
   replyTo?: string;
-  /** Nội dung tin được trả lời, dùng khi tin gốc không còn trong TeleHub */
+  /** Nội dung tin được trả lời, dùng khi tin gốc không còn trong SUPER SONAI */
   replyText?: string;
   deleted?: boolean;
+  forwarded?: boolean;
   reactions?: ZaloReaction[];
   /** Nhãn dán chỉ có mã, phải hỏi Zalo mới ra ảnh */
   stickerId?: number;
@@ -111,8 +112,29 @@ function readContent(msgType: string, content: Message['data']['content']): Part
   }
   if (str(c.action).startsWith('recommened.user'))
     return { kind: 'text', text: `[Danh thiếp] ${title}`.trim() };
-  const lines = [...new Set([title, str(c.description), href])].filter(Boolean);
+  const lines = [
+    ...new Set([title || str(c.msg) || str(c.message), str(c.description), href]),
+  ].filter(Boolean);
   return { kind: 'text', text: lines.join('\n') || '[Tin này chỉ xem được trên Zalo]' };
+}
+
+/**
+ * Zalo không công bố cách đánh dấu tin chuyển tiếp. Lúc gửi, app kèm "fwLvl" (đã chuyển mấy lần)
+ * và "reference" (tin gốc), nên tìm các dấu đó trong phần phụ của tin nhận được.
+ */
+function hasForwardMark(value: unknown, depth = 0): boolean {
+  let v = value;
+  if (typeof v === 'string' && /^\s*[{[]/.test(v)) v = readParams(v);
+  if (!v || typeof v !== 'object' || depth > 5) return false;
+  return Object.entries(v).some(([key, x]) => {
+    if (/^(fwd?_?lvl|fwd?_?level|is_?forward(ed)?)$/i.test(key)) return x === true || Number(x) > 0;
+    return hasForwardMark(x, depth + 1);
+  });
+}
+function isForwarded(d: Message['data']): boolean {
+  // Chữ người dùng gõ không tính, chỉ xem phần phụ. Tin được trả lời cũng có dấu của riêng nó.
+  const { content, quote: _quote, ...rest } = d;
+  return hasForwardMark(rest) || (typeof content === 'object' && hasForwardMark(content));
 }
 
 /** Bỏ các trường rỗng để tệp lưu gọn */
@@ -139,6 +161,7 @@ export function fromZalo(msg: Message): ZaloMessage {
     mine: msg.isSelf,
     kind: parsed.kind || 'text',
     text: parsed.text || '',
+    ...(isForwarded(d) ? { forwarded: true } : {}),
     ...(d.quote
       ? { replyTo: String(d.quote.globalMsgId), replyText: str(d.quote.msg) || '[Tệp đính kèm]' }
       : {}),

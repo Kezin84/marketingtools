@@ -5,6 +5,7 @@ import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
 import MessengerNickAvatar from '@/components/facebook/MessengerNickAvatar.vue';
 import { buildUploadedMediaUrl } from '@/config/firebase';
 import { useAuthStore } from '@/stores/auth';
+import { expandSpin } from '@/utils/spintax';
 import { facebookPagePicture, type PersonalPost, type PostExtras } from '@/utils/facebookApi';
 import { renderFacebookText } from '@/utils/facebookText';
 import { feelingOf, type DraftFile } from '@/utils/postExtras';
@@ -40,7 +41,7 @@ const withText = computed(() => {
   if (names.length <= 2) return names.join(' và ');
   return `${names[0]} và ${names.length - 1} người khác`;
 });
-const body = computed(() => props.text.trim());
+const body = computed(() => expandSpin(props.text.trim(), { pick: () => 0 }));
 const big = computed(() => props.files.length === 0 && body.value.length <= BIG_TEXT && !body.value.includes('\n\n'));
 const long = computed(
   () => body.value.length > LONG_TEXT || body.value.split('\n').length > LONG_LINES

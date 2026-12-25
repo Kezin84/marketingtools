@@ -10,6 +10,7 @@ import {
   RotateCcw,
   Search,
   SquarePen,
+  UserPlus,
 } from 'lucide-vue-next';
 import AccountPicture from '@/components/facebook/FacebookAvatar.vue';
 import ChatPane from '@/components/facebook/MessengerChat.vue';
@@ -57,6 +58,11 @@ const nicks = computed(() =>
   }))
 );
 const readyNicks = computed(() => nicks.value.filter((n) => n.phase === 'connected'));
+/** Nick chọn sẵn khi mở hộp thoại nhắn tin */
+const startNick = computed(
+  () =>
+    (readyNicks.value.find((n) => n.id === chat.selectedAccount) || readyNicks.value[0])?.id || ''
+);
 const connecting = computed(() =>
   nicks.value.some((n) => n.phase === 'starting' || n.phase === 'connecting')
 );
@@ -121,7 +127,7 @@ async function markAllRead(): Promise<void> {
   const rows = unread.value;
   const ok = await confirm.ask({
     title: `Đánh dấu đã xem ${rows.length} cuộc trò chuyện?`,
-    message: 'Chỉ xóa số đỏ trên TeleHub, người nhắn không thấy "đã xem".',
+    message: 'Chỉ xóa số đỏ trên SUPER SONAI, người nhắn không thấy "đã xem".',
     confirmText: 'Đã xem hết',
   });
   if (!ok || markingAll.value) return;
@@ -223,6 +229,14 @@ const primaryBtn =
               <CheckCheck v-else class="h-3.5 w-3.5" />
               Đã xem hết
             </button>
+            <RouterLink
+              to="/zalo/friends"
+              class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-700/80 text-slate-300 transition hover:border-sky-500/40 hover:bg-sky-500/10 hover:text-sky-300"
+              title="Kết bạn bằng số điện thoại"
+              aria-label="Kết bạn bằng số điện thoại"
+            >
+              <UserPlus class="h-4 w-4" />
+            </RouterLink>
             <button
               type="button"
               :disabled="readyNicks.length === 0"
@@ -244,7 +258,7 @@ const primaryBtn =
             <button
               type="button"
               :aria-pressed="chat.selectedAccount === 'all'"
-              class="shrink-0 rounded-full border px-3 py-1 text-xs font-semibold transition"
+              class="shrink-0 cursor-pointer rounded-full border px-3 py-1 text-xs font-semibold transition"
               :class="
                 chat.selectedAccount === 'all'
                   ? 'border-sky-500/60 bg-sky-500/15 text-sky-200'
@@ -260,7 +274,7 @@ const primaryBtn =
               type="button"
               :aria-pressed="chat.selectedAccount === n.id"
               :title="n.name"
-              class="flex max-w-44 shrink-0 items-center gap-1.5 rounded-full border py-1 pr-2.5 pl-1 text-xs font-semibold transition"
+              class="flex max-w-44 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border py-1 pr-2.5 pl-1 text-xs font-semibold transition"
               :class="
                 chat.selectedAccount === n.id
                   ? 'border-sky-500/60 bg-sky-500/15 text-sky-200'
@@ -380,7 +394,7 @@ const primaryBtn =
               inNick.length
                 ? 'Không có cuộc trò chuyện nào khớp.'
                 : tab === 'hidden'
-                  ? 'Các cuộc trò chuyện ẩn chưa có tin nào trên TeleHub. Tin mới sẽ hiện ở đây.'
+                  ? 'Các cuộc trò chuyện ẩn chưa có tin nào trên SUPER SONAI. Tin mới sẽ hiện ở đây.'
                   : 'Chưa có tin nhắn. Tin mới sẽ hiện ở đây, hoặc bấm nút bút chì để nhắn trước.'
             }}
           </p>
@@ -394,7 +408,7 @@ const primaryBtn =
       :default-width="LAYOUT_DEFAULTS.inboxListWidth"
       tooltip="Kéo đổi rộng danh sách hội thoại · Nhấn đúp để mặc định"
     />
-    <div class="min-h-0 min-w-0 flex-1 lg:flex" :class="chat.active ? 'flex' : 'hidden'">
+    <div class="chat-pane min-h-0 min-w-0 flex-1 lg:flex" :class="chat.active ? 'flex' : 'hidden'">
       <ChatPane
         platform="zalo"
         :activity="chat.activity.text"
@@ -408,7 +422,7 @@ const primaryBtn =
   <ZaloContactPicker
     v-if="picking"
     :nicks="readyNicks"
-    :account="readyNicks.find((n) => n.id === chat.selectedAccount)?.id || readyNicks[0]?.id || ''"
+    :account="startNick"
     @close="picking = false"
   />
 </template>

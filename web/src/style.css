@@ -243,3 +243,43 @@ body {
   margin-bottom: 2px;
   user-select: none;
 }
+
+/* Chuyển động khung chat, dùng chung cho Telegram, Facebook và Zalo */
+@keyframes msg-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+}
+@keyframes late-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes pane-in {
+  from {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+}
+/* Tin vừa gửi hoặc vừa tới */
+.msg-in {
+  animation: msg-in 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+/* Dòng "đang tải": tải nhanh thì không kịp hiện, đỡ nháy */
+.late-in {
+  animation: late-in 200ms ease-out 250ms backwards;
+}
+/* Trên điện thoại danh sách và khung chat thay nhau hiện */
+@media (max-width: 1023px) {
+  .chat-pane {
+    animation: pane-in 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .msg-in,
+  .late-in,
+  .chat-pane {
+    animation: none;
+  }
+}

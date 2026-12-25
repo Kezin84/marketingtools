@@ -177,7 +177,7 @@ onBeforeUnmount(() => {
         :default-width="LAYOUT_DEFAULTS.inboxListWidth"
         tooltip="Kéo đổi rộng danh sách hội thoại · Nhấn đúp để mặc định"
       />
-      <div class="min-h-0 min-w-0 flex-1 lg:flex" :class="chatOpen ? 'flex' : 'hidden'">
+      <div class="chat-pane min-h-0 min-w-0 flex-1 lg:flex" :class="chatOpen ? 'flex' : 'hidden'">
         <MessengerChat
           v-if="messenger.active"
           :activity="messenger.activity.text"

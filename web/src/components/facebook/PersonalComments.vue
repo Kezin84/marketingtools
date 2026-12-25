@@ -128,7 +128,7 @@ function onKeydown(e: KeyboardEvent, post: PersonalWallPost, comment: PersonalCo
         </button>
       </form>
       <p class="text-[11px] leading-relaxed text-slate-500">
-        TeleHub chỉ mở Facebook khi bấm đọc, không tự quét và không báo bình luận mới. Mỗi lần đọc
+        SUPER SONAI chỉ mở Facebook khi bấm đọc, không tự quét và không báo bình luận mới. Mỗi lần đọc
         tối đa 5 bài gần nhất, bài nhiều bình luận có thể chỉ thấy một phần.
       </p>
     </section>
@@ -222,6 +222,7 @@ function onKeydown(e: KeyboardEvent, post: PersonalWallPost, comment: PersonalCo
                 <input type="file" accept="image/*" class="sr-only" aria-label="Kèm ảnh" @change="pickPhoto" />
               </label>
               <textarea
+                data-spin="one"
                 v-model="store.drafts[t.comment.id]"
                 rows="2"
                 :aria-label="`Trả lời ${t.comment.authorName}`"

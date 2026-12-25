@@ -16,7 +16,7 @@ export const ACCOUNT_KINDS = { all: '', page: 'Trang', nick: 'Nick cá nhân', o
 export interface AccountOption {
   value: string;
   kind: keyof typeof ACCOUNT_KINDS;
-  /** Mã Trang hoặc nick, rỗng khi không phải acc trong TeleHub */
+  /** Mã Trang hoặc nick, rỗng khi không phải acc trong SUPER SONAI */
   id: string;
   name: string;
 }

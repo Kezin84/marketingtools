@@ -11,6 +11,7 @@ import {
 } from '@/utils/facebookApi';
 
 const CHECK_ALL_GAP_MS = 3_000;
+const REFRESH_MS = 60_000;
 
 export const useFacebookPersonalStore = defineStore('facebookPersonal', () => {
   const accounts = ref<FacebookPersonalAccount[]>([]);
@@ -19,6 +20,7 @@ export const useFacebookPersonalStore = defineStore('facebookPersonal', () => {
   const avatarVersion = ref(1);
   /** Khác null = đang kiểm tra tất cả nick */
   const checkAllProgress = ref<{ done: number; total: number } | null>(null);
+  let timer: number | null = null;
 
   const liveCount = computed(() => accounts.value.filter((a) => a.status === 'live').length);
   const checkpointCount = computed(
@@ -128,11 +130,18 @@ export const useFacebookPersonalStore = defineStore('facebookPersonal', () => {
     accounts.value = res.accounts;
   }
 
+  /** Để số nick đang chạy trên menu luôn đúng */
   function start(): void {
+    if (timer) return;
     void load(true);
+    timer = window.setInterval(() => {
+      if (!document.hidden && !checkAllProgress.value) void load(true);
+    }, REFRESH_MS);
   }
 
   function stop(): void {
+    if (timer) window.clearInterval(timer);
+    timer = null;
     accounts.value = [];
     loadState.value = 'idle';
     loadError.value = '';

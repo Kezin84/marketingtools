@@ -35,8 +35,9 @@ import { useFacebookStore } from '@/stores/facebook';
 import { useInboxStore } from '@/stores/inbox';
 import { useToastStore } from '@/stores/toast';
 import type { QuickReplyDoc } from '@/types';
+import { useArrivals, useChatScroll } from '@/utils/chatMotion';
 import { COMPOSER_EMOJIS, MORE_REACTIONS, QUICK_REACTIONS } from '@/utils/composerEmojis';
-import { facebookInboxUrl, type FacebookMessage } from '@/utils/facebookApi';
+import { facebookInboxUrl, facebookPagePicture, type FacebookMessage } from '@/utils/facebookApi';
 import { renderFacebookText } from '@/utils/facebookText';
 import { clampToScreen } from '@/utils/menuPosition';
 import { extractPlainText } from '@/utils/telegramFormat';
@@ -50,7 +51,6 @@ const authStore = useAuthStore();
 const inboxStore = useInboxStore();
 const toast = useToastStore();
 const confirm = useConfirmStore();
-const scroller = ref<HTMLElement | null>(null);
 const inputRef = ref<HTMLTextAreaElement | null>(null);
 const fileRef = ref<HTMLInputElement | null>(null);
 const emojiOpen = ref(false);
@@ -59,7 +59,6 @@ const menu = ref<{ message: FacebookMessage; x: number; y: number; sheet: boolea
 const menuPanel = ref<HTMLElement | null>(null);
 const moreReactions = ref(false);
 const convMenu = ref<InstanceType<typeof FacebookConversationMenu> | null>(null);
-const awayFromBottom = ref(false);
 const lightboxUrl = ref('');
 
 const draft = computed({
@@ -71,7 +70,6 @@ const draft = computed({
 const draftLength = computed(() => draft.value.trim().length);
 const canSend = computed(
   () =>
-    !fb.sending &&
     !fb.uploading &&
     (draftLength.value > 0 || fb.activeStaged.length > 0) &&
     draftLength.value <= MAX_TEXT
@@ -96,10 +94,17 @@ const hasQuickReplies = computed(() => inboxStore.quickReplies.some((q) => q.acc
 
 const entries = computed(() => {
   const byId = new Map(fb.messages.map((m) => [m.id, m]));
-  return fb.messages.map((m) => {
-    const visuals = m.attachments.filter((a) => a.kind !== 'file');
+  return fb.messages.map((m, i) => {
+    // Ảnh vừa gửi thì giữ bản có sẵn, khỏi tải lại từ Facebook
+    const own = fb.tempOf(m.id)?.attachments;
+    const attachments = own?.length ? own : m.attachments;
+    const visuals = attachments.filter((a) => a.kind !== 'file');
     return {
       ...m,
+      key: fb.viewKey(m.id),
+      // Nhắn liền nhau thì chỉ tin cuối có ảnh đại diện
+      showAvatar: fb.messages[i + 1]?.fromCustomer !== m.fromCustomer,
+      attachments,
       source: m,
       quoted: m.replyToId ? previewOf(byId.get(m.replyToId)) || 'Tin nhắn cũ' : '',
       reactions: [
@@ -107,7 +112,7 @@ const entries = computed(() => {
         { emoji: m.pageReaction || '', mine: true },
       ].filter((x) => x.emoji),
       visuals,
-      files: m.attachments.filter((a) => a.kind === 'file'),
+      files: attachments.filter((a) => a.kind === 'file'),
       html: m.text ? renderFacebookText(m.text) : '',
       // Ảnh không kèm chữ: giờ gửi nằm đè lên ảnh như Telegram
       floatingTime:
@@ -116,7 +121,7 @@ const entries = computed(() => {
         !m.replyToId &&
         !m.pageReaction &&
         !m.customerReaction &&
-        visuals.length === m.attachments.length,
+        visuals.length === attachments.length,
     };
   });
 });
@@ -127,25 +132,16 @@ const pastWindow = computed(() => {
   return !last || Date.now() - last.createdAt > DAY_MS;
 });
 
-function onScroll(): void {
-  const el = scroller.value;
-  awayFromBottom.value = Boolean(el && el.scrollHeight - el.scrollTop - el.clientHeight > 160);
-}
-
-function scrollToBottom(): void {
-  if (scroller.value) scroller.value.scrollTop = scroller.value.scrollHeight;
-  onScroll();
-}
-
-watch(
-  () => [fb.activeId, fb.messages.at(-1)?.id],
-  async ([id], [oldId]) => {
-    const follow = id !== oldId || !awayFromBottom.value || fb.messages.at(-1)?.pending;
-    if (id !== oldId) closePopups();
-    await nextTick();
-    if (follow) scrollToBottom();
-  }
+const { scroller, content, awayFromBottom, onScroll, scrollToBottom } = useChatScroll({
+  chat: () => fb.activeId || '',
+  last: () => entries.value.at(-1)?.key,
+  mine: () => entries.value.at(-1)?.pending || false,
+});
+const justArrived = useArrivals(
+  () => fb.activeId || '',
+  () => entries.value.map((m) => m.key)
 );
+watch(() => fb.activeId, closePopups);
 
 function fitInput(): void {
   const el = inputRef.value;
@@ -164,7 +160,7 @@ function closePopups(): void {
 function submit(): void {
   if (!canSend.value) return;
   closePopups();
-  void fb.send(draft.value);
+  fb.send(draft.value);
 }
 
 function onKeydown(e: KeyboardEvent): void {
@@ -261,8 +257,8 @@ async function menuHide(): Promise<void> {
   menu.value = null;
   if (!message) return;
   const ok = await confirm.ask({
-    title: 'Xóa tin này khỏi TeleHub?',
-    message: 'Chỉ mất trên TeleHub, không lấy lại được. Trên Facebook tin vẫn còn, khách vẫn thấy.',
+    title: 'Xóa tin này khỏi SUPER SONAI?',
+    message: 'Chỉ mất trên SUPER SONAI, không lấy lại được. Trên Facebook tin vẫn còn, khách vẫn thấy.',
     confirmText: 'Xóa',
     variant: 'danger',
   });
@@ -373,151 +369,174 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
     <div class="relative min-h-0 flex-1 overflow-hidden">
       <div
         ref="scroller"
-        class="h-full space-y-2.5 overflow-x-hidden overflow-y-auto bg-[#0b121c] px-3 py-3 lg:px-5 lg:py-4"
+        class="h-full overflow-x-hidden overflow-y-auto bg-[#0b121c] px-3 py-3 lg:px-5 lg:py-4"
         @scroll="onScroll"
         @click="closePopups"
         @dragover.prevent
         @drop.prevent="onDropFiles"
       >
-        <p v-if="fb.messagesError" class="rounded-xl bg-rose-500/10 p-3 text-xs text-rose-200">
-          {{ fb.messagesError }}
-        </p>
-        <div
-          v-else-if="fb.messagesLoading && fb.messages.length === 0"
-          class="flex items-center justify-center gap-2 py-12 text-xs text-slate-400"
-        >
-          <Loader2 class="h-4 w-4 animate-spin text-sky-400" />
-          <span>Đang tải tin nhắn từ Facebook...</span>
-        </div>
-        <p v-if="fb.messages.length >= 20" class="py-1.5 text-center text-[10.5px] text-slate-500">
-          Facebook chỉ cho xem 20 tin gần nhất
-        </p>
-
-        <div
-          v-for="m in entries"
-          :key="m.id"
-          class="group flex items-end gap-1.5"
-          :class="m.fromCustomer ? 'justify-start' : 'justify-end'"
-        >
-          <button
-            v-if="!m.fromCustomer && !m.pending"
-            type="button"
-            class="mb-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-800 hover:text-white lg:opacity-0 lg:group-hover:opacity-100 lg:focus-visible:opacity-100"
-            title="Tuỳ chọn tin nhắn (hoặc chuột phải)"
-            aria-label="Tuỳ chọn tin nhắn"
-            @click.stop="openMenu($event, m.source)"
-          >
-            <MoreHorizontal class="h-4 w-4" />
-          </button>
+        <div ref="content" class="space-y-2.5">
+          <p v-if="fb.messagesError" class="rounded-xl bg-rose-500/10 p-3 text-xs text-rose-200">
+            {{ fb.messagesError }}
+          </p>
           <div
-            class="min-w-0 overflow-hidden rounded-2xl text-sm shadow-md"
-            @contextmenu="openMenu($event, m.source)"
+            v-else-if="fb.messagesLoading && fb.messages.length === 0"
+            class="late-in flex items-center justify-center gap-2 py-12 text-xs text-slate-400"
+          >
+            <Loader2 class="h-4 w-4 animate-spin text-sky-400" />
+            <span>Đang tải tin nhắn từ Facebook...</span>
+          </div>
+          <p v-if="fb.messages.length >= 20" class="py-1.5 text-center text-[10.5px] text-slate-500">
+            Facebook chỉ cho xem 20 tin gần nhất
+          </p>
+
+          <div
+            v-for="m in entries"
+            :key="m.key"
+            class="group flex items-end gap-1.5"
             :class="[
-              m.visuals.length
-                ? 'max-w-[285px] sm:max-w-[330px] lg:max-w-[360px]'
-                : 'max-w-[82%] px-3.5 py-2.5 lg:max-w-[72%]',
-              m.fromCustomer
-                ? 'rounded-bl-[5px] bg-[#182533] text-slate-100'
-                : 'tg-out rounded-br-[5px] bg-sky-600/90 text-white',
-              m.pending ? 'opacity-85' : '',
+              m.fromCustomer ? 'origin-bottom-left justify-start' : 'origin-bottom-right justify-end',
+              justArrived(m.key) ? 'msg-in' : '',
             ]"
           >
-            <div v-if="m.quoted" :class="m.visuals.length ? 'px-3 pt-2 pb-1.5' : 'mb-1.5'">
-              <div
-                class="line-clamp-2 rounded-lg border-l-2 px-2 py-1 text-[11px] break-words"
-                :class="
-                  m.fromCustomer
-                    ? 'border-sky-400 bg-sky-500/10 text-slate-300'
-                    : 'border-white/70 bg-black/15 text-sky-100'
-                "
-              >
-                ↩ {{ m.quoted }}
-              </div>
-            </div>
-            <div v-if="m.visuals.length" class="relative">
-              <div class="grid gap-0.5" :class="m.visuals.length > 1 ? 'grid-cols-2' : ''">
-                <template v-for="a in m.visuals" :key="a.url">
-                  <button
-                    v-if="a.kind === 'image'"
-                    type="button"
-                    class="block min-w-0"
-                    title="Xem ảnh lớn"
-                    @click="lightboxUrl = a.url"
-                  >
-                    <img
-                      :src="a.url"
-                      :alt="a.name || 'Ảnh'"
-                      loading="lazy"
-                      referrerpolicy="no-referrer"
-                      class="min-h-28 w-full min-w-44 bg-black/20 object-cover"
-                      :class="m.visuals.length > 1 ? 'aspect-square !min-w-0' : 'max-h-96'"
-                    />
-                  </button>
-                  <video
-                    v-else
-                    :src="a.url"
-                    controls
-                    preload="metadata"
-                    class="max-h-96 w-full bg-black"
-                  />
-                </template>
-              </div>
-              <div
-                v-if="m.floatingTime"
-                class="pointer-events-none absolute right-2 bottom-2 flex items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-medium text-white"
-              >
-                <span>{{ formatDateTimeVN(m.createdAt) }}</span>
-                <Check v-if="!m.fromCustomer" class="h-3 w-3 opacity-85" />
-              </div>
-            </div>
-
-            <div v-if="!m.floatingTime" :class="m.visuals.length ? 'px-3 pt-2 pb-2' : ''">
-              <a
-                v-for="a in m.files"
-                :key="a.url"
-                :href="a.url"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="mb-2 flex w-fit max-w-full items-center gap-2 rounded-xl bg-black/25 px-3 py-2 text-xs font-medium transition hover:bg-black/35"
-              >
-                <Paperclip class="h-4 w-4 shrink-0 text-sky-300" />
-                <span class="min-w-0 break-all underline">{{ a.name }}</span>
-              </a>
-              <!-- renderFacebookText đã khử HTML của khách -->
-              <div v-if="m.html" class="tg-html text-[13.5px]" v-html="m.html" />
-              <p v-else-if="m.attachments.length === 0" class="text-[13.5px] italic opacity-75">
-                [Nội dung chỉ xem được trên Facebook]
-              </p>
-              <div v-if="m.reactions.length" class="mt-1.5 flex flex-wrap gap-1">
-                <component
-                  :is="x.mine ? 'button' : 'span'"
-                  v-for="x in m.reactions"
-                  :key="`${x.mine}${x.emoji}`"
-                  class="inline-flex items-center rounded-full bg-slate-950/60 px-2 py-0.5 ring-1"
-                  :class="x.mine ? 'ring-sky-400/55 hover:bg-slate-800' : 'ring-slate-700/70'"
-                  :title="x.mine ? 'Trang đã thả, bấm để bỏ' : 'Khách đã thả'"
-                  @click="x.mine && fb.react(m.source, x.emoji)"
+            <template v-if="m.fromCustomer">
+              <FacebookAvatar
+                v-if="m.showAvatar"
+                :src="fb.avatars[fb.activeConversation.customerId]"
+                :name="fb.activeConversation.customerName"
+                size="sm"
+              />
+              <span v-else class="w-8 shrink-0" />
+            </template>
+            <button
+              v-if="!m.fromCustomer && !m.pending"
+              type="button"
+              class="mb-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-800 hover:text-white lg:opacity-0 lg:group-hover:opacity-100 lg:focus-visible:opacity-100"
+              title="Tuỳ chọn tin nhắn (hoặc chuột phải)"
+              aria-label="Tuỳ chọn tin nhắn"
+              @click.stop="openMenu($event, m.source)"
+            >
+              <MoreHorizontal class="h-4 w-4" />
+            </button>
+            <div
+              class="min-w-0 overflow-hidden rounded-2xl text-sm shadow-md"
+              @contextmenu="openMenu($event, m.source)"
+              :class="[
+                m.visuals.length
+                  ? 'max-w-[285px] sm:max-w-[330px] lg:max-w-[360px]'
+                  : 'max-w-[82%] px-3.5 py-2.5 lg:max-w-[72%]',
+                m.fromCustomer
+                  ? 'rounded-bl-[5px] bg-[#182533] text-slate-100'
+                  : 'tg-out rounded-br-[5px] bg-sky-600/90 text-white',
+                m.pending ? 'opacity-85' : '',
+              ]"
+            >
+              <div v-if="m.quoted" :class="m.visuals.length ? 'px-3 pt-2 pb-1.5' : 'mb-1.5'">
+                <div
+                  class="line-clamp-2 rounded-lg border-l-2 px-2 py-1 text-[11px] break-words"
+                  :class="
+                    m.fromCustomer
+                      ? 'border-sky-400 bg-sky-500/10 text-slate-300'
+                      : 'border-white/70 bg-black/15 text-sky-100'
+                  "
                 >
-                  <AppleEmoji :emoji="x.emoji" :size="16" />
-                </component>
+                  ↩ {{ m.quoted }}
+                </div>
               </div>
-              <div class="mt-1 flex items-center justify-end gap-1 text-[10px] opacity-80">
-                <span>{{ formatDateTimeVN(m.createdAt) }}</span>
-                <Clock v-if="m.pending" class="h-3 w-3 animate-pulse" title="Đang gửi..." />
-                <Check v-else-if="!m.fromCustomer" class="h-3 w-3 opacity-75" title="Đã gửi" />
+              <div v-if="m.visuals.length" class="relative">
+                <div class="grid gap-0.5" :class="m.visuals.length > 1 ? 'grid-cols-2' : ''">
+                  <template v-for="a in m.visuals" :key="a.url">
+                    <button
+                      v-if="a.kind === 'image'"
+                      type="button"
+                      class="block min-w-0"
+                      title="Xem ảnh lớn"
+                      @click="lightboxUrl = a.url"
+                    >
+                      <img
+                        :src="a.url"
+                        :alt="a.name || 'Ảnh'"
+                        loading="lazy"
+                        referrerpolicy="no-referrer"
+                        class="min-h-28 w-full min-w-44 bg-black/20 object-cover"
+                        :class="m.visuals.length > 1 ? 'aspect-square !min-w-0' : 'max-h-96'"
+                      />
+                    </button>
+                    <video
+                      v-else
+                      :src="a.url"
+                      controls
+                      preload="metadata"
+                      class="max-h-96 w-full bg-black"
+                    />
+                  </template>
+                </div>
+                <div
+                  v-if="m.floatingTime"
+                  class="pointer-events-none absolute right-2 bottom-2 flex items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-medium text-white"
+                >
+                  <span>{{ formatDateTimeVN(m.createdAt) }}</span>
+                  <Check v-if="!m.fromCustomer" class="h-3 w-3 opacity-85" />
+                </div>
+              </div>
+
+              <div v-if="!m.floatingTime" :class="m.visuals.length ? 'px-3 pt-2 pb-2' : ''">
+                <a
+                  v-for="a in m.files"
+                  :key="a.url"
+                  :href="a.url"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="mb-2 flex w-fit max-w-full items-center gap-2 rounded-xl bg-black/25 px-3 py-2 text-xs font-medium transition hover:bg-black/35"
+                >
+                  <Paperclip class="h-4 w-4 shrink-0 text-sky-300" />
+                  <span class="min-w-0 break-all underline">{{ a.name }}</span>
+                </a>
+                <!-- renderFacebookText đã khử HTML của khách -->
+                <div v-if="m.html" class="tg-html text-[13.5px]" v-html="m.html" />
+                <p v-else-if="m.attachments.length === 0" class="text-[13.5px] italic opacity-75">
+                  [Nội dung chỉ xem được trên Facebook]
+                </p>
+                <div v-if="m.reactions.length" class="mt-1.5 flex flex-wrap gap-1">
+                  <component
+                    :is="x.mine ? 'button' : 'span'"
+                    v-for="x in m.reactions"
+                    :key="`${x.mine}${x.emoji}`"
+                    class="inline-flex items-center rounded-full bg-slate-950/60 px-2 py-0.5 ring-1"
+                    :class="x.mine ? 'ring-sky-400/55 hover:bg-slate-800' : 'ring-slate-700/70'"
+                    :title="x.mine ? 'Trang đã thả, bấm để bỏ' : 'Khách đã thả'"
+                    @click="x.mine && fb.react(m.source, x.emoji)"
+                  >
+                    <AppleEmoji :emoji="x.emoji" :size="16" />
+                  </component>
+                </div>
+                <div class="mt-1 flex items-center justify-end gap-1 text-[10px] opacity-80">
+                  <span>{{ formatDateTimeVN(m.createdAt) }}</span>
+                  <Clock v-if="m.pending" class="h-3 w-3 animate-pulse" title="Đang gửi..." />
+                  <Check v-else-if="!m.fromCustomer" class="h-3 w-3 opacity-75" title="Đã gửi" />
+                </div>
               </div>
             </div>
+            <button
+              v-if="m.fromCustomer"
+              type="button"
+              class="mb-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-800 hover:text-white lg:opacity-0 lg:group-hover:opacity-100 lg:focus-visible:opacity-100"
+              title="Tuỳ chọn tin nhắn (hoặc chuột phải)"
+              aria-label="Tuỳ chọn tin nhắn"
+              @click.stop="openMenu($event, m.source)"
+            >
+              <MoreHorizontal class="h-4 w-4" />
+            </button>
+            <template v-else>
+              <FacebookAvatar
+                v-if="m.showAvatar"
+                :src="facebookPagePicture(fb.activeConversation.pageId)"
+                :name="fb.activeConversation.pageName"
+                size="sm"
+              />
+              <span v-else class="w-8 shrink-0" />
+            </template>
           </div>
-          <button
-            v-if="m.fromCustomer"
-            type="button"
-            class="mb-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-800 hover:text-white lg:opacity-0 lg:group-hover:opacity-100 lg:focus-visible:opacity-100"
-            title="Tuỳ chọn tin nhắn (hoặc chuột phải)"
-            aria-label="Tuỳ chọn tin nhắn"
-            @click.stop="openMenu($event, m.source)"
-          >
-            <MoreHorizontal class="h-4 w-4" />
-          </button>
         </div>
       </div>
 
@@ -663,6 +682,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
           </button>
           <textarea
             ref="inputRef"
+            data-spin="one"
             v-model="draft"
             rows="1"
             placeholder="Nhắn tin..."
@@ -714,8 +734,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
           aria-label="Gửi"
           @click="submit"
         >
-          <Loader2 v-if="fb.sending" class="h-4.5 w-4.5 animate-spin" />
-          <Send v-else class="h-4.5 w-4.5 -translate-x-[0.5px] translate-y-[0.5px]" />
+          <Send class="h-4.5 w-4.5 -translate-x-[0.5px] translate-y-[0.5px]" />
         </button>
       </div>
       <p v-if="draftLength > MAX_TEXT" class="mt-1.5 px-3 text-xs text-rose-300">
@@ -831,7 +850,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
             :class="menu.sheet ? 'py-3 text-sm' : 'py-2 text-xs'"
             @click="menuHide"
           >
-            <Trash2 class="h-4 w-4 shrink-0" /> Xóa khỏi TeleHub
+            <Trash2 class="h-4 w-4 shrink-0" /> Xóa khỏi SUPER SONAI
           </button>
         </div>
       </div>

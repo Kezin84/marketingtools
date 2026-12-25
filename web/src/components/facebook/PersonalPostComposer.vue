@@ -53,7 +53,7 @@ watch(
 
 const missing = computed(() => {
   if (!draft.value.text.trim() && draft.value.files.length === 0) return 'Viết nội dung hoặc thêm ảnh.';
-  if (!account.value) return 'Nick này không còn trong TeleHub.';
+  if (!account.value) return 'Nick này không còn trong SUPER SONAI.';
   if (auto.value && !account.value.hasCookie) return 'Nick này chưa có cookie nên không tự đăng được.';
   if (auto.value && draft.value.files.some((f) => f.mimeType.startsWith('video/'))) {
     return 'Tự đăng chỉ kèm được ảnh. Bài có video hãy chọn "Nhắc tôi đăng".';
@@ -127,6 +127,7 @@ async function submit(): Promise<void> {
       <div class="rounded-2xl border border-slate-700 bg-slate-950 transition focus-within:border-blue-500">
         <textarea
           ref="textRef"
+          data-spin="many"
           v-model="draft.text"
           rows="6"
           placeholder="Nội dung bài đăng..."
@@ -151,7 +152,7 @@ async function submit(): Promise<void> {
           <PostExtrasBar
             v-model="draft.extras"
             :account-id="accountId"
-            :feeling-blocked="auto ? 'Tự đăng chưa gắn được cảm xúc. Chọn &quot;Nhắc tôi đăng&quot; thì TeleHub ghi lại để bạn tự chọn trên Facebook.' : ''"
+            :feeling-blocked="auto ? 'Tự đăng chưa gắn được cảm xúc. Chọn &quot;Nhắc tôi đăng&quot; thì SUPER SONAI ghi lại để bạn tự chọn trên Facebook.' : ''"
           />
           <span class="flex-1" />
           <FacebookEmojiButton @pick="addEmoji" />

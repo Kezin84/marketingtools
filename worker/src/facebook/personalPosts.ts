@@ -16,6 +16,7 @@ import {
   UnsureError,
   uploadPhoto,
 } from './personalWeb';
+import { expandSpin } from '../utils/spintax';
 
 /**
  * Đăng bài lên tường nick cá nhân. Facebook không có API cho việc này nên có hai cách:
@@ -172,7 +173,7 @@ export async function createPersonalPost(input: NewPersonalPost): Promise<Person
 
   const rec = getPersonalRecord(input.accountId);
   if (!rec) throw new Error('Không tìm thấy nick cá nhân này');
-  const text = input.text.trim();
+  const text = expandSpin(input.text).trim();
   if (!text && input.files.length === 0) throw new Error('Bài chưa có nội dung');
   if (text.length > MAX_TEXT) throw new Error('Nội dung quá dài');
   const videos = input.files.filter((f) => f.mimeType.startsWith('video/')).length;
@@ -228,7 +229,7 @@ export function deletePersonalPost(id: string): void {
 export function markPersonalPostDone(id: string): void {
   const post = load().find((p) => p.id === id);
   if (!post) throw new Error('Không tìm thấy bài này');
-  if (post.mode !== 'remind') throw new Error('Bài này do TeleHub tự đăng');
+  if (post.mode !== 'remind') throw new Error('Bài này do SUPER SONAI tự đăng');
   if (post.state !== 'done') finish(id, { state: 'done' });
 }
 

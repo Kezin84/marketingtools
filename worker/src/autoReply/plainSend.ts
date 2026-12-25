@@ -29,18 +29,19 @@ export const wait = (ms: number): Promise<void> => new Promise((resolve) => setT
 export const escapeHtml = (s: string): string =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
+export const decodeHtml = (s: string): string =>
+  s
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&quot;/g, '"')
+    .replace(/&#(\d+);/g, (_, n: string) => String.fromCodePoint(Math.min(Number(n), 0x10ffff)))
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
+
 /** Không có chữ đậm, nghiêng: bỏ hết thẻ, đường dẫn thì ghi ra cạnh chữ */
 export function htmlToPlain(html: string): string {
-  const decode = (s: string): string =>
-    s
-      .replace(/&nbsp;/g, ' ')
-      .replace(/&quot;/g, '"')
-      .replace(/&#(\d+);/g, (_, n: string) => String.fromCodePoint(Math.min(Number(n), 0x10ffff)))
-      .replace(/&lt;/g, '<')
-      .replace(/&gt;/g, '>')
-      .replace(/&amp;/g, '&');
   const strip = (s: string): string => s.replace(/<[^>]+>/g, '');
-  return decode(
+  return decodeHtml(
     strip(
       html
         .replace(/\r\n/g, '\n')

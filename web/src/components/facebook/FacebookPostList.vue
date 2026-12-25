@@ -175,6 +175,7 @@ const action =
 
       <form v-if="editing?.id === post.id" class="mt-3 space-y-2" @submit.prevent="saveEdit(post)">
         <textarea
+          data-spin="one"
           v-model="editing.text"
           rows="6"
           aria-label="Sửa nội dung bài đăng"
@@ -186,7 +187,7 @@ const action =
           class="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-base text-slate-100 lg:text-sm"
         />
         <p v-else class="text-xs text-slate-400">
-          Facebook chỉ cho sửa bài đã đăng từ TeleHub.
+          Facebook chỉ cho sửa bài đã đăng từ SUPER SONAI.
         </p>
         <div class="flex gap-2">
           <button

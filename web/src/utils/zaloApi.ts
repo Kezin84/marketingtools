@@ -54,6 +54,162 @@ export const zaloApi = {
     callWorker<AutoReplySettingsDoc>('zalo/auto-reply/settings', { settings }),
 };
 
+export interface ZaloPerson {
+  uid: string;
+  name: string;
+  avatar: string;
+  /** sent = nick này đã gửi lời mời, incoming = người kia đã gửi lời mời cho nick này */
+  relation: 'self' | 'friend' | 'sent' | 'incoming' | 'none';
+}
+type Relation = Pick<ZaloPerson, 'relation'>;
+
+export interface ZaloFriendItem {
+  id: string;
+  phone: string;
+  name: string;
+  /** already = đã là bạn bè hoặc đã gửi lời mời từ trước */
+  state: 'waiting' | 'sending' | 'sent' | 'friend' | 'already' | 'failed';
+  error: string;
+  /** Gửi lại có thể được */
+  retry: boolean;
+  at: number;
+}
+
+/** Hàng chờ gửi lời mời của một nick, chạy trên worker */
+export interface ZaloFriendQueue {
+  account: string;
+  minMinutes: number;
+  maxMinutes: number;
+  paused: boolean;
+  /** Vì sao tự dừng, rỗng = người dùng tự bấm */
+  pauseReason: string;
+  nextAt: number;
+  /** Nick chưa nối được tới Zalo, hàng chờ đứng yên */
+  offline: string;
+  items: ZaloFriendItem[];
+}
+
+export const zaloFriendApi = {
+  find: (id: string, phone: string) =>
+    callWorker<ZaloPerson>('zalo/friend/find', { id, phone }, 100_000),
+  add: (id: string, uid: string, message: string) =>
+    callWorker<Relation>('zalo/friend/add', { id, uid, message }, 100_000),
+  accept: (id: string, uid: string) =>
+    callWorker<Relation>('zalo/friend/accept', { id, uid }, 100_000),
+  queues: () => callWorker<ZaloFriendQueue[]>('zalo/friend/queue'),
+  addBatch: (
+    id: string,
+    input: { phones: string[]; message: string; minMinutes: number; maxMinutes: number }
+  ) => callWorker<ZaloFriendQueue[]>('zalo/friend/queue/add', { id, ...input }),
+  control: (id: string, action: 'pause' | 'resume' | 'retry' | 'clear') =>
+    callWorker<ZaloFriendQueue[]>('zalo/friend/queue/control', { id, action }),
+  /** Bỏ các số chưa gửi, không truyền mã nào = bỏ hết */
+  drop: (id: string, items: string[] = []) =>
+    callWorker<ZaloFriendQueue[]>('zalo/friend/queue/drop', { id, items }),
+};
+
+export interface ZaloGroup {
+  /** g + mã nhóm */
+  chat: string;
+  name: string;
+  avatar: string;
+  total: number;
+  /** Nick này là trưởng hoặc phó nhóm */
+  admin: boolean;
+  /** Trưởng nhóm không cho thành viên xem danh sách */
+  locked: boolean;
+}
+export interface ZaloGroupMember {
+  uid: string;
+  /** Rỗng = chưa đọc được tên */
+  name: string;
+  avatar: string;
+  role: 'owner' | 'deputy' | 'member';
+  friend: boolean;
+}
+export const zaloGroupApi = {
+  list: (id: string) => callWorker<ZaloGroup[]>(`zalo/groups?${qs({ id })}`, undefined, 120_000),
+  members: (id: string, chat: string) =>
+    callWorker<{ group: ZaloGroup; members: ZaloGroupMember[] }>(
+      `zalo/groups/members?${qs({ id, chat })}`,
+      undefined,
+      240_000
+    ),
+};
+
+/** Bài đăng hoặc tin chia sẻ vào nhiều nhóm, worker tự canh giờ và giãn cách */
+export type ZaloRepeat =
+  | { kind: 'none' }
+  /** 0 = Chủ nhật … 6 = Thứ bảy */
+  | { kind: 'days'; days: number[] }
+  | { kind: 'hours'; hours: number };
+export interface ZaloPostGroup {
+  account: string;
+  /** g + mã nhóm */
+  chat: string;
+  name: string;
+}
+export interface ZaloPostTarget extends ZaloPostGroup {
+  state: 'waiting' | 'sending' | 'sent' | 'failed';
+  error: string;
+  at: number;
+}
+export interface ZaloPost {
+  id: string;
+  kind: 'post' | 'share';
+  html: string;
+  files: UploadedFile[];
+  minSec: number;
+  maxSec: number;
+  repeat: ZaloRepeat;
+  /** waiting = chờ tới giờ hẹn */
+  state: 'waiting' | 'running' | 'paused' | 'done';
+  /** Vì sao tự dừng, rỗng = người dùng tự bấm */
+  reason: string;
+  /** Đang gửi dở một lượt */
+  inRound: boolean;
+  startAt: number;
+  createdAt: number;
+  finishedAt: number;
+  rounds: number;
+  accounts: string[];
+  /** Nick đang mất kết nối, kèm lý do */
+  offline: Record<string, string>;
+  /** Lúc gửi nhóm kế tiếp, 0 = đang gửi hoặc không chạy */
+  nextAt: number;
+  /** Tên vài nhóm đầu */
+  names: string[];
+  count: { total: number; waiting: number; sent: number; failed: number };
+}
+export type ZaloPostDetail = ZaloPost & { targets: ZaloPostTarget[] };
+export interface NewZaloPost {
+  /** Có = sửa bài đang chờ */
+  post?: string;
+  kind: 'post' | 'share';
+  html: string;
+  files: UploadedFile[];
+  targets: ZaloPostGroup[];
+  minSec: number;
+  maxSec: number;
+  /** 0 = gửi ngay */
+  startAt: number;
+  repeat: ZaloRepeat;
+  /** Chia sẻ: lấy ảnh, video, tệp của tin này */
+  from?: { id: string; chat: string; message: string };
+}
+export const zaloPostApi = {
+  list: () => callWorker<ZaloPost[]>('zalo/posts'),
+  one: (post: string) => callWorker<ZaloPostDetail>(`zalo/posts/one?${qs({ post })}`),
+  save: ({ from, ...post }: NewZaloPost) =>
+    callWorker<ZaloPost>(
+      'zalo/posts/save',
+      { ...post, ...(from ? { from: { ...from, ...keyOf(from.id) } } : {}) },
+      120_000
+    ),
+  control: (post: string, action: 'pause' | 'resume' | 'now' | 'retry' | 'delete') =>
+    callWorker<ZaloPost[]>('zalo/posts/control', { post, action }),
+};
+
 export interface ZaloContact {
   /** u… = một người, g… = nhóm */
   chat: string;
@@ -65,7 +221,7 @@ export interface ZaloFlagPatch {
   pinned?: boolean;
   hidden?: boolean;
   blocked?: boolean;
-  /** Đánh dấu chưa đọc, chỉ có trên TeleHub */
+  /** Đánh dấu chưa đọc, chỉ có trên SUPER SONAI */
   unread?: true;
   mute?: '1h' | '4h' | '8am' | 'forever' | 'off';
 }
@@ -137,7 +293,7 @@ export const zaloChatApi = {
     callWorker<null>('zalo/chat/delete-chat', { id, chat, ...keyOf(id) }, 100_000),
   flag: (id: string, chat: string, patch: ZaloFlagPatch) =>
     callWorker<null>('zalo/chat/flag', { id, chat, ...patch, ...keyOf(id) }, 100_000),
-  /** seen = báo "Đã xem" cho người kia, không thì chỉ xóa số chưa đọc trên TeleHub */
+  /** seen = báo "Đã xem" cho người kia, không thì chỉ xóa số chưa đọc trên SUPER SONAI */
   read: (id: string, chat: string, seen: boolean) =>
     callWorker<null>('zalo/chat/read', { id, chat, seen, ...keyOf(id) }),
 };

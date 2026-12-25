@@ -197,7 +197,7 @@ async function saveClip() {
       </span>
     </div>
     <p class="leading-relaxed text-slate-400">
-      Chạm vào tên chuông để chọn và nghe, bấm nút tròn để chỉ nghe thử. Chuông phát khi TeleHub đang mở; khi đóng app hoặc khoá màn hình, máy dùng âm thông báo của hệ thống.
+      Chạm vào tên chuông để chọn và nghe, bấm nút tròn để chỉ nghe thử. Chuông phát khi SUPER SONAI đang mở; khi đóng app hoặc khoá màn hình, máy dùng âm thông báo của hệ thống.
     </p>
 
     <div

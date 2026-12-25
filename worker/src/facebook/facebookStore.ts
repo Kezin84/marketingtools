@@ -10,7 +10,7 @@ export interface FacebookPage {
   enabled: boolean;
 }
 
-/** Đánh dấu riêng của TeleHub cho từng cuộc trò chuyện, Facebook không biết tới. */
+/** Đánh dấu riêng của SUPER SONAI cho từng cuộc trò chuyện, Facebook không biết tới. */
 export interface FacebookFlags {
   pageId: string;
   pinned?: boolean;
@@ -42,7 +42,7 @@ export interface FacebookState {
   needsReconnect: boolean;
   pages: FacebookPage[];
   flags: Record<string, FacebookFlags>;
-  /** Tin nhắn Trang đã xóa khỏi TeleHub (mã rút gọn), trên Facebook vẫn còn */
+  /** Tin nhắn Trang đã xóa khỏi SUPER SONAI (mã rút gọn), trên Facebook vẫn còn */
   hiddenMessages?: string[];
   /** Quyền nick đã cho app, chưa có = chưa hỏi Facebook */
   scopes?: string[];

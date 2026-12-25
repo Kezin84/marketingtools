@@ -16,13 +16,15 @@ import {
   GalleryVerticalEnd,
   PenSquare,
   Radar,
+  ScanSearch,
   Send,
   Settings,
   Share2,
+  SlidersHorizontal,
   Sparkles,
+  UserPlus,
   UserRound,
   Users,
-  Wifi,
   WifiOff,
   Workflow,
 } from 'lucide-vue-next';
@@ -110,6 +112,13 @@ const facebookSections = computed<NavSection[]>(() => [
         badgeTone: 'alert',
       },
       {
+        to: '/facebook/outreach',
+        label: 'Chào khách',
+        icon: Send,
+        badge: null,
+        badgeTone: 'muted',
+      },
+      {
         to: '/facebook/auto-reply',
         label: 'Tự động trả lời',
         icon: MessageSquareHeart,
@@ -122,6 +131,13 @@ const facebookSections = computed<NavSection[]>(() => [
         icon: Bot,
         badge: aiReply.draftCount('facebook') || null,
         badgeTone: 'alert',
+      },
+      {
+        to: '/facebook/ai-settings',
+        label: 'Cài đặt AI',
+        icon: SlidersHorizontal,
+        badge: null,
+        badgeTone: 'muted',
       },
       {
         to: '/facebook/posts',
@@ -181,6 +197,34 @@ const zaloSections = computed<NavSection[]>(() => [
         badgeTone: 'alert',
       },
       {
+        to: '/zalo/posts',
+        label: 'Soạn & Đăng bài',
+        icon: PenSquare,
+        badge: null,
+        badgeTone: 'muted',
+      },
+      {
+        to: '/zalo/friends',
+        label: 'Kết bạn',
+        icon: UserPlus,
+        badge: null,
+        badgeTone: 'muted',
+      },
+      {
+        to: '/zalo/groups',
+        label: 'Quét nhóm',
+        icon: ScanSearch,
+        badge: null,
+        badgeTone: 'muted',
+      },
+      {
+        to: '/zalo/outreach',
+        label: 'Chào khách',
+        icon: Send,
+        badge: null,
+        badgeTone: 'muted',
+      },
+      {
         to: '/zalo/auto-reply',
         label: 'Tự động trả lời',
         icon: MessageSquareHeart,
@@ -193,6 +237,13 @@ const zaloSections = computed<NavSection[]>(() => [
         icon: Bot,
         badge: aiReply.draftCount('zalo') || null,
         badgeTone: 'alert',
+      },
+      {
+        to: '/zalo/ai-settings',
+        label: 'Cài đặt AI',
+        icon: SlidersHorizontal,
+        badge: null,
+        badgeTone: 'muted',
       },
       {
         to: '/zalo',
@@ -211,7 +262,9 @@ const navSections = computed<NavSection[]>(() => {
 });
 
 function isActive(to: string): boolean {
-  return to === '/facebook' || to === '/zalo' ? route.path === to : route.path.startsWith(to);
+  if (route.path === to) return true;
+  // Có dấu / để /zalo/ai không sáng theo /zalo/ai-settings
+  return to !== '/facebook' && to !== '/zalo' && route.path.startsWith(`${to}/`);
 }
 
 const telegramSections = computed<NavSection[]>(() => [
@@ -260,6 +313,13 @@ const telegramSections = computed<NavSection[]>(() => [
         icon: Bot,
         badge: aiReply.draftCount('telegram') || null,
         badgeTone: 'alert',
+      },
+      {
+        to: '/ai-settings',
+        label: 'Cài đặt AI',
+        icon: SlidersHorizontal,
+        badge: null,
+        badgeTone: 'muted',
       },
     ],
   },
@@ -339,6 +399,22 @@ function badgeClasses(tone?: NavItem['badgeTone'], collapsed = false): string {
   return `bg-red-500 text-white shadow-sm shadow-red-500/30${ring}`;
 }
 
+const workerTrouble = computed(() => {
+  if (accountsStore.firestoreQuotaExceeded) {
+    return {
+      text: 'Hết Quota Firebase',
+      hint: 'Firebase Firestore đã hết hạn mức miễn phí ngày (RESOURCE_EXHAUSTED). Nâng cấp Blaze hoặc đợi 15:00 giờ VN để reset.',
+      cls: 'text-rose-300',
+    };
+  }
+  if (!accountsStore.workerChecked || accountsStore.isWorkerOnline) return null;
+  return {
+    text: 'Worker không chạy',
+    hint: 'Không liên lạc được với worker trên điện thoại',
+    cls: 'text-amber-300',
+  };
+});
+
 async function handleSignOut() {
   await authStore.logout();
   await router.push('/login');
@@ -359,16 +435,16 @@ async function handleSignOut() {
       <div class="flex min-w-0 items-center gap-2.5">
         <div
           class="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white shadow-lg shadow-sky-500/20 ring-1 ring-white/15"
-          title="TeleHub — Multi-Account Console"
+          title="SUPER SONAI — Multi-Account Console"
         >
           <img
-            src="/icon-192.png?v=2"
-            alt="TeleHub"
+            src="/icon-192.png?v=3"
+            alt="SUPER SONAI"
             class="h-full w-full object-cover"
           />
         </div>
         <div v-if="!layoutStore.navCollapsed" class="min-w-0">
-          <h1 class="truncate text-sm font-bold tracking-tight text-white">TeleHub</h1>
+          <h1 class="truncate text-sm font-bold tracking-tight text-white">SUPER SONAI</h1>
           <p class="truncate text-[11px] text-slate-400">Multi-Account Console</p>
         </div>
       </div>
@@ -384,57 +460,21 @@ async function handleSignOut() {
       </button>
     </div>
 
-    <!-- Worker Live Status -->
-    <div :class="layoutStore.navCollapsed ? 'px-2 pt-3' : 'px-3 pt-3'">
-      <div
-        class="flex items-center rounded-xl border text-xs"
-        :class="[
-          layoutStore.navCollapsed
-            ? 'flex-col justify-center gap-1 px-1 py-2'
-            : 'justify-between gap-2 px-2.5 py-2',
-          accountsStore.firestoreQuotaExceeded
-            ? 'border-rose-500/40 bg-rose-500/10 text-rose-300'
-            : accountsStore.isWorkerOnline
-              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-              : 'border-amber-500/30 bg-amber-500/10 text-amber-300',
-        ]"
-        :title="
-          accountsStore.firestoreQuotaExceeded
-            ? 'Firebase Firestore đã hết hạn mức miễn phí ngày (RESOURCE_EXHAUSTED). Nâng cấp Blaze hoặc đợi 15:00 giờ VN để reset.'
-            : `${accountsStore.isWorkerOnline ? 'Worker Online' : 'Worker Offline'} · ${accountsStore.onlineAccounts.length}/${accountsStore.accounts.length} acc`
-        "
-      >
-        <div class="flex min-w-0 items-center gap-2">
-          <Wifi
-            v-if="accountsStore.isWorkerOnline && !accountsStore.firestoreQuotaExceeded"
-            class="h-4 w-4 shrink-0"
-          />
-          <WifiOff v-else class="h-4 w-4 shrink-0" />
-          <span v-if="!layoutStore.navCollapsed" class="truncate font-medium">
-            {{
-              accountsStore.firestoreQuotaExceeded
-                ? 'Hết Quota Firebase'
-                : accountsStore.isWorkerOnline
-                  ? 'Worker Online'
-                  : 'Worker Offline'
-            }}
-          </span>
-        </div>
-        <span
-          class="shrink-0 rounded-md bg-slate-950/50 font-semibold"
-          :class="layoutStore.navCollapsed ? 'px-1.5 py-0.5 text-[10px]' : 'px-1.5 py-0.5 text-[11px]'"
-        >
-          {{
-            layoutStore.navCollapsed
-              ? `${accountsStore.onlineAccounts.length}/${accountsStore.accounts.length}`
-              : `${accountsStore.onlineAccounts.length}/${accountsStore.accounts.length} acc`
-          }}
-        </span>
-      </div>
-    </div>
-
     <div :class="layoutStore.navCollapsed ? 'px-2 pt-2.5' : 'px-3 pt-2.5'">
       <PlatformTabs :collapsed="layoutStore.navCollapsed" />
+      <!-- Chỉ hiện khi có chuyện -->
+      <p
+        v-if="workerTrouble"
+        role="status"
+        :title="workerTrouble.hint"
+        class="mt-1.5 flex items-center justify-center gap-1.5 text-[11px] font-medium"
+        :class="workerTrouble.cls"
+      >
+        <WifiOff class="h-3.5 w-3.5 shrink-0" />
+        <span :class="layoutStore.navCollapsed ? 'sr-only' : 'truncate'">{{
+          workerTrouble.text
+        }}</span>
+      </p>
     </div>
 
     <!-- Navigation -->

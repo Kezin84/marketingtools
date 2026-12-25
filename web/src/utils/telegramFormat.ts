@@ -1,3 +1,4 @@
+import { longestSpin } from '@/utils/spintax';
 import { replaceEmojisWithAppleImg } from '@/utils/appleEmoji';
 
 const ALLOWED_TAGS = new Set([
@@ -374,6 +375,10 @@ function serializeInlineNode(node: Node, isLastChild: boolean): string {
 
   return inner;
 }
+
+/** Số ký tự người nhận thấy, nội dung có {câu 1|câu 2} thì tính câu dài nhất */
+export const sentLength = (html: string): number =>
+  extractPlainText(longestSpin(html, true)).length;
 
 export function extractPlainText(html: string): string {
   if (!html) return '';

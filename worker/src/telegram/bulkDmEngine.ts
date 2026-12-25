@@ -26,6 +26,7 @@ import {
   sendTelegramPost,
   type TelegramSendError,
 } from './messageSender';
+import { expandSpin } from '../utils/spintax';
 
 interface BulkDmDiskData {
   campaigns: BulkDmCampaignDoc[];
@@ -1227,7 +1228,7 @@ export function normalizeUsernameString(raw: string): string | null {
 /**
  * HTML-safe personalization & spin-text:
  * Preserves all Telegram HTML tags (<b>, <i>, <a href="...">, <tg-spoiler>, <blockquote>, etc.)
- * while replacing {ten}, {ho_ten}, {ten_ngan}, {username} and {A|B|C} inside text nodes only.
+ * while replacing {ten}, {ho_ten}, {ten_ngan}, {username} inside text nodes only.
  */
 function personalizeTelegramHtml(
   html: string,
@@ -1237,22 +1238,14 @@ function personalizeTelegramHtml(
   const safeFirst = escapeHtmlText(vars.firstName || vars.fullName || 'bạn');
   const safeUser = escapeHtmlText(vars.username ? `@${vars.username.replace(/^@+/, '')}` : '');
 
-  const parts = String(html || '').split(/(<[^>]+>)/g);
+  // Chọn câu trước, để tên khách có dấu ngoặc hay dấu | cũng không bị hiểu nhầm
+  const parts = expandSpin(html, { html: true }).split(/(<[^>]+>)/g);
   return parts
     .map((part, idx) => {
       // Odd segments are HTML tags -> leave completely intact
       if (idx % 2 === 1) return part;
 
-      const withSpin = part.replace(/\{([^{}|]+\|[^{}]+)\}/g, (_match, group: string) => {
-        const options = group
-          .split('|')
-          .map((o) => o.trim())
-          .filter(Boolean);
-        if (options.length === 0) return '';
-        return options[Math.floor(Math.random() * options.length)];
-      });
-
-      return withSpin
+      return part
         .replace(/\{ten\}/gi, safeFull)
         .replace(/\{ho_ten\}/gi, safeFull)
         .replace(/\{ten_ngan\}/gi, safeFirst)

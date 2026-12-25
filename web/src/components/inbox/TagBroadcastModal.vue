@@ -21,6 +21,7 @@ import { useCrmStore } from '@/stores/crm';
 import { useInboxStore } from '@/stores/inbox';
 import { useToastStore } from '@/stores/toast';
 import type { CrmCustomerDoc, MediaAttachment, QuickReplyDoc } from '@/types';
+import { expandSpin } from '@/utils/spintax';
 import { dispatchWorkerCommand } from '@/utils/commands';
 import { extractPlainText } from '@/utils/telegramFormat';
 
@@ -162,17 +163,10 @@ function uploadThumb(att: MediaAttachment): string {
 /** Resolve {A|B|C} spin-text and {ten} personalization safely per recipient */
 function personalizeAndSpin(raw: string, customerName: string): string {
   const firstName = customerName.trim().split(/\s+/)[0] || customerName || 'anh/chị';
-  const withVars = raw
+  return expandSpin(raw)
     .replace(/\{ten\}/gi, customerName || 'anh/chị')
     .replace(/\{ho_ten\}/gi, customerName || 'anh/chị')
     .replace(/\{ten_ngan\}/gi, firstName);
-
-  // Spin-text: {Chào bạn|Hello|Xin chào}
-  return withVars.replace(/\{([^{}|]+\|[^{}]+)\}/g, (_match, group: string) => {
-    const parts = group.split('|').map((s) => s.trim()).filter(Boolean);
-    if (parts.length === 0) return '';
-    return parts[Math.floor(Math.random() * parts.length)];
-  });
 }
 
 function escapeHtml(text: string): string {
@@ -511,6 +505,7 @@ async function handleStartBroadcast() {
               </span>
             </div>
             <textarea
+              data-spin="many"
               v-model="messageText"
               :disabled="sending"
               rows="4"

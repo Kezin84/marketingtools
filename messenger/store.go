@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS messages (
 	media TEXT NOT NULL DEFAULT '', mime TEXT NOT NULL DEFAULT '', filename TEXT NOT NULL DEFAULT '',
 	size INTEGER NOT NULL DEFAULT 0, width INTEGER NOT NULL DEFAULT 0, height INTEGER NOT NULL DEFAULT 0,
 	reply_to TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '',
-	edited INTEGER NOT NULL DEFAULT 0, deleted INTEGER NOT NULL DEFAULT 0
+	edited INTEGER NOT NULL DEFAULT 0, deleted INTEGER NOT NULL DEFAULT 0, forwarded INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS messages_room_ts ON messages (room, ts);
 CREATE TABLE IF NOT EXISTS reactions (
@@ -55,6 +55,7 @@ type message struct {
 	Error     string     `json:"error,omitempty"`
 	Edited    bool       `json:"edited,omitempty"`
 	Deleted   bool       `json:"deleted,omitempty"`
+	Forwarded bool       `json:"forwarded,omitempty"`
 	Reactions []reaction `json:"reactions,omitempty"`
 }
 
@@ -84,6 +85,12 @@ func openStore(path string) (*store, error) {
 	if _, err = db.Exec(schema); err != nil {
 		return nil, err
 	}
+	// Hộp thư của bản cũ chưa có cột này
+	if _, err = db.Exec(`SELECT forwarded FROM messages LIMIT 0`); err != nil {
+		if _, err = db.Exec(`ALTER TABLE messages ADD COLUMN forwarded INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return nil, err
+		}
+	}
 	// Tin đang gửi dở khi tắt máy: không biết đã tới Facebook chưa, không tự gửi lại
 	_, err = db.Exec(`UPDATE messages SET status='failed', error='Worker tắt giữa chừng, chưa rõ tin đã gửi hay chưa' WHERE status='sending'`)
 	return &store{db}, err
@@ -95,9 +102,9 @@ func (s *store) exec(query string, args ...any) error {
 }
 
 func (s *store) putMessage(m *message) error {
-	return s.exec(`INSERT INTO messages (id,room,ts,sender,mine,kind,body,media,mime,filename,size,width,height,reply_to,status)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (id) DO NOTHING`,
-		m.ID, m.Room, m.TS, m.Sender, m.Mine, m.Kind, m.Body, m.Media, m.Mime, m.FileName, m.Size, m.Width, m.Height, m.ReplyTo, m.Status)
+	return s.exec(`INSERT INTO messages (id,room,ts,sender,mine,kind,body,media,mime,filename,size,width,height,reply_to,status,forwarded)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (id) DO NOTHING`,
+		m.ID, m.Room, m.TS, m.Sender, m.Mine, m.Kind, m.Body, m.Media, m.Mime, m.FileName, m.Size, m.Width, m.Height, m.ReplyTo, m.Status, m.Forwarded)
 }
 
 func (s *store) roomOf(id string) (room string) {
@@ -106,12 +113,12 @@ func (s *store) roomOf(id string) (room string) {
 }
 
 const messageCols = `m.id, m.room, m.ts, m.sender, COALESCE(p.name,''), m.mine, m.kind, m.body, m.media, m.mime, m.filename,
-	m.size, m.width, m.height, m.reply_to, m.status, m.error, m.edited, m.deleted`
+	m.size, m.width, m.height, m.reply_to, m.status, m.error, m.edited, m.deleted, m.forwarded`
 
 func scanMessage(row interface{ Scan(...any) error }) (*message, error) {
 	var m message
 	err := row.Scan(&m.ID, &m.Room, &m.TS, &m.Sender, &m.Name, &m.Mine, &m.Kind, &m.Body, &m.Media, &m.Mime, &m.FileName,
-		&m.Size, &m.Width, &m.Height, &m.ReplyTo, &m.Status, &m.Error, &m.Edited, &m.Deleted)
+		&m.Size, &m.Width, &m.Height, &m.ReplyTo, &m.Status, &m.Error, &m.Edited, &m.Deleted, &m.Forwarded)
 	if err != nil {
 		return nil, err
 	}

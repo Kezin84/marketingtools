@@ -31,6 +31,7 @@ import (
 	"maunium.net/go/mautrix/bridgev2"
 	"maunium.net/go/mautrix/bridgev2/bridgeconfig"
 	"maunium.net/go/mautrix/bridgev2/commands"
+	"maunium.net/go/mautrix/bridgev2/provisionutil"
 	"maunium.net/go/mautrix/event"
 	"maunium.net/go/mautrix/id"
 	_ "modernc.org/sqlite"
@@ -276,6 +277,7 @@ type params struct {
 	Name    string            `json:"name"`
 	Mime    string            `json:"mime"`
 	Message string            `json:"message"`
+	User    string            `json:"user"`
 	Emoji   string            `json:"emoji"`
 	Media   string            `json:"media"`
 	Seen    bool              `json:"seen"`
@@ -307,6 +309,8 @@ func (a *app) handle(ctx context.Context, req *request) (result any, err error) 
 		return a.db.chats(time.Now().UnixMilli())
 	case "messages":
 		return a.db.messages(p.Chat, p.Before, p.BeforeI, min(max(p.Limit, 1), 100))
+	case "open":
+		return a.open(ctx, p.User)
 	case "send":
 		return a.send(ctx, &p)
 	case "react":
@@ -421,6 +425,32 @@ func (a *app) doPIN(ctx context.Context, pin string) (any, error) {
 func (a *app) queue(ctx context.Context, evt *event.Event) error {
 	res := a.br.QueueMatrixEvent(a.br.Log.WithContext(context.WithoutCancel(ctx)), evt)
 	return res.Error
+}
+
+// Mở cuộc trò chuyện riêng với một người theo UID, kể cả người chưa từng nhắn.
+func (a *app) open(ctx context.Context, user string) (any, error) {
+	if user == "" || strings.Trim(user, "0123456789") != "" {
+		return nil, errors.New("UID phải là dãy số")
+	}
+	if user == self {
+		return nil, errors.New("đây là chính nick này")
+	}
+	logins := a.br.GetAllCachedUserLogins()
+	if len(logins) == 0 {
+		return nil, bridgev2.ErrNotLoggedIn
+	}
+	res, err := provisionutil.ResolveIdentifier(ctx, logins[0], user, true)
+	if err != nil {
+		return nil, err
+	}
+	if res == nil || res.DMRoomID == "" {
+		return nil, errors.New("không mở được cuộc trò chuyện với người này")
+	}
+	name := res.Name
+	if res.Ghost != nil {
+		name = res.Ghost.Name // tên chỉ có sau khi phòng được tạo
+	}
+	return map[string]string{"chat": string(res.DMRoomID), "name": name}, nil
 }
 
 func (a *app) send(ctx context.Context, p *params) (any, error) {

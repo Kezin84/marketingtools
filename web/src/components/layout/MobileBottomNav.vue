@@ -17,10 +17,13 @@ import {
   PenSquare,
   Radar,
   Repeat,
+  ScanSearch,
   Send,
   Settings,
   Share2,
+  SlidersHorizontal,
   Sparkles,
+  UserPlus,
   UserRound,
   Users,
   Workflow,
@@ -91,9 +94,13 @@ const facebookNavItems = computed(() => [
 
 const zaloNavItems = computed(() => [
   { to: '/zalo/chat', label: 'Tin nhắn', icon: Inbox, badge: zaloChat.unreadCount },
+  { to: '/zalo/posts', label: 'Đăng', icon: PenSquare, badge: 0 },
+  { to: '/zalo/friends', label: 'Kết bạn', icon: UserPlus, badge: 0 },
+  { to: '/zalo/groups', label: 'Nhóm', icon: ScanSearch, badge: 0 },
+  { to: '/zalo/outreach', label: 'Chào', icon: Send, badge: 0 },
   { to: '/zalo/auto-reply', label: 'Tự rep', icon: MessageSquareHeart, badge: 0 },
-  { to: '/zalo/ai', label: 'Phản hồi AI', icon: Bot, badge: aiReply.draftCount('zalo') },
-  { to: '/zalo', label: 'Nick Zalo', icon: UserRound, badge: 0 },
+  { to: '/zalo/ai', label: 'AI', icon: Bot, badge: aiReply.draftCount('zalo') },
+  { to: '/zalo', label: 'Nick', icon: UserRound, badge: 0 },
 ]);
 
 type SwitcherContext = 'inbox' | 'outreach' | 'composer' | 'scheduler' | 'other';
@@ -219,12 +226,30 @@ const primaryNavItems = computed(() => [
 
 const facebookMoreItems = computed(() => [
   {
+    to: '/facebook/outreach',
+    label: 'Chào khách',
+    desc: 'Nhắn lời chào cho cả danh sách',
+    icon: Send,
+    badge: null,
+    badgeColor: '',
+    statusDot: '',
+  },
+  {
     to: '/facebook/ai',
     label: 'Phản hồi AI',
     desc: 'AI soạn hoặc tự trả lời khách',
     icon: Bot,
     badge: aiReply.draftCount('facebook') || null,
     badgeColor: 'bg-red-500 text-white',
+    statusDot: '',
+  },
+  {
+    to: '/facebook/ai-settings',
+    label: 'Cài đặt AI',
+    desc: 'Model, khóa API và số token còn lại',
+    icon: SlidersHorizontal,
+    badge: null,
+    badgeColor: '',
     statusDot: '',
   },
   {
@@ -283,6 +308,15 @@ const moreNavItems = computed(() => [
     icon: Bot,
     badge: aiReply.draftCount('telegram') || null,
     badgeColor: 'bg-red-500 text-white',
+    statusDot: '',
+  },
+  {
+    to: '/ai-settings',
+    label: 'Cài đặt AI',
+    desc: 'Model, khóa API và số token còn lại',
+    icon: SlidersHorizontal,
+    badge: null,
+    badgeColor: '',
     statusDot: '',
   },
   {
@@ -425,7 +459,7 @@ function getRowBadge(accountId: string): { value: number; colorClass: string } |
     <div class="px-2 pt-1.5">
       <PlatformTabs />
     </div>
-    <div v-if="onZalo" class="grid h-15 grid-cols-4 items-center px-1">
+    <div v-if="onZalo" class="grid h-15 grid-cols-8 items-center px-1">
       <RouterLink
         v-for="item in zaloNavItems"
         :key="item.to"

@@ -93,9 +93,11 @@ const ANSWERS: { value: AutoReplyAskAnswer; label: string; hint: string }[] = [
         <label v-if="rule.askDefault !== 'check'" class="block">
           <span class="mb-1 block text-[11px] text-slate-400">Câu trả lời khi khách hỏi còn hàng không</span>
           <textarea
+            data-spin="many"
             v-model="rule.askReplies[rule.askDefault]"
             rows="3"
-            maxlength="500"
+            data-spin-max="500"
+            maxlength="3000"
             class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-amber-500"
           />
         </label>
@@ -104,9 +106,11 @@ const ANSWERS: { value: AutoReplyAskAnswer; label: string; hint: string }[] = [
             {{ rule.askDefault === 'check' ? 'Câu báo chờ' : 'Câu báo chờ, dùng khi khách hỏi giá hoặc hỏi chuyện khác' }}
           </span>
           <textarea
+            data-spin="many"
             v-model="rule.askReplies.check"
             rows="3"
-            maxlength="500"
+            data-spin-max="500"
+            maxlength="3000"
             class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-amber-500"
           />
         </label>

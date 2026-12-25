@@ -1,3 +1,5 @@
+import { expandSpin } from '@/utils/spintax';
+
 export interface ParsedTargetEntry {
   rawInput: string;
   username: string;
@@ -285,19 +287,12 @@ export function personalizeHtmlPreview(
     ? `@${vars.username.replace(/^@+/, '')}`
     : '@minhanh_demo';
 
-  const parts = String(html || '').split(/(<[^>]+>)/g);
+  const spun = expandSpin(html, { html: true, pick: (options) => pickIndex % options.length });
+  const parts = spun.split(/(<[^>]+>)/g);
   return parts
     .map((part, idx) => {
       if (idx % 2 === 1) return part;
-      const withSpin = part.replace(/\{([^{}|]+\|[^{}]+)\}/g, (_m, group: string) => {
-        const opts = group
-          .split('|')
-          .map((o) => o.trim())
-          .filter(Boolean);
-        if (opts.length === 0) return '';
-        return opts[pickIndex % opts.length];
-      });
-      return withSpin
+      return part
         .replace(/\{ten\}/gi, fullName)
         .replace(/\{ho_ten\}/gi, fullName)
         .replace(/\{ten_ngan\}/gi, firstName)

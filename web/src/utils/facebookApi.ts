@@ -38,7 +38,7 @@ export interface FacebookConversation {
   lastCustomerAt?: number;
 }
 
-/** Đánh dấu riêng của TeleHub, lưu trên worker nên PC và điện thoại thấy giống nhau. */
+/** Đánh dấu riêng của SUPER SONAI, lưu trên worker nên PC và điện thoại thấy giống nhau. */
 export interface FacebookFlags {
   pinned?: boolean;
   archived?: boolean;
@@ -374,7 +374,7 @@ export const facebookApi = {
     customerId: string,
     file: { filename: string; mimeType: string; name: string }
   ) => call<{ messageId: string }>('send-attachment', { pageId, customerId, ...file }, 120_000),
-  /** Chỉ ẩn khỏi TeleHub, trên Facebook vẫn còn */
+  /** Chỉ ẩn khỏi SUPER SONAI, trên Facebook vẫn còn */
   hideMessage: (pageId: string, messageId: string) =>
     call<null>('messages/hide', { pageId, messageId }),
   react: (pageId: string, customerId: string, messageId: string, reaction: string) =>

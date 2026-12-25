@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { Loader2, NotebookPen, X } from 'lucide-vue-next';
 import AiNickAvatar from '@/components/ai/AiNickAvatar.vue';
 import { useAiReplyStore } from '@/stores/aiReply';
@@ -15,8 +15,8 @@ import {
   type AiPlatform,
 } from '@/utils/aiApi';
 
-/** Chọn nick nào dùng AI và dùng kiểu nào. */
-const props = defineProps<{ group: AiGroup | 'all' }>();
+/** Nick nào dùng AI và dùng kiểu nào. account rỗng = mọi nick của nền tảng */
+const props = defineProps<{ group: AiGroup; account: string }>();
 
 const MODES: Array<{ id: AiMode; label: string; on: string }> = [
   { id: 'off', label: 'Tắt', on: 'bg-slate-700 text-white' },
@@ -33,7 +33,9 @@ const noteFor = ref('');
 const note = ref('');
 
 const shown = computed(() =>
-  ai.state.accounts.filter((a) => props.group === 'all' || aiGroupOf(a.platform) === props.group)
+  ai.state.accounts.filter((a) =>
+    props.account ? a.key === props.account : aiGroupOf(a.platform) === props.group
+  )
 );
 const sections = computed(() =>
   (Object.keys(AI_PLATFORM_LABEL) as AiPlatform[])
@@ -51,7 +53,21 @@ const allPicked = computed(
   () => shown.value.length > 0 && selected.value.length === shown.value.length
 );
 const muted = computed(() =>
-  ai.state.muted.filter((m) => props.group === 'all' || aiGroupOf(m.platform) === props.group)
+  ai.state.muted.filter((m) =>
+    props.account
+      ? `${m.platform}:${m.account}` === props.account
+      : aiGroupOf(m.platform) === props.group
+  )
+);
+
+// Xem riêng một nick thì mở sẵn lời dặn của nó
+watch(
+  () => props.account,
+  (key) => {
+    noteFor.value = key;
+    note.value = shown.value[0]?.note || '';
+  },
+  { immediate: true }
 );
 
 function toggleAll(): void {
@@ -96,7 +112,7 @@ async function saveNote(): Promise<void> {
   saving.value = true;
   try {
     await ai.act(() => aiApi.setAccounts([noteFor.value], { note: note.value }));
-    noteFor.value = '';
+    noteFor.value = props.account;
     toast.success('Đã lưu');
   } catch (err) {
     toast.error((err as Error).message);
@@ -155,7 +171,10 @@ async function unmute(m: (typeof muted.value)[number]): Promise<void> {
     </div>
 
     <section v-for="s in sections" :key="s.platform">
-      <h2 class="mb-2 text-xs font-bold tracking-wide text-slate-400 uppercase">
+      <h2
+        v-if="sections.length > 1"
+        class="mb-2 text-xs font-bold tracking-wide text-slate-400 uppercase"
+      >
         {{ AI_PLATFORM_LABEL[s.platform] }}
       </h2>
       <ul
@@ -245,7 +264,7 @@ async function unmute(m: (typeof muted.value)[number]): Promise<void> {
     >
       Chưa có nick nào ở đây.
     </p>
-    <p v-if="group === 'facebook' || group === 'all'" class="text-xs text-slate-500">
+    <p v-if="group === 'facebook' && !account" class="text-xs text-slate-500">
       Nick Facebook cá nhân phải bật tin nhắn trong Hộp thư Facebook trước thì mới hiện ở đây.
     </p>
 

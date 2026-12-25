@@ -7,7 +7,8 @@ import { useZaloStore } from '@/stores/zalo';
 import { useChatPlatform, type ChatPlatformId } from '@/utils/chatPlatform';
 import { messengerPreview } from '@/utils/messengerApi';
 import type { PersonalChatRow } from '@/utils/personalChat';
-import { formatShortTime } from '@/utils/time';
+import { timeAgo } from '@/utils/clock';
+import { formatDateTimeVN } from '@/utils/time';
 
 const props = withDefaults(
   defineProps<{
@@ -85,7 +86,7 @@ onBeforeUnmount(cancelPress);
   >
     <button
       type="button"
-      class="flex min-w-0 flex-1 items-start gap-3 px-3.5 py-3 text-left"
+      class="flex min-w-0 flex-1 cursor-pointer items-start gap-3 px-3.5 py-3 text-left"
       @click="messenger.select({ account: row.account, chat: row.id })"
     >
       <span class="relative shrink-0">
@@ -130,7 +131,8 @@ onBeforeUnmount(cancelPress);
           <span
             class="shrink-0 text-[10px] text-slate-400"
             :class="row.unread ? 'transition lg:group-has-[:focus-visible]:opacity-0 lg:group-hover:opacity-0' : ''"
-            >{{ formatShortTime(row.last.ts) }}</span>
+            :title="formatDateTimeVN(row.last.ts)"
+            >{{ timeAgo(row.last.ts) }}</span>
         </span>
         <span
           v-if="!hideNick"
@@ -163,7 +165,7 @@ onBeforeUnmount(cancelPress);
     <button
       v-if="row.unread"
       type="button"
-      class="mr-1 flex h-9 w-8 shrink-0 items-center justify-center rounded-lg text-emerald-300 transition hover:bg-slate-700 lg:absolute lg:top-2 lg:right-1.5 lg:mr-0 lg:h-6 lg:w-7 lg:bg-slate-800 lg:opacity-0 lg:group-has-[:focus-visible]:opacity-100 lg:group-hover:opacity-100"
+      class="mr-1 flex h-9 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-emerald-300 transition hover:bg-slate-700 lg:absolute lg:top-2 lg:right-1.5 lg:mr-0 lg:h-6 lg:w-7 lg:bg-slate-800 lg:opacity-0 lg:group-has-[:focus-visible]:opacity-100 lg:group-hover:opacity-100"
       title="Đánh dấu đã xem, người nhắn không biết"
       :aria-label="`Đánh dấu đã xem ${row.name}`"
       @click="messenger.clearUnread(row)"

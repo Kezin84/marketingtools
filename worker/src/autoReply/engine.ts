@@ -30,6 +30,7 @@ import type {
   AutoReplyRuleConfig,
   AutoReplySettingsDoc,
 } from '../types';
+import { expandSpin } from '../utils/spintax';
 
 /**
  * Phần tự động trả lời dùng chung cho Telegram và Facebook: khi nào chào, trả lời gì, nhắc ai, hỏi lại lúc nào.
@@ -588,7 +589,7 @@ function readQuestion(rule: AutoReplyRuleConfig, msg: IncomingDm): CustomerQuest
 function renderParts(parts: ReplyPart[], target: AutoReplyTarget): ReplyPart[] {
   const vars = { peerName: target.peerName, accountNick: target.accountNick };
   return parts.map((p) => ({
-    html: applyAutoReplyVariables(p.html, vars),
+    html: applyAutoReplyVariables(expandSpin(p.html, { html: true }), vars),
     attachments: [...p.attachments],
   }));
 }
@@ -775,7 +776,7 @@ export function createAutoReplyEngine(channel: AutoReplyChannel) {
   }
 
   /**
-   * Call whenever the user manually sends a DM (via TeleHub Web, Phone, or Telegram Desktop).
+   * Call whenever the user manually sends a DM (via SUPER SONAI Web, Phone, or Telegram Desktop).
    * Immediately cancels any pending delayed auto-reply for that peer so we never double-reply,
    * and pauses the menu for that customer.
    *

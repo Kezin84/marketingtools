@@ -346,6 +346,7 @@ async function handleSend() {
               Nội dung tin nhắn
             </label>
             <textarea
+              data-spin="one"
               v-model="messageHtml"
               rows="4"
               :placeholder="

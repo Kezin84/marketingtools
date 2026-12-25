@@ -231,7 +231,7 @@ async function fetchPages(userToken: string): Promise<FacebookPage[]> {
       params: { fields: 'id,name,access_token', limit: '100', ...(after ? { after } : {}) },
     });
     for (const p of res.data) {
-      // Trang mới luôn tắt, người dùng tự chọn Trang nào đưa vào TeleHub
+      // Trang mới luôn tắt, người dùng tự chọn Trang nào đưa vào SUPER SONAI
       if (p.access_token) {
         out.push({ id: p.id, name: p.name, token: p.access_token, enabled: enabled.has(p.id) });
       }
@@ -295,7 +295,7 @@ export async function guarded<T>(fn: () => Promise<T>): Promise<T> {
 
 export function requirePage(pageId: string): FacebookPage {
   const page = getFacebookState().pages.find((p) => p.id === pageId && p.enabled);
-  if (!page) throw new Error('Trang này chưa được bật trong TeleHub');
+  if (!page) throw new Error('Trang này chưa được bật trong SUPER SONAI');
   return page;
 }
 
@@ -317,6 +317,7 @@ interface RawMessage {
   from?: { id?: string; name?: string };
   sticker?: string;
   attachments?: { data?: RawAttachment[] };
+  shares?: { data?: Array<{ link?: string; name?: string; description?: string }> };
   reply_to?: { mid?: string; id?: string };
   reactions?: { data?: RawReaction[] };
 }
@@ -350,6 +351,17 @@ function toAttachments(m: RawMessage): FacebookMessage['attachments'] {
   return list.filter((a) => /^https:\/\//i.test(a.url));
 }
 
+/** Bài viết, link hay tin được chia sẻ, chuyển tiếp: Facebook để ở mục riêng, không nằm trong chữ của tin */
+function textOf(m: RawMessage): string {
+  const lines = [m.message || ''];
+  for (const s of m.shares?.data || []) {
+    lines.push(s.name || '', s.description || '', /^https?:\/\//i.test(s.link || '') ? s.link! : '');
+  }
+  const kept = lines.map((l) => l.trim()).filter(Boolean);
+  // Link đã có sẵn trong chữ thì không ghi lại
+  return kept.filter((l, i) => !kept.slice(0, i).some((before) => before.includes(l))).join('\n');
+}
+
 interface RawConversation {
   id: string;
   updated_time: string;
@@ -366,7 +378,7 @@ const shortId = (messageId: string): string =>
 const isHidden = (messageId: string): boolean =>
   Boolean(getFacebookState().hiddenMessages?.includes(shortId(messageId)));
 
-/** Facebook không cho Trang thu hồi tin qua API, nên chỉ ẩn khỏi TeleHub. */
+/** Facebook không cho Trang thu hồi tin qua API, nên chỉ ẩn khỏi SUPER SONAI. */
 export function hideMessage(pageId: string, messageId: string): void {
   requirePage(pageId);
   if (!messageId || messageId.length > 500) throw new Error('Thiếu tin nhắn');
@@ -398,8 +410,8 @@ function toConversation(
     lastText: !last
       ? ''
       : isHidden(last.id)
-        ? '[Tin đã xóa khỏi TeleHub]'
-        : last.message || '[Ảnh, nhãn dán hoặc tệp]',
+        ? '[Tin đã xóa khỏi SUPER SONAI]'
+        : last.message || '[Ảnh, nhãn dán, tệp hoặc bài chia sẻ]',
     lastFromCustomer: Boolean(last && isCustomer(last)),
     updatedAt: Date.parse(c.updated_time) || 0,
     unanswered: unanswered.map(timeOf),
@@ -521,6 +533,7 @@ const BASIC_FIELDS = 'id,message,created_time,from';
 const MEDIA_FIELDS = `${BASIC_FIELDS},sticker,attachments{mime_type,name,file_url,image_data,video_data}`;
 /** Các cách đọc tin, từ đủ nhất tới ít nhất. nested = đọc theo đường của danh sách trò chuyện. */
 const MESSAGE_READS = [
+  { fields: `${MEDIA_FIELDS},reply_to,reactions,shares{link,name,description}`, nested: false },
   { fields: `${MEDIA_FIELDS},reply_to,reactions`, nested: false },
   { fields: `${MEDIA_FIELDS},reply_to`, nested: false },
   { fields: MEDIA_FIELDS, nested: false },
@@ -569,7 +582,7 @@ export async function listMessages(
     .filter((m) => !isHidden(m.id))
     .map((m) => ({
       id: m.id,
-      text: m.message || '',
+      text: textOf(m),
       fromCustomer: m.from?.id !== pageId,
       senderName: m.from?.name || '',
       createdAt: Date.parse(m.created_time) || 0,

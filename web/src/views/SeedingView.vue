@@ -470,6 +470,9 @@ function formatCountdown(targetTs?: number | null): string {
                 </select>
               </div>
               <textarea
+                data-spin="many"
+                data-spin-html
+                data-spin-line
                 v-model="commentsText"
                 rows="5"
                 placeholder="Mỗi dòng là 1 câu bình luận riêng..."

@@ -26,7 +26,7 @@ const groups = computed(() =>
     {
       id: 'page',
       title: 'Trang',
-      note: 'Tới giờ TeleHub tự đăng',
+      note: 'Tới giờ SUPER SONAI tự đăng',
       blocked: props.pagesBlocked,
       items: fb.enabledPages.map((p) => ({ key: `page:${p.id}`, id: p.id, name: p.name })),
     },

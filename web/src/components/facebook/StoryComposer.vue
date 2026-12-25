@@ -154,6 +154,7 @@ async function submit(): Promise<void> {
         <textarea
           v-if="reel"
           ref="textRef"
+          data-spin="many"
           v-model="draft.text"
           rows="3"
           placeholder="Mô tả reel, #hashtag..."

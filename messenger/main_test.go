@@ -32,6 +32,7 @@ type fakeFB struct {
 	reacted   []string
 	unreacted int
 	seen      int
+	opened    int
 	removed   []string
 	fail      error
 }
@@ -42,6 +43,7 @@ var (
 	_ bridgev2.ReactionHandlingNetworkAPI    = (*fakeClient)(nil)
 	_ bridgev2.ReadReceiptHandlingNetworkAPI = (*fakeClient)(nil)
 	_ bridgev2.RedactionHandlingNetworkAPI   = (*fakeClient)(nil)
+	_ bridgev2.IdentifierResolvingNetworkAPI = (*fakeClient)(nil)
 )
 
 func (f *fakeFB) Init(*bridgev2.Bridge)       {}
@@ -92,14 +94,24 @@ func (c *fakeClient) GetCapabilities(context.Context, *bridgev2.Portal) *event.R
 
 func ptr[T any](v T) *T { return &v }
 
-func (c *fakeClient) GetChatInfo(context.Context, *bridgev2.Portal) (*bridgev2.ChatInfo, error) {
+func (c *fakeClient) GetChatInfo(_ context.Context, p *bridgev2.Portal) (*bridgev2.ChatInfo, error) {
+	other := networkid.UserID(p.ID)
 	return &bridgev2.ChatInfo{Type: ptr(database.RoomTypeDM), CanBackfill: true, Members: &bridgev2.ChatMemberList{
-		IsFull: true, OtherUserID: "200",
-		Members: []bridgev2.ChatMember{{EventSender: me, Membership: event.MembershipJoin}, {EventSender: lan, Membership: event.MembershipJoin}},
+		IsFull: true, OtherUserID: other,
+		Members: []bridgev2.ChatMember{{EventSender: me, Membership: event.MembershipJoin}, {EventSender: bridgev2.EventSender{Sender: other}, Membership: event.MembershipJoin}},
 	}}, nil
 }
+func (c *fakeClient) ResolveIdentifier(ctx context.Context, user string, _ bool) (*bridgev2.ResolveIdentifierResponse, error) {
+	if c.fail != nil {
+		return nil, c.fail
+	}
+	c.opened++
+	ghost, err := c.login.Bridge.GetGhostByID(ctx, networkid.UserID(user))
+	return &bridgev2.ResolveIdentifierResponse{UserID: networkid.UserID(user), Ghost: ghost,
+		Chat: &bridgev2.CreateChatResponse{PortalKey: networkid.PortalKey{ID: networkid.PortalID(user), Receiver: "100"}}}, err
+}
 func (c *fakeClient) GetUserInfo(_ context.Context, g *bridgev2.Ghost) (*bridgev2.UserInfo, error) {
-	name := map[networkid.UserID]string{"100": "Tôi", "200": "Lan"}[g.ID]
+	name := map[networkid.UserID]string{"100": "Tôi", "200": "Lan", "300": "Minh"}[g.ID]
 	return &bridgev2.UserInfo{Name: &name, Avatar: &bridgev2.Avatar{ID: "a", MXC: directURI + "YXZh", Hash: [32]byte{1}}}, nil
 }
 func (c *fakeClient) HandleMatrixMessage(ctx context.Context, msg *bridgev2.MatrixMessage) (*bridgev2.MatrixMessageResponse, error) {
@@ -316,6 +328,32 @@ func TestInbox(t *testing.T) {
 	_ = db.putMessage(&message{ID: newest, Room: c.ID, TS: 1, Kind: "text", Body: "x"})
 	_ = db.redact(newest)
 	must(len(all()) == count-1, "tải lại lịch sử thì tin đã xóa không hiện lại", len(all()))
+
+	open := func(user string) (map[string]string, error) {
+		out, err := a.open(ctx, user)
+		time.Sleep(150 * time.Millisecond)
+		got, _ := out.(map[string]string)
+		return got, err
+	}
+	for _, bad := range []string{"", "abc", "10 0", "100"} {
+		_, err = open(bad)
+		must(err != nil && fb.opened == 0, "không mở với UID sai hoặc chính mình", bad)
+	}
+	old, err := open("200")
+	must(err == nil && old["chat"] == c.ID && old["name"] == "Lan", "người đã nhắn thì về đúng phòng cũ", old, err)
+	fresh, err := open("300")
+	must(err == nil && fresh["chat"] != "" && fresh["chat"] != c.ID && fresh["name"] == "Minh", "người mới thì có phòng mới và tên", fresh, err)
+	res = send(&params{Chat: fresh["chat"], Text: "chào Minh"})
+	must(res.Status == "sent" && fb.sent[len(fb.sent)-1].Portal.ID == "300", "gửi được cho người mới", res)
+	fwd := text("tin gốc")
+	fwd.Parts[0].Extra = map[string]any{forwardedKey: true}
+	push(&simplevent.PreConvertedMessage{EventMeta: meta(bridgev2.RemoteEventMessage, lan), ID: "m9", Data: fwd})
+	list, _ = db.messages(c.ID, 0, "", 100)
+	must(list[len(list)-1].Forwarded && !list[len(list)-2].Forwarded, "tin chuyển tiếp được đánh dấu", list[len(list)-1])
+	fb.fail = os.ErrDeadlineExceeded
+	_, err = open("400")
+	must(err != nil, "không mở được thì báo lỗi")
+	fb.fail = nil
 }
 
 func TestSameMillisecond(t *testing.T) {
@@ -367,5 +405,29 @@ func TestPruneKeepsAvatars(t *testing.T) {
 	_, goneErr := os.Stat(h.mediaPath(uris[1]))
 	if keptErr != nil || !os.IsNotExist(goneErr) {
 		t.Fatal(keptErr, goneErr)
+	}
+}
+
+// Điện thoại đang có hộp thư của bản cũ, mở lên phải còn nguyên tin
+func TestOldInbox(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.db")
+	db, err := openStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = db.putMessage(&message{ID: "a", Room: "!r", TS: 5, Kind: "text", Body: "cũ"})
+	if err = db.exec("ALTER TABLE messages DROP COLUMN forwarded"); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.db.Close()
+	for range 2 {
+		if db, err = openStore(path); err != nil {
+			t.Fatal(err)
+		}
+		m, err := db.message("a")
+		if err != nil || m.Body != "cũ" || m.Forwarded {
+			t.Fatal("mất tin cũ", m, err)
+		}
+		_ = db.db.Close()
 	}
 }

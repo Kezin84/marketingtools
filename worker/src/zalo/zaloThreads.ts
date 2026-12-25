@@ -6,7 +6,7 @@ import type { ZaloMessage } from './zaloMessage';
 
 /**
  * Tin nhắn Zalo lưu trên điện thoại, mã hóa, mỗi cuộc trò chuyện một tệp.
- * Zalo Web chỉ trả về tin gần đây nên TeleHub phải tự giữ.
+ * Zalo Web chỉ trả về tin gần đây nên SUPER SONAI phải tự giữ.
  */
 export interface ZaloThread {
   id: string;
@@ -27,7 +27,7 @@ export interface ZaloThread {
   blocked?: boolean;
   /** Tự tay đánh dấu chưa đọc */
   marked?: boolean;
-  /** Vừa kết bạn lúc này, trong khi TeleHub đang chạy */
+  /** Vừa kết bạn lúc này, trong khi SUPER SONAI đang chạy */
   friendAt?: number;
   /** Đã xóa cuộc trò chuyện: tin tới mốc này không nhận lại nữa */
   clearedTs?: number;

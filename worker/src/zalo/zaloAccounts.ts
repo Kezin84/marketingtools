@@ -346,7 +346,7 @@ export function noteZaloAccount(id: string, note: string): ZaloAccountView {
   return toView(update(id, { note: cleanNote(note) }));
 }
 
-/** Chỉ xóa trong TeleHub, phiên trên Zalo Web vẫn còn */
+/** Chỉ xóa trong SUPER SONAI, phiên trên Zalo Web vẫn còn */
 export function removeZaloAccount(id: string): void {
   if (busy.has(id)) throw new Error('Đang xử lý nick này, chờ một chút');
   save(load().filter((r) => r.id !== id));

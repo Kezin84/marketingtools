@@ -152,6 +152,7 @@ function onDrop(e: DragEvent): void {
       >
         <textarea
           ref="textRef"
+          data-spin="many"
           v-model="draft.text"
           rows="7"
           placeholder="Nội dung bài đăng..."

@@ -207,7 +207,7 @@ async function submitPin(id: string): Promise<void> {
           </div>
           <p v-if="pinError" class="mt-2 text-xs text-rose-300">{{ pinError }}</p>
           <p class="mt-2 text-[11px] leading-relaxed text-slate-400">
-            Không nhập cũng nhận và gửi tin mới bình thường. Mã chỉ dùng một lần để mở khóa, TeleHub
+            Không nhập cũng nhận và gửi tin mới bình thường. Mã chỉ dùng một lần để mở khóa, SUPER SONAI
             không lưu lại.
           </p>
         </form>

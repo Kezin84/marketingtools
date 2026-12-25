@@ -36,7 +36,7 @@ export function createDefaultInAppFormat(): InAppNotificationFormat {
     showSenderName: true,
     showMessagePreview: true,
     maxBodyLength: 140,
-    maskedTitle: 'TeleHub',
+    maskedTitle: 'SUPER SONAI',
     maskedBody: 'Bạn có tin nhắn mới',
     dmTitleTemplate: '{emoji} [{account}]{archive} {sender}',
     groupTitleTemplate: '{emoji} [{account}]{archive} {chat}',
@@ -55,7 +55,7 @@ export function createDefaultExternalFormat(): ExternalNotificationFormat {
     showSenderName: true,
     showMessagePreview: true,
     maxBodyLength: 140,
-    maskedTitle: 'TeleHub',
+    maskedTitle: 'SUPER SONAI',
     maskedBody: 'Bạn có tin nhắn mới',
     dmTitleTemplate: '{emoji} [{account}]{archive} {sender}',
     groupTitleTemplate: '{emoji} [{account}]{archive} {chat}',
@@ -95,7 +95,11 @@ function normalizeProfile<T extends NotificationFormatProfile>(
     showSenderName: raw.showSenderName ?? base.showSenderName,
     showMessagePreview: raw.showMessagePreview ?? base.showMessagePreview,
     maxBodyLength,
-    maskedTitle: typeof raw.maskedTitle === 'string' ? raw.maskedTitle : base.maskedTitle,
+    // Cài đặt đã lưu từ hồi còn tên cũ thì đổi theo tên mới
+    maskedTitle:
+      typeof raw.maskedTitle === 'string' && raw.maskedTitle.trim() !== 'TeleHub'
+        ? raw.maskedTitle
+        : base.maskedTitle,
     maskedBody: typeof raw.maskedBody === 'string' ? raw.maskedBody : base.maskedBody,
     dmTitleTemplate:
       typeof raw.dmTitleTemplate === 'string' ? raw.dmTitleTemplate : base.dmTitleTemplate,
@@ -197,7 +201,7 @@ export function formatExternalPushNotification(
   const archiveTag = ctx.isArchived ? ' [Archive]' : '';
 
   const customMaskedTitle = (override?.customMaskedTitle || '').trim();
-  const maskedTitle = customMaskedTitle || (profile.maskedTitle || '').trim() || 'TeleHub';
+  const maskedTitle = customMaskedTitle || (profile.maskedTitle || '').trim() || 'SUPER SONAI';
   const maskedBody =
     (override?.customMaskedBody || '').trim() ||
     (profile.maskedBody || '').trim() ||

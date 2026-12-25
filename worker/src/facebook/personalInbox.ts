@@ -357,7 +357,7 @@ function onEvent(s: Session, ev: Record<string, unknown>): void {
       if (phase === 'logged_out' && was !== 'logged_out' && account?.inboxEnabled) {
         push(account, {
           dm: true,
-          name: 'TeleHub',
+          name: 'SUPER SONAI',
           title: 'Mất kết nối tin nhắn Facebook',
           text: error,
           tag: `fbm_state_${id}`,
@@ -699,6 +699,10 @@ export function inboxMessages(
   return call(active(id), 'messages', { chat, before, beforeId, limit: 40 });
 }
 
+/** Mở cuộc trò chuyện riêng theo UID, kể cả người chưa từng nhắn */
+export const inboxOpen = (id: string, user: string): Promise<{ chat: string; name: string }> =>
+  call(active(id), 'open', { user });
+
 export async function inboxSend(
   id: string,
   input: { chat: string; text: string; replyTo: string; file?: UploadedFile }
@@ -719,7 +723,7 @@ export async function inboxSend(
 export const inboxReact = (id: string, message: string, emoji: string): Promise<unknown> =>
   call(active(id), 'react', { message, emoji });
 
-/** all = thu hồi với mọi người, không thì chỉ xóa khỏi TeleHub */
+/** all = thu hồi với mọi người, không thì chỉ xóa khỏi SUPER SONAI */
 export const inboxRemove = (id: string, message: string, all: boolean): Promise<unknown> =>
   call(active(id), 'remove', { message, all });
 

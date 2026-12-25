@@ -138,7 +138,7 @@ const savePages = () =>
 async function disconnect(): Promise<void> {
   const ok = await confirm.ask({
     title: 'Ngắt kết nối Facebook?',
-    message: `TeleHub sẽ ngừng đọc và trả lời tin nhắn của tất cả Trang thuộc nick ${fb.status?.userName}.`,
+    message: `SUPER SONAI sẽ ngừng đọc và trả lời tin nhắn của tất cả Trang thuộc nick ${fb.status?.userName}.`,
     detail: 'App cũng bị gỡ khỏi nick Facebook này. Muốn dùng lại thì đăng nhập lại.',
     confirmText: 'Ngắt kết nối',
     variant: 'danger',
@@ -150,7 +150,7 @@ async function disconnect(): Promise<void> {
     if (res.revoked) toast.success('Đã ngắt kết nối Facebook');
     else {
       toast.error(
-        'Đã xóa kết nối khỏi TeleHub, nhưng chưa gỡ được app trên Facebook. Hãy tự gỡ trong Cài đặt Facebook > Tiện ích tích hợp cho doanh nghiệp.'
+        'Đã xóa kết nối khỏi SUPER SONAI, nhưng chưa gỡ được app trên Facebook. Hãy tự gỡ trong Cài đặt Facebook > Tiện ích tích hợp cho doanh nghiệp.'
       );
     }
   });
@@ -198,7 +198,7 @@ const secondary =
         <div>
           <h1 class="text-lg font-bold text-white">Trang &amp; kết nối Facebook</h1>
           <p class="mt-1 text-slate-400">
-            Đăng nhập một nick Facebook, TeleHub sẽ lấy các Trang mà nick đó quản lý.
+            Đăng nhập một nick Facebook, SUPER SONAI sẽ lấy các Trang mà nick đó quản lý.
           </p>
         </div>
         <RouterLink to="/facebook/personal" :class="secondary">
@@ -280,7 +280,7 @@ const secondary =
         <section v-if="fb.status.connected" :class="card">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 class="font-bold text-white">Trang dùng trong TeleHub</h2>
+              <h2 class="font-bold text-white">Trang dùng trong SUPER SONAI</h2>
               <p class="mt-1 text-slate-400">
                 Chỉ Trang được bật mới hiện tin nhắn. Đang bật {{ fb.enabledPages.length }}/{{
                   fb.status.pages.length

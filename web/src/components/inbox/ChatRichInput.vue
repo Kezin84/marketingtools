@@ -890,6 +890,7 @@ defineExpose({
       <!-- WYSIWYG Contenteditable Input (auto-grows smoothly up to 140px) -->
       <div
         ref="editorRef"
+        data-spin="one"
         contenteditable="true"
         role="textbox"
         aria-multiline="true"

@@ -200,6 +200,7 @@ const link =
         <div class="min-w-0">
           <form v-if="editing?.id === c.id" class="space-y-2" @submit.prevent="saveEdit(c)">
             <textarea
+              data-spin="one"
               v-model="editing.text"
               rows="3"
               aria-label="Sửa bình luận"
@@ -331,6 +332,7 @@ const link =
           </button>
           <textarea
             ref="inputRef"
+            data-spin="one"
             v-model="draft"
             rows="1"
             :placeholder="

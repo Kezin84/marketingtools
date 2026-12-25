@@ -22,6 +22,7 @@ import type {
 } from '../types';
 import { accountManager, delay } from './accountManager';
 import { applyVariables, entitiesToTelegramHtml, parseTelegramHtml } from './formatHelper';
+import { expandSpin } from '../utils/spintax';
 import { normalizeTelegramError } from './messageSender';
 
 interface StoryDiskData {
@@ -50,21 +51,7 @@ const activeBatchRunners = new Map<string, ActiveBatchRunner>();
 let saveTimer: NodeJS.Timeout | null = null;
 let scheduleTickTimer: NodeJS.Timeout | null = null;
 
-export function expandSpintax(input: string): string {
-  let out = String(input || '');
-  // Supports nested {opt1|opt2|opt3} while ignoring known {group_name}/{date}/{time} variables
-  for (let pass = 0; pass < 8; pass++) {
-    const next = out.replace(/\{([^{}]+)\}/g, (full, inner: string) => {
-      if (!inner.includes('|')) return full;
-      const parts = inner.split('|').map((s) => s.trim()).filter(Boolean);
-      if (parts.length === 0) return '';
-      return parts[Math.floor(Math.random() * parts.length)];
-    });
-    if (next === out) break;
-    out = next;
-  }
-  return out;
-}
+export const expandSpintax = (input: string): string => expandSpin(input, { html: true });
 
 export function randomInt(min: number, max: number): number {
   const lo = Math.ceil(Math.min(min, max));

@@ -233,7 +233,7 @@ export function upsertOrder(raw: Record<string, unknown>): { order: OrderDoc } {
   const accountId = text(raw.accountId, 80);
   const chatId = text(raw.chatId, 80);
   if (!accountId || !chatId) throw new Error('Thiếu nick hoặc khách của đơn này.');
-  if (!localVault.getById(accountId)) throw new Error('Nick Telegram này không còn trong TeleHub.');
+  if (!localVault.getById(accountId)) throw new Error('Nick Telegram này không còn trong SUPER SONAI.');
   return { order: addOrder({ ...patch, accountId, chatId, source: 'manual' }) };
 }
 

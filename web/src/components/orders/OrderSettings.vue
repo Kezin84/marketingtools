@@ -120,7 +120,7 @@ const card = 'space-y-3 rounded-2xl border border-slate-800 bg-slate-900/70 p-4'
         </p>
         <label v-for="t in TEXTS" :key="t.key" class="block space-y-1 text-xs text-slate-400">
           {{ t.label }}
-          <textarea v-model="draft.bot[t.key]" rows="2" :class="input" />
+          <textarea data-spin="one" v-model="draft.bot[t.key]" rows="2" :class="input" />
         </label>
         <p class="text-xs text-slate-400">{name} là tên khách.</p>
       </template>
@@ -138,7 +138,7 @@ const card = 'space-y-3 rounded-2xl border border-slate-800 bg-slate-900/70 p-4'
         </span>
         <input v-model="draft.waitEnabled" type="checkbox" class="h-5 w-5 shrink-0 accent-sky-500" />
       </label>
-      <textarea v-if="draft.waitEnabled" v-model="draft.waitText" rows="2" aria-label="Tin xin khách chờ" :class="input" />
+      <textarea data-spin="one" v-if="draft.waitEnabled" v-model="draft.waitText" rows="2" aria-label="Tin xin khách chờ" :class="input" />
     </section>
 
     <button type="submit" :disabled="saving || !dirty" class="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-sky-500 py-3 font-semibold text-white hover:bg-sky-400 disabled:opacity-50">

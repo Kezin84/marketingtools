@@ -81,6 +81,9 @@ func randomID() string {
 	return base64.RawURLEncoding.EncodeToString(buf)
 }
 
+// Dấu tin chuyển tiếp, do forwarded.patch thêm vào mautrix-meta
+const forwardedKey = "telehub.forwarded"
+
 func newEventID() id.EventID { return id.EventID("$" + randomID() + ":" + domain) }
 
 var (
@@ -312,7 +315,9 @@ func (h *hub) save(room id.RoomID, evtID id.EventID, sender id.UserID, t event.T
 			}
 			return h.db.exec(`UPDATE messages SET body=?, edited=1 WHERE id=? AND deleted=0`, body, string(target))
 		}
-		return h.db.putMessage(toMessage(room, evtID, sender, t, c, ts))
+		m := toMessage(room, evtID, sender, t, c, ts)
+		m.Forwarded, _ = content.Raw[forwardedKey].(bool)
+		return h.db.putMessage(m)
 	default:
 		// Bình chọn và các loại tin lạ: vẫn hiện phần chữ nếu có
 		if c, ok := content.Parsed.(*event.MessageEventContent); ok && c.Body != "" {

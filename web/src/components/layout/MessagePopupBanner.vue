@@ -133,8 +133,8 @@ function showSenderPrefix(item: MessagePopupItem): boolean {
             <div class="relative shrink-0">
               <img
                 v-if="item.isTest || item.showAvatar === false"
-                src="/icon-192.png?v=2"
-                alt="TeleHub"
+                src="/icon-192.png?v=3"
+                alt="SUPER SONAI"
                 class="h-10 w-10 rounded-[11px] bg-white object-cover shadow-sm"
               />
               <FacebookAvatar
@@ -151,10 +151,10 @@ function showSenderPrefix(item: MessagePopupItem): boolean {
                 :fallback-color="item.accountColor"
                 size="md"
               />
-              <!-- Bottom-right mini TeleHub rocket app badge overlay -->
+              <!-- Bottom-right mini SUPER SONAI app badge overlay -->
               <img
                 v-if="!item.isTest && item.showAvatar !== false && item.showAccountBadge !== false"
-                src="/icon-192.png?v=2"
+                src="/icon-192.png?v=3"
                 alt=""
                 class="absolute -right-0.5 -bottom-0.5 h-[17px] w-[17px] rounded-full bg-white object-cover shadow ring-[2px] ring-[#1c1c1e]"
               />

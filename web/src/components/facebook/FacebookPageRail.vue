@@ -113,7 +113,7 @@ const badge = (n: number) => (n > 99 ? '99+' : String(n));
     <div class="flex-1 space-y-1 overflow-y-auto p-2">
       <button
         type="button"
-        class="relative flex w-full items-center gap-2.5 rounded-xl py-2 text-left transition"
+        class="relative flex w-full cursor-pointer items-center gap-2.5 rounded-xl py-2 text-left transition"
         :class="[
           compact ? 'justify-center px-1.5' : 'px-2.5',
           scope === 'all'
@@ -159,7 +159,7 @@ const badge = (n: number) => (n > 99 ? '99+' : String(n));
         v-for="n in nicks"
         :key="n.id"
         type="button"
-        class="relative flex w-full items-center gap-2 rounded-xl py-2 text-left transition"
+        class="relative flex w-full cursor-pointer items-center gap-2 rounded-xl py-2 text-left transition"
         :class="[
           compact ? 'justify-center px-1.5' : 'px-3',
           scope === `nick:${n.id}`

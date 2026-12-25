@@ -319,7 +319,7 @@ export function refreshPersonalWall(id: string): Promise<PersonalWall> {
         comments: [],
       });
     }
-    // Bài TeleHub vừa tự đăng mà tường chưa hiện
+    // Bài SUPER SONAI vừa tự đăng mà tường chưa hiện
     const own = listPersonalPosts()
       .filter((p) => p.accountId === id && p.state === 'done' && p.mode === 'auto')
       .map((p) => p.url)

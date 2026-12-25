@@ -73,6 +73,7 @@ import type {
   StoryScriptScheduleConfig,
   StoryViewerItem,
 } from '@/types';
+import { expandSpin } from '@/utils/spintax';
 import { dispatchWorkerCommand } from '@/utils/commands';
 import {
   addDaysToYmd,
@@ -474,13 +475,9 @@ const previewCaptionText = computed(() => {
     contentMode.value === 'pool'
       ? poolCaptionHtml.value
       : activeSlot.value?.captionHtml || '';
-  const plain = raw
+  const plain = expandSpin(raw, { html: true, pick: () => 0 })
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<[^>]+>/g, '')
-    .replace(/\{([^{}]+)\}/g, (_m, inner: string) => {
-      const first = inner.split('|')[0];
-      return first ?? '';
-    })
     .trim();
   if (!plain) return '';
   const limit = maxCaptionLimit.value;
@@ -3547,6 +3544,8 @@ function formatDateTime(ts?: number | null): string {
                     </span>
                   </div>
                   <textarea
+                    data-spin="many"
+                    data-spin-html
                     v-model="activeCaptionModel"
                     rows="4"
                     :placeholder="

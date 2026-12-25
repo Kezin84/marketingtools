@@ -130,10 +130,35 @@ const router = createRouter({
       path,
       component: () => import('@/views/AiReplyView.vue'),
     })),
+    ...['/ai-settings', '/facebook/ai-settings', '/zalo/ai-settings'].map((path) => ({
+      path,
+      component: () => import('@/views/AiSettingsView.vue'),
+    })),
+    ...(['facebook', 'zalo'] as const).map((group) => ({
+      path: `/${group}/outreach`,
+      name: `${group}-outreach`,
+      component: () => import('@/views/ChatOutreachView.vue'),
+      props: { group },
+    })),
     {
       path: '/zalo/auto-reply',
       name: 'zalo-auto-reply',
       component: () => import('@/views/ZaloAutoReplyView.vue'),
+    },
+    {
+      path: '/zalo/posts',
+      name: 'zalo-posts',
+      component: () => import('@/views/ZaloPostsView.vue'),
+    },
+    {
+      path: '/zalo/friends',
+      name: 'zalo-friends',
+      component: () => import('@/views/ZaloFriendsView.vue'),
+    },
+    {
+      path: '/zalo/groups',
+      name: 'zalo-groups',
+      component: () => import('@/views/ZaloGroupsView.vue'),
     },
     {
       path: '/zalo/chat',

@@ -119,6 +119,7 @@ import type {
   ProxyConfig,
   StoryScheduleDoc,
 } from '../types';
+import { expandSpin } from '../utils/spintax';
 
 const activeCommandIds = new Set<string>();
 
@@ -312,7 +313,8 @@ async function dispatchCommand(cmd: CommandDoc): Promise<Record<string, unknown>
       const chatId = String(payload.chatId || '');
       const chatTitle = String(payload.chatTitle || '');
       const postPayload: PostPayload = {
-        html: String(payload.html || ''),
+        // Mỗi nhóm là một lệnh riêng nên mỗi nhóm nhận một câu khác nhau
+        html: expandSpin(String(payload.html || ''), { html: true }),
         attachments: (payload.attachments as MediaAttachment[]) || [],
         linkPreview: payload.linkPreview !== false,
         silent: Boolean(payload.silent),

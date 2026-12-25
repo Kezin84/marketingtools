@@ -15,6 +15,7 @@ import {
 } from './facebookService';
 import type { FacebookPage } from './facebookStore';
 import { FacebookError, graph } from './graphClient';
+import { expandSpin, longestSpin } from '../utils/spintax';
 
 /**
  * Đăng story (tin 24 giờ) và reel cho nhiều Trang, nhiều nick trong một lượt, giãn cách từng acc.
@@ -174,7 +175,7 @@ export async function createStories(input: NewStoryBatch): Promise<StoryJob[]> {
 
   const { files, kind } = input;
   const text = kind === 'reel' ? input.text.trim() : '';
-  if (text.length > MAX_TEXT) throw new Error('Nội dung quá dài');
+  if (longestSpin(text).length > MAX_TEXT) throw new Error('Nội dung quá dài');
   if (files.some((f) => !/^(image|video)\//.test(f.mimeType))) {
     throw new Error('Chỉ đăng được ảnh hoặc video');
   }
@@ -209,7 +210,7 @@ export async function createStories(input: NewStoryBatch): Promise<StoryJob[]> {
       id: crypto.randomUUID(),
       batchId: input.batchId,
       kind,
-      text,
+      text: expandSpin(text),
       files,
       at,
       gapMs,
@@ -238,7 +239,7 @@ export function deleteStories(ids: string[]): void {
 export function markStoryDone(id: string): void {
   const job = jobOf(id);
   if (!job) throw new Error('Không tìm thấy tin này');
-  if (job.target !== 'nick') throw new Error('Tin này do TeleHub tự đăng');
+  if (job.target !== 'nick') throw new Error('Tin này do SUPER SONAI tự đăng');
   if (job.state !== 'done') patch(id, { state: 'done', doneAt: Date.now() });
 }
 

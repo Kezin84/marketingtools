@@ -109,7 +109,7 @@ async function saveNote(acc: ZaloAccount): Promise<void> {
 async function remove(acc: ZaloAccount): Promise<void> {
   const ok = await confirmModal.ask({
     title: `Xóa nick ${acc.name}?`,
-    message: 'Phiên đăng nhập và tin nhắn đã lưu của nick này sẽ bị xóa khỏi TeleHub.',
+    message: 'Phiên đăng nhập và tin nhắn đã lưu của nick này sẽ bị xóa khỏi SUPER SONAI.',
     detail: 'Nick và tin nhắn trên Zalo không bị ảnh hưởng.',
     confirmText: 'Xóa nick',
     variant: 'danger',

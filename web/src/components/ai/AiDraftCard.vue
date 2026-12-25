@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import {
   BellOff,
+  ArrowLeftRight,
   ExternalLink,
   Loader2,
   RefreshCw,
@@ -13,11 +14,12 @@ import AiNickAvatar from '@/components/ai/AiNickAvatar.vue';
 import { useAiReplyStore } from '@/stores/aiReply';
 import { useConfirmStore } from '@/stores/confirm';
 import { useToastStore } from '@/stores/toast';
-import { AI_PLATFORM_LABEL, aiApi, type AiDraft } from '@/utils/aiApi';
+import { aiApi, aiNickLabel, type AiDraft } from '@/utils/aiApi';
 import { formatRelativeTime } from '@/utils/time';
 
 /** Một câu AI soạn sẵn, sửa được trước khi gửi. */
 const props = defineProps<{ draft: AiDraft; nick: string }>();
+const emit = defineEmits<{ exchange: [id: string] }>();
 
 const ai = useAiReplyStore();
 const confirm = useConfirmStore();
@@ -77,7 +79,7 @@ async function mute(): Promise<void> {
   const { platform, account, chat, name } = props.draft;
   const ok = await confirm.ask({
     title: `Không cho AI trả lời ${name}?`,
-    message: 'Từ giờ AI bỏ qua tin của người này. Bật lại được trong mục Chọn nick.',
+    message: 'Từ giờ AI bỏ qua tin của người này. Bật lại được trong mục Bật tắt.',
     confirmText: 'Bỏ qua người này',
     variant: 'warning',
   });
@@ -95,7 +97,7 @@ const smallBtn =
       <div class="min-w-0 flex-1">
         <h3 class="truncate text-sm font-bold text-white">{{ draft.name }}</h3>
         <p class="truncate text-xs text-slate-400">
-          {{ AI_PLATFORM_LABEL[draft.platform] }} · nick {{ nick }} ·
+          {{ aiNickLabel(draft.platform, nick) }} ·
           {{ formatRelativeTime(draft.createdAt) }}
         </p>
       </div>
@@ -116,12 +118,16 @@ const smallBtn =
       <TriangleAlert class="mt-px h-3.5 w-3.5 shrink-0" />
       <span class="min-w-0 break-words">{{ draft.reason || 'AI thấy câu này cần bạn xem.' }}</span>
     </p>
+    <p v-if="draft.script" class="mt-2 truncate text-xs text-violet-300">
+      Theo kịch bản: {{ draft.script }}
+    </p>
     <p v-if="newer" class="mt-2 text-xs text-sky-300">
       Khách nhắn thêm, AI đã soạn câu mới.
       <button type="button" class="font-semibold underline" @click="useNew">Dùng câu mới</button>
     </p>
 
     <textarea
+      data-spin="one"
       v-model="text"
       rows="3"
       maxlength="4000"
@@ -170,6 +176,16 @@ const smallBtn =
         @click="mute"
       >
         <BellOff class="h-4 w-4" />
+      </button>
+      <button
+        v-if="draft.exchange"
+        type="button"
+        :class="smallBtn"
+        title="Xem đã gửi gì cho AI và AI trả về gì"
+        aria-label="Xem đã gửi gì cho AI và AI trả về gì"
+        @click="emit('exchange', draft.exchange)"
+      >
+        <ArrowLeftRight class="h-4 w-4" />
       </button>
       <button
         type="button"

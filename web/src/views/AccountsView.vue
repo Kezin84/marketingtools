@@ -154,7 +154,7 @@ async function runAction(accId: string, actionName: string, cmdType: string, pay
 async function handleDeleteAccount(acc: AccountDoc) {
   const ok = await confirmModal.ask({
     title: `Xoá tài khoản "${acc.nick}"`,
-    message: `Bạn có chắc muốn gỡ tài khoản "${acc.nick}" khỏi hệ thống TeleHub?`,
+    message: `Bạn có chắc muốn gỡ tài khoản "${acc.nick}" khỏi hệ thống SUPER SONAI?`,
     detail: 'Session đăng nhập cục bộ của tài khoản này trong Worker sẽ bị xoá (tài khoản Telegram trên điện thoại không bị ảnh hưởng).',
     confirmText: 'Xoá tài khoản',
     variant: 'danger',

@@ -230,7 +230,7 @@ const isPicked = (id: string): boolean =>
             <p v-if="note" class="px-4 pb-2 text-xs text-amber-200">{{ note }}</p>
             <p v-if="panel === 'tag' && accountId" class="px-4 pb-2 text-[11px] text-slate-400">
               <template v-if="inboxOff">
-                Danh sách lấy từ tin nhắn của nick, mà nick này chưa bật tin nhắn trong TeleHub.
+                Danh sách lấy từ tin nhắn của nick, mà nick này chưa bật tin nhắn trong SUPER SONAI.
               </template>
               <template v-else>
                 Lấy từ những người đã nhắn tin với nick. Facebook chỉ nhận người đang là bạn bè.

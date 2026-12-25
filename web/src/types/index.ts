@@ -133,6 +133,8 @@ export interface MessageDoc {
   reactions?: MessageReactionItem[];
   views?: number | null;
   forwards?: number | null;
+  /** Có = tin chuyển tiếp, giá trị là tên người gửi gốc, rỗng = không rõ */
+  forwardFrom?: string;
   triggerReason?: string | null;
   editedAt?: number | null;
   createdAt: number;
@@ -141,6 +143,8 @@ export interface MessageDoc {
   failed?: boolean;
   errorText?: string;
   optimisticSrc?: string;
+  /** Khóa hiển thị của bản tạm, giữ lại để bong bóng không bị vẽ lại khi tin thật về */
+  viewKey?: string;
   retryPayload?: {
     html: string;
     attachments: MediaAttachment[];

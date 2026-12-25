@@ -91,7 +91,7 @@ import {
   type ComposerDraftConfig,
   type NativeBatchSlot,
 } from '@/utils/composerDraft';
-import { extractPlainText, getTelegramCharLimit } from '@/utils/telegramFormat';
+import { extractPlainText, sentLength, getTelegramCharLimit } from '@/utils/telegramFormat';
 import { toLocalDateTimeInput } from '@/utils/time';
 
 const route = useRoute();
@@ -966,7 +966,7 @@ const previewSender = computed(() => {
   );
 });
 
-const plainLength = computed(() => extractPlainText(html.value).length);
+const plainLength = computed(() => sentLength(html.value));
 const charLimit = computed(() =>
   getTelegramCharLimit(attachments.value.length > 0, Boolean(previewSender.value?.isPremium))
 );
@@ -1367,7 +1367,7 @@ async function handleSubmit() {
     const isPrem = Boolean(acc?.isPremium);
     for (let pi = 0; pi < unit.posts.length; pi++) {
       const p = unit.posts[pi];
-      const len = extractPlainText(p.html).length;
+      const len = sentLength(p.html);
       const limit = getTelegramCharLimit(p.attachments.length > 0, isPrem);
       if (len > limit) {
         toast.error(

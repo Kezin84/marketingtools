@@ -65,7 +65,7 @@ import type {
   StoryContentMode,
   StoryPoolStrategy,
 } from '@/types';
-import { extractPlainText, getTelegramCharLimit } from '@/utils/telegramFormat';
+import { extractPlainText, sentLength, getTelegramCharLimit } from '@/utils/telegramFormat';
 import { toLocalDateTimeInput } from '@/utils/time';
 
 const props = defineProps<{
@@ -985,7 +985,7 @@ const postPreviewSender = computed(() => {
   );
 });
 
-const postPlainLength = computed(() => extractPlainText(postHtmlModel.value).length);
+const postPlainLength = computed(() => sentLength(postHtmlModel.value));
 const postCharLimit = computed(() =>
   getTelegramCharLimit(
     postAttachmentsModel.value.length > 0,
@@ -2176,6 +2176,8 @@ defineExpose({
               </span>
             </div>
             <textarea
+              data-spin="many"
+              data-spin-html
               v-model="activeStoryCaptionModel"
               rows="3"
               placeholder="{Chào cả nhà!|Ưu đãi hôm nay!} Nhắn mình tư vấn nhé."
@@ -3858,6 +3860,9 @@ defineExpose({
           </select>
         </div>
         <textarea
+          data-spin="many"
+          data-spin-html
+          data-spin-line
           :value="(step.config.seedingComments || []).join('\n')"
           rows="3"
           placeholder="{Bài viết rất hay!|Thông tin quá chi tiết!}"

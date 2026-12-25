@@ -181,7 +181,7 @@ const input =
     <form v-if="reply" class="space-y-2 rounded-xl bg-slate-950/70 p-3" @submit.prevent="sendReply">
       <label class="block space-y-1 text-xs text-slate-400">
         Tin sẽ gửi khách trên Telegram
-        <textarea v-model="reply.text" rows="5" :class="input" />
+        <textarea data-spin="one" v-model="reply.text" rows="5" :class="input" />
       </label>
       <p v-if="reply.action === 'in_stock' && !form.price" class="text-xs text-amber-300">Bạn chưa điền giá báo khách.</p>
       <div class="flex flex-wrap gap-2">

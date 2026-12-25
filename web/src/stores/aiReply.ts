@@ -19,7 +19,7 @@ const EMPTY: AiState = {
   usage: { calls: 0, tokensIn: 0, tokensOut: 0 },
 };
 
-/** Phản hồi khách bằng AI, chung cho Telegram, Facebook và Zalo. */
+/** Phản hồi khách bằng AI. Mỗi trang tự lọc theo nền tảng của mình. */
 export const useAiReplyStore = defineStore('aiReply', () => {
   const state = ref<AiState>(EMPTY);
   const loadState = ref<'idle' | 'ready' | 'outdated' | 'error'>('idle');
@@ -35,6 +35,10 @@ export const useAiReplyStore = defineStore('aiReply', () => {
     for (const d of state.value.drafts) map[aiGroupOf(d.platform)]++;
     return map;
   });
+  /** Worker trên điện thoại đã có kịch bản và nhật ký gửi nhận */
+  const hasScripts = computed(() => (state.value.version || 0) >= 2);
+  /** Có danh sách nhiều model ở trang Cài đặt AI */
+  const hasModels = computed(() => (state.value.version || 0) >= 3);
   const draftCount = (group: AiGroup): number => counts.value[group];
 
   function plan(): void {
@@ -106,5 +110,18 @@ export const useAiReplyStore = defineStore('aiReply', () => {
     loadState.value = 'idle';
   }
 
-  return { state, loadState, loadError, draftCount, load, act, setMode, setViewing, start, stop };
+  return {
+    state,
+    loadState,
+    loadError,
+    draftCount,
+    hasScripts,
+    hasModels,
+    load,
+    act,
+    setMode,
+    setViewing,
+    start,
+    stop,
+  };
 });

@@ -137,7 +137,7 @@ const sections = computed(() => [
           ? 'Thông báo đang bị chặn'
           : 'Cài PWA & bật thông báo đẩy',
     description:
-      'Cài đặt TeleHub lên màn hình chính điện thoại (PWA) và kích hoạt Web Push / FCM để nhận tin nhắn kể cả khi khoá máy.',
+      'Cài đặt SUPER SONAI lên màn hình chính điện thoại (PWA) và kích hoạt Web Push / FCM để nhận tin nhắn kể cả khi khoá máy.',
     icon: Smartphone,
     iconBg: 'bg-sky-500/15 text-sky-400 ring-1 ring-sky-500/30',
     keywords: 'pwa app điện thoại mobile push fcm vapid thông báo đẩy iphone android ios bộ chuông nhạc chuông âm thanh ringtone zalo telegram facebook messenger custom tự tải định dạng format mẫu hiển thị ẩn nội dung riêng tư màn hình khóa inapp',
@@ -325,7 +325,7 @@ async function handleInstallPwa() {
   try {
     const outcome = await pwa.promptPwaInstall();
     if (outcome === 'accepted') {
-      toast.success('Đã thêm TeleHub lên màn hình chính điện thoại!');
+      toast.success('Đã thêm SUPER SONAI lên màn hình chính điện thoại!');
     } else if (outcome === 'unavailable') {
       toast.info('Hãy dùng menu trình duyệt → "Cài đặt ứng dụng / Thêm vào màn hình chính".');
     }
@@ -487,7 +487,7 @@ function handleResetDesktopLayout() {
 
 async function handleSignOut() {
   const ok = await confirmModal.ask({
-    title: 'Đăng xuất khỏi TeleHub',
+    title: 'Đăng xuất khỏi SUPER SONAI',
     message: 'Bạn có chắc muốn đăng xuất tài khoản quản trị trên thiết bị này?',
     detail: 'Các nick Telegram trên Worker vẫn tiếp tục hoạt động bình thường.',
     confirmText: 'Đăng xuất',
@@ -759,7 +759,7 @@ async function handleSignOut() {
                 <div>
                   <h2 class="text-sm font-bold text-white">Trạng thái thiết bị hiện tại</h2>
                   <p class="mt-0.5 text-[11px] text-slate-400">
-                    Bật quyền thông báo và cài PWA để TeleHub hoạt động y như app Telegram trên điện thoại.
+                    Bật quyền thông báo và cài PWA để SUPER SONAI hoạt động y như app Telegram trên điện thoại.
                   </p>
                 </div>
                 <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
@@ -828,7 +828,7 @@ async function handleSignOut() {
                 class="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-3.5"
               >
                 <div>
-                  <p class="font-bold text-emerald-200">Cài đặt TeleHub như app thật trên điện thoại</p>
+                  <p class="font-bold text-emerald-200">Cài đặt SUPER SONAI như app thật trên điện thoại</p>
                   <p class="mt-0.5 text-[11px] text-emerald-200/80">
                     Mở toàn màn hình không thanh địa chỉ, hiện số tin chưa đọc trên icon và nhận thông báo ngay cả khi tắt màn hình.
                   </p>
@@ -857,7 +857,7 @@ async function handleSignOut() {
                 <ol class="mt-1.5 list-decimal space-y-1 pl-4 text-[11px] leading-relaxed text-amber-100/90">
                   <li>Ở thanh dưới Safari, bấm nút <b>Chia sẻ (Share)</b>.</li>
                   <li>Cuộn xuống chọn <b>Thêm vào MH chính (Add to Home Screen)</b> → bấm <b>Thêm</b>.</li>
-                  <li>Thoát Safari, mở biểu tượng <b>TeleHub</b> ngoài màn hình chính rồi vào lại đây bấm <b>Bật thông báo đẩy</b>.</li>
+                  <li>Thoát Safari, mở biểu tượng <b>SUPER SONAI</b> ngoài màn hình chính rồi vào lại đây bấm <b>Bật thông báo đẩy</b>.</li>
                 </ol>
               </div>
 
@@ -868,7 +868,7 @@ async function handleSignOut() {
                 <p class="text-xs font-bold text-amber-100">iPhone không nghe chuông?</p>
                 <ul class="mt-1.5 list-disc space-y-1 pl-4">
                   <li>Tắt <b>chế độ im lặng</b> (gạt cần hoặc nút Tác vụ bên hông máy) và chế độ <b>Tập trung</b>, rồi tăng âm lượng.</li>
-                  <li>Vào <b>Cài đặt iPhone → Thông báo → TeleHub</b>, bật <b>Âm thanh</b> nếu có mục này.</li>
+                  <li>Vào <b>Cài đặt iPhone → Thông báo → SUPER SONAI</b>, bật <b>Âm thanh</b> nếu có mục này.</li>
                   <li>Chuông bạn chọn chỉ phát khi đang mở app. Khi khoá máy hoặc thoát app, iPhone dùng âm báo của hệ thống.</li>
                 </ul>
               </div>
@@ -1232,6 +1232,7 @@ async function handleSignOut() {
                 <TelegramEditor
                   v-model="qrContent"
                   v-model:attachments="qrAttachments"
+                  spin="one"
                   :compact="true"
                   placeholder="Soạn nội dung mẫu trả lời nhanh (hỗ trợ in đậm, nghiêng, link, trích dẫn và đính kèm ảnh/album)..."
                 />

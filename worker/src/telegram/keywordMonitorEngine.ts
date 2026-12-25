@@ -455,7 +455,7 @@ export async function sendTestMonitorBotAlert(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       chat_id: chatId,
-      text: '✅ <b>TeleHub — Kết nối Bot lọc từ khoá thành công!</b>\nMọi tin nhắn khớp từ khoá trong các nhóm chỉ định sẽ được báo ngay tại đây.',
+      text: '✅ <b>SUPER SONAI — Kết nối Bot lọc từ khoá thành công!</b>\nMọi tin nhắn khớp từ khoá trong các nhóm chỉ định sẽ được báo ngay tại đây.',
       parse_mode: 'HTML',
     }),
   });

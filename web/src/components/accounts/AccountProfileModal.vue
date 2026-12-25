@@ -323,6 +323,7 @@ async function handleAvatarEditedSave(file: File) {
               <span class="font-mono text-slate-500">{{ bio.length }} / {{ maxBioLength }}</span>
             </div>
             <textarea
+              data-spin="one"
               v-model="bio"
               rows="3"
               :maxlength="maxBioLength"

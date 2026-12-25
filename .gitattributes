@@ -1,0 +1,3 @@
+# Phải giữ LF, không thì sh và patch không đọc được
+*.sh text eol=lf
+*.patch text eol=lf

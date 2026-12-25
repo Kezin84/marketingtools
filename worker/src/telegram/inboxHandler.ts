@@ -358,6 +358,17 @@ function extractMessageForwards(msg: Api.Message): number | null {
   return typeof msg.forwards === 'number' && msg.forwards > 0 ? msg.forwards : null;
 }
 
+/** Tin chuyển tiếp thì trả về tên người gửi gốc, rỗng = Telegram không cho biết. Tin thường = null */
+export function forwardedFrom(msg: Api.Message): string | null {
+  const { fwdFrom, forward } = msg;
+  if (!fwdFrom) return null;
+  return extractSenderName(forward?.chat || forward?.sender, '') || fwdFrom.fromName || '';
+}
+const forwardField = (msg: Api.Message): { forwardFrom?: string } => {
+  const forwardFrom = forwardedFrom(msg);
+  return forwardFrom === null ? {} : { forwardFrom };
+};
+
 async function handleIncomingMessage(
   accountId: string,
   _client: TelegramClient,
@@ -665,6 +676,7 @@ async function handleIncomingMessage(
         reactions: extractMessageReactions(msg.reactions),
         ...(extractMessageViews(msg) !== null ? { views: extractMessageViews(msg) } : {}),
         ...(extractMessageForwards(msg) !== null ? { forwards: extractMessageForwards(msg) } : {}),
+        ...forwardField(msg),
         triggerReason,
         createdAt: timestampMs,
       },
@@ -799,6 +811,7 @@ export async function fetchChatHistoryToFirestore(
       reactions: extractMessageReactions(m.reactions),
       ...(views !== null ? { views } : {}),
       ...(forwards !== null ? { forwards } : {}),
+      ...forwardField(m),
       createdAt,
     };
     collectedMessages.push(msgDoc);
@@ -936,6 +949,7 @@ export async function fetchOlderChatMessages(
       reactions: extractMessageReactions(m.reactions),
       ...(views !== null ? { views } : {}),
       ...(forwards !== null ? { forwards } : {}),
+      ...forwardField(m),
       createdAt,
     });
   }
@@ -956,6 +970,8 @@ export async function recordOutgoingMessagesToFirestore(params: {
   text: string;
   html: string;
   mediaKinds?: Array<string | null>;
+  /** Mỗi tin một nội dung riêng, dùng khi chuyển tiếp nhiều tin một lúc */
+  parts?: Array<{ text: string; html: string; groupedId: string | null; forwardFrom: string | null }>;
   groupedId?: string | null;
   replyToMsgId?: number | null;
   replyPreview?: string | null;
@@ -986,8 +1002,9 @@ export async function recordOutgoingMessagesToFirestore(params: {
 
   messageIds.forEach((msgId, idx) => {
     const isPrimary = idx === 0;
-    const itemText = isPrimary ? text : '';
-    const itemHtml = isPrimary ? html : '';
+    const part = params.parts?.[idx];
+    const itemText = part ? part.text : isPrimary ? text : '';
+    const itemHtml = part ? part.html : isPrimary ? html : '';
     const itemMediaKind = mediaKinds[idx] ?? null;
 
     batch.set(
@@ -1005,7 +1022,8 @@ export async function recordOutgoingMessagesToFirestore(params: {
         html: itemHtml,
         mediaKind: itemMediaKind,
         hasMedia: Boolean(itemMediaKind),
-        groupedId: params.groupedId ?? null,
+        groupedId: part ? part.groupedId : params.groupedId ?? null,
+        ...(typeof part?.forwardFrom === 'string' ? { forwardFrom: part.forwardFrom } : {}),
         replyToMsgId: isPrimary ? params.replyToMsgId ?? null : null,
         replyPreview: isPrimary ? params.replyPreview ?? null : null,
         ...(params.chatMeta?.chatType === 'channel' ? { views: 1 } : {}),
@@ -1016,8 +1034,10 @@ export async function recordOutgoingMessagesToFirestore(params: {
     );
   });
 
-  const primaryMediaKind = mediaKinds[0] ?? null;
-  const snippet = buildSnippet(text, primaryMediaKind);
+  const lastPart = params.parts?.at(-1);
+  const snippet = lastPart
+    ? buildSnippet(lastPart.text, mediaKinds.at(-1) ?? null)
+    : buildSnippet(text, mediaKinds[0] ?? null);
   const newestMsgId = messageIds[messageIds.length - 1] ?? null;
 
   if (newestMsgId) {

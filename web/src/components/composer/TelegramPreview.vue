@@ -14,6 +14,7 @@ import TelegramMediaGrid, { type MediaGridItem } from '@/components/common/Teleg
 import { buildUploadedMediaUrl } from '@/config/firebase';
 import { useAuthStore } from '@/stores/auth';
 import type { MediaAttachment } from '@/types';
+import { expandSpin } from '@/utils/spintax';
 import { extractFirstUrl, renderTelegramHtmlSafe } from '@/utils/telegramFormat';
 
 const props = withDefaults(
@@ -63,7 +64,7 @@ const todayStr = computed(() =>
 );
 
 const resolvedPreviewHtml = computed(() => {
-  const substituted = (props.html || '')
+  const substituted = expandSpin(props.html || '', { html: true, pick: () => 0 })
     .replace(/\{group_name\}/gi, props.targetTitle || 'Tên nhóm Telegram')
     .replace(/\{date\}/gi, todayStr.value);
   return renderTelegramHtmlSafe(substituted);

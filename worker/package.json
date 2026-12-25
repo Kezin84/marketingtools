@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "packageManager": "yarn@1.22.22",
-  "description": "Persistent Node.js MTProto (GramJS) Worker + Media Proxy for TeleHub 11-Account Manager",
+  "description": "Persistent Node.js MTProto (GramJS) Worker + Media Proxy for SUPER SONAI 11-Account Manager",
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "start": "tsx src/index.ts",

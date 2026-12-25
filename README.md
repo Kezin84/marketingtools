@@ -1,4 +1,4 @@
-# TeleHub — Quản lý 11 Tài khoản Telegram (Vue 3 + Firebase + Node.js MTProto Worker)
+# SUPER SONAI — Quản lý 11 Tài khoản Telegram (Vue 3 + Firebase + Node.js MTProto Worker)
 
 Hệ thống quản trị tập trung cho nhiều tài khoản Telegram cá nhân (**MTProto / Userbot**) với kiến trúc lai tối ưu cho **Cloudflare Pages + Firebase + Node.js Worker**:
 

@@ -64,7 +64,7 @@ function recordUsage(pageId: string, header: string | null): void {
 function describe(code: number, subcode: number, raw: string): string {
   if (code === 190) return 'Facebook đã hủy phiên kết nối. Hãy đăng nhập Facebook lại.';
   if (subcode === 2018278) {
-    return 'Khách nhắn đã quá 24 giờ, Facebook không cho trả lời qua TeleHub. Hãy trả lời trong Meta Business Suite.';
+    return 'Khách nhắn đã quá 24 giờ, Facebook không cho trả lời qua SUPER SONAI. Hãy trả lời trong Meta Business Suite.';
   }
   if (code === 551) return 'Khách này hiện không nhận tin nhắn từ Trang.';
   if (isRateCode(code)) {

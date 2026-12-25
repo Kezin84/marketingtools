@@ -1,13 +1,19 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import { FlaskConical, Loader2, Save } from 'lucide-vue-next';
-import AiNickAvatar from '@/components/ai/AiNickAvatar.vue';
+import { useRoute } from 'vue-router';
+import { Loader2, Save } from 'lucide-vue-next';
+import AiTester from '@/components/ai/AiTester.vue';
 import { useAiReplyStore } from '@/stores/aiReply';
 import { useToastStore } from '@/stores/toast';
-import { aiApi, type AiSettings, type AiTestResult } from '@/utils/aiApi';
+import { aiApi, type AiGroup, type AiSettings } from '@/utils/aiApi';
+import { aiSettingsPath } from '@/utils/platform';
+
+defineProps<{ group: AiGroup; account: string }>();
+const emit = defineEmits<{ exchange: [id: string] }>();
 
 const ai = useAiReplyStore();
 const toast = useToastStore();
+const route = useRoute();
 
 const form = ref<AiSettings | null>(null);
 const saved = ref('');
@@ -15,26 +21,9 @@ const apiKey = ref('');
 const loadError = ref('');
 const saving = ref(false);
 
-const question = ref('');
-const testNick = ref('');
-const testing = ref(false);
-const result = ref<AiTestResult | null>(null);
-const testError = ref('');
-
 const dirty = computed(
   () => apiKey.value.trim() !== '' || JSON.stringify(form.value) !== saved.value
 );
-const testNicks = computed(() => {
-  const on = ai.state.accounts.filter((a) => a.mode !== 'off');
-  return on.length ? on : ai.state.accounts;
-});
-
-const VERDICT = {
-  reply: { label: 'Trả lời được', cls: 'bg-emerald-500/15 text-emerald-300' },
-  human: { label: 'Chuyển cho bạn', cls: 'bg-amber-500/15 text-amber-300' },
-  ignore: { label: 'Không cần trả lời', cls: 'bg-slate-700 text-slate-200' },
-};
-
 function fill(s: AiSettings): void {
   form.value = s;
   saved.value = JSON.stringify(s);
@@ -53,28 +42,16 @@ async function save(): Promise<void> {
   if (!form.value || saving.value) return;
   saving.value = true;
   try {
-    const { keyTail: _tail, maxKnowledge: _max, ...rest } = form.value;
-    fill(await ai.act(() => aiApi.saveSettings({ ...rest, apiKey: apiKey.value.trim() })));
+    const { keyTail: _tail, maxKnowledge: _max, baseUrl, model, ...rest } = form.value;
+    // Worker mới giữ khóa và model ở trang Cài đặt AI
+    const connection = ai.hasModels ? {} : { baseUrl, model, apiKey: apiKey.value.trim() };
+    fill(await ai.act(() => aiApi.saveSettings({ ...rest, ...connection })));
     apiKey.value = '';
     toast.success('Đã lưu cài đặt');
   } catch (err) {
     toast.error((err as Error).message);
   } finally {
     saving.value = false;
-  }
-}
-
-async function test(): Promise<void> {
-  if (testing.value || !question.value.trim()) return;
-  testing.value = true;
-  result.value = null;
-  testError.value = '';
-  try {
-    result.value = await aiApi.test(testNick.value, question.value);
-  } catch (err) {
-    testError.value = (err as Error).message;
-  } finally {
-    testing.value = false;
   }
 }
 
@@ -100,6 +77,10 @@ Ship 30k toàn quốc, đơn từ 500k miễn ship, giao 2-4 ngày
   </p>
   <div v-else class="grid grid-cols-1 items-start gap-5 lg:grid-cols-[1fr_340px]">
     <form class="space-y-5" @submit.prevent="save">
+      <p class="rounded-xl border border-sky-500/25 bg-sky-500/10 px-3.5 py-2.5 text-xs text-sky-200">
+        Mục này dùng chung cho cả Telegram, Facebook và Zalo để sửa giá một chỗ là đủ. Nick nào bán khác
+        thì ghi ở lời dặn riêng trong mục Bật tắt, hoặc thêm kịch bản riêng cho nick đó.
+      </p>
       <section :class="card">
         <label :class="label" for="ai-knowledge">Thông tin shop</label>
         <p :class="help">
@@ -129,7 +110,7 @@ Ship 30k toàn quốc, đơn từ 500k miễn ship, giao 2-4 ngày
         />
       </section>
 
-      <section :class="card">
+      <section v-if="!ai.hasModels" :class="card">
         <label :class="label" for="ai-key">Khóa API BytePlus</label>
         <p :class="help">Khóa được mã hóa và chỉ lưu trên điện thoại chạy worker.</p>
         <input
@@ -215,81 +196,15 @@ Ship 30k toàn quốc, đơn từ 500k miễn ship, giao 2-4 ngày
     </form>
 
     <aside class="space-y-4 lg:sticky lg:top-0">
-      <form :class="card" @submit.prevent="test">
-        <h2 class="flex items-center gap-2 text-sm font-bold text-white">
-          <FlaskConical class="h-4 w-4 text-sky-400" /> Thử hỏi AI
-        </h2>
-        <p :class="help">Đóng vai khách rồi hỏi. Không gửi cho ai cả.</p>
-        <div
-          v-if="testNicks.length > 1"
-          role="group"
-          aria-label="Thử với nick"
-          class="mt-3 flex max-h-32 flex-wrap gap-1.5 overflow-y-auto"
-        >
-          <button
-            v-for="a in testNicks"
-            :key="a.key"
-            type="button"
-            :aria-pressed="testNick === a.key"
-            class="flex max-w-full items-center gap-1.5 rounded-full border py-0.5 pr-3 pl-0.5 text-xs font-semibold transition"
-            :class="
-              testNick === a.key
-                ? 'border-sky-500/60 bg-sky-500/15 text-sky-200'
-                : 'border-slate-700 text-slate-300 hover:bg-slate-800'
-            "
-            @click="testNick = testNick === a.key ? '' : a.key"
-          >
-            <AiNickAvatar :id="a.id" :platform="a.platform" :name="a.name" />
-            <span class="truncate">{{ a.name }}</span>
-          </button>
-        </div>
-        <textarea
-          v-model="question"
-          rows="2"
-          maxlength="1500"
-          aria-label="Câu khách hỏi thử"
-          placeholder="Áo đen còn size L không shop?"
-          :class="[inputCls, 'resize-none']"
-        />
-        <button
-          type="submit"
-          :disabled="testing || !question.trim() || dirty || !form.keyTail"
-          class="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-200 transition hover:bg-slate-800 disabled:opacity-50"
-        >
-          <Loader2 v-if="testing" class="h-4 w-4 animate-spin" />
-          {{
-            dirty
-              ? 'Lưu cài đặt rồi mới thử được'
-              : !form.keyTail
-                ? 'Nhập khóa API trước'
-                : testing
-                  ? 'AI đang trả lời...'
-                  : 'Hỏi thử'
-          }}
-        </button>
-        <p v-if="testError" role="alert" class="mt-3 text-xs text-rose-300">{{ testError }}</p>
-        <div v-if="result" class="mt-3 space-y-2" aria-live="polite">
-          <span
-            class="inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold"
-            :class="VERDICT[result.action].cls"
-            >{{ VERDICT[result.action].label }}</span
-          >
-          <p
-            v-if="result.text"
-            class="rounded-2xl rounded-tr-md bg-sky-600/90 px-3.5 py-2 text-sm break-words whitespace-pre-line text-white"
-          >
-            {{ result.text }}
-          </p>
-          <p v-if="result.reason" class="text-xs text-slate-400">{{ result.reason }}</p>
-          <p class="text-xs text-slate-500 tabular-nums">
-            {{ (result.ms / 1000).toFixed(1) }} giây, {{ result.tokensIn }} token vào,
-            {{ result.tokensOut }} token ra
-          </p>
-        </div>
-      </form>
+      <AiTester
+        :group="group"
+        :account="account"
+        :block="dirty ? 'Lưu cài đặt rồi mới thử được' : !ai.state.hasKey ? 'Thêm model ở trang Cài đặt AI trước' : ''"
+        @exchange="emit('exchange', $event)"
+      />
       <div :class="card" class="text-xs text-slate-400">
         <p>
-          Hôm nay AI đã chạy
+          Hôm nay cả ba nền tảng đã chạy AI
           <b class="text-slate-200">{{ ai.state.usage.calls.toLocaleString('vi-VN') }}</b> lượt,
           <b class="text-slate-200">{{ ai.state.usage.tokensIn.toLocaleString('vi-VN') }}</b> token
           vào và
@@ -297,8 +212,14 @@ Ship 30k toàn quốc, đơn từ 500k miễn ship, giao 2-4 ngày
           ra.
         </p>
         <p class="mt-2">
-          Nick nào bật AI thì tin nhắn gần đây của khách được gửi sang BytePlus để AI đọc.
+          Nick nào bật AI thì tin nhắn gần đây của khách được gửi sang bên cung cấp AI để đọc.
         </p>
+        <RouterLink
+          v-if="ai.hasModels"
+          :to="aiSettingsPath(route.path)"
+          class="mt-2 inline-block font-semibold text-sky-300 hover:text-sky-200"
+          >Model và token còn lại</RouterLink
+        >
       </div>
     </aside>
   </div>

@@ -11,6 +11,18 @@ import {
   testAi,
   type AiMode,
 } from './aiReply';
+import {
+  aiModelsView,
+  changeAiKey,
+  deleteAiModel,
+  orderAiModels,
+  saveAiModel,
+  switchAiModel,
+  testAiModel,
+} from './aiModels';
+import { listAiExchanges, readAiExchange } from './aiExchanges';
+import { spinText } from './aiSpin';
+import { deleteAiScript, listAiScripts, saveAiScript } from './aiScripts';
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 const MODES: AiMode[] = ['off', 'draft', 'auto'];
@@ -39,6 +51,34 @@ export function createAiRouter(): Router {
   router.post(
     '/settings',
     handle((b) => saveAiSettings(b))
+  );
+  router.get(
+    '/models',
+    handle(() => aiModelsView())
+  );
+  router.post(
+    '/models/save',
+    handle((b) => saveAiModel(b))
+  );
+  router.post(
+    '/models/switch',
+    handle((b) => switchAiModel(str(b.id), b.on === true))
+  );
+  router.post(
+    '/models/order',
+    handle((b) => orderAiModels(Array.isArray(b.ids) ? b.ids.map(str) : []))
+  );
+  router.post(
+    '/models/test',
+    handle((b) => testAiModel(str(b.id)))
+  );
+  router.post(
+    '/models/delete',
+    handle((b) => deleteAiModel(str(b.id)))
+  );
+  router.post(
+    '/models/key',
+    handle((b) => changeAiKey(str(b.provider), str(b.apiKey)))
   );
   router.post(
     '/accounts',
@@ -75,6 +115,41 @@ export function createAiRouter(): Router {
   router.post(
     '/test',
     handle((b) => testAi(str(b.account), str(b.text)))
+  );
+  router.post(
+    '/spin',
+    handle((b) =>
+      spinText({
+        text: str(b.text),
+        count: Number(b.count),
+        tone: str(b.tone),
+        html: b.html === true,
+        oneLine: b.oneLine === true,
+        many: b.many === true,
+        max: Number(b.max) || 0,
+        avoid: Array.isArray(b.avoid) ? b.avoid.map(str) : [],
+      })
+    )
+  );
+  router.get(
+    '/scripts',
+    handle(() => listAiScripts())
+  );
+  router.post(
+    '/scripts/save',
+    handle((b) => saveAiScript(b))
+  );
+  router.post(
+    '/scripts/delete',
+    handle((b) => deleteAiScript(str(b.id)))
+  );
+  router.post(
+    '/exchanges',
+    handle((b) => listAiExchanges(str(b.group), str(b.account)))
+  );
+  router.post(
+    '/exchange',
+    handle((b) => readAiExchange(str(b.id)))
   );
   return router;
 }

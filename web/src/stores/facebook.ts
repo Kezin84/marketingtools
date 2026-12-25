@@ -21,6 +21,7 @@ import {
   type FacebookStatus,
 } from '@/utils/facebookApi';
 import { announceFacebook } from '@/utils/facebookAlert';
+import { createChatCache, createOutbox, createPendingBook, newTempId } from '@/utils/outgoing';
 
 /** Chỉ dùng khi worker trên điện thoại còn bản cũ, chưa biết tự báo tin */
 const OLD_WORKER_POLL_MS = 12_000;
@@ -31,6 +32,20 @@ export const MAX_FACEBOOK_FILE_BYTES = 25 * 1024 * 1024;
 const MAX_FILES = 10;
 const AVATAR_BATCH = 25;
 const AVATAR_RETRY_MS = 10 * 60_000;
+
+/** Một phần của lần bấm gửi: một tệp, hoặc phần chữ */
+interface OutgoingPart {
+  lane: string;
+  chat: string;
+  conv: FacebookConversation;
+  tempId: string;
+  text: string;
+  file?: MediaAttachment;
+  reply: FacebookMessage | null;
+}
+
+const fileKind = (mime: string): 'image' | 'video' | 'file' =>
+  (['image', 'video'] as const).find((k) => mime.startsWith(`${k}/`)) || 'file';
 
 export const useFacebookStore = defineStore('facebook', () => {
   const toast = useToastStore();
@@ -57,7 +72,14 @@ export const useFacebookStore = defineStore('facebook', () => {
   const messages = ref<FacebookMessage[]>([]);
   const messagesLoading = ref(false);
   const messagesError = ref('');
-  const sending = ref(false);
+  const pending = createPendingBook<FacebookMessage>(
+    (real, temp) =>
+      !real.fromCustomer &&
+      (temp.attachments.length > 0
+        ? real.attachments.length > 0
+        : real.attachments.length === 0 && real.text.trim() === temp.text)
+  );
+  const cache = createChatCache<FacebookMessage[]>();
   const drafts = ref<Record<string, string>>({});
   /** Tệp chờ gửi và tin đang trả lời, tách theo từng cuộc trò chuyện */
   const staged = ref<Record<string, MediaAttachment[]>>({});
@@ -274,7 +296,7 @@ export const useFacebookStore = defineStore('facebook', () => {
     }
   }
 
-  /** Xóa số chờ trên TeleHub, khách không thấy "đã xem". Khách nhắn thêm thì số hiện lại. */
+  /** Xóa số chờ trên SUPER SONAI, khách không thấy "đã xem". Khách nhắn thêm thì số hiện lại. */
   const markRead = (conv: FacebookConversation, quiet = false): Promise<boolean> =>
     setFlags(conv, { doneAt: conv.updatedAt, marked: false }, quiet);
 
@@ -400,7 +422,8 @@ export const useFacebookStore = defineStore('facebook', () => {
     try {
       const list = await facebookApi.messages(conv.pageId, conv.id);
       if (activeId.value !== conv.id) return;
-      messages.value = [...list, ...messages.value.filter((m) => m.pending)];
+      pending.absorb(conv.id, list);
+      messages.value = [...list, ...pending.of(conv.id)];
       messagesError.value = '';
     } catch (err) {
       if (activeId.value !== conv.id) return;
@@ -412,8 +435,12 @@ export const useFacebookStore = defineStore('facebook', () => {
 
   function select(id: string | null): void {
     if (activeId.value === id) return;
+    const leaving = activeId.value;
+    const seen = messages.value.filter((m) => !m.pending);
+    if (leaving && seen.length > 0) cache.put(leaving, seen);
+    pending.release();
     activeId.value = id;
-    messages.value = [];
+    messages.value = id ? [...(cache.get(id) || []), ...pending.of(id)] : [];
     messagesError.value = '';
     messagesLoading.value = false;
     replyingTo.value = null;
@@ -456,102 +483,95 @@ export const useFacebookStore = defineStore('facebook', () => {
     if (id) setStaged(id, (staged.value[id] || []).filter((f) => f.id !== fileId));
   }
 
-  /** Hiện tin ngay như bên Telegram, Facebook nhận xong mới bỏ dấu đồng hồ. */
-  async function deliver(
-    conv: FacebookConversation,
-    draftMessage: Pick<FacebookMessage, 'text' | 'attachments' | 'replyToId'>,
-    lastText: string,
-    request: () => Promise<{ messageId: string }>
-  ): Promise<void> {
-    const now = Date.now();
-    const tempId = `pending-${now}-${Math.random()}`;
-    const isOpen = () => activeId.value === conv.id;
-    if (isOpen()) {
-      messages.value = [
-        ...messages.value,
-        {
-          ...draftMessage,
-          id: tempId,
-          fromCustomer: false,
-          senderName: conv.pageName,
-          createdAt: now,
-          pending: true,
-        },
-      ];
-    }
-    try {
-      const { messageId } = await request();
-      const arrived = messages.value.some((m) => m.id === messageId);
-      messages.value = messages.value.flatMap((m) => {
-        if (m.id !== tempId) return [m];
-        return arrived ? [] : [{ ...m, id: messageId, pending: false }];
-      });
+  const post = createOutbox<OutgoingPart>(
+    async ({ conv, tempId, text, file, reply }) => {
+      const { messageId } = file
+        ? await facebookApi.sendAttachment(conv.pageId, conv.customerId, {
+            filename: file.filename,
+            mimeType: file.mimeType,
+            name: file.originalName,
+          })
+        : await facebookApi.send(conv.pageId, conv.customerId, text, reply?.id);
+      const temp = messages.value.find((m) => m.id === tempId);
+      if (temp) {
+        const sent = { ...temp, id: messageId, pending: false };
+        messages.value = pending.settle(conv.id, tempId, sent, messages.value);
+      } else pending.take(conv.id, tempId);
       byPage.value = {
         ...byPage.value,
         [conv.pageId]: (byPage.value[conv.pageId] || []).map((c) =>
-          c.id === conv.id ? { ...c, lastText, lastFromCustomer: false, unanswered: [], updatedAt: now } : c
+          c.id === conv.id
+            ? {
+                ...c,
+                lastText: text || '[Ảnh, nhãn dán hoặc tệp]',
+                lastFromCustomer: false,
+                unanswered: [],
+                updatedAt: Date.now(),
+              }
+            : c
         ),
       };
       if (flagsFor(conv).marked) void setFlags(conv, { marked: false });
-    } catch (err) {
-      messages.value = messages.value.filter((m) => m.id !== tempId);
-      throw err;
+    },
+    (parts, err) => {
+      const { chat } = parts[0];
+      // Phần nào đã thấy hiện lên rồi thì coi như đã gửi, không trả lại để khỏi gửi hai lần
+      const back = parts.filter((p) => pending.take(chat, p.tempId));
+      const gone = new Set(back.map((p) => p.tempId));
+      messages.value = messages.value.filter((m) => !gone.has(m.id));
+      // Phần nào chưa gửi được thì trả về ô nhập, giữ cả phần vừa gõ thêm
+      const files = back.flatMap((p) => p.file || []);
+      if (files.length > 0) setStaged(chat, [...files, ...(staged.value[chat] || [])]);
+      const texts = [...back.map((p) => p.text), drafts.value[chat] || ''].filter(Boolean);
+      drafts.value = { ...drafts.value, [chat]: texts.join('\n') };
+      const reply = back.find((p) => p.reply)?.reply;
+      if (reply && activeId.value === chat && !replyingTo.value) replyingTo.value = reply;
+      toast.error(err.message);
     }
-  }
+  );
 
-  async function send(text: string): Promise<boolean> {
+  /** Hiện tin ngay rồi gửi lần lượt ở dưới nền, gõ và gửi tiếp được luôn */
+  function send(text: string): void {
     const conv = activeConversation.value;
     const clean = text.trim();
-    let files = [...activeStaged.value];
-    if (!conv || (!clean && files.length === 0) || sending.value || uploading.value) return false;
-    const reply = replyingTo.value;
-    let textSent = !clean;
-    sending.value = true;
+    const files = activeStaged.value;
+    if (!conv || (!clean && files.length === 0) || uploading.value) return;
+    const base = { lane: conv.pageId, chat: conv.id, conv };
+    const parts: OutgoingPart[] = files.map((file) => ({
+      ...base,
+      tempId: newTempId(),
+      text: '',
+      file,
+      reply: null,
+    }));
+    if (clean) parts.push({ ...base, tempId: newTempId(), text: clean, reply: replyingTo.value });
+    const now = Date.now();
+    const shown = parts.map(
+      (p): FacebookMessage => ({
+        id: p.tempId,
+        text: p.text,
+        fromCustomer: false,
+        senderName: conv.pageName,
+        createdAt: now,
+        attachments: p.file
+          ? [
+              {
+                kind: fileKind(p.file.mimeType),
+                url: buildUploadedMediaUrl(p.file.filename, authStore.idToken || ''),
+                name: p.file.originalName,
+              },
+            ]
+          : [],
+        replyToId: p.reply?.id,
+        pending: true,
+      })
+    );
+    pending.add(conv.id, shown, messages.value);
+    messages.value = [...messages.value, ...shown];
     drafts.value = { ...drafts.value, [conv.id]: '' };
     setStaged(conv.id, []);
     replyingTo.value = null;
-    try {
-      while (files.length > 0) {
-        const f = files[0];
-        const kind = f.mimeType.startsWith('image/')
-          ? 'image'
-          : f.mimeType.startsWith('video/')
-            ? 'video'
-            : 'file';
-        const url = buildUploadedMediaUrl(f.filename, authStore.idToken || '');
-        await deliver(
-          conv,
-          { text: '', attachments: [{ kind, url, name: f.originalName }] },
-          '[Ảnh, nhãn dán hoặc tệp]',
-          () =>
-            facebookApi.sendAttachment(conv.pageId, conv.customerId, {
-              filename: f.filename,
-              mimeType: f.mimeType,
-              name: f.originalName,
-            })
-        );
-        files = files.slice(1);
-      }
-      if (clean) {
-        await deliver(conv, { text: clean, attachments: [], replyToId: reply?.id }, clean, () =>
-          facebookApi.send(conv.pageId, conv.customerId, clean, reply?.id)
-        );
-        textSent = true;
-      }
-      return true;
-    } catch (err) {
-      // Phần nào chưa gửi được thì trả về ô nhập, giữ cả phần vừa gõ thêm
-      if (files.length > 0) setStaged(conv.id, [...files, ...(staged.value[conv.id] || [])]);
-      if (!textSent) {
-        const typed = drafts.value[conv.id];
-        drafts.value = { ...drafts.value, [conv.id]: typed ? `${clean}\n${typed}` : clean };
-        if (activeId.value === conv.id && !replyingTo.value) replyingTo.value = reply;
-      }
-      toast.error((err as Error).message);
-      return false;
-    } finally {
-      sending.value = false;
-    }
+    post(parts);
   }
 
   async function react(message: FacebookMessage, emoji: string): Promise<void> {
@@ -580,7 +600,7 @@ export const useFacebookStore = defineStore('facebook', () => {
         messages.value = messages.value.filter((m) => m.id !== message.id);
         if (replyingTo.value?.id === message.id) replyingTo.value = null;
       }
-      toast.success('Đã xóa khỏi TeleHub');
+      toast.success('Đã xóa khỏi SUPER SONAI');
       void refreshPage(conv.pageId);
     } catch (err) {
       toast.error((err as Error).message);
@@ -710,6 +730,8 @@ export const useFacebookStore = defineStore('facebook', () => {
     useFacebookPostsStore().reset();
     selectedPageId.value = 'all';
     select(null);
+    cache.clear();
+    pending.clear();
   }
 
   return {
@@ -724,9 +746,10 @@ export const useFacebookStore = defineStore('facebook', () => {
     activeId,
     activeConversation,
     messages,
+    viewKey: pending.viewKey,
+    tempOf: pending.tempOf,
     messagesLoading,
     messagesError,
-    sending,
     drafts,
     activeStaged,
     uploading,

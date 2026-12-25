@@ -144,7 +144,7 @@ onMounted(open);
         >
           <Info class="mt-0.5 h-4 w-4 shrink-0 text-sky-400" />
           <span>
-            Zalo không cho đọc tin cũ. Bạn bè có từ trước mà chưa nhắn qua TeleHub lần nào thì máy
+            Zalo không cho đọc tin cũ. Bạn bè có từ trước mà chưa nhắn qua SUPER SONAI lần nào thì máy
             không chào, để khỏi chào nhầm khách quen. Menu và câu hỏi hàng vẫn chạy.
           </span>
         </p>

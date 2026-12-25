@@ -112,7 +112,7 @@ watch(
 
     <!-- Pane 3: Chat Window (Fills remaining width smoothly) -->
     <div
-      class="min-h-0 min-w-0 flex-1 overflow-hidden"
+      class="chat-pane min-h-0 min-w-0 flex-1 overflow-hidden"
       :class="inboxStore.activeConversationId ? 'flex' : 'hidden lg:flex'"
     >
       <ChatWindow />

@@ -12,6 +12,8 @@ import { createFacebookRouter } from '../facebook/facebookRoutes';
 import { chatSwitchView, setChatSwitch } from '../autoReply/chatSwitch';
 import { startZaloAutoReply } from '../zalo/zaloAutoReply';
 import { startZaloChats } from '../zalo/zaloChat';
+import { startFriendQueue } from '../zalo/zaloFriendQueue';
+import { startZaloPosts } from '../zalo/zaloPosts';
 import { createZaloRouter } from '../zalo/zaloRoutes';
 import { createAiRouter } from '../ai/aiRoutes';
 import { startFacebookAutoReply } from '../facebook/facebookAutoReply';
@@ -19,6 +21,8 @@ import { startFacebookWatcher } from '../facebook/facebookWatcher';
 import { startPersonalInboxes } from '../facebook/personalInbox';
 import { formatUserStatusLabel, getTelegramPresence } from '../telegram/presence';
 import { startPersonalPosts } from '../facebook/personalPosts';
+import { startOutreach } from '../outreach/outreachEngine';
+import { createOutreachRouter } from '../outreach/outreachRoutes';
 import { startStories } from '../facebook/storyQueue';
 import { accountManager } from '../telegram/accountManager';
 import { entityHasPhoto } from '../telegram/dialogSync';
@@ -213,6 +217,8 @@ export function startMediaServer(): void {
     requireFirebaseAuth,
     express.json({ limit: '4mb' })
   );
+  // Chào khách hàng loạt trên Facebook và Zalo
+  app.use('/api/outreach', requireFirebaseAuth, createOutreachRouter());
   app.use(express.json({ limit: '256kb' }));
 
   app.get('/api/health', (_req, res) => {
@@ -827,6 +833,9 @@ export function startMediaServer(): void {
   startPersonalInboxes();
   startZaloAutoReply();
   startZaloChats();
+  startFriendQueue();
+  startZaloPosts();
+  startOutreach();
   startPersonalPosts();
   startStories();
   app.listen(env.mediaServerPort, () => {

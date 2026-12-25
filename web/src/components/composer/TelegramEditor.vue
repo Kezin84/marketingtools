@@ -30,7 +30,7 @@ import { useAuthStore } from '@/stores/auth';
 import { useToastStore } from '@/stores/toast';
 import type { MediaAttachment } from '@/types';
 import {
-  extractPlainText,
+  sentLength,
   getTelegramCharLimit,
   sanitizePastedHtmlToTelegramHtml,
   serializeEditorDomToTelegramHtml,
@@ -49,6 +49,10 @@ const props = withDefaults(
     invertMedia?: boolean;
     compact?: boolean;
     placeholder?: string;
+    /** Spin AI: many = lúc gửi hiểu {câu 1|câu 2}, one = chỉ thay bằng một câu */
+    spin?: 'many' | 'one';
+    /** Soạn cho Zalo: chỉ có đậm, nghiêng, gạch chân, gạch ngang */
+    zalo?: boolean;
   }>(),
   {
     isPremium: false,
@@ -57,6 +61,7 @@ const props = withDefaults(
     invertMedia: false,
     compact: false,
     placeholder: '',
+    spin: 'many',
   }
 );
 
@@ -133,10 +138,10 @@ const activeFormats = ref({
   link: false,
 });
 
-const plainLength = computed(() => extractPlainText(props.modelValue).length);
+const plainLength = computed(() => sentLength(props.modelValue));
 const isEmpty = computed(() => plainLength.value === 0);
 const charLimit = computed(() =>
-  getTelegramCharLimit(props.attachments.length > 0, props.isPremium)
+  props.zalo ? 2000 : getTelegramCharLimit(props.attachments.length > 0, props.isPremium)
 );
 const isOverLimit = computed(() => plainLength.value > charLimit.value);
 
@@ -654,6 +659,11 @@ function handleEditorKeydown(ev: KeyboardEvent) {
       applyStandardFormat('underline');
       return;
     }
+    // Zalo không có link gắn vào chữ, chữ ẩn, chữ kiểu mã
+    if (props.zalo && (key === 'k' || key === 'e' || (ev.shiftKey && key === 'p'))) {
+      ev.preventDefault();
+      return;
+    }
     if (key === 'k') {
       ev.preventDefault();
       openLinkPrompt();
@@ -922,6 +932,7 @@ onBeforeUnmount(() => {
       >
         <Strikethrough class="h-4 w-4" />
       </button>
+      <template v-if="!zalo">
       <button
         type="button"
         class="toolbar-btn"
@@ -977,7 +988,9 @@ onBeforeUnmount(() => {
         <FileCode2 class="h-4 w-4" />
       </button>
       </template>
+      </template>
       <button
+        v-if="!zalo"
         type="button"
         class="toolbar-btn"
         :class="activeFormats.link ? 'toolbar-btn-active' : ''"
@@ -1023,7 +1036,7 @@ onBeforeUnmount(() => {
 
       <div class="ml-auto flex items-center gap-1.5">
         <button
-          v-if="!plainText"
+          v-if="!plainText && !zalo"
           type="button"
           class="flex items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-medium transition"
           :class="
@@ -1110,11 +1123,12 @@ onBeforeUnmount(() => {
           Dán ảnh <b class="text-slate-400">Ctrl+V</b> hoặc kéo thả ảnh/video vào khung.
         </p>
         <p v-else class="mt-1 text-xs text-slate-500">
-          Bôi đen chữ rồi bấm thanh công cụ (hoặc <b class="text-slate-400">Ctrl+B / I / U / K</b>) để xem định dạng trực tiếp — dán ảnh <b class="text-slate-400">Ctrl+V</b> hoặc kéo thả ảnh/video vào khung.
+          Bôi đen chữ rồi bấm thanh công cụ (hoặc <b class="text-slate-400">{{ zalo ? 'Ctrl+B / I / U' : 'Ctrl+B / I / U / K' }}</b>) để xem định dạng trực tiếp — dán ảnh <b class="text-slate-400">Ctrl+V</b> hoặc kéo thả ảnh/video vào khung.
         </p>
       </div>
       <div
         ref="editorRef"
+        :data-spin="spin"
         contenteditable="true"
         spellcheck="false"
         class="tg-editor w-full overflow-y-auto text-sm text-slate-100 outline-none"
@@ -1135,6 +1149,8 @@ onBeforeUnmount(() => {
     <textarea
       v-else
       ref="rawTextareaRef"
+      :data-spin="spin"
+      data-spin-html
       :value="modelValue"
       rows="10"
       placeholder="Nhập mã HTML chuẩn Telegram..."
@@ -1194,7 +1210,7 @@ onBeforeUnmount(() => {
               <SlidersHorizontal class="h-3 w-3" />
             </button>
             <button
-              v-if="att.kind === 'photo' || att.kind === 'video'"
+              v-if="!zalo && (att.kind === 'photo' || att.kind === 'video')"
               type="button"
               class="rounded-md px-1.5 py-0.5 text-[10px] font-medium backdrop-blur"
               :class="
@@ -1224,7 +1240,7 @@ onBeforeUnmount(() => {
     <div
       class="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 bg-slate-900/90 px-3.5 py-2 text-[11px]"
     >
-      <div v-if="!compact" class="flex flex-wrap items-center gap-1.5">
+      <div v-if="!compact && !zalo" class="flex flex-wrap items-center gap-1.5">
         <button
           type="button"
           class="inline-flex items-center gap-1 rounded-lg border px-2 py-1 font-medium transition"
@@ -1271,7 +1287,7 @@ onBeforeUnmount(() => {
         </button>
       </div>
       <span v-else class="text-[11px] text-slate-500">
-        {{ plainText ? 'Tối đa 10 ảnh/video, mỗi tệp dưới 25 MB' : 'Hỗ trợ định dạng chuẩn Telegram & tối đa 10 ảnh/video' }}
+        {{ plainText || zalo ? 'Tối đa 10 tệp, mỗi tệp dưới 25 MB' : 'Hỗ trợ định dạng chuẩn Telegram & tối đa 10 ảnh/video' }}
       </span>
 
       <span
@@ -1286,7 +1302,7 @@ onBeforeUnmount(() => {
       >
         {{ plainLength }} / {{ charLimit }}
         <span class="text-[10px] font-normal text-slate-500">
-          {{ attachments.length > 0 ? 'ký tự caption' : 'ký tự' }}
+          {{ attachments.length > 0 && !zalo ? 'ký tự caption' : 'ký tự' }}
         </span>
       </span>
     </div>

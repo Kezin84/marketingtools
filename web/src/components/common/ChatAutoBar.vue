@@ -12,6 +12,7 @@ import { useAiReplyStore } from '@/stores/aiReply';
 import { useConfirmStore } from '@/stores/confirm';
 import { useToastStore } from '@/stores/toast';
 import type { AiPlatform } from '@/utils/aiApi';
+import { aiSettingsPath } from '@/utils/platform';
 import { chatAutoApi, type ChatAutoView } from '@/utils/chatAutoApi';
 import { WorkerOutdatedError } from '@/utils/facebookApi';
 
@@ -165,8 +166,15 @@ async function openSettings(id: 'ai' | 'auto', message: string): Promise<void> {
   });
   if (!ok) return;
   if (id === 'ai') {
+    if (!view.value?.ai.hasKey && aiStore.hasModels) {
+      await router.push(aiSettingsPath(AI_PAGES[props.platform]));
+      return;
+    }
     const tab = view.value?.ai.hasKey ? 'nicks' : 'settings';
-    await router.push({ path: AI_PAGES[props.platform], query: { tab } });
+    await router.push({
+      path: AI_PAGES[props.platform],
+      query: { tab, acc: `${props.platform}:${props.account}` },
+    });
     return;
   }
   const { path, prefix } = AUTO_PAGES[props.platform];
@@ -200,7 +208,7 @@ async function click(t: Toggle): Promise<void> {
   }
   if (busy.value) return;
   if (t.id === 'ai') {
-    if (!v.ai.hasKey) return openSettings('ai', 'Chưa nhập khóa API cho AI. Mở cài đặt để nhập?');
+    if (!v.ai.hasKey) return openSettings('ai', 'AI chưa có model nào để dùng. Mở cài đặt để thêm?');
     if (v.ai.mode === 'off') {
       return openSettings(
         'ai',

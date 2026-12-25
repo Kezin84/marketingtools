@@ -30,10 +30,10 @@ async function handlePush(event) {
   const data = payload.data || {};
   const notif = payload.notification || {};
   const convId = data.conversationId || '';
-  await self.registration.showNotification(data.title || notif.title || 'TeleHub - Tin nhắn mới', {
+  await self.registration.showNotification(data.title || notif.title || 'SUPER SONAI - Tin nhắn mới', {
     body: data.body || notif.body || 'Bạn có tin nhắn mới trên Telegram',
-    icon: '/icon-192.png?v=2',
-    badge: '/icon-192.png?v=2',
+    icon: '/icon-192.png?v=3',
+    badge: '/icon-192.png?v=3',
     tag: data.tag || convId || 'telehub-msg',
     renotify: true,
     silent: false,
@@ -53,7 +53,7 @@ self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const data = event.notification.data || {};
   const convId = data.conversationId || data.FCM_MSG?.data?.conversationId || '';
-  // Chỉ mở đường dẫn trong chính TeleHub
+  // Chỉ mở đường dẫn trong chính SUPER SONAI
   const ownUrl = /^\/(facebook(\/(comments|messages|posts|stories))?|zalo\/chat)\?/.test(data.url || '') ? data.url : '';
   const targetUrl = ownUrl || (convId ? `/inbox?conv=${encodeURIComponent(convId)}` : '/inbox');
 

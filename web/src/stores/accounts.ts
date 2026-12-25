@@ -36,6 +36,8 @@ export const useAccountsStore = defineStore('accounts', () => {
   const accountOrder = ref<string[]>(readCachedOrder());
   const workerHeartbeat = ref<WorkerHeartbeatDoc>({ online: false });
   const workerHealthOnline = ref(false);
+  /** Đã hỏi worker ít nhất một lần, trước đó chưa biết đang chạy hay không */
+  const workerChecked = ref(false);
   const firestoreQuotaExceeded = ref(false);
   const nowTick = ref(Date.now());
   const dialogsByAccount = ref<Record<string, DialogDoc[]>>({});
@@ -87,6 +89,8 @@ export const useAccountsStore = defineStore('accounts', () => {
       }
     } catch {
       workerHealthOnline.value = false;
+    } finally {
+      workerChecked.value = true;
     }
   }
 
@@ -277,6 +281,7 @@ export const useAccountsStore = defineStore('accounts', () => {
     workerHeartbeat,
     workerHealthOnline,
     firestoreQuotaExceeded,
+    workerChecked,
     isWorkerOnline,
     handleFirestoreError,
     dialogsByAccount,

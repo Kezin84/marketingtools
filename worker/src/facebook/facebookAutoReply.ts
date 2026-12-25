@@ -334,7 +334,7 @@ function onChats(pageId: string, items: FacebookConversation[]): void {
   for (const c of [...items].sort((a, b) => a.updatedAt - b.updatedAt)) {
     const chatId = pageChat(c);
     chatOfCustomer.set(`${pageId}:${c.customerId}`, chatId);
-    // Trang đã trả lời, kể cả trả lời ngoài TeleHub: lúc này mới đọc tin để xem có phải AI gửi không
+    // Trang đã trả lời, kể cả trả lời ngoài SUPER SONAI: lúc này mới đọc tin để xem có phải AI gửi không
     if (!c.lastFromCustomer && aiHasDraft('page', pageId, chatId)) {
       aiOutgoing('page', pageId, chatId, { text: c.lastText });
     }
@@ -397,7 +397,7 @@ async function readConversation(c: FacebookConversation, start: number): Promise
   }
 }
 
-/** Vừa trả lời khách từ TeleHub: dừng máy ngay, không chờ lượt kiểm tra tin tiếp theo */
+/** Vừa trả lời khách từ SUPER SONAI: dừng máy ngay, không chờ lượt kiểm tra tin tiếp theo */
 export function notePageReply(pageId: string, customerId: string): void {
   const chatId = chatOfCustomer.get(`${pageId}:${customerId}`);
   const accountId = `page:${pageId}`;

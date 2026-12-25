@@ -20,7 +20,7 @@ import {
   parseTelegramHtml,
   validateTelegramLength,
 } from './formatHelper';
-import { recordOutgoingMessagesToFirestore } from './inboxHandler';
+import { forwardedFrom, recordOutgoingMessagesToFirestore } from './inboxHandler';
 
 export interface SendPostResult {
   ok: true;
@@ -699,6 +699,12 @@ export async function forwardTelegramMessages(params: {
           text,
           html,
           mediaKinds,
+          parts: validSent.map((m) => ({
+            text: m.message || '',
+            html: entitiesToTelegramHtml(m.message || '', m.entities),
+            groupedId: m.groupedId ? String(m.groupedId) : null,
+            forwardFrom: forwardedFrom(m),
+          })),
           createdAtMs: first.date ? first.date * 1000 : Date.now(),
         }).catch(() => undefined);
       }

@@ -89,7 +89,7 @@ async function toggleHidden(): Promise<void> {
     const ok = await confirm.ask({
       title: `Ẩn trò chuyện với ${r.name}?`,
       message:
-        'Trong app Zalo cũng ẩn, muốn xem phải nhập mã PIN. Trên TeleHub thì xem ở tab Ẩn, cũng nhập đúng mã PIN đó. Có tin mới sẽ không báo.',
+        'Trong app Zalo cũng ẩn, muốn xem phải nhập mã PIN. Trên SUPER SONAI thì xem ở tab Ẩn, cũng nhập đúng mã PIN đó. Có tin mới sẽ không báo.',
       confirmText: 'Ẩn trò chuyện',
     });
     if (!ok) return;
@@ -115,7 +115,7 @@ async function removeChat(): Promise<void> {
   const r = take();
   const ok = await confirm.ask({
     title: `Xóa cuộc trò chuyện với ${r.name}?`,
-    message: `Mất hết tin ở phía bạn, trên TeleHub và cả trong app Zalo của nick ${r.accountName}. Không lấy lại được.`,
+    message: `Mất hết tin ở phía bạn, trên SUPER SONAI và cả trong app Zalo của nick ${r.accountName}. Không lấy lại được.`,
     detail: 'Người kia vẫn còn tin của họ.',
     confirmText: 'Xóa cuộc trò chuyện',
     variant: 'danger',
