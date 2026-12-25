@@ -83,7 +83,9 @@ async function setMode(accounts: AiAccount[], mode: AiMode): Promise<void> {
         change.length === 1
           ? `Cho AI tự gửi bằng nick ${change[0].name}?`
           : `Cho AI tự gửi bằng ${change.length} nick?`,
-      message: 'AI trả lời khách ngay, bạn không xem trước. Câu nào nó không chắc sẽ báo bạn.',
+      message: change.some((a) => a.noReview)
+        ? 'AI trả lời khách ngay, bạn không xem trước. Có nick đang bật "Không cần duyệt" nên câu AI không chắc cũng được gửi luôn.'
+        : 'AI trả lời khách ngay, bạn không xem trước. Câu nào nó không chắc sẽ báo bạn.',
       detail: 'Nên dùng Soạn sẵn vài ngày, thấy trả lời đúng rồi hãy cho tự gửi.',
       confirmText: 'Cho tự gửi',
       variant: 'warning',
@@ -97,6 +99,22 @@ async function setMode(accounts: AiAccount[], mode: AiMode): Promise<void> {
       mode
     );
     if (accounts.length > 1) picked.value = [];
+  } catch (err) {
+    toast.error((err as Error).message);
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function setNoReview(a: AiAccount): Promise<void> {
+  if (saving.value) return;
+  if (!ai.hasNoReview) {
+    toast.error('Cài bản worker mới trên điện thoại mới dùng được phần này');
+    return;
+  }
+  saving.value = true;
+  try {
+    await ai.act(() => aiApi.setAccounts([a.key], { noReview: !a.noReview }));
   } catch (err) {
     toast.error((err as Error).message);
   } finally {
@@ -234,6 +252,36 @@ async function unmute(m: (typeof muted.value)[number]): Promise<void> {
                 <NotebookPen class="h-4 w-4" />
               </button>
             </div>
+          </div>
+          <div
+            v-if="a.mode === 'auto'"
+            class="mt-3 flex items-start gap-3 rounded-xl bg-slate-950/60 px-3 py-2.5"
+          >
+            <div class="min-w-0 flex-1">
+              <p class="text-sm font-semibold text-slate-200">Không cần duyệt</p>
+              <p class="mt-0.5 text-xs text-slate-400">
+                {{
+                  a.noReview
+                    ? 'AI gửi luôn cả câu nó không chắc, lúc đó nó nhắn khách chờ rồi báo bạn. Khách bạn vừa tự trả lời thì AI vẫn chỉ soạn sẵn.'
+                    : 'Đang tắt: câu AI không chắc sẽ nằm ở mục Chờ duyệt.'
+                }}
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              :aria-checked="a.noReview === true"
+              :aria-label="`Không cần duyệt với ${a.name}`"
+              :disabled="saving"
+              class="relative mt-0.5 h-6 w-11 shrink-0 cursor-pointer rounded-full transition disabled:cursor-default disabled:opacity-60"
+              :class="a.noReview ? 'bg-emerald-600' : 'bg-slate-700'"
+              @click="setNoReview(a)"
+            >
+              <span
+                class="absolute top-1 left-1 h-4 w-4 rounded-full bg-white transition"
+                :class="a.noReview ? 'translate-x-5' : ''"
+              />
+            </button>
           </div>
           <form v-if="noteFor === a.key" class="mt-3" @submit.prevent="saveNote">
             <textarea

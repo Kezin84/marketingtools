@@ -87,7 +87,11 @@ export function createAiRouter(): Router {
       if (keys.length === 0) throw new Error('Chưa chọn nick nào');
       const mode = MODES.find((m) => m === b.mode);
       if (b.mode !== undefined && !mode) throw new Error('Chế độ không đúng');
-      setAiAccounts(keys, { mode, ...(typeof b.note === 'string' ? { note: b.note } : {}) });
+      setAiAccounts(keys, {
+        mode,
+        ...(typeof b.note === 'string' ? { note: b.note } : {}),
+        ...(typeof b.noReview === 'boolean' ? { noReview: b.noReview } : {}),
+      });
       return aiStateView();
     })
   );

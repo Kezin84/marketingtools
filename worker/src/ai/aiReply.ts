@@ -103,7 +103,14 @@ interface AiSettings {
   pauseMinutes: number;
   /** Số tin tự gửi tối đa của một nick trong 24 giờ */
   dailyMax: number;
-  accounts: Record<string, { mode: AiMode; note: string }>;
+  accounts: Record<string, AiAccountSettings>;
+}
+
+interface AiAccountSettings {
+  mode: AiMode;
+  note: string;
+  /** Chỉ có tác dụng khi tự gửi: câu AI thấy cần người thật cũng gửi luôn rồi mới báo chủ nick */
+  noReview?: boolean;
 }
 
 export interface AiDraft {
@@ -135,6 +142,8 @@ interface AiLog {
   text: string;
   /** auto = tự gửi, approved = duyệt rồi gửi, ignored = AI thấy không cần trả lời */
   kind: 'auto' | 'approved' | 'ignored';
+  /** Đã gửi luôn nhưng AI thấy chủ nick nên xem lại, vì sao */
+  check?: string;
   script?: string;
   exchange?: string;
   at: number;
@@ -243,6 +252,11 @@ const nameOf = (platform: AiPlatform, account: string): string =>
     .find((a) => a.id === account)?.name || 'Shop';
 const modeOf = (platform: AiPlatform, account: string): AiMode =>
   getSettings().accounts[accountKey(platform, account)]?.mode || 'off';
+/** Nick tự gửi mà không cần duyệt câu nào */
+const skipsReview = (platform: AiPlatform, account: string): boolean => {
+  const a = getSettings().accounts[accountKey(platform, account)];
+  return a?.mode === 'auto' && a.noReview === true;
+};
 
 export const aiWants = (platform: AiPlatform, account: string): boolean =>
   modeOf(platform, account) !== 'off';
@@ -383,11 +397,28 @@ export async function askAiForList(
   });
 }
 
+/** Khi nào trả lời luôn, khi nào cần người thật. direct = câu nào cũng gửi thẳng cho khách, không ai duyệt */
+function verdictRules(direct: boolean, scripts: boolean, note: boolean): string {
+  const cases =
+    'thiếu thông tin về giá, tồn kho, phí ship, thời gian, khuyến mãi, kể cả khi khách hỏi nhiều ý mà chỉ thiếu một ý; khi phải tính tổng tiền của nhiều món; khi khách mặc cả; khi phải xem ảnh hoặc tệp khách gửi; khi khách khiếu nại, đòi đổi trả, hoàn tiền, báo đã chuyển khoản, đã cho đủ thông tin để chốt đơn; khi khách hỏi có phải máy hay AI không; khi là chuyện riêng, không phải mua bán.';
+  if (direct) {
+    const rules = [scripts && 'KỊCH BẢN', note && 'DẶN RIÊNG CHO NICK NÀY', 'THÔNG TIN SHOP']
+      .filter(Boolean)
+      .join(' hoặc ');
+    return `Câu trả lời được gửi thẳng cho khách, không ai xem trước.
+action = "reply": trả lời được theo ${rules}, hoặc chỉ cần chào, hỏi lại khách cho rõ. Tình huống nào ở đó đã nói cách xử lý thì cứ làm theo và dùng "reply", kể cả các trường hợp kể dưới đây.
+action = "human": text vẫn được gửi cho khách, đồng thời báo chủ shop vào xem.${scripts ? ' Dùng khi kịch bản bảo chuyển cho người thật.' : ''} Nếu ${rules} không nói cách xử lý thì cũng dùng khi ${cases} Lúc này text trả lời phần đã biết chắc, phần còn lại thì nhắn khách chờ shop xem rồi báo lại, không đoán, không nhận lời hay từ chối thay shop. Đã nhắn chờ rồi thì đừng lặp lại y câu đó. Riêng khi khách hỏi có phải máy, bot hay AI không thì text luôn để rỗng.`;
+  }
+  return `action = "reply": ${scripts ? 'trả lời được theo KỊCH BẢN, ' : ''}trả lời được chắc chắn bằng THÔNG TIN SHOP, hoặc chỉ cần chào, hỏi lại khách cho rõ.
+action = "human": cần người thật.${scripts ? ' Dùng khi kịch bản bảo chuyển cho người thật. Nếu không có kịch bản nào nói cách xử lý thì cũng dùng' : ' Dùng'} khi ${cases} Lúc này text là câu gợi ý cho người thật sửa, để rỗng nếu không biết. Riêng khi khách hỏi có phải máy, bot hay AI không thì text luôn để rỗng.`;
+}
+
 function instructionsFor(
   platform: AiPlatform,
   account: string,
   scripts: string,
-  hint: string
+  hint: string,
+  direct: boolean
 ): string[] {
   const s = getSettings();
   const note = s.accounts[accountKey(platform, account)]?.note || '';
@@ -403,8 +434,7 @@ function instructionsFor(
     scripts,
     note ? `DẶN RIÊNG CHO NICK NÀY:\n${note}` : '',
     `Trả về JSON gồm action, text, reason, script.
-action = "reply": ${scripts ? 'trả lời được theo KỊCH BẢN, ' : ''}trả lời được chắc chắn bằng THÔNG TIN SHOP, hoặc chỉ cần chào, hỏi lại khách cho rõ.
-action = "human": cần người thật.${scripts ? ' Dùng khi kịch bản bảo chuyển cho người thật. Nếu không có kịch bản nào nói cách xử lý thì cũng dùng' : ' Dùng'} khi thiếu thông tin về giá, tồn kho, phí ship, thời gian, khuyến mãi, kể cả khi khách hỏi nhiều ý mà chỉ thiếu một ý; khi phải tính tổng tiền của nhiều món; khi khách mặc cả; khi phải xem ảnh hoặc tệp khách gửi; khi khách khiếu nại, đòi đổi trả, hoàn tiền, báo đã chuyển khoản, đã cho đủ thông tin để chốt đơn; khi khách hỏi có phải máy hay AI không; khi là chuyện riêng, không phải mua bán. Lúc này text là câu gợi ý cho người thật sửa, để rỗng nếu không biết. Riêng khi khách hỏi có phải máy, bot hay AI không thì text luôn để rỗng.
+${verdictRules(direct, Boolean(scripts), Boolean(note))}
 action = "ignore": khách chỉ cảm ơn, ừ, ok, thả biểu tượng và không chờ câu trả lời. text để rỗng.
 reason: lý do ngắn gọn bằng tiếng Việt.
 script: ${scripts ? 'số của kịch bản đã làm theo, ví dụ "2", không dùng kịch bản nào thì để rỗng' : 'để rỗng'}.`,
@@ -445,7 +475,9 @@ async function ask(
 ): Promise<AiAnswer & { from: Origin }> {
   const nick = accountKey(platform, account);
   const scripts = scriptsFor(platform, nick);
-  const instructions = instructionsFor(platform, account, scriptsPrompt(scripts), hint);
+  // Bấm soạn lại thì câu đó vẫn chờ duyệt
+  const direct = about.kind !== 'redo' && skipsReview(platform, account);
+  const instructions = instructionsFor(platform, account, scriptsPrompt(scripts), hint, direct);
   return limited(async () => {
     const at = Date.now();
     const trace: AiTrace = { tries: 0, plain: false, raw: '' };
@@ -552,7 +584,7 @@ function putDraft(
 function putLog(
   key: string,
   job: Omit<Job, 'firstAt' | 'tries' | 'timer'>,
-  l: Pick<AiLog, 'question' | 'text' | 'kind'> & Origin
+  l: Pick<AiLog, 'question' | 'text' | 'kind' | 'check'> & Origin
 ): void {
   const { logs } = getState();
   const { platform, account, chat, name } = job;
@@ -569,11 +601,13 @@ function putLog(
   saveState();
 }
 
-/** Nick đang tự gửi mà câu này cần người: báo điện thoại, vì chủ nick không ngồi chờ duyệt */
-function callOwner(key: string, job: Job, question: string, reason: string): void {
+/** Nick đang tự gửi mà câu này cần người: báo điện thoại, vì chủ nick không ngồi chờ duyệt. sent = AI đã nhắn khách rồi */
+function callOwner(key: string, job: Job, question: string, reason: string, sent = false): void {
   const nick = nameOf(job.platform, job.account);
   void dispatchPushNotification({
-    title: `[${nick}] ${job.name} cần bạn trả lời`,
+    title: sent
+      ? `[${nick}] AI đã trả lời ${job.name}, bạn nên xem lại`
+      : `[${nick}] ${job.name} cần bạn trả lời`,
     body: [question.replace(/\s+/g, ' ').slice(0, 120), reason].filter(Boolean).join('\n'),
     fcmTag: `ai_${key}`,
     conversationId: job.platform === 'telegram' ? `${job.account}__${job.chat}` : '',
@@ -632,21 +666,24 @@ async function run(key: string, job: Job): Promise<void> {
     }
     const auto = modeOf(platform, account) === 'auto';
     const human = answer.action === 'human';
-    const blocked = auto && !human ? whyNotAuto(key, job, lines) : '';
-    if (!auto || human || blocked) {
+    const blocked = auto ? whyNotAuto(key, job, lines) : '';
+    // Để rỗng thì không có gì để gửi, vẫn phải chờ người thật
+    const held = human && !(answer.text && skipsReview(platform, account));
+    if (!auto || held || blocked) {
       cancel(key);
       putDraft(key, job, {
         question,
         text: answer.text,
         human,
-        reason: blocked || (human ? answer.reason : ''),
+        reason: held ? answer.reason : blocked,
         ...from,
       });
-      if (auto) callOwner(key, job, question, blocked || answer.reason);
+      if (auto) callOwner(key, job, question, held ? answer.reason : blocked);
       return;
     }
 
-    await autoSend(key, job, { text: answer.text, question, ...from }, open.at(-1)!.id, current);
+    const check = human ? answer.reason || 'AI không chắc câu này.' : undefined;
+    await autoSend(key, job, { text: answer.text, question, check, ...from }, open.at(-1)!.id, current);
   } catch (err) {
     if (!current()) return;
     cancel(key);
@@ -701,7 +738,7 @@ async function transmit(
 async function autoSend(
   key: string,
   job: Job,
-  reply: Pick<AiLog, 'question' | 'text'> & Origin,
+  { check, ...reply }: Pick<AiLog, 'question' | 'text' | 'check'> & Origin,
   lastId: string,
   current: () => boolean
 ): Promise<void> {
@@ -725,6 +762,12 @@ async function autoSend(
       aiIncoming(platform, account, chat, { name: job.name, at: latest.at });
       return;
     }
+    // Vừa bật duyệt lại trong lúc đang chờ gửi
+    if (check && !skipsReview(platform, account)) {
+      putDraft(key, job, { ...reply, human: true, reason: check });
+      callOwner(key, job, question, check);
+      return;
+    }
     const at = Date.now();
     memoryOf(key).autoAt = [...memoryOf(key).autoAt.filter((t) => at - t < HOUR), at];
     (getState().sends[nick] ??= []).push(at);
@@ -737,7 +780,8 @@ async function autoSend(
       return;
     }
     dropDraft(key);
-    putLog(key, job, { ...reply, kind: 'auto' });
+    putLog(key, job, { ...reply, check, kind: 'auto' });
+    if (check) callOwner(key, job, question, check, true);
   });
 }
 
@@ -869,7 +913,10 @@ function splitAccount(key: string): [AiPlatform, string] | null {
   return platform && id ? [platform, id] : null;
 }
 
-export function setAiAccounts(keys: string[], patch: { mode?: AiMode; note?: string }): void {
+export function setAiAccounts(
+  keys: string[],
+  patch: { mode?: AiMode; note?: string; noReview?: boolean }
+): void {
   const s = getSettings();
   if (patch.mode && patch.mode !== 'off' && !hasAiModel()) {
     throw new Error('Thêm model ở trang Cài đặt AI trước đã');
@@ -878,8 +925,9 @@ export function setAiAccounts(keys: string[], patch: { mode?: AiMode; note?: str
   for (const key of keys) {
     const parts = splitAccount(key);
     if (!parts) throw new Error('Không tìm thấy nick này');
-    const before = accounts[key] || { mode: 'off', note: '' };
+    const before: AiAccountSettings = accounts[key] || { mode: 'off', note: '' };
     accounts[key] = {
+      noReview: patch.noReview ?? before.noReview ?? false,
       mode: patch.mode ?? before.mode,
       note: patch.note === undefined ? before.note : patch.note.trim().slice(0, MAX_NOTE),
     };
@@ -939,8 +987,8 @@ export function aiStateView() {
   const now = Date.now();
   const { nicks = {}, ...usage } = st.usage[today()] || { calls: 0, tokensIn: 0, tokensOut: 0 };
   return {
-    /** Từ bản 2 có kịch bản và nhật ký gửi nhận, từ bản 3 có nhiều model */
-    version: 3,
+    /** Từ bản 2 có kịch bản và nhật ký gửi nhận, từ bản 3 có nhiều model, từ bản 4 có tự gửi không cần duyệt */
+    version: 4,
     hasKey: hasAiModel(),
     /** Vì sao AI đang ngừng, rỗng = đang chạy */
     stopped: hasAiModel() ? aiStopReason() : '',
@@ -957,6 +1005,7 @@ export function aiStateView() {
           ...a,
           mode: s.accounts[key]?.mode || ('off' as AiMode),
           note: s.accounts[key]?.note || '',
+          noReview: s.accounts[key]?.noReview === true,
           sentToday: (st.sends[key] || []).filter((t) => now - t < DAY).length,
           lastError: lastErrors.get(key) || '',
           usage: nicks[key] || { calls: 0, tokensIn: 0, tokensOut: 0 },

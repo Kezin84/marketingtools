@@ -40,6 +40,8 @@ export interface AiAccount {
   ready: boolean;
   mode: AiMode;
   note: string;
+  /** Tự gửi cả câu AI không chắc, không giữ lại chờ duyệt. Worker cũ không gửi */
+  noReview?: boolean;
   sentToday: number;
   /** Hai mục dưới worker cũ không gửi */
   lastError?: string;
@@ -75,12 +77,14 @@ export interface AiLog extends AiChatRef, AiOrigin {
   question: string;
   text: string;
   kind: 'auto' | 'approved' | 'ignored';
+  /** Đã gửi luôn nhưng AI thấy bạn nên xem lại, vì sao */
+  check?: string;
   at: number;
   url: string;
 }
 
 export interface AiState {
-  /** Từ bản 2 có kịch bản và nhật ký gửi nhận, từ bản 3 có nhiều model */
+  /** Từ bản 2 có kịch bản và nhật ký gửi nhận, từ bản 3 có nhiều model, từ bản 4 có tự gửi không cần duyệt */
   version?: number;
   /** Mã lượt hỏi AI mới nhất */
   lastExchange?: string;
@@ -243,7 +247,7 @@ export const aiApi = {
   deleteModel: (id: string) => callWorker<AiModelsView>('ai/models/delete', { id }),
   changeKey: (provider: string, apiKey: string) =>
     callWorker<AiModelsView>('ai/models/key', { provider, apiKey }, TRY_TIMEOUT_MS),
-  setAccounts: (keys: string[], patch: { mode?: AiMode; note?: string }) =>
+  setAccounts: (keys: string[], patch: { mode?: AiMode; note?: string; noReview?: boolean }) =>
     callWorker<AiState>('ai/accounts', { keys, ...patch }),
   send: (id: string, text: string) => callWorker<null>('ai/draft/send', { id, text }, 100_000),
   drop: (id: string) => callWorker<null>('ai/draft/drop', { id }),

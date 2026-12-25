@@ -342,6 +342,10 @@ onBeforeUnmount(() => ai.setViewing(false));
                 >
                   {{ l.kind === 'ignored' ? l.text : `↳ ${l.text}` }}
                 </p>
+                <p v-if="l.check" class="mt-1.5 flex items-start gap-1.5 text-xs text-amber-300">
+                  <TriangleAlert class="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span class="min-w-0 break-words">Bạn nên xem lại: {{ l.check }}</span>
+                </p>
               </div>
             </li>
           </ul>

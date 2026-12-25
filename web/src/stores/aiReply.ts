@@ -39,6 +39,8 @@ export const useAiReplyStore = defineStore('aiReply', () => {
   const hasScripts = computed(() => (state.value.version || 0) >= 2);
   /** Có danh sách nhiều model ở trang Cài đặt AI */
   const hasModels = computed(() => (state.value.version || 0) >= 3);
+  /** Tự gửi được mà không cần duyệt câu nào */
+  const hasNoReview = computed(() => (state.value.version || 0) >= 4);
   const draftCount = (group: AiGroup): number => counts.value[group];
 
   function plan(): void {
@@ -117,6 +119,7 @@ export const useAiReplyStore = defineStore('aiReply', () => {
     draftCount,
     hasScripts,
     hasModels,
+    hasNoReview,
     load,
     act,
     setMode,
