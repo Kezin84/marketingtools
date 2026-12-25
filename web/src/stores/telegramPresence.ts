@@ -11,6 +11,20 @@ interface ChatPresence {
   typing: boolean;
 }
 
+/** Worker chỉ gửi câu chữ, đổi lại thành mốc thời gian. 0 = không rõ */
+function activeAt(text: string): number {
+  if (text === 'Vừa mới truy cập') return Date.now();
+  const min = text.match(/^Truy cập (\d+) phút trước$/);
+  if (min) return Date.now() - Number(min[1]) * 60_000;
+  // "Truy cập lần cuối 22:43 25-12", giờ Việt Nam và không kèm năm
+  const m = text.match(/^Truy cập lần cuối (\d+):(\d+)\D+(\d+)\D+(\d+)/);
+  if (!m) return 0;
+  const [hour, minute, day, month] = m.slice(1).map(Number);
+  const year = new Date().getFullYear();
+  const at = Date.UTC(year, month - 1, day, hour - 7, minute);
+  return at > Date.now() + 60_000 ? Date.UTC(year - 1, month - 1, day, hour - 7, minute) : at;
+}
+
 /** Worker trả lời từ bộ nhớ, mỗi nick chỉ hỏi Telegram 45 giây một lần. Hỏi dày để kịp thấy "đang nhập". */
 const POLL_MS = 5_000;
 const RETRY_MS = 30_000;
@@ -40,6 +54,8 @@ export const useTelegramPresenceStore = defineStore('telegramPresence', () => {
   );
 
   const of = (convId: string): ChatPresence | undefined => map.value[convId];
+  /** Lần cuối hoạt động của người kia, 0 = không rõ */
+  const lastActive = (convId: string): number => activeAt(of(convId)?.text || '');
   /** Dòng trạng thái ở đầu khung chat, text rỗng = không rõ */
   const activity = computed((): { text: string; on: boolean } => {
     const p = of(inbox.activeConversationId || '');
@@ -90,5 +106,5 @@ export const useTelegramPresenceStore = defineStore('telegramPresence', () => {
     listed.value = [];
   }
 
-  return { listed, of, activity, setViewing };
+  return { listed, of, lastActive, activity, setViewing };
 });

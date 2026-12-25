@@ -1,6 +1,6 @@
 import type { AutoReplySettingsDoc } from '@/types';
 import type { AutoReplyStatus } from '@/utils/autoReplyMenu';
-import { callWorker } from '@/utils/facebookApi';
+import { callWorker, type FacebookPersonalProxyInput } from '@/utils/facebookApi';
 import { createInboxApi } from '@/utils/messengerApi';
 
 /** Các nền tảng dùng chung một bộ trang: tin nhắn, chào khách, tự trả lời và quản lý nick. */
@@ -72,7 +72,7 @@ export interface SocialLogin {
   id: string;
   cookie: string;
   note?: string;
-  proxy?: string | null;
+  proxy?: FacebookPersonalProxyInput | null;
 }
 
 /** Tên người dùng để hiện ra, ở WhatsApp là số điện thoại nên không có @ */
@@ -94,7 +94,7 @@ export interface SocialLinkInput {
   /** Rỗng = quét mã QR, có = xin mã 8 ký tự */
   phone: string;
   note?: string;
-  proxy?: string | null;
+  proxy?: FacebookPersonalProxyInput | null;
 }
 
 export const socialInboxBase = (platform: SocialId): string => `${platform}/inbox`;
@@ -107,7 +107,7 @@ export const createSocialApi = (platform: SocialId) => ({
   linkStatus: (key: string) =>
     callWorker<SocialLink>(`${platform}/link?key=${encodeURIComponent(key)}`),
   cancelLink: (key: string) => callWorker<null>(`${platform}/link/cancel`, { key }),
-  update: (id: string, patch: { note?: string; proxy?: string | null }) =>
+  update: (id: string, patch: { note?: string; proxy?: FacebookPersonalProxyInput | null }) =>
     callWorker<SocialAccount>(`${platform}/update`, { id, ...patch }),
   remove: (id: string) => callWorker<null>(`${platform}/delete`, { id }),
   reconnect: (id: string) => callWorker<null>(`${platform}/reconnect`, { id }, 100_000),

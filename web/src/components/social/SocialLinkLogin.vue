@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue';
 import { Copy, KeyRound, Loader2, QrCode } from 'lucide-vue-next';
+import ProxyFields from '@/components/common/ProxyFields.vue';
 import QrPicture from '@/components/common/QrPicture.vue';
 import { useSocialStore } from '@/stores/social';
 import { useToastStore } from '@/stores/toast';
@@ -12,6 +13,7 @@ import {
   type SocialId,
   type SocialLink,
 } from '@/utils/socialApi';
+import { proxyFormFrom, proxyInput, proxyProblem } from '@/utils/proxyForm';
 
 /** Liên kết nick như một thiết bị mới: quét mã QR, hoặc gõ mã 8 ký tự trên điện thoại. */
 const props = defineProps<{ platform: SocialId; target: SocialAccount | null }>();
@@ -32,7 +34,8 @@ const MODES = [
 const mode = ref<'qr' | 'code'>(window.matchMedia('(pointer: coarse)').matches ? 'code' : 'qr');
 const phone = ref(props.target?.username || '');
 const note = ref('');
-const proxy = ref('');
+const proxy = ref(proxyFormFrom());
+const proxyError = computed(() => (props.target ? '' : proxyProblem(proxy.value)));
 const link = ref<SocialLink | null>(null);
 const loading = ref(false);
 const error = ref('');
@@ -58,7 +61,7 @@ function pick(next: 'qr' | 'code'): void {
 }
 
 async function start(): Promise<void> {
-  if (loading.value || (mode.value === 'code' && !phone.value.trim())) return;
+  if (loading.value || proxyError.value || (mode.value === 'code' && !phone.value.trim())) return;
   drop();
   const mine = turn;
   loading.value = true;
@@ -67,7 +70,7 @@ async function start(): Promise<void> {
     const res = await api.link({
       id: props.target?.id || '',
       phone: mode.value === 'code' ? phone.value.trim() : '',
-      ...(props.target ? {} : { note: note.value, proxy: proxy.value.trim() || null }),
+      ...(props.target ? {} : { note: note.value, proxy: proxyInput(proxy.value) }),
     });
     if (mine !== turn) return void api.cancelLink(res.key).catch(() => undefined);
     take(res, mine);
@@ -85,7 +88,7 @@ function take(res: SocialLink, mine: number): void {
   } else if (res.status === 'done' && res.account) {
     link.value = null;
     note.value = '';
-    proxy.value = '';
+    proxy.value = proxyFormFrom();
     phone.value = '';
     store.linked(res.account);
     emit('done', res.account);
@@ -214,20 +217,7 @@ const inputCls =
             placeholder="Ví dụ: số bán hàng"
             :class="inputCls"
           />
-          <label class="mt-3 block font-medium" for="link-proxy"
-            >Proxy riêng cho nick (không bắt buộc)</label
-          >
-          <input
-            id="link-proxy"
-            v-model="proxy"
-            type="text"
-            spellcheck="false"
-            autocomplete="off"
-            autocapitalize="off"
-            :disabled="locked"
-            placeholder="host:port:user:pass"
-            :class="inputCls"
-          />
+          <ProxyFields v-model="proxy" :disabled="locked" class="mt-4" />
         </template>
         <p
           v-if="error"
@@ -239,7 +229,7 @@ const inputCls =
         <div class="mt-4 flex flex-wrap gap-2">
           <button
             type="submit"
-            :disabled="loading || (mode === 'code' && !phone.trim())"
+            :disabled="loading || Boolean(proxyError) || (mode === 'code' && !phone.trim())"
             class="inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-500 disabled:cursor-default disabled:opacity-50"
           >
             <Loader2 v-if="loading" class="h-4 w-4 animate-spin" />

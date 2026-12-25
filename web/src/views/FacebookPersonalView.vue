@@ -37,6 +37,7 @@ import {
   type FacebookPersonalProxyTestResult,
   type FacebookPersonalProxyType,
 } from '@/utils/facebookApi';
+import { parseQuickProxy } from '@/utils/proxyForm';
 import { formatDateTimeVN, formatRelativeTime } from '@/utils/time';
 
 const authStore = useAuthStore();
@@ -248,63 +249,6 @@ function inspectTokenText(raw: string): { ok: boolean; message: string } | null 
     ok: false,
     message: 'Token không đúng dạng (thường bắt đầu bằng EAA..., không chứa khoảng trắng)',
   };
-}
-
-/** Tự phân tách chuỗi proxy dán nhanh (http://..., socks5://..., host:port:user:pass, host:port) */
-function parseQuickProxy(
-  raw: string,
-  fallbackType: FacebookPersonalProxyType
-): {
-  type: FacebookPersonalProxyType;
-  host: string;
-  port: string;
-  username: string;
-  password: string;
-} | null {
-  const s = raw.trim();
-  if (!s) return null;
-  let type: FacebookPersonalProxyType = fallbackType;
-  let rest = s;
-  const sm = rest.match(/^(https?|socks5h?):\/\/(.+)$/i);
-  if (sm) {
-    const sc = sm[1].toLowerCase();
-    type = sc.startsWith('socks5') ? 'socks5' : sc === 'https' ? 'https' : 'http';
-    rest = sm[2].replace(/\/+$/, '');
-  }
-  let host = '';
-  let port = '';
-  let username = '';
-  let password = '';
-  if (rest.includes('@')) {
-    const at = rest.lastIndexOf('@');
-    const auth = rest.slice(0, at);
-    const hp = rest.slice(at + 1);
-    const c = auth.indexOf(':');
-    if (c >= 0) {
-      username = auth.slice(0, c);
-      password = auth.slice(c + 1);
-    } else {
-      username = auth;
-    }
-    const idx = hp.lastIndexOf(':');
-    if (idx > 0) {
-      host = hp.slice(0, idx);
-      port = hp.slice(idx + 1);
-    }
-  } else {
-    const parts = rest.split(':');
-    if (parts.length === 2 && /^\d{1,5}$/.test(parts[1])) {
-      host = parts[0];
-      port = parts[1];
-    } else if (parts.length >= 4 && /^\d{1,5}$/.test(parts[1])) {
-      host = parts[0];
-      port = parts[1];
-      username = parts[2];
-      password = parts.slice(3).join(':');
-    }
-  }
-  if (!host || !/^\d{1,5}$/.test(port)) return null;
-  return { type, host, port, username, password };
 }
 
 function applyQuickProxyLogin(): void {

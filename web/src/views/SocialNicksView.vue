@@ -3,14 +3,16 @@ import { computed, nextTick, onMounted, ref } from 'vue';
 import {
   AlertTriangle,
   CheckCircle2,
+  Globe,
   Loader2,
-  Pencil,
   RotateCcw,
   Trash2,
   UserPlus,
   UserRound,
+  X,
 } from 'lucide-vue-next';
 import AccountPicture from '@/components/facebook/FacebookAvatar.vue';
+import ProxyFields from '@/components/common/ProxyFields.vue';
 import SocialLinkLogin from '@/components/social/SocialLinkLogin.vue';
 import { useConfirmStore } from '@/stores/confirm';
 import { useSocialStore } from '@/stores/social';
@@ -18,6 +20,7 @@ import { useToastStore } from '@/stores/toast';
 import { useChatPlatform } from '@/utils/chatPlatform';
 import type { MessengerPhase } from '@/utils/messengerApi';
 import { socialHandle, SOCIALS, type SocialAccount, type SocialId } from '@/utils/socialApi';
+import { proxyFormFrom, proxyInput, proxyProblem, proxyUntouched } from '@/utils/proxyForm';
 import { formatDateTimeVN, formatRelativeTime } from '@/utils/time';
 
 const props = defineProps<{ platform: SocialId }>();
@@ -30,7 +33,8 @@ const toast = useToastStore();
 
 const cookie = ref('');
 const note = ref('');
-const proxy = ref('');
+const proxy = ref(proxyFormFrom());
+const proxyError = computed(() => (target.value ? '' : proxyProblem(proxy.value)));
 /** Khác null = đang đăng nhập lại nick này thay vì thêm nick */
 const target = ref<SocialAccount | null>(null);
 const submitting = ref(false);
@@ -38,9 +42,9 @@ const loginError = ref('');
 const loginCard = ref<HTMLElement | null>(null);
 
 /** Nick đang sửa ghi chú và proxy */
-const editingId = ref('');
+const editing = ref<SocialAccount | null>(null);
 const editNote = ref('');
-const editProxy = ref('');
+const editProxy = ref(proxyFormFrom());
 const saving = ref(false);
 
 const unavailable = computed(() => ['outdated', 'error'].includes(store.accountsState));
@@ -54,19 +58,19 @@ onMounted(() => {
 });
 
 async function submit(): Promise<void> {
-  if (submitting.value || !cookie.value.trim()) return;
+  if (submitting.value || !cookie.value.trim() || proxyError.value) return;
   submitting.value = true;
   loginError.value = '';
   try {
     const acc = await store.login({
       id: target.value?.id || '',
       cookie: cookie.value,
-      ...(target.value ? {} : { note: note.value, proxy: proxy.value.trim() || null }),
+      ...(target.value ? {} : { note: note.value, proxy: proxyInput(proxy.value) }),
     });
     toast.success(`Đã đăng nhập xong${acc.username ? ` ${acc.name}` : ''}, tin nhắn đang tải về`);
     cookie.value = '';
     note.value = '';
-    proxy.value = '';
+    proxy.value = proxyFormFrom();
     target.value = null;
   } catch (err) {
     loginError.value = (err as Error).message;
@@ -90,21 +94,23 @@ async function startUpdate(acc: SocialAccount | null): Promise<void> {
 }
 
 function startEdit(acc: SocialAccount): void {
-  editingId.value = acc.id;
+  editing.value = acc;
   editNote.value = acc.note;
-  editProxy.value = '';
+  editProxy.value = proxyFormFrom(acc.proxySummary);
 }
 
-async function saveEdit(acc: SocialAccount, dropProxy = false): Promise<void> {
-  if (saving.value) return;
+async function saveEdit(): Promise<void> {
+  const acc = editing.value;
+  if (!acc || saving.value || proxyProblem(editProxy.value)) return;
   saving.value = true;
-  const typed = editProxy.value.trim();
   try {
     await store.update(acc.id, {
       note: editNote.value,
-      ...(dropProxy ? { proxy: null } : typed ? { proxy: typed } : {}),
+      // Đổi proxy là worker nối lại nick, nên không sửa thì không gửi
+      ...(proxyUntouched(editProxy.value) ? {} : { proxy: proxyInput(editProxy.value) }),
     });
-    editingId.value = '';
+    editing.value = null;
+    toast.success(`Đã lưu cấu hình ${acc.name}`);
   } catch (err) {
     toast.error((err as Error).message);
   } finally {
@@ -231,19 +237,7 @@ const secondaryBtn =
                 placeholder="Ví dụ: nick bán hàng"
                 :class="inputCls"
               />
-              <label class="mt-3 block font-medium" for="social-proxy"
-                >Proxy riêng cho nick (không bắt buộc)</label
-              >
-              <input
-                id="social-proxy"
-                v-model="proxy"
-                type="text"
-                spellcheck="false"
-                autocomplete="off"
-                autocapitalize="off"
-                placeholder="host:port:user:pass"
-                :class="inputCls"
-              />
+              <ProxyFields v-model="proxy" :disabled="submitting" class="mt-4" />
             </template>
 
             <p
@@ -254,7 +248,11 @@ const secondaryBtn =
               {{ loginError }}
             </p>
             <div class="mt-4 flex flex-wrap gap-2">
-              <button type="submit" :disabled="submitting || !cookie.trim()" :class="primaryBtn">
+              <button
+                type="submit"
+                :disabled="submitting || !cookie.trim() || Boolean(proxyError)"
+                :class="primaryBtn"
+              >
                 <Loader2 v-if="submitting" class="h-4 w-4 animate-spin" />
                 <UserPlus v-else class="h-4 w-4" />
                 {{ submitting ? 'Đang đăng nhập...' : 'Đăng nhập' }}
@@ -350,67 +348,36 @@ const secondaryBtn =
                 </span>
               </div>
 
-              <form v-if="editingId === acc.id" class="mt-3" @submit.prevent="saveEdit(acc)">
-                <label class="block text-xs text-slate-400" :for="`note-${acc.id}`">Ghi chú</label>
-                <input
-                  :id="`note-${acc.id}`"
-                  v-model="editNote"
-                  type="text"
-                  maxlength="120"
-                  :class="inputCls"
-                />
-                <label class="mt-2 block text-xs text-slate-400" :for="`proxy-${acc.id}`"
-                  >Proxy mới (để trống là giữ như cũ)</label
-                >
-                <input
-                  :id="`proxy-${acc.id}`"
-                  v-model="editProxy"
-                  type="text"
-                  spellcheck="false"
-                  autocomplete="off"
-                  autocapitalize="off"
-                  placeholder="host:port:user:pass"
-                  :class="inputCls"
-                />
-                <div class="mt-3 flex flex-wrap gap-2">
-                  <button type="submit" :disabled="saving" :class="secondaryBtn">Lưu</button>
-                  <button
-                    v-if="acc.proxySummary"
-                    type="button"
-                    :disabled="saving"
-                    :class="secondaryBtn"
-                    @click="saveEdit(acc, true)"
-                  >
-                    Bỏ proxy
-                  </button>
-                  <button
-                    type="button"
-                    :disabled="saving"
-                    :class="secondaryBtn"
-                    @click="editingId = ''"
-                  >
-                    Thôi
-                  </button>
-                </div>
-              </form>
-              <button
-                v-else
-                type="button"
-                class="mt-3 flex max-w-full cursor-pointer items-center gap-1.5 self-start text-left text-slate-300 hover:text-white"
-                @click="startEdit(acc)"
+              <p
+                v-if="acc.note"
+                class="mt-2.5 rounded-xl bg-blue-500/10 px-3 py-1.5 text-xs font-medium break-words text-blue-200 ring-1 ring-blue-500/20"
               >
-                <span class="truncate" :class="acc.note ? '' : 'text-slate-500'">{{
-                  acc.note || 'Thêm ghi chú, proxy'
-                }}</span>
-                <Pencil class="h-3 w-3 shrink-0 text-slate-500" />
-              </button>
-
-              <p class="mt-2 text-xs break-all text-slate-400">
-                <template v-if="acc.proxySummary">Proxy {{ acc.proxySummary }} · </template>
-                <span :title="formatDateTimeVN(acc.cookieUpdatedAt)"
-                  >Đăng nhập {{ formatRelativeTime(acc.cookieUpdatedAt) }}</span
-                >
+                {{ acc.note }}
               </p>
+
+              <div class="mt-3 space-y-2 rounded-xl bg-slate-950/70 p-3 text-xs">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="flex shrink-0 items-center gap-1.5 text-slate-400">
+                    <Globe class="h-3.5 w-3.5 text-emerald-400" />
+                    Proxy
+                  </span>
+                  <span
+                    class="truncate font-mono text-[11px]"
+                    :class="acc.proxySummary ? 'text-emerald-300' : 'text-slate-500'"
+                    :title="acc.proxySummary || 'Đang dùng IP trực tiếp của máy chạy Worker'"
+                  >
+                    {{ acc.proxySummary || 'IP trực tiếp (Worker)' }}
+                  </span>
+                </div>
+                <div
+                  class="flex items-center justify-between gap-2 border-t border-slate-800/80 pt-2 text-[11px] text-slate-500"
+                >
+                  <span>Đăng nhập:</span>
+                  <span :title="formatDateTimeVN(acc.cookieUpdatedAt)">
+                    {{ formatRelativeTime(acc.cookieUpdatedAt) }}
+                  </span>
+                </div>
+              </div>
               <p
                 v-if="store.states[acc.id]?.error"
                 class="mt-2 rounded-xl px-3 py-2 text-xs"
@@ -440,6 +407,20 @@ const secondaryBtn =
                 </button>
                 <button
                   type="button"
+                  class="cursor-pointer rounded-xl border border-slate-700 p-2.5 transition hover:bg-slate-800"
+                  :class="
+                    acc.proxySummary
+                      ? 'text-emerald-300 hover:text-emerald-200'
+                      : 'text-slate-300 hover:text-emerald-300'
+                  "
+                  title="Cấu hình Proxy riêng & ghi chú"
+                  :aria-label="`Cấu hình Proxy và ghi chú của ${acc.name}`"
+                  @click="startEdit(acc)"
+                >
+                  <Globe class="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
                   class="ml-auto cursor-pointer rounded-xl p-2 text-slate-400 hover:bg-rose-500/10 hover:text-rose-300"
                   :aria-label="`Xóa nick ${acc.name}`"
                   title="Xóa nick"
@@ -453,5 +434,71 @@ const secondaryBtn =
         </section>
       </template>
     </div>
+
+    <Teleport to="body">
+      <div
+        v-if="editing"
+        class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 text-sm text-slate-200 backdrop-blur-xs"
+        @click.self="editing = null"
+      >
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="social-edit-title"
+          class="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-700/80 bg-slate-900 p-5 shadow-2xl"
+        >
+          <div class="flex items-start justify-between gap-3">
+            <div class="min-w-0">
+              <h3 id="social-edit-title" class="truncate text-base font-bold text-white">
+                Cấu hình nick · {{ editing.name }}
+              </h3>
+              <p class="mt-0.5 font-mono text-xs text-slate-400">
+                {{ socialHandle(props.platform, editing.username) || `UID ${editing.uid}` }}
+              </p>
+            </div>
+            <button
+              type="button"
+              aria-label="Đóng"
+              class="cursor-pointer rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+              @click="editing = null"
+            >
+              <X class="h-4 w-4" />
+            </button>
+          </div>
+
+          <form class="mt-4 space-y-4" autocomplete="off" @submit.prevent="saveEdit">
+            <ProxyFields
+              v-model="editProxy"
+              :disabled="saving"
+              label="Bật Proxy riêng cho nick này"
+            />
+            <div>
+              <label class="block text-xs font-medium text-slate-300" for="social-edit-note"
+                >Ghi chú / Tên gợi nhớ</label
+              >
+              <input
+                id="social-edit-note"
+                v-model="editNote"
+                type="text"
+                maxlength="120"
+                placeholder="VD: Nick chính, Nick bán hàng..."
+                :class="inputCls"
+              />
+            </div>
+            <div class="flex justify-end gap-2 pt-2">
+              <button type="button" :class="secondaryBtn" @click="editing = null">Huỷ</button>
+              <button
+                type="submit"
+                :disabled="saving || Boolean(proxyProblem(editProxy))"
+                :class="primaryBtn"
+              >
+                <Loader2 v-if="saving" class="h-4 w-4 animate-spin" />
+                Lưu thay đổi
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>

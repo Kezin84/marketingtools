@@ -2,10 +2,13 @@
 import { computed, onBeforeUnmount } from 'vue';
 import { Ban, BellOff, CheckCheck, Pin, Users } from 'lucide-vue-next';
 import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
+import ActiveBadge from '@/components/common/ActiveBadge.vue';
+import ReadTicks from '@/components/common/ReadTicks.vue';
 import { useChatPlatform, type ChatPlatformId } from '@/utils/chatPlatform';
 import { messengerPreview } from '@/utils/messengerApi';
 import type { PersonalChatRow } from '@/utils/personalChat';
 import { timeAgo } from '@/utils/clock';
+import { plainName } from '@/utils/plainName';
 import { formatDateTimeVN } from '@/utils/time';
 
 const props = withDefaults(
@@ -26,7 +29,9 @@ const LONG_PRESS_MS = 420;
 const platform = useChatPlatform(props.platform);
 const messenger = platform.store;
 const hasMenu = props.platform === 'zalo';
-const lastActive = computed(() => messenger.lastActive(props.row));
+const nick = computed(() => plainName(props.row.accountName));
+/** Tin cuối là của mình trong chat riêng thì mới có dấu đã gửi, đã xem */
+const sent = computed(() => props.row.dm && props.row.last.mine && props.row.last.kind !== 'notice');
 
 let pressTimer: number | null = null;
 let pressAt = { x: 0, y: 0 };
@@ -92,30 +97,13 @@ onBeforeUnmount(cancelPress);
           :src="platform.mediaUrl(row.account, row.avatar)"
           :name="row.name"
         />
-        <span
-          v-if="online"
-          role="img"
-          class="absolute top-0 right-0 h-3 w-3 rounded-full bg-emerald-500 ring-2 ring-slate-900"
-          title="Đang hoạt động"
-          aria-label="Đang hoạt động"
-        />
-        <span
-          v-if="!hideNick"
-          class="absolute -right-0.5 -bottom-0.5 rounded-full ring-2 ring-slate-900"
-          :title="`Nick: ${row.accountName}`"
-        >
-          <FacebookAvatar
-            :src="platform.nickAvatar(row.account)"
-            :name="row.accountName"
-            size="badge"
-          />
-        </span>
+        <ActiveBadge :online="online" :at="messenger.lastActive(row)" />
       </span>
       <span class="min-w-0 flex-1">
         <span class="flex items-center justify-between gap-1.5">
           <span class="flex min-w-0 items-center gap-1">
             <Users v-if="!row.dm" class="h-3 w-3 shrink-0 text-slate-400" aria-label="Nhóm" />
-            <span class="truncate text-xs font-semibold text-white">{{ row.name }}</span>
+            <span class="truncate text-[13px] font-semibold text-white">{{ row.name }}</span>
             <BellOff
               v-if="row.muted"
               class="h-3 w-3 shrink-0 text-slate-400"
@@ -125,26 +113,12 @@ onBeforeUnmount(cancelPress);
             <Ban v-if="row.blocked" class="h-3 w-3 shrink-0 text-rose-400" aria-label="Đã chặn" />
           </span>
           <span
-            class="shrink-0 text-[10px] text-slate-400"
+            class="flex shrink-0 items-center gap-1 text-[10px] text-slate-400"
             :class="row.unread ? 'transition lg:group-has-[:focus-visible]:opacity-0 lg:group-hover:opacity-0' : ''"
-            :title="formatDateTimeVN(row.last.ts)"
-            >{{ timeAgo(row.last.ts) }}</span>
-        </span>
-        <span
-          v-if="!hideNick || online || lastActive"
-          class="mt-0.5 flex items-center gap-1 text-[11px]"
-        >
-          <span v-if="!hideNick" class="min-w-0 truncate font-medium text-violet-300">{{
-            row.accountName
-          }}</span>
-          <span v-if="!hideNick && (online || lastActive)" class="text-slate-600">·</span>
-          <span v-if="online" class="shrink-0 font-medium text-emerald-400">Đang hoạt động</span>
-          <span
-            v-else-if="lastActive"
-            class="shrink-0 text-slate-400"
-            :title="formatDateTimeVN(lastActive)"
-            >Hoạt động {{ timeAgo(lastActive).toLowerCase() }}</span
           >
+            <ReadTicks v-if="sent" :seen="row.otherReadTs >= row.last.ts" />
+            <span :title="formatDateTimeVN(row.last.ts)">{{ timeAgo(row.last.ts) }}</span>
+          </span>
         </span>
         <span class="mt-1 flex items-center justify-between gap-2">
           <span v-if="typing" class="min-w-0 truncate text-xs text-emerald-400">Đang nhập...</span>
@@ -165,6 +139,14 @@ onBeforeUnmount(cancelPress);
           >
             {{ row.unread > 99 ? '99+' : row.unread }}
           </span>
+        </span>
+        <span
+          v-if="!hideNick"
+          class="mt-1.5 flex items-center gap-1.5 text-[11px] text-slate-400"
+          :title="`Nick: ${nick}`"
+        >
+          <FacebookAvatar :src="platform.nickAvatar(row.account)" :name="nick" size="tiny" />
+          <span class="truncate">{{ nick }}</span>
         </span>
       </span>
     </button>

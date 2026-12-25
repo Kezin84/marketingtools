@@ -27,6 +27,7 @@ import { useToastStore } from '@/stores/toast';
 import { facebookPagePicture, type FacebookConversation } from '@/utils/facebookApi';
 import { messengerPreview } from '@/utils/messengerApi';
 import { timeAgo } from '@/utils/clock';
+import { plainName } from '@/utils/plainName';
 import { formatDateTimeVN } from '@/utils/time';
 
 defineEmits<{ manage: [] }>();
@@ -494,6 +495,7 @@ const errorRows = computed(() =>
         <MessengerChatRow
           v-if="r"
           :row="r"
+          :hide-nick="messenger.selectedAccount !== 'all'"
           :online="messenger.isOnline(r.account, r.id)"
           :typing="messenger.isTyping(r.account, r.id)"
         />
@@ -513,19 +515,11 @@ const errorRows = computed(() =>
             class="flex min-w-0 flex-1 cursor-pointer items-start gap-3 py-3 pl-3.5 text-left lg:pr-3.5"
             @click="onRowClick(c)"
           >
-            <span class="relative shrink-0">
-              <FacebookAvatar :src="fb.avatars[c.customerId]" :name="c.customerName" />
-              <span
-                class="absolute -right-0.5 -bottom-0.5 rounded-full ring-2 ring-slate-900"
-                :title="`Trang: ${c.pageName}`"
-              >
-                <FacebookAvatar :src="facebookPagePicture(c.pageId)" :name="c.pageName" size="badge" />
-              </span>
-            </span>
+            <FacebookAvatar :src="fb.avatars[c.customerId]" :name="c.customerName" />
             <span class="min-w-0 flex-1">
               <span class="flex items-center justify-between gap-1.5">
                 <span class="flex min-w-0 items-center gap-1">
-                  <span class="truncate text-xs font-semibold text-white">{{ c.customerName }}</span>
+                  <span class="truncate text-[13px] font-semibold text-white">{{ c.customerName }}</span>
                   <Ban
                     v-if="fb.flagsFor(c).blocked"
                     class="h-3 w-3 shrink-0 text-rose-400"
@@ -547,11 +541,6 @@ const errorRows = computed(() =>
                   :title="formatDateTimeVN(c.updatedAt)"
                   >{{ timeAgo(c.updatedAt) }}</span
                 >
-              </span>
-              <span
-                class="mt-0.5 block truncate text-[11px] font-medium text-blue-300"
-              >
-                {{ c.pageName }}
               </span>
               <span class="mt-1 flex items-center justify-between gap-2">
                 <span
@@ -577,6 +566,14 @@ const errorRows = computed(() =>
                 >
                   {{ fb.waitingLabel(c) }}
                 </span>
+              </span>
+              <span
+                v-if="fb.selectedPageId === 'all'"
+                class="mt-1.5 flex items-center gap-1.5 text-[11px] text-slate-400"
+                :title="`Trang: ${plainName(c.pageName)}`"
+              >
+                <FacebookAvatar :src="facebookPagePicture(c.pageId)" :name="c.pageName" size="tiny" />
+                <span class="truncate">{{ plainName(c.pageName) }}</span>
               </span>
             </span>
           </button>

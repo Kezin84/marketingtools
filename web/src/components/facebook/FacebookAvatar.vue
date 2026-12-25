@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue';
 
 const props = withDefaults(
-  defineProps<{ src?: string; name: string; size?: 'badge' | 'sm' | 'md' }>(),
+  defineProps<{ src?: string; name: string; size?: 'tiny' | 'badge' | 'sm' | 'md' }>(),
   { src: '', size: 'md' }
 );
 
@@ -30,7 +30,7 @@ const color = computed(() => {
 
 const sizeClass = computed(
   () =>
-    ({ badge: 'h-[18px] w-[18px] text-[8px]', sm: 'h-8 w-8 text-xs', md: 'h-10 w-10 text-sm' })[
+    ({ tiny: 'h-[15px] w-[15px] text-[7px]', badge: 'h-[18px] w-[18px] text-[8px]', sm: 'h-8 w-8 text-xs', md: 'h-10 w-10 text-sm' })[
       props.size
     ]
 );

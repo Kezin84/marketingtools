@@ -36,8 +36,10 @@ import {
   Users,
   X,
 } from 'lucide-vue-next';
+import ActiveBadge from '@/components/common/ActiveBadge.vue';
 import AccountSelectDropdown from '@/components/common/AccountSelectDropdown.vue';
 import ChatTypeIcon from '@/components/common/ChatTypeIcon.vue';
+import ReadTicks from '@/components/common/ReadTicks.vue';
 import TelegramAvatar from '@/components/common/TelegramAvatar.vue';
 import TagBroadcastModal from '@/components/inbox/TagBroadcastModal.vue';
 import TelegramProfileModal from '@/components/inbox/TelegramProfileModal.vue';
@@ -53,6 +55,7 @@ import type { ConversationDoc, CrmReminderDoc, MessageReaderItem, OutboxReadStat
 import { dispatchWorkerCommand } from '@/utils/commands';
 import { parseSingleTargetInput } from '@/utils/targetParser';
 import { timeAgo } from '@/utils/clock';
+import { plainName } from '@/utils/plainName';
 import { formatDateTimeVN } from '@/utils/time';
 
 const props = withDefaults(
@@ -842,6 +845,19 @@ function getMainReadState(conv: ConversationDoc): {
   return { show: true, isRead, readers, tooltip };
 }
 
+const nickOf = (conv: ConversationDoc): string =>
+  plainName(accountsStore.getAccountById(conv.accountId)?.nick || conv.accountNick);
+/** Chat riêng chỉ có một người xem, hai dấu tick là đủ */
+const groupReaders = (conv: ConversationDoc): MessageReaderItem[] =>
+  conv.chatType === 'private' ? [] : getMainReadState(conv).readers;
+const hasFooter = (conv: ConversationDoc): boolean =>
+  props.selectedAccountId === 'all' ||
+  Boolean(conv.archived && folderView.value !== 'archived') ||
+  conv.category === 'mention_reply' ||
+  crmStore.getCustomerTags(conv.id).length > 0 ||
+  crmStore.getConvReminders(conv.id).length > 0 ||
+  groupReaders(conv).length > 0;
+
 const pickerDialogs = computed(() => {
   if (!pickerAccountId.value) return [];
   const list = accountsStore.dialogsByAccount[pickerAccountId.value] || [];
@@ -1397,7 +1413,7 @@ async function openDirectTargetInInbox() {
         @touchend="cancelRowLongPress"
         @touchcancel="cancelRowLongPress"
       >
-        <!-- Real Telegram Group Photo / User Avatar + Account Mini Avatar Badge -->
+        <!-- Real Telegram Group Photo / User Avatar -->
         <div class="relative shrink-0">
           <TelegramAvatar
             :account-id="conv.accountId"
@@ -1407,35 +1423,15 @@ async function openDirectTargetInInbox() {
             :fallback-color="conv.accountColor"
             size="md"
           />
-          <span
-            v-if="presence.of(conv.id)?.on"
-            role="img"
-            class="absolute top-0 right-0 h-3 w-3 rounded-full bg-emerald-500 ring-2 ring-slate-900"
-            title="Đang hoạt động"
-            aria-label="Đang hoạt động"
-          />
-          <span
-            class="pointer-events-none absolute -right-0.5 -bottom-0.5 rounded-full ring-2 ring-slate-900"
-            :title="`Nick: ${accountsStore.getAccountById(conv.accountId)?.nick || conv.accountNick}`"
-          >
-            <TelegramAvatar
-              :account-id="conv.accountId"
-              entity-id="me"
-              :has-photo="accountsStore.getAccountById(conv.accountId)?.hasPhoto !== false"
-              :name="accountsStore.getAccountById(conv.accountId)?.nick || conv.accountNick"
-              :fallback-color="conv.accountColor"
-              size="xxs"
-              class="!h-[18px] !w-[18px]"
-            />
-          </span>
+          <ActiveBadge :online="presence.of(conv.id)?.on" :at="presence.lastActive(conv.id)" />
         </div>
 
         <!-- Meta -->
         <div class="min-w-0 flex-1">
           <div class="flex items-center justify-between gap-1.5">
-            <p class="flex min-w-0 items-center gap-1.5 truncate text-xs font-semibold text-white">
+            <p class="flex min-w-0 items-center gap-1.5 truncate text-[13px] font-semibold text-white">
               <Pin v-if="conv.pinned" class="h-3 w-3 shrink-0 text-sky-400" />
-              <ChatTypeIcon :type="conv.chatType" :is-forum="isConvForum(conv)" />
+              <ChatTypeIcon v-if="conv.chatType !== 'private'" :type="conv.chatType" :is-forum="isConvForum(conv)" />
               <span class="truncate">{{ conv.chatTitle }}</span>
               <BellOff
                 v-if="conv.muted"
@@ -1446,14 +1442,19 @@ async function openDirectTargetInInbox() {
             <div class="flex shrink-0 items-center gap-1">
               <Loader2 v-if="busyMenuConvId === conv.id" class="h-3.5 w-3.5 animate-spin text-sky-400" />
               <span
-                class="text-[10px] whitespace-nowrap text-slate-500"
-                :title="formatDateTimeVN(conv.lastMessageAt)"
+                class="flex items-center gap-1 text-[10px] whitespace-nowrap text-slate-400 transition lg:group-hover:opacity-0"
+                :class="activeMenuConv?.id === conv.id ? 'lg:opacity-0' : ''"
               >
-                {{ timeAgo(conv.lastMessageAt) }}
+                <ReadTicks
+                  v-if="getMainReadState(conv).show"
+                  :seen="getMainReadState(conv).isRead"
+                  :title="getMainReadState(conv).tooltip"
+                />
+                <span :title="formatDateTimeVN(conv.lastMessageAt)">{{ timeAgo(conv.lastMessageAt) }}</span>
               </span>
               <button
                 type="button"
-                class="flex h-6 w-6 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-700/80 hover:text-white active:bg-slate-700 lg:opacity-0 lg:group-hover:opacity-100"
+                class="flex h-6 w-6 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-700/80 hover:text-white active:bg-slate-700 lg:absolute lg:top-2 lg:right-2.5 lg:opacity-0 lg:group-hover:opacity-100"
                 :class="activeMenuConv?.id === conv.id ? '!opacity-100 bg-slate-700/80 text-white' : ''"
                 title="Tuỳ chọn hội thoại (hoặc chuột phải / chuột giữa)"
                 @click="openConvMenuFromDot($event, conv)"
@@ -1463,12 +1464,61 @@ async function openDirectTargetInInbox() {
             </div>
           </div>
 
-          <div class="mt-0.5 flex flex-wrap items-center gap-1">
-            <span
-              class="max-w-40 truncate text-[11px] font-medium"
-              :style="{ color: conv.accountColor || '#38bdf8' }"
+          <div class="mt-1 flex items-center justify-between gap-2">
+            <p v-if="presence.of(conv.id)?.typing" class="truncate text-xs text-emerald-400">
+              Đang nhập...
+            </p>
+            <p
+              v-else
+              class="truncate text-xs"
+              :class="
+                inboxStore.shouldCountUnread(conv) && conv.unreadCount > 0
+                  ? 'font-semibold text-slate-100'
+                  : 'text-slate-400'
+              "
             >
-              {{ accountsStore.getAccountById(conv.accountId)?.nick || conv.accountNick }}
+              <span v-if="conv.lastMessageOut" class="text-sky-400">Bạn: </span>
+              <span v-else-if="conv.chatType !== 'private' && conv.lastMessageSender" class="text-slate-300">
+                {{ conv.lastMessageSender }}:
+              </span>
+              {{ conv.lastMessageText || '...' }}
+            </p>
+            <div
+              v-if="inboxStore.shouldCountUnread(conv)"
+              class="flex shrink-0 items-center gap-1"
+            >
+              <span
+                v-if="conv.unreadMentionsCount && conv.unreadMentionsCount > 0"
+                class="flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[10px] font-bold text-slate-950"
+                title="Có tin nhắn @mention bạn"
+              >
+                @
+              </span>
+              <span
+                v-if="conv.unreadCount > 0"
+                class="rounded-full bg-red-500 px-1.5 py-0.5 text-[10px] font-bold text-white"
+              >
+                {{ conv.unreadCount }}
+              </span>
+            </div>
+          </div>
+
+          <div v-if="hasFooter(conv)" class="mt-1.5 flex flex-wrap items-center gap-1.5">
+            <span
+              v-if="selectedAccountId === 'all'"
+              class="flex max-w-40 min-w-0 items-center gap-1.5 text-[11px] text-slate-400"
+              :title="`Nick: ${nickOf(conv)}`"
+            >
+              <TelegramAvatar
+                :account-id="conv.accountId"
+                entity-id="me"
+                :has-photo="accountsStore.getAccountById(conv.accountId)?.hasPhoto !== false"
+                :name="nickOf(conv)"
+                :fallback-color="conv.accountColor"
+                size="xxs"
+                class="!h-[15px] !w-[15px]"
+              />
+              <span class="truncate">{{ nickOf(conv) }}</span>
             </span>
             <span
               v-if="conv.archived && folderView !== 'archived'"
@@ -1508,91 +1558,29 @@ async function openDirectTargetInInbox() {
               <AlarmClock class="h-2.5 w-2.5" />
               <span>{{ crmStore.getConvDueCount(conv.id) > 0 ? 'Đến hẹn' : 'Có hẹn' }}</span>
             </span>
-          </div>
-
-          <div class="mt-1 flex items-center justify-between gap-2">
-            <p v-if="presence.of(conv.id)?.typing" class="truncate text-xs text-emerald-400">
-              Đang nhập...
-            </p>
-            <p v-else class="truncate text-xs text-slate-400">
-              <span v-if="conv.lastMessageOut" class="text-sky-400">Bạn: </span>
-              <span v-else-if="conv.chatType !== 'private' && conv.lastMessageSender" class="text-slate-300">
-                {{ conv.lastMessageSender }}:
-              </span>
-              {{ conv.lastMessageText || '...' }}
-            </p>
-            <div
-              v-if="inboxStore.shouldCountUnread(conv)"
-              class="flex shrink-0 items-center gap-1"
+            <span
+              v-if="groupReaders(conv).length > 0"
+              class="ml-auto flex shrink-0 items-center -space-x-1"
+              :title="getMainReadState(conv).tooltip"
             >
+              <TelegramAvatar
+                v-for="reader in groupReaders(conv).slice(0, 4)"
+                :key="reader.id"
+                :account-id="conv.accountId"
+                :entity-id="reader.id"
+                :has-photo="reader.hasPhoto"
+                :name="reader.name"
+                fallback-color="#334155"
+                size="xxs"
+                class="ring-1 ring-slate-900"
+              />
               <span
-                v-if="conv.unreadMentionsCount && conv.unreadMentionsCount > 0"
-                class="flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[10px] font-bold text-slate-950"
-                title="Có tin nhắn @mention bạn"
+                v-if="groupReaders(conv).length > 4"
+                class="pl-1.5 text-[9px] font-semibold text-slate-400"
               >
-                @
+                +{{ groupReaders(conv).length - 4 }}
               </span>
-              <span
-                v-if="conv.unreadCount > 0"
-                class="rounded-full bg-red-500 px-1.5 py-0.5 text-[10px] font-bold text-white"
-              >
-                {{ conv.unreadCount }}
-              </span>
-            </div>
-          </div>
-
-          <!-- Seen / Read status + Reader Avatars for Main (Bên ngoài) outgoing chats -->
-          <div
-            v-if="getMainReadState(conv).show"
-            class="mt-1 flex items-center justify-between gap-2"
-            :title="getMainReadState(conv).tooltip"
-          >
-            <div
-              v-if="getMainReadState(conv).isRead"
-              class="flex min-w-0 items-center gap-1.5 text-[10px] text-sky-400"
-            >
-              <span class="inline-flex shrink-0 items-center gap-0.5 font-medium">
-                <CheckCheck class="h-3 w-3" />
-                <span>Đã xem</span>
-              </span>
-              <div
-                v-if="getMainReadState(conv).readers.length > 0"
-                class="flex items-center -space-x-1"
-              >
-                <TelegramAvatar
-                  v-for="reader in getMainReadState(conv).readers.slice(0, 4)"
-                  :key="reader.id"
-                  :account-id="conv.accountId"
-                  :entity-id="reader.id"
-                  :has-photo="reader.hasPhoto"
-                  :name="reader.name"
-                  fallback-color="#334155"
-                  size="xxs"
-                  class="ring-1 ring-slate-900"
-                  :title="reader.name"
-                />
-                <span
-                  v-if="getMainReadState(conv).readers.length > 4"
-                  class="pl-1.5 text-[9px] font-semibold text-slate-400"
-                >
-                  +{{ getMainReadState(conv).readers.length - 4 }}
-                </span>
-              </div>
-              <span
-                v-if="getMainReadState(conv).readers.length === 1 && conv.chatType !== 'private'"
-                class="truncate text-[10px] text-slate-400"
-              >
-                {{ getMainReadState(conv).readers[0].name }}
-              </span>
-            </div>
-
-            <div
-              v-else
-              class="inline-flex items-center gap-0.5 text-[10px] text-slate-500"
-            >
-              <Check class="h-3 w-3" />
-              <span>Đã gửi</span>
-            </div>
+            </span>
           </div>
         </div>
       </div>

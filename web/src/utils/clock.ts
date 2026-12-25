@@ -24,6 +24,14 @@ export function timeAgoAt(ms: number): string {
   return `${timeAgo(ms).toLowerCase()} (${at}${day})`;
 }
 
+/** "12p", "3g" cho huy hiệu nhỏ, quá một ngày thì rỗng */
+export function shortAgo(ms?: number | null): string {
+  if (!ms) return '';
+  const diff = Math.max(now.value, Date.now()) - ms;
+  if (diff >= DAY) return '';
+  return diff < HOUR ? `${Math.max(1, Math.floor(diff / MINUTE))}p` : `${Math.floor(diff / HOUR)}g`;
+}
+
 /** "2 phút trước". Dùng trong giao diện thì tự đổi theo thời gian. */
 export function timeAgo(ms?: number | null): string {
   if (!ms) return '';

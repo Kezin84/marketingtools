@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
-import { WorkerOutdatedError } from '@/utils/facebookApi';
+import { WorkerOutdatedError, type FacebookPersonalProxyInput } from '@/utils/facebookApi';
 import type { MessengerState } from '@/utils/messengerApi';
 import { createPersonalChat } from '@/utils/personalChat';
 import {
@@ -83,7 +83,7 @@ const define = (platform: SocialId) =>
 
     async function update(
       id: string,
-      patch: { note?: string; proxy?: string | null }
+      patch: { note?: string; proxy?: FacebookPersonalProxyInput | null }
     ): Promise<void> {
       const at = session;
       const acc = await api.update(id, patch);
