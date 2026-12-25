@@ -14,17 +14,19 @@ import (
 	"go.mau.fi/mautrix-meta/pkg/igconnector"
 )
 
-// Cùng một chương trình chạy cho cả Messenger và Instagram, worker chọn bằng TELEHUB_PLATFORM.
+// Cùng một chương trình chạy cho Messenger, Instagram và WhatsApp, worker chọn bằng TELEHUB_PLATFORM.
 type service struct {
-	name  string // tên hiện trong câu báo lỗi
-	home  string
-	flow  string // cách đăng nhập bằng cookie của thư viện
-	setup func() (bridgev2.NetworkConnector, error)
+	name string // tên hiện trong câu báo lỗi
+	home string
+	flow string // cách đăng nhập bằng cookie của thư viện
+	// Đăng nhập kiểu liên kết thiết bị (WhatsApp) thay vì cookie
+	linked bool
+	setup  func() (bridgev2.NetworkConnector, error)
 }
 
 var (
-	messengerService = service{"Facebook", "https://www.facebook.com/robots.txt", connector.FlowIDFacebookCookies, newMeta}
-	instagramService = service{"Instagram", "https://www.instagram.com/robots.txt", igconnector.FlowIDCookies, newInstagram}
+	messengerService = service{name: "Facebook", home: "https://www.facebook.com/robots.txt", flow: connector.FlowIDFacebookCookies, setup: newMeta}
+	instagramService = service{name: "Instagram", home: "https://www.instagram.com/robots.txt", flow: igconnector.FlowIDCookies, setup: newInstagram}
 
 	current = messengerService
 )
@@ -35,6 +37,8 @@ func pickService(platform string) error {
 		current = messengerService
 	case "instagram":
 		current = instagramService
+	case "whatsapp":
+		current = whatsappService
 	default:
 		return errors.New("không có nền tảng " + platform)
 	}
@@ -69,6 +73,9 @@ func (a *app) search(ctx context.Context, query string) (any, error) {
 	logins := a.br.GetAllCachedUserLogins()
 	if len(logins) == 0 {
 		return nil, bridgev2.ErrNotLoggedIn
+	}
+	if current.linked {
+		return a.searchWhatsApp(ctx, logins[0], query)
 	}
 	res, err := provisionutil.SearchUsers(ctx, logins[0], query)
 	if err != nil {

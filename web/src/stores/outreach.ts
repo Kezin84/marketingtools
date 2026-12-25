@@ -48,6 +48,7 @@ export const useOutreachStore = defineStore('outreach', () => {
     zalo: 'idle',
     instagram: 'idle',
     threads: 'idle',
+    whatsapp: 'idle',
   });
   const loadError = ref('');
   /** Đang soạn dở của từng nick, đổi nick hay sang trang khác không mất */
@@ -59,7 +60,8 @@ export const useOutreachStore = defineStore('outreach', () => {
 
   function draftOf(platform: OutreachPlatform, account: string): OutreachDraft {
     const page = platform === 'page';
-    return (drafts[scopeKey(platform, account)] ??= {
+    const key = scopeKey(platform, account);
+    drafts[key] ??= {
       name: '',
       nicks: [],
       list: '',
@@ -73,7 +75,9 @@ export const useOutreachStore = defineStore('outreach', () => {
       perNick: page ? 200 : 20,
       skipSent: true,
       skipKnown: true,
-    });
+    };
+    // Lấy lại từ drafts: kết quả của ??= là bản gốc, sửa vào đó màn hình không đổi theo
+    return drafts[key];
   }
 
   async function load(group: OutreachGroup): Promise<void> {

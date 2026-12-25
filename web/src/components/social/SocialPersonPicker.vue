@@ -4,9 +4,9 @@ import { Loader2, Search, X } from 'lucide-vue-next';
 import AccountPicture from '@/components/facebook/FacebookAvatar.vue';
 import { useSocialStore } from '@/stores/social';
 import { useChatPlatform } from '@/utils/chatPlatform';
-import { SOCIALS, type SocialId, type SocialPerson } from '@/utils/socialApi';
+import { socialHandle, SOCIALS, type SocialId, type SocialPerson } from '@/utils/socialApi';
 
-/** Tìm một người theo tên người dùng để nhắn. */
+/** Tìm một người theo tên người dùng hoặc số điện thoại để nhắn. */
 const props = defineProps<{
   platform: SocialId;
   nicks: Array<{ id: string; name: string; avatarUrl: string }>;
@@ -60,7 +60,7 @@ async function pick(person: SocialPerson): Promise<void> {
   opening.value = person.id;
   error.value = '';
   try {
-    await chatStore.openPerson(nick.value, person.id);
+    await chatStore.openPerson(nick.value, person);
     emit('close');
   } catch (err) {
     error.value = (err as Error).message;
@@ -134,8 +134,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
                 v-model="search"
                 type="search"
                 autocapitalize="off"
-                placeholder="Tên người dùng, ví dụ shop.abc"
-                aria-label="Tên người dùng cần tìm"
+                :placeholder="info.findHint"
+                aria-label="Người cần tìm"
                 class="w-full min-w-0 bg-transparent text-base text-slate-100 outline-none placeholder:text-slate-500 lg:text-sm"
               />
             </label>
@@ -172,8 +172,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
           >
             {{
               searched
-                ? `Không tìm thấy ai tên "${searched}".`
-                : `Gõ tên người dùng ${info.name} rồi bấm Tìm.`
+                ? `Không tìm thấy "${searched}".`
+                : info.linked
+                  ? 'Gõ số điện thoại hoặc tên trong danh bạ rồi bấm Tìm.'
+                  : `Gõ tên người dùng ${info.name} rồi bấm Tìm.`
             }}
           </p>
           <button
@@ -189,8 +191,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
               <span class="block truncate text-sm font-semibold text-slate-100">{{
                 c.name || c.username
               }}</span>
-              <span v-if="c.username" class="block truncate text-[11px] text-slate-400"
-                >@{{ c.username }}</span
+              <span
+                v-if="c.username && c.username !== c.name"
+                class="block truncate text-[11px] text-slate-400"
+                >{{ socialHandle(props.platform, c.username) }}</span
               >
             </span>
             <Loader2 v-if="opening === c.id" class="h-4 w-4 animate-spin text-sky-400" />

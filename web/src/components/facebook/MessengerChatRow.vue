@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount } from 'vue';
+import { computed, onBeforeUnmount } from 'vue';
 import { Ban, BellOff, CheckCheck, Pin, Users } from 'lucide-vue-next';
 import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
 import { useChatPlatform, type ChatPlatformId } from '@/utils/chatPlatform';
@@ -26,6 +26,7 @@ const LONG_PRESS_MS = 420;
 const platform = useChatPlatform(props.platform);
 const messenger = platform.store;
 const hasMenu = props.platform === 'zalo';
+const lastActive = computed(() => messenger.lastActive(props.row));
 
 let pressTimer: number | null = null;
 let pressAt = { x: 0, y: 0 };
@@ -130,10 +131,20 @@ onBeforeUnmount(cancelPress);
             >{{ timeAgo(row.last.ts) }}</span>
         </span>
         <span
-          v-if="!hideNick"
-          class="mt-0.5 block truncate text-[11px] font-medium text-violet-300"
+          v-if="!hideNick || online || lastActive"
+          class="mt-0.5 flex items-center gap-1 text-[11px]"
         >
-          {{ row.accountName }}
+          <span v-if="!hideNick" class="min-w-0 truncate font-medium text-violet-300">{{
+            row.accountName
+          }}</span>
+          <span v-if="!hideNick && (online || lastActive)" class="text-slate-600">·</span>
+          <span v-if="online" class="shrink-0 font-medium text-emerald-400">Đang hoạt động</span>
+          <span
+            v-else-if="lastActive"
+            class="shrink-0 text-slate-400"
+            :title="formatDateTimeVN(lastActive)"
+            >Hoạt động {{ timeAgo(lastActive).toLowerCase() }}</span
+          >
         </span>
         <span class="mt-1 flex items-center justify-between gap-2">
           <span v-if="typing" class="min-w-0 truncate text-xs text-emerald-400">Đang nhập...</span>

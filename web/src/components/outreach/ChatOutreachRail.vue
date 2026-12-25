@@ -15,6 +15,7 @@ const TITLE: Record<OutreachPlatform, string> = {
   zalo: 'Nick Zalo',
   instagram: 'Nick Instagram',
   threads: 'Nick Threads',
+  whatsapp: 'Nick WhatsApp',
 };
 const store = useOutreachStore();
 const sections = computed(() =>

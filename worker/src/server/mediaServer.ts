@@ -22,6 +22,8 @@ import { startPersonalInboxes } from '../facebook/personalInbox';
 import { createCookieNickRouter } from '../inbox/cookieNickRoutes';
 import { instagramNicks } from '../instagram/instagram';
 import { threadsNicks } from '../threads/threads';
+import { whatsappNicks } from '../whatsapp/whatsapp';
+import { createWhatsAppRouter } from '../whatsapp/whatsappRoutes';
 import { formatUserStatusLabel, getTelegramPresence } from '../telegram/presence';
 import { startPersonalPosts } from '../facebook/personalPosts';
 import { startOutreach } from '../outreach/outreachEngine';
@@ -216,7 +218,7 @@ export function startMediaServer(): void {
 
   // Nội dung trả lời riêng của nhiều Trang gộp lại lớn hơn các lệnh khác
   app.use(
-    ['facebook', 'zalo', 'instagram', 'threads'].map((p) => `/api/${p}/auto-reply`),
+    ['facebook', 'zalo', 'instagram', 'threads', 'whatsapp'].map((p) => `/api/${p}/auto-reply`),
     requireFirebaseAuth,
     express.json({ limit: '4mb' })
   );
@@ -240,6 +242,8 @@ export function startMediaServer(): void {
   // Nick Instagram và Threads: đăng nhập bằng cookie, đọc và trả lời tin nhắn
   app.use('/api/instagram', requireFirebaseAuth, createCookieNickRouter(instagramNicks));
   app.use('/api/threads', requireFirebaseAuth, createCookieNickRouter(threadsNicks));
+  // Nick WhatsApp: liên kết bằng mã QR hoặc số điện thoại
+  app.use('/api/whatsapp', requireFirebaseAuth, createWhatsAppRouter());
 
   // Nick Zalo cá nhân: đăng nhập, đọc và trả lời tin nhắn
   app.use('/api/zalo', requireFirebaseAuth, createZaloRouter());
@@ -840,6 +844,7 @@ export function startMediaServer(): void {
   startPersonalInboxes();
   instagramNicks.start();
   threadsNicks.start();
+  whatsappNicks.start();
   startZaloAutoReply();
   startZaloChats();
   startFriendQueue();

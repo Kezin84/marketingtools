@@ -11,12 +11,13 @@ import {
   UserRound,
 } from 'lucide-vue-next';
 import AccountPicture from '@/components/facebook/FacebookAvatar.vue';
+import SocialLinkLogin from '@/components/social/SocialLinkLogin.vue';
 import { useConfirmStore } from '@/stores/confirm';
 import { useSocialStore } from '@/stores/social';
 import { useToastStore } from '@/stores/toast';
 import { useChatPlatform } from '@/utils/chatPlatform';
 import type { MessengerPhase } from '@/utils/messengerApi';
-import { SOCIALS, type SocialAccount, type SocialId } from '@/utils/socialApi';
+import { socialHandle, SOCIALS, type SocialAccount, type SocialId } from '@/utils/socialApi';
 import { formatDateTimeVN, formatRelativeTime } from '@/utils/time';
 
 const props = defineProps<{ platform: SocialId }>();
@@ -74,6 +75,11 @@ async function submit(): Promise<void> {
   }
 }
 
+function linked(acc: SocialAccount): void {
+  toast.success(`Đã đăng nhập xong ${acc.name}, tin nhắn đang tải về`);
+  target.value = null;
+}
+
 async function startUpdate(acc: SocialAccount | null): Promise<void> {
   target.value = acc;
   cookie.value = '';
@@ -119,7 +125,9 @@ async function remove(acc: SocialAccount): Promise<void> {
   const ok = await confirmModal.ask({
     title: `Xóa nick ${acc.name}?`,
     message: 'Phiên đăng nhập và tin nhắn đã lưu của nick này sẽ bị xóa khỏi SUPER SONAI.',
-    detail: `Nick và tin nhắn trên ${info.name} không bị ảnh hưởng.`,
+    detail: info.linked
+      ? `Điện thoại sẽ tự gỡ SUPER SONAI khỏi Thiết bị đã liên kết. Tin nhắn trên ${info.name} vẫn còn.`
+      : `Nick và tin nhắn trên ${info.name} không bị ảnh hưởng.`,
     confirmText: 'Xóa nick',
     variant: 'danger',
   });
@@ -155,7 +163,8 @@ const secondaryBtn =
       <header>
         <h1 class="text-lg font-bold text-white">Nick {{ info.name }}</h1>
         <p class="mt-1 text-slate-400">
-          Đăng nhập bằng cookie. Xong là tin nhắn của nick tự chạy về trang Tin nhắn.
+          {{ info.linked ? 'Quét mã QR giống WhatsApp Web' : 'Đăng nhập bằng cookie' }}. Xong là tin
+          nhắn của nick tự chạy về trang Tin nhắn.
         </p>
       </header>
 
@@ -180,7 +189,17 @@ const secondaryBtn =
       </div>
 
       <template v-else>
+        <div v-if="info.linked" ref="loginCard">
+          <SocialLinkLogin
+            :key="target?.id || 'new'"
+            :platform="props.platform"
+            :target="target"
+            @done="linked"
+            @cancel="startUpdate(null)"
+          />
+        </div>
         <section
+          v-else
           ref="loginCard"
           :class="card"
           class="grid grid-cols-1 gap-5 lg:grid-cols-[1fr_320px]"
@@ -314,7 +333,7 @@ const secondaryBtn =
                 <div class="min-w-0 flex-1">
                   <p class="truncate font-bold text-white" :title="acc.name">{{ acc.name }}</p>
                   <p class="truncate text-xs text-slate-400">
-                    {{ acc.username ? `@${acc.username}` : `UID ${acc.uid}` }}
+                    {{ socialHandle(props.platform, acc.username) || `UID ${acc.uid}` }}
                   </p>
                 </div>
                 <span
@@ -395,7 +414,7 @@ const secondaryBtn =
               <p
                 v-if="store.states[acc.id]?.error"
                 class="mt-2 rounded-xl px-3 py-2 text-xs"
-                :class="STATUS[phaseOf(acc.id)].cls"
+                :class="STATUS[phaseOf(acc.id) === 'connected' ? 'error' : phaseOf(acc.id)].cls"
               >
                 {{ store.states[acc.id].error }}
               </p>

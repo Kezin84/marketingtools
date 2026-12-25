@@ -10,7 +10,7 @@ import { resolveUpload, type UploadedFile } from '../facebook/facebookService';
 import { formatExternalPushNotification } from '../utils/notificationFormat';
 
 /**
- * Tin nhắn của nick cá nhân Messenger, Instagram và Threads. Với Messenger và Instagram, phần nói chuyện
+ * Tin nhắn của nick Messenger, Instagram, WhatsApp và Threads. Trừ Threads, phần nói chuyện
  * với máy chủ nằm ở chương trình riêng (thư mục messenger/, biên dịch thành dist/bin/fbmsg), mỗi nick một
  * tiến trình để proxy và dữ liệu tách hẳn nhau. Threads chạy ngay trong worker (thư mục threads/).
  */
@@ -64,7 +64,7 @@ export interface EngineInput {
 }
 
 export interface NickInboxOptions {
-  platform: 'messenger' | 'instagram' | 'threads';
+  platform: 'messenger' | 'instagram' | 'threads' | 'whatsapp';
   /** Bỏ trống thì chạy chương trình fbmsg */
   launch?: (input: EngineInput) => InboxEngine;
   /** Tên trong nhật ký và tên nhóm mặc định */
@@ -85,6 +85,28 @@ export interface NickInboxOptions {
   /** Thiếu cookie thì ném lỗi */
   cookies: (r: InboxNick) => Record<string, string>;
   onProfile?: (id: string, profile: InboxProfile) => void;
+  /** Lý do lỗi riêng của nền tảng, xét trước phần chung */
+  reasons?: Array<[RegExp, string]>;
+  onLink?: (id: string, event: LinkEvent) => void;
+}
+
+/** Mã liên kết WhatsApp: qr và code là đang chờ quét, done và failed là xong */
+export interface LinkEvent {
+  ref: string;
+  step: 'qr' | 'code' | 'done' | 'failed';
+  /** Nội dung mã QR hoặc mã 8 ký tự */
+  data?: string;
+  /** Số vừa liên kết */
+  uid?: string;
+  error?: string;
+}
+export interface LinkRequest {
+  ref: string;
+  phone: string;
+  /** Đăng nhập lại: chỉ nhận đúng số này */
+  expect: string;
+  /** Các số đã có trong app */
+  known: string[];
 }
 
 export const inboxTiming = {
@@ -285,7 +307,7 @@ export type NickInbox = ReturnType<typeof createNickInbox>;
 export function createNickInbox(opt: NickInboxOptions) {
   const { service } = opt;
   const root = path.join(env.dataDir, opt.dir);
-  const reasons = reasonsOf(service, opt.cookieHelp);
+  const reasons = [...(opt.reasons || []), ...reasonsOf(service, opt.cookieHelp)];
   const label = (r?: InboxNick): string => r?.note || r?.name || service;
 
   const sessions = new Map<string, Session>();
@@ -466,17 +488,31 @@ export function createNickInbox(opt: NickInboxOptions) {
         if (recent.length > MAX_RECENT) recent.shift();
         wake();
         break;
+      case 'link':
+        opt.onLink?.(id, {
+          ref: String(ev.ref),
+          step: ev.step as LinkEvent['step'],
+          data: String(ev.data || ''),
+          uid: String(ev.uid || ''),
+          error:
+            ev.step === 'failed'
+              ? explain(String(ev.code || ''), String(ev.message || ev.code || ''))
+              : '',
+        });
+        break;
       case 'state': {
         if (ev.profile) opt.onProfile?.(id, ev.profile as InboxProfile);
         if (!ev.state) {
           setState(id, { history: ev.history === true });
           break;
         }
-        const phase = PHASES[String(ev.state)] || 'connecting';
-        const was = states.get(id)?.phase;
         const code = String(ev.error || '');
+        // Vẫn nhận tin bình thường, chỉ cần nhắc chủ mở điện thoại
+        const warning = code === 'wa-phone-offline';
+        const phase = warning ? 'connected' : PHASES[String(ev.state)] || 'connecting';
+        const was = states.get(id)?.phase;
         const error =
-          phase === 'connected' || (!code && !ev.message)
+          (phase === 'connected' && !warning) || (!code && !ev.message)
             ? ''
             : explain(code, String(ev.message || code));
         setState(id, { phase, history: ev.history === true, error });
@@ -580,6 +616,7 @@ export function createNickInbox(opt: NickInboxOptions) {
       if (s.stopping) return;
       console.warn(`[${opt.name} ${id}] Tiến trình dừng: ${reason}`);
       setState(id, { phase: 'error', error: error.message });
+      opt.onLink?.(id, { ref: '', step: 'failed', error: error.message });
       scheduleRestart(id, Date.now() - s.startedAt > inboxTiming.maxRestart);
     };
     try {
@@ -777,6 +814,60 @@ export function createNickInbox(opt: NickInboxOptions) {
     }
   }
 
+  /**
+   * Xin mã liên kết. Từ lúc này nick bị giữ cho tới khi gọi endLink, vì đang có mã chờ quét.
+   */
+  async function startLink(
+    r: InboxNick,
+    req: LinkRequest
+  ): Promise<{ step: 'qr' | 'code'; data: string }> {
+    const { id } = r;
+    if (busy.has(id)) throw new Error('Nick này đang được xử lý, chờ một chút');
+    busy.add(id);
+    cancelRestart(id);
+    try {
+      return await call(
+        startSession(r),
+        'link',
+        req,
+        r.proxy?.enabled
+          ? `Chưa nối được tới ${service} qua proxy của nick này. Kiểm tra lại proxy rồi thử lại.`
+          : `Chưa nối được tới ${service}, hãy thử lại sau ít phút.`
+      );
+    } catch (err) {
+      await endLink(id, false);
+      throw err;
+    }
+  }
+
+  /** Liên kết không xong thì nick mới bị xóa sạch, nick cũ chạy tiếp phiên đang có */
+  async function endLink(id: string, linked: boolean): Promise<void> {
+    try {
+      if (linked) return;
+      const s = sessions.get(id);
+      if (!opt.get(id)) {
+        await stopSession(id);
+        await wipe(id);
+      } else if (s) await call(s, 'cancel-link').catch(() => undefined);
+      else scheduleRestart(id, false);
+    } finally {
+      busy.delete(id);
+      bump(id);
+    }
+  }
+
+  /** Báo máy chủ gỡ phiên này. Không được cũng thôi, chủ nick vẫn tự gỡ được trên điện thoại. */
+  async function unlinkInbox(id: string): Promise<void> {
+    const s = sessions.get(id);
+    if (!s) return;
+    let timer: NodeJS.Timeout | undefined;
+    const slow = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, inboxTiming.stop);
+    });
+    await Promise.race([call(s, 'unlink').catch(() => undefined), slow]);
+    clearTimeout(timer);
+  }
+
   /** Tắt là xóa luôn tin đã lưu trên điện thoại. Tin trên Facebook không bị ảnh hưởng. */
   function disableInbox(id: string): Promise<void> {
     return exclusive(id, async () => {
@@ -820,7 +911,9 @@ export function createNickInbox(opt: NickInboxOptions) {
   const inboxReady = (id: string): boolean => states.get(id)?.phase === 'connected';
 
   const inboxHasHistory = (id: string): boolean =>
-    opt.platform === 'messenger' ? Boolean(states.get(id)?.history) : inboxReady(id);
+    opt.platform === 'messenger' || opt.platform === 'whatsapp'
+      ? Boolean(states.get(id)?.history)
+      : inboxReady(id);
 
   const inboxChats = (id: string): Promise<unknown> => call(active(id), 'chats');
 
@@ -834,7 +927,7 @@ export function createNickInbox(opt: NickInboxOptions) {
     return call(active(id), 'messages', { chat, before, beforeId, limit: 40 });
   }
 
-  /** Tìm người theo tên người dùng, chỉ có ở Instagram và Threads */
+  /** Tìm người theo tên người dùng, ở WhatsApp là số điện thoại hoặc tên trong danh bạ */
   const inboxSearch = (id: string, query: string): Promise<InboxPerson[]> =>
     call(active(id), 'search', { query });
 
@@ -888,23 +981,31 @@ export function createNickInbox(opt: NickInboxOptions) {
   }
 
   /**
-   * Ai đang hoạt động, theo từng nick đang nối. lastSeen = 0 là không rõ.
-   * Bản fbmsg cũ chưa có lệnh này, nick lỗi hay chậm thì coi như không biết.
+   * Ai đang hoạt động và lần cuối hoạt động của từng người, theo từng nick đang nối.
+   * lastSeen là của người đang mở chat, 0 = không rõ. Bản fbmsg cũ chưa có lệnh này hay chưa có
+   * seen, nick lỗi hay chậm thì coi như không biết.
    */
   async function inboxPresence(
     account: string,
     chat: string
-  ): Promise<{ online: Record<string, string[]>; lastSeen: number }> {
+  ): Promise<{
+    online: Record<string, string[]>;
+    seen: Record<string, Record<string, number>>;
+    lastSeen: number;
+  }> {
     const online: Record<string, string[]> = {};
+    const seen: Record<string, Record<string, number>> = {};
     let lastSeen = 0;
     const all = [...sessions].filter(([id]) => inboxReady(id));
     await Promise.all(
       all.map(async ([id, s]) => {
         let timer: NodeJS.Timeout | undefined;
         const res = await Promise.race([
-          call<{ online: string[]; lastSeen: number }>(s, 'presence', {
-            chat: id === account ? chat : '',
-          }).catch(() => null),
+          call<{ online: string[]; seen?: Record<string, number>; lastSeen: number }>(
+            s,
+            'presence',
+            { chat: id === account ? chat : '' }
+          ).catch(() => null),
           new Promise<null>((resolve) => {
             timer = setTimeout(() => resolve(null), inboxTiming.presence);
           }),
@@ -912,10 +1013,11 @@ export function createNickInbox(opt: NickInboxOptions) {
         clearTimeout(timer);
         if (!res) return;
         online[id] = res.online;
+        seen[id] = res.seen || {};
         if (id === account) lastSeen = res.lastSeen;
       })
     );
-    return { online, lastSeen };
+    return { online, seen, lastSeen };
   }
 
   function collect(since: number, sameBoot: boolean): InboxEvents {
@@ -982,6 +1084,9 @@ export function createNickInbox(opt: NickInboxOptions) {
     enableInbox,
     submitInboxPin,
     signIn,
+    startLink,
+    endLink,
+    unlinkInbox,
     disableInbox,
     forgetInbox,
     reloginInbox,

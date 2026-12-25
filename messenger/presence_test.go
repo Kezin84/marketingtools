@@ -55,7 +55,7 @@ func TestPresence(t *testing.T) {
 		t.Fatal("thư viện phải nhận đủ mỗi bản tin đúng một lần", passed)
 	}
 	res, err := a.getPresence(t.Context(), "!huy")
-	if err != nil || len(res.Online) != 1 || res.Online[0] != "!lan" || res.LastSeen != seen {
+	if err != nil || len(res.Online) != 1 || res.Online[0] != "!lan" || res.LastSeen != seen || res.Seen["!huy"] != seen || res.Seen["!lan"] != now-30_000 || len(res.Seen) != 2 {
 		t.Fatal("chỉ Lan đang hoạt động, Huy rời đi 20 phút trước", err, res)
 	}
 	client.HandleEvent(t.Context(), &table.LSTable{LSTruncatePresenceDatabase: []*table.LSTruncatePresenceDatabase{{ShouldTruncate: true}}})

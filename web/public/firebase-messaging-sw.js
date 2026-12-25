@@ -54,7 +54,7 @@ self.addEventListener('notificationclick', (event) => {
   const data = event.notification.data || {};
   const convId = data.conversationId || data.FCM_MSG?.data?.conversationId || '';
   // Chỉ mở đường dẫn trong chính SUPER SONAI
-  const ownUrl = /^\/(facebook(\/(comments|messages|posts|stories))?|(zalo|instagram|threads)\/chat)\?/.test(data.url || '') ? data.url : '';
+  const ownUrl = /^\/(facebook(\/(comments|messages|posts|stories))?|(zalo|instagram|threads|whatsapp)\/chat)\?/.test(data.url || '') ? data.url : '';
   const targetUrl = ownUrl || (convId ? `/inbox?conv=${encodeURIComponent(convId)}` : '/inbox');
 
   event.waitUntil(

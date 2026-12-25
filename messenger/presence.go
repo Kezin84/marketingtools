@@ -32,10 +32,11 @@ type contactPresence struct {
 // Trạng thái hoạt động của bạn bè. Thư viện nhận được nhưng không dùng tới, nên phải tự đọc.
 type presence struct {
 	lock     sync.Mutex
-	contacts map[int64]contactPresence
-	client   *messagix.Client // kết nối đang được nghe
-	asked    time.Time        // lần cuối web hỏi
-	reported time.Time        // lần cuối báo Facebook là đang mở, 0 = đang ẩn
+	contacts map[string]contactPresence // theo mã người dùng
+	client   *messagix.Client           // kết nối đang được nghe
+	asked    time.Time                  // lần cuối web hỏi
+	reported time.Time                  // lần cuối báo là đang mở, 0 = đang ẩn
+	whatsapp whatsappPresence
 }
 
 func toMillis(ts int64) int64 {
@@ -57,10 +58,10 @@ func (p *presence) read(tbl *table.LSTable) {
 		}
 	}
 	if p.contacts == nil {
-		p.contacts = map[int64]contactPresence{}
+		p.contacts = map[string]contactPresence{}
 	}
 	for _, c := range tbl.LSDeleteThenInsertContactPresence {
-		p.contacts[c.ContactId] = contactPresence{c.Status, toMillis(c.LastActiveTimestampMs), toMillis(c.ExpirationTimestampMs)}
+		p.contacts[strconv.FormatInt(c.ContactId, 10)] = contactPresence{c.Status, toMillis(c.LastActiveTimestampMs), toMillis(c.ExpirationTimestampMs)}
 	}
 }
 
@@ -123,26 +124,36 @@ func (a *app) reportAppState(ctx context.Context, client *messagix.Client, state
 }
 
 func (a *app) watchPresence(ctx context.Context) {
+	if current.linked {
+		a.watchWhatsAppPresence(ctx)
+		return
+	}
 	client := a.metaClient()
 	if client == nil || !a.presence.listen(client) {
 		return
 	}
 	p := &a.presence
 	p.lock.Lock()
-	idle := p.asked.IsZero() || time.Since(p.asked) > presenceIdle
-	due := p.reported.IsZero() || time.Since(p.reported) > presenceRemind
-	leave := idle && !p.reported.IsZero()
-	if leave {
-		p.reported = time.Time{}
-	} else if !idle && due {
-		p.reported = time.Now()
-	}
+	enter, leave := p.step()
 	p.lock.Unlock()
 	if leave {
 		a.reportAppState(ctx, client, table.BACKGROUND)
-	} else if !idle && due {
+	} else if enter {
 		a.reportAppState(ctx, client, table.FOREGROUND)
 	}
+}
+
+// Có cần báo đang mở, hay báo đã đóng, theo lần cuối web hỏi
+func (p *presence) step() (enter, leave bool) {
+	idle := p.asked.IsZero() || time.Since(p.asked) > presenceIdle
+	enter = !idle && (p.reported.IsZero() || time.Since(p.reported) > presenceRemind)
+	leave = idle && !p.reported.IsZero()
+	if leave {
+		p.reported = time.Time{}
+	} else if enter {
+		p.reported = time.Now()
+	}
+	return
 }
 
 func (a *app) runPresence(ctx context.Context) {
@@ -159,8 +170,10 @@ func (a *app) runPresence(ctx context.Context) {
 }
 
 type presenceResult struct {
-	Online   []string `json:"online"`
-	LastSeen int64    `json:"lastSeen"`
+	Online []string `json:"online"`
+	// Lần cuối hoạt động của từng phòng riêng, không rõ thì không có
+	Seen     map[string]int64 `json:"seen"`
+	LastSeen int64            `json:"lastSeen"`
 }
 
 func (a *app) getPresence(ctx context.Context, chat string) (*presenceResult, error) {
@@ -168,13 +181,16 @@ func (a *app) getPresence(ctx context.Context, chat string) (*presenceResult, er
 	a.presence.asked = time.Now()
 	a.presence.lock.Unlock()
 	a.watchPresence(ctx)
+	if current.linked {
+		a.followWhatsApp(ctx, chat)
+	}
 
 	rows, err := a.db.db.Query(`SELECT r.id, m.user FROM rooms r JOIN members m ON m.room=r.id WHERE r.dm=1 AND r.space=0`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	res := &presenceResult{Online: []string{}}
+	res := &presenceResult{Online: []string{}, Seen: map[string]int64{}}
 	now := time.Now()
 	a.presence.lock.Lock()
 	defer a.presence.lock.Unlock()
@@ -187,13 +203,15 @@ func (a *app) getPresence(ctx context.Context, chat string) (*presenceResult, er
 			continue
 		}
 		rest, _ := strings.CutPrefix(user, ghostPrefix)
-		uid, _ := strconv.ParseInt(strings.TrimSuffix(rest, ":"+domain), 10, 64)
-		c, ok := a.presence.contacts[uid]
+		c, ok := a.presence.contacts[strings.TrimSuffix(rest, ":"+domain)]
 		if !ok {
 			continue
 		}
 		if c.online(now) {
 			res.Online = append(res.Online, room)
+		}
+		if c.lastActive > 0 {
+			res.Seen[room] = c.lastActive
 		}
 		if room == chat {
 			res.LastSeen = c.lastActive

@@ -3,7 +3,7 @@ import type { MediaAttachment } from '@/types';
 import { callWorker } from '@/utils/facebookApi';
 import { SOCIALS, type SocialId } from '@/utils/socialApi';
 
-/** Chào khách hàng loạt trên Zalo, nick Facebook (messenger), Trang (page), Instagram và Threads. */
+/** Chào khách hàng loạt trên Zalo, nick Facebook (messenger), Trang (page), Instagram, Threads và WhatsApp. */
 export type OutreachPlatform = 'zalo' | 'messenger' | 'page' | SocialId;
 export type OutreachGroup = 'facebook' | 'zalo' | SocialId;
 export const OUTREACH_PLATFORMS: Record<OutreachGroup, OutreachPlatform[]> = {
@@ -11,6 +11,7 @@ export const OUTREACH_PLATFORMS: Record<OutreachGroup, OutreachPlatform[]> = {
   zalo: ['zalo'],
   instagram: ['instagram'],
   threads: ['threads'],
+  whatsapp: ['whatsapp'],
 };
 
 export type RecipientState = 'waiting' | 'sending' | 'sent' | 'skipped' | 'failed';
@@ -135,6 +136,11 @@ function takeZalo(cell: string): { found: string[]; rest: string } {
   }
   return { found: whole ? [whole] : [], rest: cell.replace(whole, ' ') };
 }
+function takeWhatsApp(cell: string): { found: string[]; rest: string } {
+  const link =
+    /(?:https?:\/\/)?(?:wa\.me\/|(?:[a-z]+\.)?whatsapp\.com\/send\/?\?phone=)(?:\+|%2B)?(\d{8,15})\S*/gi;
+  return takeZalo(cell.replace(link, '+$1'));
+}
 function takeFacebook(cell: string): { found: string[]; rest: string } {
   const link = cell.match(FB_LINK)?.[0];
   if (link) return { found: [link], rest: cell.replace(link, ' ') };
@@ -159,7 +165,7 @@ function takeSocial(site: string) {
   };
 }
 const keyOf = (platform: OutreachPlatform, to: string): string =>
-  platform === 'zalo'
+  platform === 'zalo' || platform === 'whatsapp'
     ? to.replace(/\D/g, '').replace(/^(0084|840|84|0)/, '')
     : to
         .toLowerCase()
@@ -177,9 +183,11 @@ export function readPeople(
   const take =
     platform === 'zalo'
       ? takeZalo
-      : platform === 'messenger' || platform === 'page'
-        ? takeFacebook
-        : takeSocial(SOCIALS[platform].site);
+      : platform === 'whatsapp'
+        ? takeWhatsApp
+        : platform === 'messenger' || platform === 'page'
+          ? takeFacebook
+          : takeSocial(SOCIALS[platform].site);
   text.split(/\r?\n/).forEach((raw, i) => {
     const line = raw.replace(/"/g, '').trim();
     if (!line) return;

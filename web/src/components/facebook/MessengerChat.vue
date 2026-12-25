@@ -296,7 +296,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
       />
       <div class="min-w-0 flex-1">
         <h3 class="truncate text-sm font-bold text-white">{{ row.name }}</h3>
-        <p class="truncate text-[11px] text-slate-400">
+        <p class="line-clamp-2 text-[11px] leading-tight text-slate-400 lg:line-clamp-1">
           <span v-if="activity" :class="online ? 'text-emerald-400' : ''">{{ activity }}</span>
           <template v-else>{{ row.dm ? 'Tin nhắn riêng' : 'Nhóm' }}</template>
           · nick {{ row.accountName }}

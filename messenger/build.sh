@@ -1,7 +1,7 @@
 #!/bin/sh
 # Biên dịch phần tin nhắn cá nhân cho điện thoại (Termux, arm64). Cần Go 1.27 trở lên.
 # Dùng: ./build.sh <thư-mục-dist-của-worker>   → tạo dist/bin/fbmsg
-# Phần kết nối Messenger là thư viện mautrix-meta (giấy phép AGPL-3.0), có sửa theo
+# Phần kết nối là thư viện mautrix-meta và mautrix-whatsapp (giấy phép AGPL-3.0), mautrix-meta có sửa theo
 # forwarded.patch để biết tin nào là tin chuyển tiếp.
 set -e
 out="${1:?Thiếu thư mục dist}/bin"

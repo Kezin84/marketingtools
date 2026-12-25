@@ -77,6 +77,7 @@ function running({ on, all, known }: Running, unit: string) {
 const SOCIAL_ACTIVE: Record<SocialId, string> = {
   instagram: 'bg-pink-500/20 text-pink-100',
   threads: 'bg-slate-200/15 text-white',
+  whatsapp: 'bg-green-500/20 text-green-100',
 };
 
 const tabs = computed(() => {
@@ -142,15 +143,15 @@ const tabs = computed(() => {
       :to="t.to"
       :title="`${t.label}: ${t.running.hint}`"
       :aria-current="t.active ? 'true' : undefined"
-      class="relative flex min-w-0 flex-auto flex-col items-center justify-center gap-0.5 rounded-lg px-0.5 py-1.5 text-[10px] font-semibold transition-colors @[300px]:px-1.5 @[300px]:text-xs"
+      class="relative flex min-w-0 flex-auto flex-col items-center justify-center gap-0.5 rounded-lg px-0.5 py-1.5 text-[10px] font-semibold transition-colors @[420px]:px-1.5 @[420px]:text-xs"
       :class="t.active ? t.activeClass : 'text-slate-400 hover:bg-slate-800/70 hover:text-white'"
     >
       <!-- Menu hẹp thì logo nằm trên chữ để không cắt chữ -->
       <span
-        class="flex max-w-full min-w-0 flex-col items-center gap-1 @[340px]:flex-row @[340px]:gap-1.5"
+        class="flex max-w-full min-w-0 flex-col items-center gap-1 @[580px]:flex-row @[580px]:gap-1.5"
       >
         <PlatformIcon :name="t.id" class="h-[18px] w-[18px] shrink-0" />
-        <span v-if="!collapsed" class="max-w-full truncate @max-[220px]:hidden">{{ t.label }}</span>
+        <span v-if="!collapsed" class="max-w-full truncate @max-[325px]:hidden">{{ t.label }}</span>
       </span>
       <span class="text-[10px] leading-3.5 tabular-nums" :class="t.running.cls">
         <span class="sr-only">{{ t.running.hint }}</span>

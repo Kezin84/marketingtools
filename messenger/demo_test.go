@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -81,6 +82,58 @@ func (l *fakeLogin) SubmitUserInput(_ context.Context, in map[string]string) (*b
 	}
 	step.Instructions = l10n.Message{Text: "Couldn't verify your PIN.", Params: l10n.Params{"attempts": int64(l.left)}}
 	return step, nil
+}
+
+// Liên kết giả: mã QR đổi một lần rồi như có người quét. Số điện thoại quyết định kết quả:
+// ...01 hết giờ, ...02 đòi khóa truy cập, còn lại là xong với đúng số đó.
+type fakeLink struct {
+	fakeLogin
+	phone  bool
+	number string
+	turn   int
+	accept func(string) bool
+}
+
+func linkView(kind bridgev2.LoginDisplayType, data string) *bridgev2.LoginStep {
+	return &bridgev2.LoginStep{Type: bridgev2.LoginStepTypeDisplayAndWait, DisplayAndWaitParams: &bridgev2.LoginDisplayAndWaitParams{Type: kind, Data: data}}
+}
+
+func (l *fakeLink) onPair(accept func(string) bool) { l.accept = accept }
+func (l *fakeLink) Start(context.Context) (*bridgev2.LoginStep, error) {
+	l.number = cmp.Or(os.Getenv("DEMO_NUMBER"), "84900000100")
+	return linkView(bridgev2.LoginDisplayTypeQR, "https://wa.me/settings/linked_devices#2@demo-1"), nil
+}
+func (l *fakeLink) SubmitUserInput(_ context.Context, in map[string]string) (*bridgev2.LoginStep, error) {
+	l.number = strings.TrimPrefix(in["phone_number"], "+")
+	return linkView(bridgev2.LoginDisplayTypeCode, "ABCD-1234"), nil
+}
+func (l *fakeLink) Wait(ctx context.Context) (*bridgev2.LoginStep, error) {
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-time.After(2500 * time.Millisecond):
+	}
+	l.turn++
+	if !l.phone && l.turn == 1 {
+		return linkView(bridgev2.LoginDisplayTypeQR, "https://wa.me/settings/linked_devices#2@demo-2"), nil
+	}
+	if strings.HasSuffix(l.number, "01") {
+		return nil, bridgev2.ErrLoginTimedOut
+	} else if strings.HasSuffix(l.number, "02") {
+		return &bridgev2.LoginStep{Type: bridgev2.LoginStepTypeWebAuthn}, nil
+	} else if !l.accept(l.number) {
+		return nil, bridgev2.ErrLoginDisconnected
+	}
+	ul, err := l.user.NewLogin(ctx, &database.UserLogin{ID: networkid.UserLoginID(l.number), Metadata: &metaid.UserLoginMetadata{HistoryDevice: &securehistory.Device{}}}, nil)
+	if err != nil {
+		return nil, err
+	}
+	ul.RemoteProfile.Name, ul.RemoteProfile.Phone, ul.RemoteProfile.Avatar = "Shop Thử", "+"+l.number, directURI+"YW5o"
+	go func() {
+		ul.Client.Connect(context.Background())
+		demoTalk(ul)
+	}()
+	return &bridgev2.LoginStep{Type: bridgev2.LoginStepTypeComplete, CompleteParams: &bridgev2.LoginCompleteParams{UserLoginID: ul.ID, UserLogin: ul}}, nil
 }
 
 func demoTalk(ul *bridgev2.UserLogin) {

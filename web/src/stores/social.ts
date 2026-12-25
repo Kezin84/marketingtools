@@ -9,9 +9,10 @@ import {
   type SocialAccount,
   type SocialId,
   type SocialLogin,
+  type SocialPerson,
 } from '@/utils/socialApi';
 
-/** Nick và tin nhắn của một nền tảng đăng nhập bằng cookie. */
+/** Nick và tin nhắn của Instagram, Threads hoặc WhatsApp. */
 const define = (platform: SocialId) =>
   defineStore(platform, () => {
     const api = createSocialApi(platform);
@@ -74,6 +75,12 @@ const define = (platform: SocialId) =>
       return acc;
     }
 
+    /** Nick vừa liên kết xong bằng mã QR hoặc mã 8 ký tự */
+    function linked(acc: SocialAccount): void {
+      put(acc);
+      chat.nudge();
+    }
+
     async function update(
       id: string,
       patch: { note?: string; proxy?: string | null }
@@ -112,10 +119,13 @@ const define = (platform: SocialId) =>
     }
 
     /** Mở cuộc trò chuyện với một người vừa tìm thấy, kể cả khi chưa nhắn lần nào */
-    async function openPerson(account: string, user: string): Promise<void> {
-      const res = await api.open(account, user);
-      await chat.loadChats(account);
-      chat.select({ account, chat: res.chat });
+    async function openPerson(account: string, person: SocialPerson): Promise<void> {
+      const res = await api.open(account, person.id);
+      await chat.openNew(account, {
+        chat: res.chat,
+        name: res.name || person.name || person.username,
+        avatar: person.avatar,
+      });
     }
 
     function stop(): void {
@@ -134,6 +144,7 @@ const define = (platform: SocialId) =>
       accountsError,
       loadAccounts,
       login,
+      linked,
       update,
       removeAccount,
       troubles,
@@ -145,5 +156,9 @@ const define = (platform: SocialId) =>
     };
   });
 
-const stores = { instagram: define('instagram'), threads: define('threads') };
+const stores = {
+  instagram: define('instagram'),
+  threads: define('threads'),
+  whatsapp: define('whatsapp'),
+};
 export const useSocialStore = (id: SocialId) => stores[id]();

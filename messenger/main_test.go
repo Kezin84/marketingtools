@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -71,10 +72,14 @@ func (f *fakeFB) GetConfig() (string, any, configupgrade.Upgrader) { return "", 
 func (f *fakeFB) LoadUserLogin(_ context.Context, l *bridgev2.UserLogin) error {
 	l.Client = &fakeClient{f}
 	f.login = l
+	room.Receiver, me.SenderLogin, me.Sender = l.ID, l.ID, networkid.UserID(l.ID)
 	return nil
 }
 func (f *fakeFB) GetLoginFlows() []bridgev2.LoginFlow { return nil }
-func (f *fakeFB) CreateLogin(_ context.Context, user *bridgev2.User, _ string) (bridgev2.LoginProcess, error) {
+func (f *fakeFB) CreateLogin(_ context.Context, user *bridgev2.User, flow string) (bridgev2.LoginProcess, error) {
+	if current.linked {
+		return &fakeLink{fakeLogin: fakeLogin{fb: f, user: user}, phone: flow == "phone"}, nil
+	}
 	return &fakeLogin{fb: f, user: user, left: 5}, nil
 }
 func (f *fakeFB) GetBridgeInfoVersion() (int, int) { return 1, 1 }
@@ -87,7 +92,7 @@ func (c *fakeClient) Connect(context.Context) {
 func (c *fakeClient) Disconnect()                                           {}
 func (c *fakeClient) IsLoggedIn() bool                                      { return true }
 func (c *fakeClient) LogoutRemote(context.Context)                          {}
-func (c *fakeClient) IsThisUser(_ context.Context, u networkid.UserID) bool { return u == "100" }
+func (c *fakeClient) IsThisUser(_ context.Context, u networkid.UserID) bool { return u == me.Sender }
 func (c *fakeClient) GetCapabilities(context.Context, *bridgev2.Portal) *event.RoomFeatures {
 	return &event.RoomFeatures{ID: "x", Reply: event.CapLevelFullySupported, Reaction: event.CapLevelFullySupported,
 		File: event.FileFeatureMap{event.MsgImage: {MimeTypes: map[string]event.CapabilitySupportLevel{"*/*": event.CapLevelFullySupported}, MaxSize: maxFileSize}}}
@@ -106,10 +111,18 @@ func (c *fakeClient) ResolveIdentifier(ctx context.Context, user string, _ bool)
 	if c.fail != nil {
 		return nil, c.fail
 	}
+	if current.linked { // số lẻ là số không dùng WhatsApp
+		if strings.HasPrefix(user, "+") {
+			if strings.ContainsAny(user[len(user)-1:], "13579") {
+				return nil, fmt.Errorf("the server said %s is not on WhatsApp", user)
+			}
+			user = "lid-" + user[len(user)-6:]
+		}
+	}
 	c.opened++
 	ghost, err := c.login.Bridge.GetGhostByID(ctx, networkid.UserID(user))
 	return &bridgev2.ResolveIdentifierResponse{UserID: networkid.UserID(user), Ghost: ghost,
-		Chat: &bridgev2.CreateChatResponse{PortalKey: networkid.PortalKey{ID: networkid.PortalID(user), Receiver: "100"}}}, err
+		Chat: &bridgev2.CreateChatResponse{PortalKey: networkid.PortalKey{ID: networkid.PortalID(user), Receiver: room.Receiver}}}, err
 }
 func (c *fakeClient) SearchUsers(ctx context.Context, query string) ([]*bridgev2.ResolveIdentifierResponse, error) {
 	var out []*bridgev2.ResolveIdentifierResponse
@@ -128,6 +141,9 @@ func (c *fakeClient) SearchUsers(ctx context.Context, query string) ([]*bridgev2
 }
 func (c *fakeClient) GetUserInfo(_ context.Context, g *bridgev2.Ghost) (*bridgev2.UserInfo, error) {
 	name := map[networkid.UserID]string{"100": "Tôi", "200": "Lan", "300": "Minh"}[g.ID]
+	if name == "" {
+		name = "Khách " + string(g.ID)
+	}
 	return &bridgev2.UserInfo{Name: &name, Avatar: &bridgev2.Avatar{ID: "a", MXC: directURI + "YXZh", Hash: [32]byte{1}}}, nil
 }
 func (c *fakeClient) HandleMatrixMessage(ctx context.Context, msg *bridgev2.MatrixMessage) (*bridgev2.MatrixMessageResponse, error) {
@@ -143,10 +159,10 @@ func (c *fakeClient) HandleMatrixMessage(ctx context.Context, msg *bridgev2.Matr
 		}
 	}
 	c.sent = append(c.sent, msg)
-	return &bridgev2.MatrixMessageResponse{DB: &database.Message{ID: networkid.MessageID("out" + msg.Content.Body), SenderID: "100", Timestamp: time.Now()}}, nil
+	return &bridgev2.MatrixMessageResponse{DB: &database.Message{ID: networkid.MessageID("out" + msg.Content.Body), SenderID: me.Sender, Timestamp: time.Now()}}, nil
 }
 func (c *fakeClient) PreHandleMatrixReaction(_ context.Context, msg *bridgev2.MatrixReaction) (bridgev2.MatrixReactionPreResponse, error) {
-	return bridgev2.MatrixReactionPreResponse{SenderID: "100", Emoji: msg.Content.RelatesTo.Key, MaxReactions: 1}, nil
+	return bridgev2.MatrixReactionPreResponse{SenderID: me.Sender, Emoji: msg.Content.RelatesTo.Key, MaxReactions: 1}, nil
 }
 func (c *fakeClient) HandleMatrixReaction(_ context.Context, msg *bridgev2.MatrixReaction) (*database.Reaction, error) {
 	c.reacted = append(c.reacted, string(msg.TargetMessage.ID)+msg.PreHandleResp.Emoji)
@@ -379,7 +395,7 @@ func TestInbox(t *testing.T) {
 
 func TestServices(t *testing.T) {
 	defer func() { current = messengerService }()
-	for platform, name := range map[string]string{"": "Facebook", "messenger": "Facebook", "instagram": "Instagram"} {
+	for platform, name := range map[string]string{"": "Facebook", "messenger": "Facebook", "instagram": "Instagram", "whatsapp": "WhatsApp"} {
 		if err := pickService(platform); err != nil || current.name != name {
 			t.Fatal(platform, current.name, err)
 		}
@@ -389,6 +405,9 @@ func TestServices(t *testing.T) {
 		}
 		if _, ok := conn.(bridgev2.DirectMediableNetwork); !ok {
 			t.Fatal("thiếu phần tải ảnh", platform)
+		}
+		if current.linked {
+			continue
 		}
 		if _, err = conn.CreateLogin(context.Background(), nil, current.flow); err != nil {
 			t.Fatal("cách đăng nhập không còn", platform, err)

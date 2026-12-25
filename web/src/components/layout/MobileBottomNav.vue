@@ -104,7 +104,8 @@ const zaloNavItems = computed(() => [
   { to: '/zalo', label: 'Nick', icon: UserRound, badge: 0 },
 ]);
 
-/** Các nền tảng đăng nhập bằng cookie có cùng bộ trang */
+/** Instagram, Threads, WhatsApp có cùng bộ trang */
+const onWhatsApp = computed(() => socialOf(route.path) === 'whatsapp');
 const socialNavItems = computed(() => {
   const id = socialOf(route.path);
   if (!id) return [];
@@ -120,7 +121,7 @@ const cookieNav = computed(() =>
   onZalo.value
     ? { items: zaloNavItems.value, grid: 'grid-cols-8', on: 'text-cyan-300' }
     : socialNavItems.value.length
-      ? { items: socialNavItems.value, grid: 'grid-cols-5', on: 'text-pink-300' }
+      ? { items: socialNavItems.value, grid: 'grid-cols-5', on: onWhatsApp.value ? 'text-green-300' : 'text-pink-300' }
       : null
 );
 

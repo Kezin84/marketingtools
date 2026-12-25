@@ -1,10 +1,27 @@
 import { Router } from 'express';
 import { env } from '../config/env';
 import type { CookieNicks } from './cookieNicks';
+import type { Nicks } from './nicks';
 import { handle, mountInboxRoutes, readProxyBody, str } from './inboxRoutes';
 
-/** Đường dẫn của một nền tảng đăng nhập bằng cookie. Gắn SAU requireFirebaseAuth. */
 export function createCookieNickRouter(nicks: CookieNicks): Router {
+  const router = createNickRouter(nicks);
+  router.post(
+    '/login',
+    handle((req) =>
+      nicks.login({
+        id: str(req.body?.id),
+        cookie: String(req.body?.cookie ?? ''),
+        note: typeof req.body?.note === 'string' ? req.body.note : undefined,
+        proxy: readProxyBody(req.body?.proxy),
+      })
+    )
+  );
+  return router;
+}
+
+/** Đường dẫn chung của một nền tảng, trừ phần đăng nhập. Gắn SAU requireFirebaseAuth. */
+export function createNickRouter(nicks: Nicks): Router {
   const { inbox } = nicks;
   const router = Router();
   router.use((_req, res, next) => {
@@ -21,17 +38,6 @@ export function createCookieNickRouter(nicks: CookieNicks): Router {
   router.get(
     '/accounts',
     handle(() => nicks.list())
-  );
-  router.post(
-    '/login',
-    handle((req) =>
-      nicks.login({
-        id: str(req.body?.id),
-        cookie: String(req.body?.cookie ?? ''),
-        note: typeof req.body?.note === 'string' ? req.body.note : undefined,
-        proxy: readProxyBody(req.body?.proxy),
-      })
-    )
   );
   router.post(
     '/update',

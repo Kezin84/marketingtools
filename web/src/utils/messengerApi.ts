@@ -4,6 +4,14 @@ import type { PersonalPresence, RemoveScope } from '@/utils/personalChat';
 
 export type MessengerPhase = 'starting' | 'connecting' | 'connected' | 'logged_out' | 'error';
 
+export const PHASE_LABEL: Record<MessengerPhase, string> = {
+  starting: 'Đang khởi động',
+  connecting: 'Đang kết nối',
+  connected: 'Đang nhận tin',
+  logged_out: 'Mất đăng nhập',
+  error: 'Đang lỗi',
+};
+
 export interface MessengerState {
   phase: MessengerPhase;
   error: string;

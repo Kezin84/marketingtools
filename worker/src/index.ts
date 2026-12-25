@@ -20,6 +20,7 @@ import {
 import { stopPersonalInboxes } from './facebook/personalInbox';
 import { instagramNicks } from './instagram/instagram';
 import { threadsNicks } from './threads/threads';
+import { whatsappNicks } from './whatsapp/whatsapp';
 import { stopPersonalPosts } from './facebook/personalPosts';
 import { stopStories } from './facebook/storyQueue';
 import { stopZaloAutoReply } from './zalo/zaloAutoReply';
@@ -227,7 +228,10 @@ async function main(): Promise<void> {
     stopZaloPosts();
     stopOutreach();
     stopZaloChats();
-    await Promise.all([stopPersonalInboxes(), instagramNicks.stop(), threadsNicks.stop()]);
+    await Promise.all([
+      stopPersonalInboxes(),
+      ...[instagramNicks, threadsNicks, whatsappNicks].map((nicks) => nicks.stop()),
+    ]);
     flushKeywordMonitorToDisk();
     unsubSettings();
     unsubAutoReply();

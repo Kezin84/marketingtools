@@ -7,6 +7,7 @@ import {
   Loader2,
   Lock,
   MessageCircle,
+  PanelLeftOpen,
   RotateCcw,
   Search,
   SquarePen,
@@ -15,6 +16,7 @@ import {
 import AccountPicture from '@/components/facebook/FacebookAvatar.vue';
 import ChatPane from '@/components/facebook/MessengerChat.vue';
 import ChatRow from '@/components/facebook/MessengerChatRow.vue';
+import NickRail from '@/components/layout/NickRail.vue';
 import PaneResizer from '@/components/layout/PaneResizer.vue';
 import ZaloChatMenu from '@/components/zalo/ZaloChatMenu.vue';
 import ZaloContactPicker from '@/components/zalo/ZaloContactPicker.vue';
@@ -210,6 +212,13 @@ const primaryBtn =
   </div>
 
   <div v-else class="flex h-full w-full overflow-hidden">
+    <NickRail
+      v-if="nicks.length > 1"
+      v-model="chat.selectedAccount"
+      service="Zalo"
+      :nicks="nicks"
+      add-to="/zalo"
+    />
     <div
       :style="layoutStore.isDesktop ? { width: `${layoutStore.inboxListWidth}px` } : undefined"
       class="min-h-0 w-full shrink-0 lg:flex"
@@ -218,6 +227,16 @@ const primaryBtn =
       <section class="flex h-full min-h-0 w-full min-w-0 flex-col bg-slate-900/60">
         <header class="shrink-0 space-y-2.5 border-b border-slate-800/80 p-3">
           <div class="flex items-center gap-2">
+            <button
+              v-if="layoutStore.accountRailHidden && nicks.length > 1"
+              type="button"
+              class="hidden h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-slate-700/80 bg-slate-900 text-slate-300 transition hover:border-sky-500/40 hover:bg-sky-500/15 hover:text-sky-300 lg:inline-flex"
+              title="Mở lại cột nick"
+              aria-label="Mở lại cột nick"
+              @click="layoutStore.accountRailHidden = false"
+            >
+              <PanelLeftOpen class="h-3.5 w-3.5" />
+            </button>
             <h1 class="min-w-0 flex-1 truncate text-sm font-bold text-white">Tin nhắn Zalo</h1>
             <button
               type="button"
@@ -254,6 +273,7 @@ const primaryBtn =
             role="group"
             aria-label="Chọn nick"
             class="flex gap-1.5 overflow-x-auto pb-1 lg:max-h-[72px] lg:flex-wrap"
+            :class="layoutStore.accountRailHidden ? '' : 'lg:hidden'"
           >
             <button
               type="button"
@@ -374,7 +394,7 @@ const primaryBtn =
             :key="`${r.account}|${r.id}`"
             :row="r"
             platform="zalo"
-            :hide-nick="nicks.length === 1"
+            :hide-nick="nicks.length === 1 || chat.selectedAccount !== 'all'"
             :online="chat.isOnline(r.account, r.id)"
             :typing="chat.isTyping(r.account, r.id)"
             @menu="openMenu"

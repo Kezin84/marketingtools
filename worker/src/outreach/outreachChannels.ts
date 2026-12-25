@@ -17,10 +17,12 @@ import {
   type InboxMessage,
 } from '../facebook/personalInbox';
 import { openPage } from '../facebook/personalWeb';
-import type { CookieNicks } from '../inbox/cookieNicks';
 import type { NickInbox } from '../inbox/nickInbox';
+import type { Nicks } from '../inbox/nicks';
 import { instagramNicks } from '../instagram/instagram';
 import { threadsNicks } from '../threads/threads';
+import { normalizePhone } from '../utils/phone';
+import { whatsappNicks } from '../whatsapp/whatsapp';
 import { wait } from '../autoReply/plainSend';
 import { listZaloAccounts } from '../zalo/zaloAccounts';
 import { openZaloChat, requireLive, sendZalo, typeZalo, zaloContacts } from '../zalo/zaloChat';
@@ -29,7 +31,7 @@ import { threadsOf } from '../zalo/zaloThreads';
 
 /** Mỗi nền tảng tìm người và gửi tin một kiểu, phần chạy chiến dịch chỉ cần biết giao diện này. */
 
-export type OutreachPlatform = 'zalo' | 'messenger' | 'page' | 'instagram' | 'threads';
+export type OutreachPlatform = 'zalo' | 'messenger' | 'page' | 'instagram' | 'threads' | 'whatsapp';
 
 /** Lỗi do chính người nhận này, nick vẫn gửi cho người khác bình thường */
 export class PersonError extends Error {}
@@ -309,7 +311,7 @@ const page: OutreachChannel = {
   url: (account) => `/facebook/outreach?acc=${encodeURIComponent(account)}`,
 };
 
-// ---- Nick Instagram và Threads ----
+// ---- Nick Instagram, Threads và WhatsApp ----
 const SOCIAL_NAME = /^[a-z0-9._]{1,30}$/;
 /** Đường dẫn không phải trang cá nhân */
 const NOT_PERSON =
@@ -336,18 +338,42 @@ export function toSocialPerson(input: string, service: string, host: RegExp): st
   return `@${name}`;
 }
 
-const socialChannel = (nicks: CookieNicks, host: RegExp): OutreachChannel => {
+/** Phần giống nhau của Instagram, Threads và WhatsApp */
+const nickChannel = (nicks: Nicks) => {
   const { inbox, name: service } = nicks;
   return {
-    // Người lạ nhận tin ở mục tin nhắn chờ, nick gửi nhiều bị khóa khá nhanh
-    minGapSec: 60,
-    dayMax: 40,
-    nicks: () =>
+    nicks: (): OutreachNick[] =>
       nicks.records().map((r) => ({
         id: r.id,
         name: r.note || r.name || service,
         offline: inbox.inboxReady(r.id) ? '' : 'Tin nhắn của nick này chưa kết nối',
       })),
+    async known(account: string, chat: string): Promise<boolean> {
+      const list = (await inbox.inboxMessages(account, chat, 0, '')) as InboxMessage[];
+      return list.some((m) => m.kind !== 'notice' && m.status !== 'failed');
+    },
+    async send(account: string, chat: string, text: string, file?: UploadedFile): Promise<void> {
+      let sent: InboxMessage;
+      try {
+        sent = (await inbox.inboxSend(account, { chat, text, replyTo: '', file })) as InboxMessage;
+      } catch (err) {
+        throw new UnsureError((err as Error).message);
+      }
+      await waitForInbox(inbox, service, account, chat, sent);
+    },
+    url: (account: string): string =>
+      `/${nicks.platform}/outreach?acc=${encodeURIComponent(account)}`,
+  };
+};
+
+const socialChannel = (nicks: Nicks, host: RegExp): OutreachChannel => {
+  const { inbox, name: service } = nicks;
+  const { known, ...common } = nickChannel(nicks);
+  return {
+    ...common,
+    // Người lạ nhận tin ở mục tin nhắn chờ, nick gửi nhiều bị khóa khá nhanh
+    minGapSec: 60,
+    dayMax: 40,
     normalize: (input) => toSocialPerson(input, service, host),
     isBound: () => false,
     async find(account, to) {
@@ -361,32 +387,75 @@ const socialChannel = (nicks: CookieNicks, host: RegExp): OutreachChannel => {
         );
         if (!person) throw new PersonError(`Không tìm thấy người này trên ${service}`);
         const { chat, name } = await inbox.inboxOpen(account, person.id);
-        const list = (await inbox.inboxMessages(account, chat, 0, '')) as InboxMessage[];
-        return {
-          chat,
-          name: person.name || name,
-          known: list.some((m) => m.kind !== 'notice' && m.status !== 'failed'),
-        };
+        return { chat, name: person.name || name, known: await known(account, chat) };
       } catch (err) {
         const message = (err as Error).message;
         throw /^Người này không nhận tin nhắn/.test(message) ? new PersonError(message) : err;
       }
     },
-    async send(account, chat, text, file) {
-      let sent: InboxMessage;
-      try {
-        sent = (await inbox.inboxSend(account, { chat, text, replyTo: '', file })) as InboxMessage;
-      } catch (err) {
-        throw new UnsureError((err as Error).message);
-      }
-      await waitForInbox(inbox, service, account, chat, sent);
-    },
-    url: (account) => `/${nicks.platform}/outreach?acc=${encodeURIComponent(account)}`,
   };
 };
 
 const instagram = socialChannel(instagramNicks, /(^|\.)instagram\.com$/i);
 const threads = socialChannel(threadsNicks, /(^|\.)threads\.(com|net)$/i);
+
+// ---- Nick WhatsApp ----
+const WA_CHAT = /^![^\s]{1,200}$/;
+
+/** Số điện thoại hoặc link wa.me đều quy về "+84...". Người chọn từ hộp thư thì giữ mã cuộc trò chuyện. */
+export function toWhatsAppPerson(input: string): string {
+  if (WA_CHAT.test(input)) return input;
+  const link = /(?:wa\.me\/|whatsapp\.com\/send\/?\?(?:.*&)?phone=)(?:\+|%2B)?(\d+)/i.exec(input);
+  return `+${normalizePhone(link ? `+${link[1]}` : input)}`;
+}
+
+interface InboxChat {
+  id: string;
+  name: string;
+  avatar: string;
+  dm: boolean;
+  last: InboxMessage | null;
+}
+
+function whatsappChannel(): OutreachChannel {
+  const { inbox } = whatsappNicks;
+  const { known, ...common } = nickChannel(whatsappNicks);
+  return {
+    ...common,
+    // Nhắn nhiều cho người lạ là lý do hay bị khóa số nhất trên WhatsApp
+    minGapSec: 60,
+    dayMax: 30,
+    normalize: toWhatsAppPerson,
+    isBound: (to) => WA_CHAT.test(to),
+    async find(account, to) {
+      if (WA_CHAT.test(to)) return { chat: to, name: '', known: await known(account, to) };
+      if (to === `+${whatsappNicks.get(account)?.uid}`) {
+        throw new PersonError('Đây là chính nick này');
+      }
+      try {
+        const { chat, name } = await inbox.inboxOpen(account, to);
+        // Người chưa đặt tên thì chỉ có số, không đưa số vào lời chào
+        return { chat, name: /^\+?\d+$/.test(name) ? '' : name, known: await known(account, chat) };
+      } catch (err) {
+        const { message } = err as Error;
+        throw /chưa dùng WhatsApp/.test(message) ? new PersonError(message) : err;
+      }
+    },
+    async people(account) {
+      return ((await inbox.inboxChats(account)) as InboxChat[])
+        .filter((c) => c.dm && c.last)
+        .sort((a, b) => (b.last?.ts || 0) - (a.last?.ts || 0))
+        .map((c) => ({
+          to: c.id,
+          name: c.name,
+          avatar: c.avatar,
+          account,
+          until: 0,
+          unanswered: Boolean(c.last && !c.last.mine),
+        }));
+    },
+  };
+}
 
 const channels: Record<OutreachPlatform, OutreachChannel> = {
   zalo,
@@ -394,6 +463,7 @@ const channels: Record<OutreachPlatform, OutreachChannel> = {
   page,
   instagram,
   threads,
+  whatsapp: whatsappChannel(),
 };
 export function outreachChannel(platform: string): OutreachChannel {
   if (!Object.hasOwn(channels, platform)) throw new Error('Nền tảng không đúng');

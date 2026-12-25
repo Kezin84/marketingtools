@@ -129,7 +129,7 @@ onMounted(() => {
   // Handle Service Worker notification click deep-linking
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.addEventListener('message', (ev) => {
-      if (ev.data?.type === 'OPEN_URL' && /^\/(facebook(\/(comments|messages|posts|stories))?|(zalo|instagram|threads)\/chat)\?/.test(String(ev.data.url))) {
+      if (ev.data?.type === 'OPEN_URL' && /^\/(facebook(\/(comments|messages|posts|stories))?|(zalo|instagram|threads|whatsapp)\/chat)\?/.test(String(ev.data.url))) {
         void router.push(ev.data.url);
         return;
       }

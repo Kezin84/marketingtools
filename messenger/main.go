@@ -1,4 +1,4 @@
-// Đọc và gửi tin nhắn Messenger hoặc Instagram của MỘT nick cá nhân. Worker chạy mỗi nick một tiến trình
+// Đọc và gửi tin nhắn Messenger, Instagram hoặc WhatsApp của MỘT nick cá nhân. Worker chạy mỗi nick một tiến trình
 // và nói chuyện qua stdin/stdout, mỗi dòng một JSON. Không mở cổng mạng nào.
 package main
 
@@ -38,6 +38,7 @@ import (
 
 	"go.mau.fi/mautrix-meta/pkg/connector"
 	"go.mau.fi/mautrix-meta/pkg/metaid"
+	"go.mau.fi/mautrix-whatsapp/pkg/waid"
 )
 
 const protocolVersion = 1
@@ -54,6 +55,8 @@ type app struct {
 	outLock   sync.Mutex
 	loginLock sync.Mutex
 	login     bridgev2.LoginProcess
+	linkLock  sync.Mutex
+	linking   *linkJob // lần xin mã liên kết đang chờ quét
 	presence  presence
 }
 
@@ -115,6 +118,9 @@ func newBridge(db *dbutil.Database, log zerolog.Logger, h *hub, network bridgev2
 			Enabled: true, MaxInitialMessages: 30, MaxCatchupMessages: 200, UnreadHoursThreshold: 72,
 			Queue: bridgeconfig.BackfillQueueConfig{Enabled: true, BatchSize: 50, BatchDelay: 20, MaxBatches: 4},
 		},
+	}
+	if current.linked { // WhatsApp thỉnh thoảng ngắt với mã lỗi lạ, thư viện không tự nối lại
+		cfg.UnknownErrorAutoReconnect, cfg.UnknownErrorMaxAutoReconnects = 3*time.Minute, 20
 	}
 	return bridgev2.NewBridge("", db, log, cfg, h, network, commands.NewProcessor)
 }
@@ -192,8 +198,12 @@ func run(conn bridgev2.NetworkConnector) error {
 		return err
 	}
 	defer br.StopWithTimeout(8 * time.Second)
+	a.refreshSelf()
 	a.write(map[string]any{"event": "ready", "version": protocolVersion, "loggedIn": self != "", "uid": self})
 
+	if current.linked {
+		go a.watchHistory(ctx)
+	}
 	go a.runPresence(ctx)
 
 	lines := make(chan []byte)
@@ -283,6 +293,11 @@ type params struct {
 	Media   string            `json:"media"`
 	Seen    bool              `json:"seen"`
 	All     bool              `json:"all"`
+	// Liên kết WhatsApp
+	Phone  string   `json:"phone"`
+	Ref    string   `json:"ref"`    // để worker biết sự kiện thuộc lần xin mã nào
+	Expect string   `json:"expect"` // đăng nhập lại: chỉ nhận đúng số này
+	Known  []string `json:"known"`  // các số đã có trong app
 }
 
 func (a *app) handle(ctx context.Context, req *request) (result any, err error) {
@@ -301,6 +316,13 @@ func (a *app) handle(ctx context.Context, req *request) (result any, err error) 
 	switch req.Method {
 	case "login":
 		return a.doLogin(ctx, p.Cookies)
+	case "link":
+		return a.link(ctx, &p)
+	case "cancel-link":
+		a.cancelLink()
+		return nil, nil
+	case "unlink":
+		return nil, a.unlink(ctx)
 	case "pin":
 		return a.doPIN(ctx, p.PIN)
 	case "state":
@@ -344,6 +366,10 @@ func (a *app) meta() *metaid.UserLoginMetadata {
 }
 
 func (a *app) hasHistory() bool {
+	if client := a.whatsapp(); client != nil {
+		meta, ok := client.UserLogin.Metadata.(*waid.UserLoginMetadata)
+		return ok && hasWhatsAppHistory(meta)
+	}
 	meta := a.meta()
 	return meta != nil && meta.HistoryDevice != nil
 }
@@ -432,10 +458,10 @@ func (a *app) queue(ctx context.Context, evt *event.Event) error {
 
 // Mở cuộc trò chuyện riêng với một người theo UID, kể cả người chưa từng nhắn.
 func (a *app) open(ctx context.Context, user string) (any, error) {
-	if user == "" || strings.Trim(user, "0123456789") != "" {
-		return nil, errors.New("UID phải là dãy số")
+	if !validUser(user) {
+		return nil, errors.New("người nhận không hợp lệ")
 	}
-	if user == self {
+	if isMe(ghostPrefix + strings.TrimPrefix(user, "+") + ":" + domain) {
 		return nil, errors.New("đây là chính nick này")
 	}
 	logins := a.br.GetAllCachedUserLogins()
@@ -495,6 +521,9 @@ func (a *app) send(ctx context.Context, p *params) (any, error) {
 			content.MsgType = event.MsgAudio
 		default:
 			content.MsgType = event.MsgFile
+		}
+		if current.linked {
+			content.MsgType = whatsappKind(content.MsgType, p.Mime, text != "")
 		}
 	}
 	if p.ReplyTo != "" {
@@ -636,7 +665,7 @@ func (a *app) read(ctx context.Context, p *params) error {
 	})
 }
 
-// Chạy tay một lần sau khi cài: máy này mở được dữ liệu và nối được Facebook, Instagram không
+// Chạy tay một lần sau khi cài: máy này mở được dữ liệu và nối được Facebook, Instagram, WhatsApp không
 func check() error {
 	fixDNS()
 	dir, err := os.MkdirTemp("", "fbmsg-check-*")
@@ -649,7 +678,7 @@ func check() error {
 		return fmt.Errorf("không ghi được dữ liệu: %w", err)
 	}
 	_ = s.db.Close()
-	for _, s := range []service{messengerService, instagramService} {
+	for _, s := range []service{messengerService, instagramService, whatsappService} {
 		resp, err := (&http.Client{Timeout: 20 * time.Second}).Get(s.home)
 		if err != nil {
 			return fmt.Errorf("không nối được %s: %w", s.name, err)

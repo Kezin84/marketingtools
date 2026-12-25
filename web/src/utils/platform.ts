@@ -3,7 +3,7 @@ import { SOCIAL_IDS, type SocialId } from '@/utils/socialApi';
 
 export const isFacebookPath = (path: string): boolean => path.startsWith('/facebook');
 export const isZaloPath = (path: string): boolean => path.startsWith('/zalo');
-/** Nền tảng đăng nhập bằng cookie đang xem, rỗng = không phải */
+/** Nền tảng dùng bộ trang chung đang xem, rỗng = không phải */
 export const socialOf = (path: string): SocialId | '' =>
   SOCIAL_IDS.find((id) => path === `/${id}` || path.startsWith(`/${id}/`)) || '';
 
@@ -28,6 +28,7 @@ export const lastPlatformPath = reactive<Record<PlatformTab, string>>({
   zalo: '/zalo/chat',
   instagram: '/instagram/chat',
   threads: '/threads/chat',
+  whatsapp: '/whatsapp/chat',
 });
 
 export function rememberPlatformPath(path: string): void {

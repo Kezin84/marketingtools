@@ -72,7 +72,11 @@ func (h *hub) takeRecall(evtID id.EventID) *recall {
 var self string // UID của nick này, có sau khi đăng nhập
 
 func isMe(user string) bool {
-	return user == string(meID) || (self != "" && user == ghostPrefix+self+":"+domain)
+	if user == string(meID) || (self != "" && user == ghostPrefix+self+":"+domain) {
+		return true
+	}
+	alt := selfAlt.Load()
+	return alt != nil && user == ghostPrefix+*alt+":"+domain
 }
 
 func randomID() string {
@@ -270,7 +274,13 @@ func kindOf(t event.Type, c *event.MessageEventContent) string {
 }
 
 func toMessage(room id.RoomID, evtID id.EventID, sender id.UserID, t event.Type, c *event.MessageEventContent, ts int64) *message {
-	m := &message{ID: string(evtID), Room: string(room), TS: ts, Sender: string(sender), Mine: isMe(string(sender)), Kind: kindOf(t, c), Body: c.Body}
+	replyTo := string(c.RelatesTo.GetReplyTo())
+	// WhatsApp gói tin chuyển tiếp trong một lớp nữa
+	forwarded := c.MSC4553Forwarded != nil
+	if inner := c.MSC4553Forwarded.GetContent(); inner != nil {
+		c = inner
+	}
+	m := &message{ID: string(evtID), Room: string(room), TS: ts, Sender: string(sender), Mine: isMe(string(sender)), Kind: kindOf(t, c), Body: c.Body, ReplyTo: replyTo, Forwarded: forwarded}
 	m.Media = string(c.URL)
 	if c.File != nil && m.Media == "" {
 		m.Media = string(c.File.URL)
@@ -284,11 +294,16 @@ func toMessage(room id.RoomID, evtID id.EventID, sender id.UserID, t event.Type,
 	if c.Info != nil {
 		m.Mime, m.Size, m.Width, m.Height = c.Info.MimeType, c.Info.Size, c.Info.Width, c.Info.Height
 	}
-	m.ReplyTo = string(c.RelatesTo.GetReplyTo())
+	if current.linked {
+		m.Body = whatsappText(c, m.Body)
+	}
 	return m
 }
 
 func (h *hub) save(room id.RoomID, evtID id.EventID, sender id.UserID, t event.Type, content *event.Content, ts int64) error {
+	if current.linked && isChannel(room) {
+		return nil
+	}
 	switch t {
 	case event.EventReaction:
 		c, ok := content.Parsed.(*event.ReactionEventContent)
@@ -309,14 +324,24 @@ func (h *hub) save(room id.RoomID, evtID id.EventID, sender id.UserID, t event.T
 			return nil
 		}
 		if target := c.RelatesTo.GetReplaceID(); target != "" {
-			body := c.Body
+			next := c
 			if c.NewContent != nil {
-				body = c.NewContent.Body
+				next = c.NewContent
+			}
+			body := next.Body
+			if current.linked {
+				m := toMessage(room, id.EventID(target), sender, t, next, ts)
+				if done, err := h.db.fillNotice(m); done || err != nil {
+					return err
+				}
+				body = m.Body
 			}
 			return h.db.exec(`UPDATE messages SET body=?, edited=1 WHERE id=? AND deleted=0`, body, string(target))
 		}
 		m := toMessage(room, evtID, sender, t, c, ts)
-		m.Forwarded, _ = content.Raw[forwardedKey].(bool)
+		if mark, _ := content.Raw[forwardedKey].(bool); mark {
+			m.Forwarded = true
+		}
 		return h.db.putMessage(m)
 	default:
 		// Bình chọn và các loại tin lạ: vẫn hiện phần chữ nếu có
@@ -341,10 +366,21 @@ func (i *intent) SendMessage(_ context.Context, room id.RoomID, t event.Type, co
 	if extra != nil && !extra.Timestamp.IsZero() {
 		ts = extra.Timestamp
 	}
+	c, ok := content.Parsed.(*event.MessageEventContent)
+	// Tin lúc đầu chưa giải mã được, giờ mới đọc được: với chủ nick đây mới là lúc khách nhắn tới
+	var late id.EventID
+	if ok && current.linked {
+		if target := c.RelatesTo.GetReplaceID(); target != "" && i.isNotice(target) {
+			late = target
+		}
+	}
 	if err := i.save(room, evtID, i.user, t, content, ts.UnixMilli()); err != nil {
 		return nil, err
 	}
-	if c, ok := content.Parsed.(*event.MessageEventContent); ok && c.RelatesTo.GetReplaceID() == "" {
+	if late != "" && !isMe(string(i.user)) {
+		i.notify(room, late)
+	}
+	if ok && c.RelatesTo.GetReplaceID() == "" {
 		if isMe(string(i.user)) {
 			// Đã trả lời từ máy khác thì các tin trước đó coi như đã đọc
 			_ = i.db.exec(`UPDATE rooms SET read_ts=MAX(read_ts,?) WHERE id=?`, ts.UnixMilli(), string(room))
@@ -354,6 +390,11 @@ func (i *intent) SendMessage(_ context.Context, room id.RoomID, t event.Type, co
 	}
 	i.changed(room)
 	return &mautrix.RespSendEvent{EventID: evtID}, nil
+}
+
+func (h *hub) isNotice(evtID id.EventID) bool {
+	m, err := h.db.message(string(evtID))
+	return err == nil && m.Kind == "notice"
 }
 
 func (h *hub) notify(room id.RoomID, evtID id.EventID) {
@@ -560,7 +601,10 @@ func (i *intent) MuteRoom(_ context.Context, room id.RoomID, until time.Time) er
 	}
 	return i.db.exec(`UPDATE rooms SET muted_until=? WHERE id=?`, at, string(room))
 }
-func (i *intent) GetEvent(context.Context, id.RoomID, id.EventID) (*event.Event, error) {
+func (i *intent) GetEvent(_ context.Context, room id.RoomID, evtID id.EventID) (*event.Event, error) {
+	if current.linked { // các nền tảng khác tự có nội dung trích dẫn, trả về ở đây lại thành thừa
+		return i.quoted(room, evtID)
+	}
 	return nil, mautrix.MNotFound
 }
 
@@ -682,6 +726,7 @@ func sniff(path string) string {
 }
 
 func (h *hub) emitState() {
+	h.refreshSelf()
 	h.stateLock.Lock()
 	s := h.state
 	h.stateLock.Unlock()
@@ -695,8 +740,12 @@ func (h *hub) profile() any {
 		return nil
 	}
 	for _, login := range h.br.GetAllCachedUserLogins() {
-		if p := login.RemoteProfile; p.Name != "" || p.Username != "" {
-			return map[string]string{"uid": string(login.ID), "name": p.Name, "username": p.Username, "avatar": string(p.Avatar)}
+		if p := login.RemoteProfile; p.Name != "" || p.Username != "" || p.Phone != "" {
+			uid := string(login.ID)
+			if alt := selfAlt.Load(); alt != nil {
+				uid = *alt
+			}
+			return map[string]string{"uid": uid, "name": p.Name, "username": cmp.Or(p.Username, p.Phone), "avatar": string(p.Avatar)}
 		}
 	}
 	return nil

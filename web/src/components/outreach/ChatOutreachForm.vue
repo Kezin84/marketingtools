@@ -25,6 +25,7 @@ const HOW: Record<Exclude<OutreachPlatform, 'page'>, { label: string; hint: stri
   messenger: { label: 'Link Facebook hoặc UID', hint: 'facebook.com/nguyen.an, Nguyễn An' },
   instagram: { label: 'Link hoặc tên người dùng Instagram', hint: '@nguyen.an, Nguyễn An' },
   threads: { label: 'Link hoặc tên người dùng Threads', hint: '@nguyen.an, Nguyễn An' },
+  whatsapp: { label: 'Số điện thoại', hint: '0912345678, Nguyễn An' },
 };
 const SPEEDS = {
   person: [
@@ -49,16 +50,29 @@ const draft = computed(() => store.draftOf(props.platform, props.account));
 const info = computed(() => store.states[props.platform]);
 const many = computed(() => props.account === MANY);
 const isPage = computed(() => props.platform === 'page');
-/** Chọn từ danh sách: khách của Trang, hoặc bạn bè của đúng một nick Zalo */
-const canPick = computed(() => isPage.value || (props.platform === 'zalo' && !many.value));
+/** Chọn từ danh sách: khách của Trang, bạn bè hoặc người đã nhắn của đúng một nick */
+const canPick = computed(
+  () => isPage.value || (['zalo', 'whatsapp'].includes(props.platform) && !many.value)
+);
 const source = computed(() =>
   isPage.value ? 'pick' : canPick.value ? draft.value.source : 'paste'
 );
-const SOURCES = [
-  { id: 'paste', label: 'Số điện thoại' },
-  { id: 'pick', label: 'Bạn bè' },
-  { id: 'group', label: 'Từ nhóm' },
-] as const;
+const sources = computed(() =>
+  props.platform === 'whatsapp'
+    ? ([
+        { id: 'paste', label: 'Số điện thoại' },
+        { id: 'pick', label: 'Đã nhắn' },
+      ] as const)
+    : ([
+        { id: 'paste', label: 'Số điện thoại' },
+        { id: 'pick', label: 'Bạn bè' },
+        { id: 'group', label: 'Từ nhóm' },
+      ] as const)
+);
+/** Danh sách toàn người đã nhắn thì không có gì để bỏ qua */
+const canSkipKnown = computed(
+  () => !isPage.value && !(props.platform === 'whatsapp' && source.value === 'pick')
+);
 
 const nicks = computed(() => {
   const all = (info.value?.nicks || []).map((n) => n.id);
@@ -143,7 +157,7 @@ async function start(): Promise<void> {
       maxSec: Number(d.maxSec),
       perNick: Number(d.perNick),
       skipSent: d.skipSent,
-      skipKnown: !isPage.value && d.skipKnown,
+      skipKnown: canSkipKnown.value && d.skipKnown,
     });
     if (source.value === 'pick') d.picked = [];
     else if (source.value === 'group') d.group = null;
@@ -199,7 +213,7 @@ const tab = (on: boolean): string =>
         <h2 class="text-sm font-bold text-white">Người nhận</h2>
         <div v-if="canPick && !isPage" class="flex gap-1 rounded-xl bg-slate-950/70 p-1">
           <button
-            v-for="s in SOURCES"
+            v-for="s in sources"
             :key="s.id"
             type="button"
             :aria-pressed="source === s.id"
@@ -309,7 +323,7 @@ const tab = (on: boolean): string =>
         <input v-model="draft.skipSent" type="checkbox" class="accent-sky-500" /> Bỏ qua người đã chào lần
         trước
       </label>
-      <label v-if="!isPage" class="flex cursor-pointer items-center gap-2.5 text-sm text-slate-300">
+      <label v-if="canSkipKnown" class="flex cursor-pointer items-center gap-2.5 text-sm text-slate-300">
         <input v-model="draft.skipKnown" type="checkbox" class="accent-sky-500" /> Bỏ qua người đã từng trò
         chuyện
       </label>

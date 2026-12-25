@@ -87,6 +87,13 @@ const CONTACTS_TTL_MS = 30 * 60_000;
 const FLAGS_TTL_MS = 2 * 60_000;
 const PRESENCE_TTL_MS = 25_000;
 const PRESENCE_WAIT_MS = 10_000;
+/** Lần truy cập cuối: hỏi chừng này người vừa nhắn gần nhất, mỗi người cách nhau một chút */
+const SEEN_PEOPLE = 15;
+const SEEN_GAP_MS = 1_500;
+const SEEN_REFRESH_MS = 5 * 60_000;
+const SEEN_KEEP_MS = 10 * 60_000;
+/** Hai lần hỏi ai đang hoạt động cách nhau quá mức này thì không đoán được lúc rời đi */
+const LEFT_GAP_MS = 2 * 60_000;
 /** Đang gõ thì Zalo báo liên tục, chỉ chuyển cho web cách nhau chừng này */
 const TYPING_GAP_MS = 3_000;
 /** Tin cũ hơn mức này mới tới thì không kêu điện thoại nữa */
@@ -127,6 +134,8 @@ interface Live {
   /** Bạn bè đang hoạt động */
   online: { at: number; chats: string[] };
   lastSeen: Map<string, { at: number; seen: LastSeen }>;
+  /** Đang hỏi dần lần truy cập cuối của những người vừa nhắn */
+  askingSeen?: boolean;
   /** Ảnh người nhắn trong nhóm mà không có trong danh bạ: uid → ảnh, rỗng = chưa có */
   faces: Map<string, string>;
 }
@@ -1376,11 +1385,20 @@ export async function readZalo(id: string, chat: string, seen: boolean): Promise
 // ---- Trạng thái hoạt động ----
 
 async function readOnline(live: Live): Promise<void> {
-  if (Date.now() - live.online.at < PRESENCE_TTL_MS) return;
+  const before = live.online.at;
+  if (Date.now() - before < PRESENCE_TTL_MS) return;
   live.online.at = Date.now();
   try {
     const res = await withTimeout(live.api.getFriendOnlines(), PRESENCE_WAIT_MS, 'Zalo trả lời quá lâu');
-    live.online.chats = (res?.onlines || []).map((o) => `u${o.userId}`);
+    const chats = (res?.onlines || []).map((o) => `u${o.userId}`);
+    // Lần hỏi trước còn thấy, lần này không thấy nữa: vừa rời đi
+    if (Date.now() - before < LEFT_GAP_MS) {
+      const now = new Set(chats);
+      for (const chat of live.online.chats) {
+        if (!now.has(chat)) live.lastSeen.set(chat, { at: Date.now(), seen: { ts: Date.now() } });
+      }
+    }
+    live.online.chats = chats;
   } catch (err) {
     live.online.chats = [];
     quiet('Chưa đọc được ai đang hoạt động')(err as Error);
@@ -1407,7 +1425,39 @@ async function readLastSeen(live: Live, chat: string): Promise<LastSeen> {
   return seen;
 }
 
-/** Bạn bè đang hoạt động của mọi nick, và lần truy cập cuối của người đang mở chat */
+/** Hỏi dần lần truy cập cuối của những người vừa nhắn, giãn cách để Zalo không thấy hỏi dồn */
+async function askRecentSeen(live: Live): Promise<void> {
+  if (live.askingSeen) return;
+  live.askingSeen = true;
+  try {
+    const lastFrom = (t: ZaloThread) => [...t.messages].reverse().find((m) => !m.mine)?.ts || 0;
+    const recent = [...threadsOf(live.id).values()]
+      .filter((t) => /^u\d+$/.test(t.id) && !t.hidden && !t.blocked && lastFrom(t) > 0)
+      .sort((a, b) => lastFrom(b) - lastFrom(a))
+      .slice(0, SEEN_PEOPLE);
+    for (const t of recent) {
+      if (lives.get(live.id) !== live || states.get(live.id)?.phase !== 'connected') return;
+      const known = live.lastSeen.get(t.id);
+      if (live.online.chats.includes(t.id) || (known && Date.now() - known.at < SEEN_REFRESH_MS)) continue;
+      await readLastSeen(live, t.id);
+      await new Promise((resolve) => setTimeout(resolve, SEEN_GAP_MS));
+    }
+  } finally {
+    live.askingSeen = false;
+  }
+}
+
+/** Lần truy cập cuối đã biết, trừ cuộc trò chuyện ẩn */
+function knownSeen(live: Live): Record<string, number> {
+  const list = threadsOf(live.id);
+  return Object.fromEntries(
+    [...live.lastSeen]
+      .filter(([chat, v]) => v.seen.ts > 0 && Date.now() - v.at < SEEN_KEEP_MS && !list.get(chat)?.hidden)
+      .map(([chat, v]) => [chat, v.seen.ts])
+  );
+}
+
+/** Bạn bè đang hoạt động của mọi nick, và lần truy cập cuối của những người vừa nhắn */
 export async function zaloPresence(id: string, chat: string) {
   const ready = [...lives.values()].filter((l) => states.get(l.id)?.phase === 'connected');
   const open = ready.find((l) => l.id === id);
@@ -1415,8 +1465,10 @@ export async function zaloPresence(id: string, chat: string) {
     open && /^u\d+$/.test(chat) ? readLastSeen(open, chat) : { ts: 0 },
     ...ready.map(readOnline),
   ]);
+  for (const live of ready) void askRecentSeen(live).catch(quiet('Chưa đọc được lần truy cập cuối'));
   return {
     online: Object.fromEntries(ready.map((l) => [l.id, l.online.chats])),
+    seen: Object.fromEntries(ready.map((l) => [l.id, knownSeen(l)])),
     lastSeen: lastSeen.ts,
   };
 }

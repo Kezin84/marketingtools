@@ -258,7 +258,7 @@ const zaloSections = computed<NavSection[]>(() => [
   },
 ]);
 
-/** Các nền tảng đăng nhập bằng cookie có cùng bộ trang */
+/** Instagram, Threads, WhatsApp có cùng bộ trang */
 const socialSections = computed<NavSection[]>(() => {
   const id = socialOf(route.path);
   if (!id) return [];

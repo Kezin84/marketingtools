@@ -14,7 +14,7 @@ import { LAYOUT_DEFAULTS, useLayoutStore } from '@/stores/layout';
 import { useMessengerStore } from '@/stores/messenger';
 import { useFacebookInbox } from '@/utils/facebookInbox';
 import type { RailNick } from '@/utils/facebookRail';
-import type { MessengerPhase } from '@/utils/messengerApi';
+import { PHASE_LABEL } from '@/utils/messengerApi';
 
 const fb = useFacebookStore();
 const messenger = useMessengerStore();
@@ -25,13 +25,6 @@ const router = useRouter();
 const { scope } = useFacebookInbox();
 const managing = ref(false);
 
-const PHASE_LABEL: Record<MessengerPhase, string> = {
-  starting: 'Đang khởi động',
-  connecting: 'Đang kết nối',
-  connected: 'Đang nhận tin',
-  logged_out: 'Mất đăng nhập',
-  error: 'Đang lỗi',
-};
 const railNicks = computed<RailNick[]>(() =>
   messenger.enabledIds.map((id) => {
     const { phase } = messenger.states[id];

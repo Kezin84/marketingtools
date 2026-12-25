@@ -5,7 +5,7 @@ import AccountPicture from '@/components/facebook/FacebookAvatar.vue';
 import { outreachApi, type OutreachPerson, type OutreachPlatform } from '@/utils/outreachApi';
 import { formatRelativeTime } from '@/utils/time';
 
-/** Chọn người từ danh bạ Zalo hoặc từ khách vừa nhắn cho Trang. */
+/** Chọn người từ danh bạ Zalo, từ người đã nhắn WhatsApp hoặc từ khách vừa nhắn cho Trang. */
 const props = defineProps<{ platform: OutreachPlatform; account: string }>();
 const picked = defineModel<OutreachPerson[]>({ required: true });
 
@@ -115,7 +115,9 @@ function toggleAll(): void {
           ? 'Không có ai khớp bộ lọc.'
           : platform === 'page'
             ? 'Chưa có khách nào nhắn cho Trang trong 24 giờ qua.'
-            : 'Nick này chưa có bạn bè nào.'
+            : platform === 'whatsapp'
+              ? 'Nick này chưa có cuộc trò chuyện riêng nào.'
+              : 'Nick này chưa có bạn bè nào.'
       }}
     </p>
     <template v-else-if="matched.length">

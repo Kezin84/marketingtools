@@ -101,10 +101,39 @@ func (s *store) exec(query string, args ...any) error {
 	return err
 }
 
+// Đọc hết một cột chữ
+func (s *store) strings(query string, args ...any) ([]string, error) {
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var list []string
+	for rows.Next() {
+		var v string
+		if err = rows.Scan(&v); err != nil {
+			return nil, err
+		}
+		list = append(list, v)
+	}
+	return list, rows.Err()
+}
+
 func (s *store) putMessage(m *message) error {
 	return s.exec(`INSERT INTO messages (id,room,ts,sender,mine,kind,body,media,mime,filename,size,width,height,reply_to,status,forwarded)
 		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (id) DO NOTHING`,
 		m.ID, m.Room, m.TS, m.Sender, m.Mine, m.Kind, m.Body, m.Media, m.Mime, m.FileName, m.Size, m.Width, m.Height, m.ReplyTo, m.Status, m.Forwarded)
+}
+
+// Dòng báo "đang chờ tin này" được thay bằng tin thật
+func (s *store) fillNotice(m *message) (bool, error) {
+	res, err := s.db.Exec(`UPDATE messages SET kind=?, body=?, media=?, mime=?, filename=?, size=?, width=?, height=?, forwarded=?
+		WHERE id=? AND kind='notice' AND deleted=0`, m.Kind, m.Body, m.Media, m.Mime, m.FileName, m.Size, m.Width, m.Height, m.Forwarded, m.ID)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
 
 func (s *store) roomOf(id string) (room string) {
@@ -245,7 +274,7 @@ func (s *store) fallbackName(c *chat) (string, string) {
 		}
 	}
 	if len(names) == 0 {
-		return "Người dùng Facebook", avatar
+		return "Người dùng " + current.name, avatar
 	}
 	return strings.Join(names, ", "), avatar
 }

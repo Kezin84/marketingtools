@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { Copy, Loader2, QrCode, Smartphone } from 'lucide-vue-next';
-import { encode } from 'uqr';
+import QrPicture from '@/components/common/QrPicture.vue';
 import { useFacebookPersonalStore } from '@/stores/facebookPersonal';
 import { useToastStore } from '@/stores/toast';
 import {
@@ -45,18 +45,6 @@ const problem = computed(() => {
 const code = computed(() => {
   const c = qr.value?.code || '';
   return c.length === 10 ? `${c.slice(0, 3)}-${c.slice(3, 6)}-${c.slice(6)}` : c;
-});
-/** Hình mã QR: mỗi ô đen là một hình vuông 1x1 */
-const picture = computed(() => {
-  if (!qr.value?.url) return null;
-  const { data, size } = encode(qr.value.url, { ecc: 'L', border: 2 });
-  let path = '';
-  data.forEach((row, y) =>
-    row.forEach((dark, x) => {
-      if (dark) path += `M${x} ${y}h1v1h-1z`;
-    })
-  );
-  return { path, size };
 });
 
 watch([active, loading], () => (busy.value = active.value || loading.value));
@@ -142,18 +130,10 @@ onBeforeUnmount(() => {
     </div>
 
     <div
-      v-else-if="active && qr && picture"
+      v-else-if="active && qr?.url"
       class="flex flex-col items-center gap-5 sm:flex-row sm:items-start sm:justify-center"
     >
-      <svg
-        role="img"
-        aria-label="Mã QR đăng nhập Facebook"
-        :viewBox="`0 0 ${picture.size} ${picture.size}`"
-        class="h-60 w-60 shrink-0 rounded-2xl bg-white p-1"
-        shape-rendering="crispEdges"
-      >
-        <path :d="picture.path" fill="#000" />
-      </svg>
+      <QrPicture :value="qr.url" label="Mã QR đăng nhập Facebook" class="h-60 w-60" />
       <div class="w-full max-w-xs space-y-3 text-slate-300">
         <p>
           <b class="text-white">1.</b> Cầm điện thoại đang vào sẵn nick này, mở <b>Camera</b> và quét

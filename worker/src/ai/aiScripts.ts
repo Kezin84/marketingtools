@@ -5,7 +5,14 @@ import type { AiPlatform } from './aiReply';
 import { readEncrypted, writeEncrypted } from './aiStorage';
 
 /** Kịch bản: khách rơi vào tình huống nào thì AI làm theo cách nào. Tách riêng từng nền tảng. */
-export const AI_GROUPS = ['telegram', 'facebook', 'zalo', 'instagram', 'threads'] as const;
+export const AI_GROUPS = [
+  'telegram',
+  'facebook',
+  'zalo',
+  'instagram',
+  'threads',
+  'whatsapp',
+] as const;
 export type AiGroup = (typeof AI_GROUPS)[number];
 /** Trang và nick Facebook cùng một nền tảng */
 export const groupOf = (platform: AiPlatform): AiGroup =>
@@ -17,6 +24,7 @@ const PLATFORMS: Record<AiGroup, AiPlatform[]> = {
   zalo: ['zalo'],
   instagram: ['instagram'],
   threads: ['threads'],
+  whatsapp: ['whatsapp'],
 };
 const ofGroup = (accountKey: string, group: AiGroup): boolean =>
   PLATFORMS[group].some((p) => accountKey.startsWith(`${p}:`));

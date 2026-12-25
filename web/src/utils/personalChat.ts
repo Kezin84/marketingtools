@@ -21,7 +21,7 @@ import {
   isTempId,
   newTempId,
 } from '@/utils/outgoing';
-import { formatRelativeTime } from '@/utils/time';
+import { timeAgoAt } from '@/utils/clock';
 
 const RETRY_MS = 5_000;
 const OUTDATED_RETRY_MS = 60_000;
@@ -32,6 +32,9 @@ const MIN_GAP_MS = 600;
 const MAX_FILES = 10;
 const PAGE = 40;
 const PRESENCE_MS = 30_000;
+/** Vừa mở trang, worker còn đang hỏi dần từng người nên mấy lần đầu hỏi lại sớm */
+const PRESENCE_SOON_MS = 8_000;
+const PRESENCE_SOON_TIMES = 3;
 /** Không thấy báo gõ tiếp sau chừng này thì coi như đã dừng */
 const TYPING_MS = 7_000;
 
@@ -43,6 +46,8 @@ export interface PersonalChatRow extends MessengerChat {
 export type RemoveScope = 'all' | 'mine' | 'local';
 export interface PersonalPresence {
   online: Record<string, string[]>;
+  /** Lần cuối hoạt động của từng người, theo nick rồi tới cuộc trò chuyện. Worker cũ không có */
+  seen?: Record<string, Record<string, number>>;
   lastSeen: number;
 }
 export type PersonalChatState = Pick<MessengerState, 'phase' | 'error'>;
@@ -118,6 +123,8 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
   const loadError = ref('');
   const states = ref<Record<string, S>>({}) as Ref<Record<string, S>>;
   const chats = ref<Record<string, MessengerChat[]>>({});
+  /** Vừa mở để nhắn người mới, chưa có tin nào nên worker chưa liệt kê */
+  const fresh = ref<{ account: string; chat: MessengerChat } | null>(null);
   const selectedAccount = ref('all');
   const active = ref<{ account: string; chat: string } | null>(null);
   const messages = ref<MessengerMessage[]>([]);
@@ -139,10 +146,16 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
   const cache = createChatCache<{ messages: MessengerMessage[]; hasOlder: boolean }>();
   const viewing = ref(false);
   const enabledIds = computed(() => Object.keys(states.value));
+  const withFresh = (account: string, list: MessengerChat[]): MessengerChat[] => {
+    const f = fresh.value;
+    return f?.account === account && !list.some((c) => c.id === f.chat.id)
+      ? [f.chat, ...list]
+      : list;
+  };
   const rows = computed<PersonalChatRow[]>(() =>
     enabledIds.value
       .flatMap((account) =>
-        (chats.value[account] || []).map((c) => ({
+        withFresh(account, chats.value[account] || []).map((c) => ({
           ...c,
           account,
           accountName: options.nickName(account),
@@ -173,7 +186,9 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
   const typing = ref<Record<string, boolean>>({});
   const typingTimers = new Map<string, number>();
   const online = ref<Record<string, string[]>>({});
+  const seen = ref<Record<string, Record<string, number>>>({});
   const lastSeen = ref({ key: '', ts: 0 });
+  let presenceCount = 0;
   let presenceTimer: number | null = null;
   let presenceRun = 0;
 
@@ -192,15 +207,32 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
     typing.value[keyOf(account, id)] === true;
   const isOnline = (account: string, id: string): boolean =>
     online.value[account]?.includes(id) || false;
+  /** Lần cuối người kia hoạt động, 0 = không biết. Họ nhắn sau mốc đó thì tính theo tin nhắn */
+  function lastActive(row: PersonalChatRow): number {
+    if (!row.dm) return 0;
+    const key = keyOf(row.account, row.id);
+    const known = Math.max(
+      seen.value[row.account]?.[row.id] || 0,
+      key === lastSeen.value.key ? lastSeen.value.ts : 0
+    );
+    return known && Math.max(known, row.last.mine ? 0 : row.last.ts);
+  }
+  /** Tin gần nhất của người đang mở chat, trong những tin đã tải */
+  const lastFromThem = computed(
+    () => [...messages.value].reverse().find((m) => !m.mine && m.kind !== 'notice')?.ts || 0
+  );
   /** Dòng trạng thái của người đang mở chat, text rỗng = không biết */
   const activity = computed((): { text: string; on: boolean } => {
     const target = active.value;
-    if (!target || !activeRow.value?.dm) return { text: '', on: false };
+    const row = activeRow.value;
+    if (!target || !row?.dm) return { text: '', on: false };
     if (isTyping(target.account, target.chat)) return { text: 'Đang nhập...', on: true };
     if (isOnline(target.account, target.chat)) return { text: 'Đang hoạt động', on: true };
-    const { key, ts } = lastSeen.value;
-    const known = key === activeKey.value && ts > 0;
-    return { text: known ? `Truy cập ${formatRelativeTime(ts).toLowerCase()}` : '', on: false };
+    const at = lastActive(row);
+    if (at) return { text: `Hoạt động ${timeAgoAt(at)}`, on: false };
+    // Người kia ẩn trạng thái, hoặc nền tảng không cho xem
+    const wrote = lastFromThem.value;
+    return { text: wrote ? `Nhắn lần cuối ${timeAgoAt(wrote)}` : '', on: false };
   });
 
   /** Chỉ hỏi khi đang mở trang tin nhắn */
@@ -208,18 +240,23 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
     if (presenceTimer) window.clearTimeout(presenceTimer);
     presenceTimer = null;
     const run = ++presenceRun;
-    if (!viewing.value) return;
-    let next = PRESENCE_MS;
+    if (!viewing.value) {
+      presenceCount = 0;
+      return;
+    }
+    let next = presenceCount++ < PRESENCE_SOON_TIMES ? PRESENCE_SOON_MS : PRESENCE_MS;
     if (!document.hidden && enabledIds.value.length > 0) {
       const key = activeKey.value;
       try {
         const res = await api.presence(active.value?.account || '', active.value?.chat || '');
         if (run !== presenceRun) return;
         online.value = res.online;
+        seen.value = res.seen || {};
         lastSeen.value = { key, ts: res.lastSeen };
       } catch (err) {
         if (run !== presenceRun) return;
         online.value = {};
+        seen.value = {};
         lastSeen.value = { key: '', ts: 0 };
         // Worker cũ chưa có phần này thì thỉnh thoảng mới hỏi lại
         if (err instanceof WorkerOutdatedError) next = 10 * PRESENCE_MS;
@@ -293,6 +330,35 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
     hasOlder.value = saved?.hasOlder || false;
     replyingTo.value = null;
     if (target) void loadMessages();
+  }
+
+  /** Mở cuộc trò chuyện riêng với một người, kể cả khi hai bên chưa nhắn gì */
+  async function openNew(
+    account: string,
+    { chat, name, avatar }: { chat: string; name: string; avatar: string }
+  ): Promise<void> {
+    await loadChats(account);
+    fresh.value = {
+      account,
+      chat: {
+        id: chat,
+        name,
+        avatar,
+        dm: true,
+        muted: false,
+        unread: 0,
+        otherReadTs: 0,
+        last: {
+          id: '',
+          ts: Date.now(),
+          senderName: '',
+          mine: false,
+          kind: 'notice',
+          text: 'Chưa có tin nhắn',
+        },
+      },
+    };
+    select({ account, chat });
   }
 
   /** Giữ lại tin của cuộc trò chuyện sắp rời đi. Trò chuyện ẩn thì không giữ. */
@@ -617,9 +683,11 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
     if (presenceTimer) window.clearTimeout(presenceTimer);
     for (const key of [...typingTimers.keys()]) setTyping(key, false);
     online.value = {};
+    seen.value = {};
     loadState.value = 'idle';
     states.value = {};
     chats.value = {};
+    fresh.value = null;
     drafts.value = {};
     staged.value = {};
     selectedAccount.value = 'all';
@@ -655,11 +723,13 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
     activity,
     isOnline,
     isTyping,
+    lastActive,
     nickName: options.nickName,
     loadChats,
     loadMessages,
     loadOlder,
     select,
+    openNew,
     clearUnread,
     markSeen,
     stageFiles,

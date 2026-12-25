@@ -41,6 +41,7 @@ export const AI_PLATFORMS = [
   'zalo',
   'instagram',
   'threads',
+  'whatsapp',
 ] as const;
 export type AiPlatform = (typeof AI_PLATFORMS)[number];
 /** draft = soạn sẵn chờ duyệt, auto = tự gửi */

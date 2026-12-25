@@ -13,6 +13,17 @@ window.setInterval(tick, TICK_MS);
 // Tab bị ẩn thì đồng hồ chạy chậm, mở lại là tính lại ngay
 document.addEventListener('visibilitychange', tick);
 
+const pad = (n: number): string => String(n).padStart(2, '0');
+
+/** "5 phút trước (14:32)", khác ngày thì kèm ngày tháng */
+export function timeAgoAt(ms: number): string {
+  const d = new Date(ms);
+  const sameDay = d.toDateString() === new Date(now.value).toDateString();
+  const at = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const day = sameDay ? '' : ` ${pad(d.getDate())}/${pad(d.getMonth() + 1)}`;
+  return `${timeAgo(ms).toLowerCase()} (${at}${day})`;
+}
+
 /** "2 phút trước". Dùng trong giao diện thì tự đổi theo thời gian. */
 export function timeAgo(ms?: number | null): string {
   if (!ms) return '';

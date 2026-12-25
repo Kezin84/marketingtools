@@ -35,7 +35,7 @@ import type { AutoReplySettingsDoc } from '../types';
 import type { InboxMessage, NickInbox } from './nickInbox';
 
 /**
- * Tự động trả lời và phản hồi AI cho tin riêng của nick đăng nhập bằng cookie. Không có nút bấm nên
+ * Tự động trả lời và phản hồi AI cho tin riêng của nick Instagram, Threads và WhatsApp. Không có nút bấm nên
  * menu gửi dạng danh sách số. Chỉ chạy với nick được bật riêng.
  */
 export const nickAutoReplyTiming = {
@@ -57,7 +57,8 @@ export interface NickAutoReplyOptions {
   isOurs: (uid: string) => boolean;
 }
 
-export const senderUid = (sender: string): string => /_(\d+):/.exec(sender)?.[1] || '';
+/** WhatsApp dùng thêm mã ẩn dạng lid-123 */
+export const senderUid = (sender: string): string => /_((?:lid-)?\d+):/.exec(sender)?.[1] || '';
 
 export function createNickAutoReply(opt: NickAutoReplyOptions) {
   const { platform, name, inbox } = opt;

@@ -799,7 +799,7 @@ export function createThreadsEngine({
     }
     if (method === 'presence') {
       if (p.chat) watch();
-      return { online: [], lastSeen: 0 };
+      return { online: [], seen: {}, lastSeen: 0 };
     }
     if (method === 'media') return media(p.media);
     online();
