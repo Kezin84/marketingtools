@@ -16,6 +16,7 @@ import { dispatchPushNotification, getNotificationSettings } from '../db/firebas
 import { resolveUpload, type UploadedFile } from '../facebook/facebookService';
 import { formatExternalPushNotification } from '../utils/notificationFormat';
 import {
+  keepZaloSession,
   listZaloAccounts,
   reopenZalo,
   setZaloChatHooks,
@@ -54,9 +55,23 @@ import {
 export const zaloChatTiming = {
   firstStart: 12_000,
   startGap: 5_000,
+  /** Rớt thì nối lại ngay bằng phiên đang có, hết các lần này mới đăng nhập lại */
+  quick: [1_000, 3_000, 5_000, 10_000],
+  /** Rớt mà nối lại được trong khoảng này thì web không cần báo gì */
+  grace: 12_000,
+  /** Mở kết nối quá chừng này mà Zalo chưa nhận nick thì bỏ, nối lần khác */
+  handshake: 30_000,
+  /** Giữ được từ chừng này thì tính là lần nối tốt, lần rớt sau lại chờ từ mức ngắn nhất */
+  stable: 60_000,
   restart: 5_000,
   maxRestart: 5 * 60_000,
+  /** Điện thoại mất mạng thì chưa đụng tới Zalo, thử lại dày hơn */
+  maxOffline: 45_000,
   heartbeat: 60_000,
+  /** Zalo Web cứ 2 phút báo một lần là còn đang mở */
+  keepAlive: 120_000,
+  /** Bị nơi khác giành kết nối thì chờ lâu dần rồi mới thử lại */
+  regain: [10 * 60_000, 30 * 60_000, 60 * 60_000],
   hold: 25_000,
   settle: 300,
   /** Chờ Zalo báo lại tin vừa gửi để có đường dẫn ảnh, tệp */
@@ -91,7 +106,15 @@ interface Live {
   id: string;
   api: API;
   heartbeat: NodeJS.Timeout | null;
+  keepAlive: NodeJS.Timeout | null;
+  /** Hẹn nối lại, hoặc hạn chót chờ Zalo nhận nick */
+  timer: NodeJS.Timeout | null;
+  /** Hẹn báo web là đang mất kết nối */
+  grace: NodeJS.Timeout | null;
+  /** Lúc Zalo nhận nick ở lần nối này, 0 = chưa nhận */
   connectedAt: number;
+  /** Số lần nối lại nhanh liền nhau */
+  quick: number;
   /** Tin mới nhất đã có trước khi nối, tin sau mốc này là tin bị lỡ */
   lastTs: number;
   /** Đã hỏi tên và ảnh của các cuộc trò chuyện này rồi */
@@ -121,6 +144,8 @@ interface Flags {
 const lives = new Map<string, Live>();
 const states = new Map<string, ChatState>();
 const retries = new Map<string, { failures: number; timer: NodeJS.Timeout | null }>();
+/** Số lần liền nhau bị nơi khác giành kết nối */
+const kicks = new Map<string, number>();
 /** friends = null là chưa đọc được danh bạ */
 const contacts = new Map<string, { at: number; list: Map<string, Contact>; friends: Set<string> | null }>();
 const flags = new Map<string, Flags>();
@@ -247,11 +272,11 @@ function push(
   }).catch((err) => console.warn('[zalo] Lỗi gửi thông báo:', (err as Error).message));
 }
 
-function lost(id: string, error: string): void {
+function lost(id: string, error: string, quietly = false): void {
   const was = states.get(id)?.phase;
   setState(id, 'logged_out', error);
   const account = accountOf(id);
-  if (!account || was === 'logged_out') return;
+  if (!account || quietly || was === 'logged_out') return;
   push(account, {
     title: 'Mất kết nối tin nhắn Zalo',
     name: 'SUPER SONAI',
@@ -562,16 +587,17 @@ function setReaction(m: ZaloMessage, r: { uid: string; name: string; emoji: stri
 function listen(live: Live): void {
   const { listener } = live.api;
   const current = () => lives.get(live.id) === live;
-  listener.on('connected', () => {
+  // Phiên hỏng thì đường nối vẫn mở được rồi mới bị cắt, nên có khóa giải mã mới tính là đã nối.
+  // Có khóa rồi cũng mới xin được tin bị lỡ
+  listener.on('cipher_key', () => {
     if (!current()) return;
+    clearLiveTimers(live);
+    live.connectedAt = Date.now();
     setState(live.id, 'connected');
-    live.connectedAt ||= Date.now();
     startHeartbeat(live);
+    startKeepAlive(live);
     void loadContacts(live).catch(quiet('Chưa đọc được danh bạ'));
     void loadFlags(live).catch(quiet('Chưa đọc được ghim, ẩn, tắt thông báo'));
-  });
-  // Có khóa giải mã rồi mới xin được tin bị lỡ
-  listener.on('cipher_key', () => {
     listener.requestOldMessages(ThreadType.User);
     listener.requestOldMessages(ThreadType.Group);
   });
@@ -635,49 +661,118 @@ function listen(live: Live): void {
   listener.on('error', (err) => {
     console.warn('[zalo] Lỗi kết nối tin nhắn:', (err as { message?: string })?.message || 'không rõ');
   });
-  listener.on('disconnected', () => {
+  listener.on('closed', (code, reason) => {
     if (!current()) return;
-    live.lastTs = Date.now();
-    setState(live.id, 'connecting', 'Mất kết nối tới Zalo, đang tự nối lại.');
-  });
-  listener.on('closed', (code) => {
-    if (!current()) return;
-    drop(live);
-    if (code === CloseReason.DuplicateConnection || code === CloseReason.KickConnection) {
-      // Không tự giành lại, nếu không hai bên sẽ đá nhau liên tục
-      lost(
-        live.id,
-        'Nick này vừa mở Zalo Web ở nơi khác nên SUPER SONAI bị ngắt. Bấm Nối lại để dùng tiếp ở đây.'
-      );
-    } else {
-      const stable = live.connectedAt > 0 && Date.now() - live.connectedAt > zaloChatTiming.maxRestart;
-      scheduleRestart(live.id, stable);
+    const lasted = live.connectedAt ? Date.now() - live.connectedAt : 0;
+    const stable = lasted >= zaloChatTiming.stable;
+    console.warn(
+      `[zalo] ${label(accountOf(live.id))} rớt kết nối: mã ${code}${reason ? ` (${reason})` : ''}, ${
+        lasted ? `giữ được ${Math.round(lasted / 1000)} giây` : 'Zalo chưa nhận nick'
+      }`
+    );
+    if (live.connectedAt) live.lastTs = Date.now();
+    if (live.heartbeat) clearInterval(live.heartbeat);
+    if (live.keepAlive) clearInterval(live.keepAlive);
+    if (live.timer) clearTimeout(live.timer);
+    live.heartbeat = live.keepAlive = live.timer = null;
+    live.connectedAt = 0;
+    if (stable) {
+      live.quick = 0;
+      kicks.delete(live.id);
+      cancelRestart(live.id);
     }
+    if (code === CloseReason.DuplicateConnection || code === CloseReason.KickConnection) {
+      drop(live);
+      kicked(live.id);
+      return;
+    }
+    const wait = zaloChatTiming.quick[live.quick++];
+    if (wait === undefined) {
+      drop(live);
+      setState(live.id, 'connecting', RECONNECTING);
+      scheduleRestart(live.id);
+      return;
+    }
+    live.grace ??= setTimeout(() => {
+      if (current()) setState(live.id, 'connecting', RECONNECTING);
+    }, zaloChatTiming.grace);
+    live.timer = setTimeout(() => open(live), wait);
   });
 }
 
+const RECONNECTING = 'Mất kết nối tới Zalo, đang tự nối lại.';
+
+/** Mở kết nối nhận tin. Tự lo việc nối lại, vì thư viện giành lại cả khi nick đang mở Zalo Web ở nơi khác. */
+function open(live: Live): void {
+  live.timer = setTimeout(() => {
+    console.warn('[zalo] Zalo không trả lời lúc nối, bỏ để nối lại');
+    socketOf(live)?.terminate();
+  }, zaloChatTiming.handshake);
+  live.api.listener.start({ retryOnClose: false });
+}
+
+/** Nick đang mở Zalo Web ở nơi khác. Giành lại ngay thì hai bên đá nhau liên tục, nên chờ rồi mới thử. */
+function kicked(id: string): void {
+  const count = (kicks.get(id) || 0) + 1;
+  kicks.set(id, count);
+  const { regain } = zaloChatTiming;
+  const wait = regain[Math.min(count, regain.length) - 1];
+  lost(
+    id,
+    `Nick này đang mở Zalo Web ở nơi khác nên bị ngắt. Tự nối lại sau ${Math.round(wait / 60_000)} phút, hoặc bấm Nối lại để dùng ngay ở đây.`,
+    // Thử giành lại mà vẫn bị ngắt thì lần đầu đã báo rồi
+    count > 1
+  );
+  restartIn(id, wait);
+}
+
+interface Socket {
+  ping: () => void;
+  terminate: () => void;
+  on: (ev: string, fn: () => void) => void;
+}
+const socketOf = (live: Live): Socket | null =>
+  (live.api.listener as unknown as { ws: Socket | null }).ws;
+
 /** Điện thoại đổi mạng thì kết nối chết mà không ai báo, nên phải tự hỏi thăm */
 function startHeartbeat(live: Live): void {
-  const { ws } = live.api.listener as unknown as {
-    ws: { ping: () => void; terminate: () => void; on: (ev: string, fn: () => void) => void } | null;
-  };
+  const ws = socketOf(live);
   if (live.heartbeat) clearInterval(live.heartbeat);
   if (!ws) return;
-  let alive = true;
-  const beat = () => (alive = true);
+  let silent = 0;
+  const beat = () => (silent = 0);
   ws.on('pong', beat);
   ws.on('message', beat);
   live.heartbeat = setInterval(() => {
-    if (!alive) return ws.terminate();
-    alive = false;
-    ws.ping();
+    silent++;
+    if (silent === 1) return ws.ping();
+    // Im lặng có thể do Zalo không trả lời ping, nên xin tin cũ là thứ chắc chắn được trả lời rồi mới kết luận
+    if (silent === 2) return live.api.listener.requestOldMessages(ThreadType.User);
+    console.warn('[zalo] Zalo im lặng quá lâu, coi như đứt mạng');
+    ws.terminate();
   }, zaloChatTiming.heartbeat);
+}
+
+/** Báo cho Zalo là phiên này còn đang mở, như Zalo Web vẫn làm */
+function startKeepAlive(live: Live): void {
+  if (live.keepAlive) clearInterval(live.keepAlive);
+  live.keepAlive = setInterval(() => {
+    void keepZaloSession(live.id, live.api).catch(quiet('Chưa báo được là còn đang mở'));
+  }, zaloChatTiming.keepAlive);
 }
 
 // ---- Bật, tắt kết nối ----
 
-function drop(live: Live): void {
+function clearLiveTimers(live: Live): void {
   if (live.heartbeat) clearInterval(live.heartbeat);
+  if (live.keepAlive) clearInterval(live.keepAlive);
+  if (live.timer) clearTimeout(live.timer);
+  if (live.grace) clearTimeout(live.grace);
+  live.heartbeat = live.keepAlive = live.timer = live.grace = null;
+}
+
+function drop(live: Live): void {
+  clearLiveTimers(live);
   if (lives.get(live.id) === live) lives.delete(live.id);
 }
 
@@ -701,7 +796,11 @@ function attach(id: string, api: API): void {
     id,
     api,
     heartbeat: null,
+    keepAlive: null,
+    timer: null,
+    grace: null,
     connectedAt: 0,
+    quick: 0,
     lastTs,
     asked: new Set(),
     cloud: new Map(),
@@ -714,15 +813,19 @@ function attach(id: string, api: API): void {
   lives.set(id, live);
   setState(id, 'connecting');
   listen(live);
-  api.listener.start({ retryOnClose: true });
+  open(live);
 }
 
-function scheduleRestart(id: string, wasStable = false): void {
+/** Đăng nhập lại, chờ lâu dần để khỏi đăng nhập dồn dập */
+function scheduleRestart(id: string, max = zaloChatTiming.maxRestart): void {
+  const failures = (retries.get(id)?.failures || 0) + 1;
+  restartIn(id, Math.min(max, zaloChatTiming.restart * 2 ** (failures - 1)), failures);
+}
+
+function restartIn(id: string, wait: number, failures = 0): void {
   const r = retries.get(id) || { failures: 0, timer: null };
-  // Nối được rồi rớt ngay thì vẫn chờ lâu dần, tránh đăng nhập dồn dập
-  r.failures = wasStable ? 1 : r.failures + 1;
+  r.failures = failures;
   if (r.timer) clearTimeout(r.timer);
-  const wait = Math.min(zaloChatTiming.maxRestart, zaloChatTiming.restart * 2 ** (r.failures - 1));
   r.timer = setTimeout(() => {
     r.timer = null;
     void connect(id);
@@ -743,12 +846,9 @@ async function connect(id: string): Promise<void> {
     if (accountOf(id)?.status === 'expired') {
       lost(id, 'Phiên đăng nhập Zalo đã hết hạn. Vào Nick Zalo bấm Đăng nhập lại.');
     } else {
-      setState(
-        id,
-        'error',
-        err instanceof ZaloNetworkError ? message : 'Chưa nối được tới Zalo, đang thử lại.'
-      );
-      scheduleRestart(id);
+      const offline = err instanceof ZaloNetworkError;
+      setState(id, 'error', offline ? message : 'Chưa nối được tới Zalo, đang thử lại.');
+      scheduleRestart(id, offline ? zaloChatTiming.maxOffline : undefined);
     }
   }
 }
@@ -757,6 +857,7 @@ async function connect(id: string): Promise<void> {
 export async function reconnectZalo(id: string): Promise<void> {
   if (!accountOf(id)) throw new Error('Không tìm thấy nick Zalo này');
   if (states.get(id)?.phase === 'connected') return;
+  kicks.delete(id);
   cancelRestart(id);
   stop(id);
   await connect(id);
@@ -794,6 +895,7 @@ registerAiChannel('zalo', {
 export function startZaloChats(): void {
   setZaloChatHooks({
     onLogin: (id, api) => {
+      kicks.delete(id);
       cancelRestart(id);
       attach(id, api);
     },
@@ -802,6 +904,7 @@ export function startZaloChats(): void {
       stop(id);
       forgetThreads(id);
       states.delete(id);
+      kicks.delete(id);
       contacts.delete(id);
       flags.delete(id);
       dropOldPinKeys(id);

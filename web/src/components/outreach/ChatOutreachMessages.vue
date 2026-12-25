@@ -10,7 +10,7 @@ import { previewGreeting, toOutreachFile } from '@/utils/outreachApi';
 import { extractPlainText } from '@/utils/telegramFormat';
 
 /** Soạn lời chào: một hoặc nhiều mẫu, mỗi mẫu có chữ và tệp. */
-const props = defineProps<{ draft: OutreachDraft; sampleName: string }>();
+const props = defineProps<{ draft: OutreachDraft; sampleName: string; textOnly?: boolean }>();
 
 const MAX_VARIANTS = 6;
 const MAX_FILES = 10;
@@ -53,7 +53,8 @@ function insert(token: string): void {
 }
 function useQuick(q: QuickReplyDoc): void {
   current.value.text = extractPlainText(q.content);
-  current.value.files = (q.attachments || []).slice(0, MAX_FILES).map(toOutreachFile);
+  const files = props.textOnly ? [] : q.attachments || [];
+  current.value.files = files.slice(0, MAX_FILES).map(toOutreachFile);
   quickOpen.value = false;
 }
 async function addFiles(e: Event): Promise<void> {
@@ -119,6 +120,7 @@ const chip =
         {{ c.label }}
       </button>
       <button
+        v-if="!textOnly"
         type="button"
         :disabled="uploading || current.files.length >= MAX_FILES"
         :class="chip"

@@ -28,7 +28,7 @@ import {
   type AiGroup,
   type AiPlatform,
 } from '@/utils/aiApi';
-import { aiSettingsPath, isFacebookPath, isZaloPath } from '@/utils/platform';
+import { aiSettingsPath, platformOf } from '@/utils/platform';
 import { formatDateTimeVN } from '@/utils/time';
 
 const ai = useAiReplyStore();
@@ -52,9 +52,7 @@ const KIND = {
 
 const tab = ref<(typeof TABS)[number]['id']>('drafts');
 /** Trang của nền tảng nào chỉ hiện nền tảng đó */
-const group = computed<AiGroup>(() =>
-  isFacebookPath(route.path) ? 'facebook' : isZaloPath(route.path) ? 'zalo' : 'telegram'
-);
+const group = computed<AiGroup>(() => platformOf(route.path));
 /** Mã nick đang xem, rỗng = mọi nick của nền tảng */
 const picked = ref('');
 /** Lượt hỏi AI đang mở xem */

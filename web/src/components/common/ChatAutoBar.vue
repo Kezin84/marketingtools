@@ -11,8 +11,8 @@ import { Bot, MessageSquareHeart } from 'lucide-vue-next';
 import { useAiReplyStore } from '@/stores/aiReply';
 import { useConfirmStore } from '@/stores/confirm';
 import { useToastStore } from '@/stores/toast';
-import type { AiPlatform } from '@/utils/aiApi';
-import { aiSettingsPath } from '@/utils/platform';
+import { aiGroupOf, type AiPlatform } from '@/utils/aiApi';
+import { aiReplyPath, aiSettingsPath } from '@/utils/platform';
 import { chatAutoApi, type ChatAutoView } from '@/utils/chatAutoApi';
 import { WorkerOutdatedError } from '@/utils/facebookApi';
 
@@ -28,20 +28,14 @@ const props = defineProps<{
 }>();
 
 const RELOAD_MS = 1_500;
-const AI_PAGES: Record<AiPlatform, string> = {
-  telegram: '/ai-reply',
-  page: '/facebook/ai',
-  messenger: '/facebook/ai',
-  zalo: '/zalo/ai',
-};
-const AUTO_PAGES: Record<AiPlatform, { path: string; prefix: string }> = {
+const AUTO_PAGES: Partial<Record<AiPlatform, { path: string; prefix: string }>> = {
   telegram: { path: '/auto-reply', prefix: '' },
   page: { path: '/facebook/auto-reply', prefix: 'page:' },
   messenger: { path: '/facebook/auto-reply', prefix: 'nick:' },
-  zalo: { path: '/zalo/auto-reply', prefix: '' },
 };
 
 const router = useRouter();
+const aiPage = aiReplyPath(aiGroupOf(props.platform));
 const confirm = useConfirmStore();
 const toast = useToastStore();
 const aiStore = useAiReplyStore();
@@ -167,17 +161,20 @@ async function openSettings(id: 'ai' | 'auto', message: string): Promise<void> {
   if (!ok) return;
   if (id === 'ai') {
     if (!view.value?.ai.hasKey && aiStore.hasModels) {
-      await router.push(aiSettingsPath(AI_PAGES[props.platform]));
+      await router.push(aiSettingsPath(aiPage));
       return;
     }
     const tab = view.value?.ai.hasKey ? 'nicks' : 'settings';
     await router.push({
-      path: AI_PAGES[props.platform],
+      path: aiPage,
       query: { tab, acc: `${props.platform}:${props.account}` },
     });
     return;
   }
-  const { path, prefix } = AUTO_PAGES[props.platform];
+  const { path, prefix } = AUTO_PAGES[props.platform] || {
+    path: `/${props.platform}/auto-reply`,
+    prefix: '',
+  };
   await router.push({ path, query: { acc: prefix + props.account } });
 }
 

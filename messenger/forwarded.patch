@@ -38,3 +38,23 @@ index 7fd46d5..1b8c00c 100644
 +	}
  	return cm
  }
+diff --git a/pkg/msgconv/igconv/from-instagram.go b/pkg/msgconv/igconv/from-instagram.go
+index d392d4b..023b089 100644
+--- a/pkg/msgconv/igconv/from-instagram.go
++++ b/pkg/msgconv/igconv/from-instagram.go
+@@ -203,6 +203,15 @@ func (mc *MessageConverter) ToMatrix(
+ 			partMeta.IGItemType = msg.IGItemType
+ 		}
+ 	}
++	if msg.IGDIsForwarded {
++		// TeleHub: lets the inbox show that a message was forwarded.
++		for _, part := range cm.Parts {
++			if part.Extra == nil {
++				part.Extra = map[string]any{}
++			}
++			part.Extra["telehub.forwarded"] = true
++		}
++	}
+ 	return cm
+ }
+ 

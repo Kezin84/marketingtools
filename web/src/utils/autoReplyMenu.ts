@@ -8,12 +8,24 @@ import type {
   AutoReplyRuleConfig,
   AutoReplySettingsDoc,
 } from '@/types';
+import { SOCIALS, type SocialId } from '@/utils/socialApi';
 
 /** Ô soạn nội dung chỉ dùng chữ thường, đường dẫn và ảnh */
 export const PLAIN_TEXT_EDITOR: InjectionKey<boolean> = Symbol('plainTextEditor');
 
 /** Nơi gửi tin. facebook = Mẫu chung, dùng cho cả Trang lẫn nick Facebook */
-export type AutoReplyChannel = 'telegram' | 'facebook' | 'page' | 'nick' | 'zalo';
+export type AutoReplyChannel = 'telegram' | 'facebook' | 'page' | 'nick' | 'zalo' | SocialId;
+/** Nick cá nhân ngoài Telegram: phải bật tay từng nick, luôn chờ vài giây rồi mới trả lời */
+export const isNickChannel = (channel: AutoReplyChannel): boolean =>
+  !['telegram', 'facebook', 'page'].includes(channel);
+export const channelName = (channel: AutoReplyChannel): string =>
+  channel === 'telegram'
+    ? 'Telegram'
+    : channel === 'zalo'
+      ? 'Zalo'
+      : channel in SOCIALS
+        ? SOCIALS[channel as SocialId].name
+        : 'Facebook';
 
 export interface AutoReplyAccount {
   id: string;

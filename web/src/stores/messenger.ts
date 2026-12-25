@@ -15,12 +15,7 @@ export const useMessengerStore = defineStore('messenger', () => {
   const busy = ref<Record<string, boolean>>({});
 
   const chat = createPersonalChat<MessengerState>({
-    api: {
-      ...messengerApi,
-      react: (account, _chat, message, emoji) => messengerApi.react(account, message, emoji),
-      remove: (account, _chat, message, scope) =>
-        messengerApi.remove(account, message, scope === 'all'),
-    },
+    api: messengerApi,
     nickName: (id) => {
       const a = personal.accounts.find((x) => x.id === id);
       return a?.note || a?.name || 'Nick Facebook';

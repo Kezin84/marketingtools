@@ -113,7 +113,7 @@ const shownTo = (r: OutreachRecipient): string => {
 };
 const linkOf = (r: OutreachRecipient): string => {
   if (!r.chat || !r.account || props.platform === 'page') return '';
-  const base = props.platform === 'zalo' ? '/zalo/chat' : '/facebook';
+  const base = props.platform === 'messenger' ? '/facebook' : `/${props.platform}/chat`;
   return `${base}?acc=${encodeURIComponent(r.account)}&chat=${encodeURIComponent(r.chat)}`;
 };
 

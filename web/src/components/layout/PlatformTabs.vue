@@ -8,9 +8,11 @@ import { useFacebookCommentsStore } from '@/stores/facebookComments';
 import { useFacebookPersonalStore } from '@/stores/facebookPersonal';
 import { useInboxStore } from '@/stores/inbox';
 import { useMessengerStore } from '@/stores/messenger';
+import { useSocialStore } from '@/stores/social';
 import { useZaloStore } from '@/stores/zalo';
 import { useZaloChatStore } from '@/stores/zaloChat';
-import { isFacebookPath, isZaloPath, lastPlatformPath } from '@/utils/platform';
+import { lastPlatformPath, platformOf } from '@/utils/platform';
+import { SOCIAL_IDS, SOCIALS, type SocialId } from '@/utils/socialApi';
 
 defineProps<{ collapsed?: boolean }>();
 
@@ -23,6 +25,7 @@ const inboxStore = useInboxStore();
 const messengerStore = useMessengerStore();
 const zalo = useZaloStore();
 const zaloChat = useZaloChatStore();
+const socials = SOCIAL_IDS.map((id) => ({ id, store: useSocialStore(id) }));
 
 interface Running {
   on: number;
@@ -71,15 +74,19 @@ function running({ on, all, known }: Running, unit: string) {
   };
 }
 
+const SOCIAL_ACTIVE: Record<SocialId, string> = {
+  instagram: 'bg-pink-500/20 text-pink-100',
+  threads: 'bg-slate-200/15 text-white',
+};
+
 const tabs = computed(() => {
-  const onFacebook = isFacebookPath(route.path);
-  const onZalo = isZaloPath(route.path);
+  const at = platformOf(route.path);
   return [
     {
       id: 'telegram' as const,
       label: 'Telegram',
       to: lastPlatformPath.telegram,
-      active: !onFacebook && !onZalo,
+      active: at === 'telegram',
       activeClass: 'bg-sky-500/20 text-sky-200',
       running: running(telegram.value, 'nick'),
       badge: inboxStore.totalUnread,
@@ -88,7 +95,7 @@ const tabs = computed(() => {
       id: 'facebook' as const,
       label: 'Facebook',
       to: lastPlatformPath.facebook,
-      active: onFacebook,
+      active: at === 'facebook',
       activeClass: 'bg-blue-600/30 text-blue-100',
       running: running(facebook.value, 'trang và nick'),
       badge: fb.waitingCount + fbComments.waitingCount + messengerStore.unreadCount,
@@ -97,11 +104,27 @@ const tabs = computed(() => {
       id: 'zalo' as const,
       label: 'Zalo',
       to: lastPlatformPath.zalo,
-      active: onZalo,
+      active: at === 'zalo',
       activeClass: 'bg-cyan-500/20 text-cyan-100',
       running: running(zaloNicks.value, 'nick'),
       badge: zaloChat.unreadCount,
     },
+    ...socials.map(({ id, store }) => ({
+      id,
+      label: SOCIALS[id].name,
+      to: lastPlatformPath[id],
+      active: at === id,
+      activeClass: SOCIAL_ACTIVE[id],
+      running: running(
+        {
+          on: Object.values(store.states).filter((s) => s.phase === 'connected').length,
+          all: Math.max(store.accounts.length, store.enabledIds.length),
+          known: store.loadState === 'ready',
+        },
+        'nick'
+      ),
+      badge: store.unreadCount,
+    })),
   ];
 });
 </script>
@@ -119,15 +142,15 @@ const tabs = computed(() => {
       :to="t.to"
       :title="`${t.label}: ${t.running.hint}`"
       :aria-current="t.active ? 'true' : undefined"
-      class="relative flex min-w-0 flex-auto flex-col items-center justify-center gap-0.5 rounded-lg px-0.5 py-1.5 text-[10px] font-semibold transition-colors @[190px]:px-1.5 @[190px]:text-xs"
+      class="relative flex min-w-0 flex-auto flex-col items-center justify-center gap-0.5 rounded-lg px-0.5 py-1.5 text-[10px] font-semibold transition-colors @[300px]:px-1.5 @[300px]:text-xs"
       :class="t.active ? t.activeClass : 'text-slate-400 hover:bg-slate-800/70 hover:text-white'"
     >
       <!-- Menu hẹp thì logo nằm trên chữ để không cắt chữ -->
       <span
-        class="flex max-w-full min-w-0 flex-col items-center gap-1 @[270px]:flex-row @[270px]:gap-1.5"
+        class="flex max-w-full min-w-0 flex-col items-center gap-1 @[340px]:flex-row @[340px]:gap-1.5"
       >
         <PlatformIcon :name="t.id" class="h-[18px] w-[18px] shrink-0" />
-        <span v-if="!collapsed" class="max-w-full truncate">{{ t.label }}</span>
+        <span v-if="!collapsed" class="max-w-full truncate @max-[220px]:hidden">{{ t.label }}</span>
       </span>
       <span class="text-[10px] leading-3.5 tabular-nums" :class="t.running.cls">
         <span class="sr-only">{{ t.running.hint }}</span>

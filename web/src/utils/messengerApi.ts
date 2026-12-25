@@ -1,6 +1,6 @@
 import { getWorkerBaseUrl } from '@/config/firebase';
-import { call, qs, type UploadedFile } from '@/utils/facebookApi';
-import type { PersonalPresence } from '@/utils/personalChat';
+import { callWorker, qs, type UploadedFile } from '@/utils/facebookApi';
+import type { PersonalPresence, RemoveScope } from '@/utils/personalChat';
 
 export type MessengerPhase = 'starting' | 'connecting' | 'connected' | 'logged_out' | 'error';
 
@@ -56,7 +56,14 @@ export interface MessengerChat {
 }
 
 export type MessengerRecent = { account: string; chat: string; text: string } & (
-  | { type: 'message'; accountName: string; chatName: string; dm: boolean; name: string; at: number }
+  | {
+      type: 'message';
+      accountName: string;
+      chatName: string;
+      dm: boolean;
+      name: string;
+      at: number;
+    }
   | { type: 'error' }
 );
 
@@ -75,26 +82,22 @@ export interface MessengerPinResult {
 
 const LOGIN_TIMEOUT_MS = 95_000;
 
-export const messengerApi = {
-  enable: (id: string) =>
-    call<{ needPin: boolean }>('personal/inbox/enable', { id }, LOGIN_TIMEOUT_MS),
-  pin: (id: string, pin: string) =>
-    call<MessengerPinResult>('personal/inbox/pin', { id, pin }, LOGIN_TIMEOUT_MS),
-  disable: (id: string) => call<null>('personal/inbox/disable', { id }),
+/** Lệnh tin nhắn của nick cá nhân, base là đường dẫn trên worker tính từ /api/ */
+export const createInboxApi = (base: string) => ({
   /** Worker giữ yêu cầu tới khi có thay đổi, tối đa khoảng 25 giây */
   events: (since: number, boot: string, abort: AbortController) =>
-    call<MessengerEvents>(
-      `personal/inbox/events?${qs({ since: String(since), boot })}`,
+    callWorker<MessengerEvents>(
+      `${base}/events?${qs({ since: String(since), boot })}`,
       undefined,
       45_000,
       abort
     ),
   presence: (id: string, chat: string) =>
-    call<PersonalPresence>(`personal/inbox/presence?${qs({ id, chat })}`),
-  chats: (id: string) => call<MessengerChat[]>(`personal/inbox/chats?${qs({ id })}`),
+    callWorker<PersonalPresence>(`${base}/presence?${qs({ id, chat })}`),
+  chats: (id: string) => callWorker<MessengerChat[]>(`${base}/chats?${qs({ id })}`),
   messages: (id: string, chat: string, before?: MessengerMessage) =>
-    call<MessengerMessage[]>(
-      `personal/inbox/messages?${qs({
+    callWorker<MessengerMessage[]>(
+      `${base}/messages?${qs({
         id,
         chat,
         before: String(before?.ts || 0),
@@ -104,25 +107,36 @@ export const messengerApi = {
   send: (
     id: string,
     input: { chat: string; text: string; replyTo?: string; file?: UploadedFile }
-  ) => call<MessengerMessage>('personal/inbox/send', { id, ...input }, 90_000),
-  react: (id: string, message: string, emoji: string) =>
-    call<null>('personal/inbox/react', { id, message, emoji }),
+  ) => callWorker<MessengerMessage>(`${base}/send`, { id, ...input }, 90_000),
+  react: (id: string, _chat: string, message: string, emoji: string) =>
+    callWorker<null>(`${base}/react`, { id, message, emoji }),
   /** all = thu hồi với mọi người, không thì chỉ xóa khỏi SUPER SONAI */
-  remove: (id: string, message: string, all: boolean) =>
-    call<null>('personal/inbox/remove', { id, message, all }, 95_000),
+  remove: (id: string, _chat: string, message: string, scope: RemoveScope) =>
+    callWorker<null>(`${base}/remove`, { id, message, all: scope === 'all' }, 95_000),
   /** seen = báo "Đã xem" cho người kia, không thì chỉ xóa số chưa đọc trên SUPER SONAI */
   read: (id: string, chat: string, seen: boolean) =>
-    call<null>('personal/inbox/read', { id, chat, seen }),
+    callWorker<null>(`${base}/read`, { id, chat, seen }),
+});
+
+const MESSENGER_BASE = 'facebook/personal/inbox';
+export const messengerApi = {
+  ...createInboxApi(MESSENGER_BASE),
+  enable: (id: string) =>
+    callWorker<{ needPin: boolean }>(`${MESSENGER_BASE}/enable`, { id }, LOGIN_TIMEOUT_MS),
+  pin: (id: string, pin: string) =>
+    callWorker<MessengerPinResult>(`${MESSENGER_BASE}/pin`, { id, pin }, LOGIN_TIMEOUT_MS),
+  disable: (id: string) => callWorker<null>(`${MESSENGER_BASE}/disable`, { id }),
 };
 
-export function messengerMediaUrl(
+export function inboxMediaUrl(
   id: string,
   uri: string | undefined,
   idToken: string,
-  name = ''
+  name = '',
+  base = MESSENGER_BASE
 ): string {
   if (!uri) return '';
-  return `${getWorkerBaseUrl()}/api/facebook/personal/inbox/media?${qs({ id, uri, name, token: idToken })}`;
+  return `${getWorkerBaseUrl()}/api/${base}/media?${qs({ id, uri, name, token: idToken })}`;
 }
 
 const KIND_LABEL: Partial<Record<MessengerMessage['kind'], string>> = {

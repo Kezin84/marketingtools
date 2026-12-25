@@ -1,23 +1,29 @@
 import { callWorker } from '@/utils/facebookApi';
+import { SOCIAL_IDS, SOCIALS, type SocialId } from '@/utils/socialApi';
 
 /** page = Trang Facebook, messenger = nick Facebook cá nhân */
-export type AiPlatform = 'telegram' | 'page' | 'messenger' | 'zalo';
+export type AiPlatform = 'telegram' | 'page' | 'messenger' | 'zalo' | SocialId;
 /** draft = soạn sẵn chờ duyệt, auto = tự gửi */
 export type AiMode = 'off' | 'draft' | 'auto';
 export type SpinTone = 'same' | 'friendly' | 'polite' | 'short';
-/** Ba nền tảng như trên menu, Facebook gồm Trang và nick cá nhân */
-export type AiGroup = 'telegram' | 'facebook' | 'zalo';
+/** Các nền tảng như trên menu, Facebook gồm Trang và nick cá nhân */
+export type AiGroup = 'telegram' | 'facebook' | 'zalo' | SocialId;
+const SOCIAL_LABEL = Object.fromEntries(
+  SOCIAL_IDS.map((id) => [id, SOCIALS[id].name])
+) as Record<SocialId, string>;
 
 export const AI_GROUP_LABEL: Record<AiGroup, string> = {
   telegram: 'Telegram',
   facebook: 'Facebook',
   zalo: 'Zalo',
+  ...SOCIAL_LABEL,
 };
 export const AI_PLATFORM_LABEL: Record<AiPlatform, string> = {
   telegram: 'Telegram',
   page: 'Trang Facebook',
   messenger: 'Nick Facebook',
   zalo: 'Zalo',
+  ...SOCIAL_LABEL,
 };
 export const aiGroupOf = (p: AiPlatform): AiGroup =>
   p === 'page' || p === 'messenger' ? 'facebook' : p;

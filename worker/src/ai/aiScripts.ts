@@ -5,7 +5,7 @@ import type { AiPlatform } from './aiReply';
 import { readEncrypted, writeEncrypted } from './aiStorage';
 
 /** Kịch bản: khách rơi vào tình huống nào thì AI làm theo cách nào. Tách riêng từng nền tảng. */
-export const AI_GROUPS = ['telegram', 'facebook', 'zalo'] as const;
+export const AI_GROUPS = ['telegram', 'facebook', 'zalo', 'instagram', 'threads'] as const;
 export type AiGroup = (typeof AI_GROUPS)[number];
 /** Trang và nick Facebook cùng một nền tảng */
 export const groupOf = (platform: AiPlatform): AiGroup =>
@@ -15,6 +15,8 @@ const PLATFORMS: Record<AiGroup, AiPlatform[]> = {
   telegram: ['telegram'],
   facebook: ['page', 'messenger'],
   zalo: ['zalo'],
+  instagram: ['instagram'],
+  threads: ['threads'],
 };
 const ofGroup = (accountKey: string, group: AiGroup): boolean =>
   PLATFORMS[group].some((p) => accountKey.startsWith(`${p}:`));

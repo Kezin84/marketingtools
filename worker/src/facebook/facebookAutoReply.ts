@@ -8,6 +8,8 @@ import {
   type PeerAutoReplyState,
 } from '../autoReply/engine';
 import {
+  collectIds,
+  createNewsReader,
   createNickGuard,
   createSerial,
   escapeHtml,
@@ -15,6 +17,7 @@ import {
   readEncrypted,
   sendParts,
   wait,
+  withFileLabel as withLabel,
   writeEncrypted,
 } from '../autoReply/plainSend';
 import { registerChatSwitch } from '../autoReply/chatSwitch';
@@ -201,21 +204,6 @@ registerChatSwitch('page', engine, (id) => `page:${id}`);
 registerChatSwitch('messenger', engine, (id) => `nick:${id}`);
 
 // ---- Phản hồi bằng AI ----
-const FILE_LABELS: Record<string, string> = {
-  image: '[Ảnh]',
-  video: '[Video]',
-  audio: '[Tin thoại]',
-  file: '[Tệp]',
-  sticker: '[Nhãn dán]',
-};
-const withLabel = (text: string, kinds: string[]): string =>
-  [...new Set(kinds.map((k) => FILE_LABELS[k] || ''))].concat(text).filter(Boolean).join(' ');
-
-async function collectIds(send: (onSent: (ids: MsgId[]) => void) => Promise<void>): Promise<string[]> {
-  const ids: MsgId[] = [];
-  await send((next) => ids.push(...next));
-  return ids.map(String).filter((id) => !/^[tf]:/.test(id));
-}
 const pageLines = (pageId: string, chatId: string, list: FacebookMessage[]): AiLine[] =>
   list.map((m) => ({
     id: m.id,
@@ -274,29 +262,7 @@ registerAiChannel('messenger', {
   url: (id, chat) => `/facebook?acc=${encodeURIComponent(id)}&chat=${encodeURIComponent(chat)}`,
 });
 
-/** Đã xét tới tin nào của một cuộc trò chuyện */
-interface Cursor {
-  at: number;
-  ids: Set<string>;
-}
-const cursors = new Map<string, Cursor>();
-
-function takeNew<T extends { id: string }>(
-  key: string,
-  start: number,
-  list: T[],
-  timeOf: (m: T) => number
-): T[] {
-  const cur = cursors.get(key);
-  const from = cur?.at ?? start;
-  const fresh = list.filter(
-    (m) => timeOf(m) > from || (cur && timeOf(m) === from && !cur.ids.has(m.id))
-  );
-  const at = Math.max(from, ...fresh.map(timeOf));
-  const ids = new Set(list.filter((m) => timeOf(m) === at).map((m) => m.id));
-  cursors.set(key, { at, ids: cur?.at === at ? new Set([...cur.ids, ...ids]) : ids });
-  return fresh;
-}
+const { takeNew, forget: forgetSeen } = createNewsReader();
 
 /** Chủ đã tự rep trước tin này (kể cả lúc worker tắt) thì ghi lại, để menu không chen vào giữa câu chuyện */
 function noteEarlierReply(
@@ -326,7 +292,7 @@ function onChats(pageId: string, items: FacebookConversation[]): void {
   if (start === undefined || !pageWanted(pageId)) {
     pageStart.set(pageId, newest);
     for (const c of items) {
-      cursors.delete(pageChat(c));
+      forgetSeen(pageChat(c));
       seenUpdate.delete(pageChat(c));
     }
     return;

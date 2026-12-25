@@ -17,7 +17,7 @@ import { useConfirmStore } from '@/stores/confirm';
 import { useToastStore } from '@/stores/toast';
 import { aiApi, type AiModel, type AiModelsView } from '@/utils/aiApi';
 import { WorkerOutdatedError } from '@/utils/facebookApi';
-import { isFacebookPath, isZaloPath } from '@/utils/platform';
+import { aiReplyPath, platformOf } from '@/utils/platform';
 import { formatDateTimeVN } from '@/utils/time';
 
 /** Danh sách model AI, khóa API và số token còn lại. Dùng chung cho mọi nền tảng. */
@@ -27,9 +27,7 @@ const ai = useAiReplyStore();
 const confirm = useConfirmStore();
 const toast = useToastStore();
 const route = useRoute();
-const replyPath = computed(() =>
-  isFacebookPath(route.path) ? '/facebook/ai' : isZaloPath(route.path) ? '/zalo/ai' : '/ai-reply'
-);
+const replyPath = computed(() => aiReplyPath(platformOf(route.path)));
 
 const view = ref<AiModelsView | null>(null);
 const outdated = ref(false);
@@ -220,7 +218,7 @@ const btn =
         <div class="min-w-0">
           <h1 class="text-lg font-bold text-white">Cài đặt AI</h1>
           <p class="mt-1 text-slate-400">
-            Hết token ở model trên thì tự chuyển xuống model dưới. Dùng chung cho Telegram, Facebook, Zalo
+            Hết token ở model trên thì tự chuyển xuống model dưới. Dùng chung cho mọi nền tảng
             và Spin AI.
           </p>
         </div>

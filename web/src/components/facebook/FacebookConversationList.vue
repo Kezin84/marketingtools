@@ -549,7 +549,7 @@ const errorRows = computed(() =>
                 >
               </span>
               <span
-                class="mt-0.5 inline-block max-w-full truncate rounded bg-blue-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-blue-300"
+                class="mt-0.5 block truncate text-[11px] font-medium text-blue-300"
               >
                 {{ c.pageName }}
               </span>

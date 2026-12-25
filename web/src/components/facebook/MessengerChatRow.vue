@@ -2,8 +2,6 @@
 import { onBeforeUnmount } from 'vue';
 import { Ban, BellOff, CheckCheck, Pin, Users } from 'lucide-vue-next';
 import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
-import MessengerNickAvatar from '@/components/facebook/MessengerNickAvatar.vue';
-import { useZaloStore } from '@/stores/zalo';
 import { useChatPlatform, type ChatPlatformId } from '@/utils/chatPlatform';
 import { messengerPreview } from '@/utils/messengerApi';
 import type { PersonalChatRow } from '@/utils/personalChat';
@@ -27,7 +25,6 @@ const LONG_PRESS_MS = 420;
 
 const platform = useChatPlatform(props.platform);
 const messenger = platform.store;
-const zalo = useZaloStore();
 const hasMenu = props.platform === 'zalo';
 
 let pressTimer: number | null = null;
@@ -107,12 +104,10 @@ onBeforeUnmount(cancelPress);
           :title="`Nick: ${row.accountName}`"
         >
           <FacebookAvatar
-            v-if="props.platform === 'zalo'"
-            :src="zalo.accounts.find((a) => a.id === row.account)?.avatarUrl"
+            :src="platform.nickAvatar(row.account)"
             :name="row.accountName"
             size="badge"
           />
-          <MessengerNickAvatar v-else :id="row.account" size="badge" />
         </span>
       </span>
       <span class="min-w-0 flex-1">
@@ -136,9 +131,9 @@ onBeforeUnmount(cancelPress);
         </span>
         <span
           v-if="!hideNick"
-          class="mt-0.5 inline-block max-w-full truncate rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-violet-300"
+          class="mt-0.5 block truncate text-[11px] font-medium text-violet-300"
         >
-          Nick {{ row.accountName }}
+          {{ row.accountName }}
         </span>
         <span class="mt-1 flex items-center justify-between gap-2">
           <span v-if="typing" class="min-w-0 truncate text-xs text-emerald-400">Đang nhập...</span>

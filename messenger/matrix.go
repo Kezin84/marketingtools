@@ -619,7 +619,7 @@ func (h *hub) media(ctx context.Context, uri string) (path, mimeType, name strin
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
-			return "", "", "", fmt.Errorf("Facebook trả HTTP %d", resp.StatusCode)
+			return "", "", "", fmt.Errorf("%s trả HTTP %d", current.name, resp.StatusCode)
 		}
 		mimeType = resp.Header.Get("Content-Type")
 		err = writeLimited(path, resp.Body)
@@ -686,5 +686,18 @@ func (h *hub) emitState() {
 	s := h.state
 	h.stateLock.Unlock()
 	raw, _ := json.Marshal(s.Error)
-	h.emit(map[string]any{"event": "state", "state": string(s.StateEvent), "error": json.RawMessage(raw), "message": s.Message, "history": h.hasHistory != nil && h.hasHistory()})
+	h.emit(map[string]any{"event": "state", "state": string(s.StateEvent), "error": json.RawMessage(raw), "message": s.Message, "history": h.hasHistory != nil && h.hasHistory(), "profile": h.profile()})
+}
+
+// Tên và ảnh của chính nick này, chưa biết thì là nil
+func (h *hub) profile() any {
+	if h.br == nil {
+		return nil
+	}
+	for _, login := range h.br.GetAllCachedUserLogins() {
+		if p := login.RemoteProfile; p.Name != "" || p.Username != "" {
+			return map[string]string{"uid": string(login.ID), "name": p.Name, "username": p.Username, "avatar": string(p.Avatar)}
+		}
+	}
+	return nil
 }

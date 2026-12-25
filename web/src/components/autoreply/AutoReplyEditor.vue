@@ -39,17 +39,19 @@ import {
   findAskProblem,
   findFollowProblem,
   findMenuProblem,
+  isNickChannel,
   PLAIN_TEXT_EDITOR,
   whoOf,
   type AutoReplyAccount,
   type AutoReplyChannel,
   type AutoReplyStatus,
 } from '@/utils/autoReplyMenu';
+import { textOnlyName, type SocialId } from '@/utils/socialApi';
 import { formatDateTimeVN } from '@/utils/time';
 
 /** Phần soạn tự động trả lời, dùng chung cho nick Telegram, nick Zalo và cho Trang, nick Facebook. */
 const props = defineProps<{
-  platform: 'telegram' | 'facebook' | 'zalo';
+  platform: 'telegram' | 'facebook' | 'zalo' | SocialId;
   accounts: AutoReplyAccount[];
   /** updatedAt = 0 là chưa tải được, lấy theo bản worker đang giữ */
   settings: AutoReplySettingsDoc;
@@ -58,6 +60,10 @@ const props = defineProps<{
   /** Hỏi lại trước khi bật cho một tài khoản, trả false là thôi */
   confirmEnable?: (accountId: string) => Promise<boolean>;
 }>();
+provide(
+  'textOnly',
+  computed(() => textOnlyName(props.platform))
+);
 defineSlots<{
   avatar(props: { account: AutoReplyAccount }): unknown;
   /** Ô chọn tài khoản trên điện thoại */
@@ -262,7 +268,7 @@ const groups = computed(() => {
 });
 /** Những tài khoản được bật một lượt từ Mẫu chung. Nick Facebook, Zalo thì phải bật từng nick */
 const bulkAccounts = computed(() =>
-  props.accounts.filter((a) => a.channel !== 'nick' && a.channel !== 'zalo')
+  props.accounts.filter((a) => !isNickChannel(a.channel))
 );
 
 // Chỉ bấm xem một nick thì không tạo cấu hình riêng cho nick đó; các hàm sửa bên dưới mới tạo
@@ -1134,7 +1140,7 @@ onBeforeRouteLeave(async () => {
                   <div>
                     <p class="font-semibold text-slate-100">Độ trễ ngẫu nhiên trước khi gửi</p>
                     <p class="text-[11px] text-slate-400">
-                      {{ channel === 'nick' || channel === 'zalo' ? `Nick cá nhân luôn chờ ít nhất ${channel === 'zalo' ? 3 : 5} giây, đặt thấp hơn cũng vậy` : 'Khuyến nghị 3 – 6 giây để tự nhiên như nhân viên thật' }}
+                      {{ isNickChannel(channel) ? `Nick cá nhân luôn chờ ít nhất ${channel === 'zalo' ? 3 : 5} giây, đặt thấp hơn cũng vậy` : 'Khuyến nghị 3 – 6 giây để tự nhiên như nhân viên thật' }}
                     </p>
                   </div>
                 </div>
@@ -1160,7 +1166,7 @@ onBeforeRouteLeave(async () => {
 
               <!-- Safety Switches -->
               <div class="divide-y divide-slate-800/70">
-                <div v-if="channel !== 'nick'" class="flex items-center justify-between gap-4 px-4 py-3">
+                <div v-if="!isNickChannel(channel) || channel === 'zalo'" class="flex items-center justify-between gap-4 px-4 py-3">
                   <div>
                     <p class="font-medium text-slate-100">Giả lập trạng thái "Đang nhập..." (Typing)</p>
                     <p class="mt-0.5 text-[11px] text-slate-400">
@@ -1204,7 +1210,7 @@ onBeforeRouteLeave(async () => {
                   </button>
                 </div>
 
-                <div v-if="channel !== 'nick' && channel !== 'zalo'" class="flex items-center justify-between gap-4 px-4 py-3">
+                <div v-if="!isNickChannel(channel)" class="flex items-center justify-between gap-4 px-4 py-3">
                   <div>
                     <p class="font-medium text-slate-100">Bỏ qua hội thoại trong mục {{ isFacebook ? 'Lưu trữ' : 'Archive' }}</p>
                     <p class="mt-0.5 text-[11px] text-slate-400">

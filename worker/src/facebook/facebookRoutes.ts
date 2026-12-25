@@ -20,7 +20,6 @@ import {
   setConversationFlags,
   setEnabledPages,
   type FlagPatch,
-  type UploadedFile,
 } from './facebookService';
 import {
   actOnComment,
@@ -47,26 +46,18 @@ import {
   testPersonalProxy,
   updatePersonalAccountMeta,
 } from './facebookPersonal';
-import type { PersonalProxyConfig } from './facebookHttp';
 import { cancelFacebookQr, facebookQrStatus, startFacebookQr } from './facebookQr';
+import { mountInboxRoutes, readFile, readProxyBody, str } from '../inbox/inboxRoutes';
 import { waitForEvents } from './facebookWatcher';
 import { getFacebookAutoReply, notePageReply, saveFacebookAutoReply } from './facebookAutoReply';
 import {
   disableInbox,
   enableInbox,
   forgetInbox,
-  inboxChats,
-  inboxMedia,
-  inboxMessages,
-  inboxPresence,
-  inboxReact,
-  inboxRead,
-  inboxRemove,
-  inboxSend,
+  messengerInbox,
   reloginInbox,
   restartInbox,
   submitInboxPin,
-  waitForInboxEvents,
 } from './personalInbox';
 import {
   addPersonalWallPost,
@@ -92,18 +83,6 @@ import {
   retryStories,
 } from './storyQueue';
 
-const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
-
-const readFile = (v: unknown): UploadedFile => {
-  const f = (v || {}) as Record<string, unknown>;
-  return {
-    filename: str(f.filename),
-    mimeType: str(f.mimeType),
-    name: str(f.name).slice(0, 200),
-    ...(f.alt ? { alt: str(f.alt).slice(0, 1000) } : {}),
-  };
-};
-
 function readPostPatch(body: Record<string, unknown> | undefined): PostPatch {
   return {
     ...(typeof body?.message === 'string' ? { message: body.message } : {}),
@@ -124,29 +103,6 @@ function readFlagPatch(body: Record<string, unknown> | undefined): FlagPatch {
   }
   if (Object.keys(patch).length === 0) throw new Error('Không có gì để đổi');
   return patch;
-}
-
-function readProxyBody(
-  raw: unknown
-): string | Partial<PersonalProxyConfig> | null | undefined {
-  if (raw === undefined) return undefined;
-  if (raw === null) return null;
-  if (typeof raw === 'string') return raw;
-  if (typeof raw === 'object') {
-    const o = raw as Record<string, unknown>;
-    const rawType = str(o.type).toLowerCase();
-    const type: PersonalProxyConfig['type'] =
-      rawType === 'socks5' || rawType === 'https' ? rawType : 'http';
-    return {
-      enabled: o.enabled === true,
-      type,
-      host: str(o.host),
-      port: Number(o.port) || 0,
-      ...(typeof o.username === 'string' ? { username: o.username } : {}),
-      ...(typeof o.password === 'string' ? { password: o.password } : {}),
-    };
-  }
-  return undefined;
 }
 
 /** Gắn SAU requireFirebaseAuth. */
@@ -564,75 +520,7 @@ export function createFacebookRouter(): Router {
     handle((req) => submitInboxPin(str(req.body?.id), str(req.body?.pin)))
   );
   router.post('/personal/inbox/disable', handle((req) => disableInbox(str(req.body?.id))));
-  router.get(
-    '/personal/inbox/events',
-    handle((req) =>
-      waitForInboxEvents(Number(req.query.since) || 0, str(req.query.boot), (fn) =>
-        void req.res?.once('close', fn)
-      )
-    )
-  );
-  router.get(
-    '/personal/inbox/presence',
-    handle((req) => inboxPresence(str(req.query.id), str(req.query.chat)))
-  );
-  router.get('/personal/inbox/chats', handle((req) => inboxChats(str(req.query.id))));
-  router.get(
-    '/personal/inbox/messages',
-    handle((req) =>
-      inboxMessages(
-        str(req.query.id),
-        str(req.query.chat),
-        Number(req.query.before) || 0,
-        str(req.query.beforeId)
-      )
-    )
-  );
-  router.post(
-    '/personal/inbox/send',
-    handle((req) =>
-      inboxSend(str(req.body?.id), {
-        chat: str(req.body?.chat),
-        text: String(req.body?.text ?? ''),
-        replyTo: str(req.body?.replyTo),
-        ...(req.body?.file ? { file: readFile(req.body.file) } : {}),
-      })
-    )
-  );
-  router.post(
-    '/personal/inbox/react',
-    handle((req) =>
-      inboxReact(str(req.body?.id), str(req.body?.message), str(req.body?.emoji).slice(0, 40))
-    )
-  );
-  router.post(
-    '/personal/inbox/remove',
-    handle((req) =>
-      inboxRemove(str(req.body?.id), str(req.body?.message), req.body?.all === true)
-    )
-  );
-  router.post(
-    '/personal/inbox/read',
-    handle((req) => inboxRead(str(req.body?.id), str(req.body?.chat), req.body?.seen === true))
-  );
-  router.get('/personal/inbox/media', async (req, res) => {
-    try {
-      const file = await inboxMedia(str(req.query.id), str(req.query.uri));
-      // Tệp do người lạ gửi: chỉ ảnh, video, tiếng được mở thẳng, còn lại phải tải về
-      const inline = /^(image\/(png|jpeg|gif|webp)|video\/[\w.+-]+|audio\/[\w.+-]+)$/.test(file.mime);
-      const name = str(req.query.name).slice(0, 200) || file.name;
-      if (!inline) res.attachment(name || 'tep-messenger');
-      res.setHeader('Content-Type', inline ? file.mime : 'application/octet-stream');
-      res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
-      res.setHeader('Cache-Control', 'private, max-age=86400');
-      res.sendFile(file.path, { dotfiles: 'allow', cacheControl: false }, (err) => {
-        if (err && !res.headersSent) res.status(404).end();
-      });
-    } catch (err) {
-      res.status(404).json({ error: (err as Error).message });
-    }
-  });
+  mountInboxRoutes(router, '/personal/inbox', messengerInbox);
   router.get('/personal/:id/avatar', async (req, res) => {
     try {
       const id = str(req.params.id);

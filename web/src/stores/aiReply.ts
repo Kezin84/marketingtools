@@ -31,8 +31,11 @@ export const useAiReplyStore = defineStore('aiReply', () => {
   let running = false;
 
   const counts = computed(() => {
-    const map: Record<AiGroup, number> = { telegram: 0, facebook: 0, zalo: 0 };
-    for (const d of state.value.drafts) map[aiGroupOf(d.platform)]++;
+    const map: Partial<Record<AiGroup, number>> = {};
+    for (const d of state.value.drafts) {
+      const group = aiGroupOf(d.platform);
+      map[group] = (map[group] || 0) + 1;
+    }
     return map;
   });
   /** Worker trên điện thoại đã có kịch bản và nhật ký gửi nhận */
@@ -41,7 +44,7 @@ export const useAiReplyStore = defineStore('aiReply', () => {
   const hasModels = computed(() => (state.value.version || 0) >= 3);
   /** Tự gửi được mà không cần duyệt câu nào */
   const hasNoReview = computed(() => (state.value.version || 0) >= 4);
-  const draftCount = (group: AiGroup): number => counts.value[group];
+  const draftCount = (group: AiGroup): number => counts.value[group] || 0;
 
   function plan(): void {
     if (timer) window.clearTimeout(timer);

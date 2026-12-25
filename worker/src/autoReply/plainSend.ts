@@ -5,7 +5,7 @@ import { applyVariables } from '../telegram/formatHelper';
 import type { MediaAttachment } from '../types';
 import type { IsAutoMessage, MsgId, OutgoingPart } from './engine';
 
-/** Đồ dùng chung cho các kênh chỉ gửi được chữ thường: Messenger và Zalo. */
+/** Đồ dùng chung cho các kênh chỉ gửi được chữ thường: Messenger, Zalo, Instagram. */
 
 const HOUR = 3600_000;
 const DAY = 24 * HOUR;
@@ -101,7 +101,8 @@ export async function sendParts(
   send: {
     file: (file: UploadFile) => Promise<string>;
     text: (text: string, buttons: string[]) => Promise<string>;
-  }
+  },
+  maxText = MAX_TEXT
 ): Promise<void> {
   for (const a of part.attachments) {
     try {
@@ -111,7 +112,7 @@ export async function sendParts(
     }
   }
   // {date} và {time} chèn từ ô soạn
-  const texts = splitText(htmlToPlain(applyVariables(part.html)));
+  const texts = splitText(htmlToPlain(applyVariables(part.html)), maxText);
   for (const [i, text] of texts.entries()) {
     onSent([textMark(text)]);
     onSent([await send.text(text, i === texts.length - 1 ? part.buttons : [])]);
@@ -186,4 +187,45 @@ export function createNickGuard(timing: { nickGap: number; nickPause: number }) 
         }
       }),
   };
+}
+
+/** Nhớ đã xét tới tin nào của từng cuộc trò chuyện, để mỗi tin chỉ xét một lần */
+export function createNewsReader() {
+  const cursors = new Map<string, { at: number; ids: Set<string> }>();
+  function takeNew<T extends { id: string }>(
+    key: string,
+    start: number,
+    list: T[],
+    timeOf: (m: T) => number
+  ): T[] {
+    const cur = cursors.get(key);
+    const from = cur?.at ?? start;
+    const fresh = list.filter(
+      (m) => timeOf(m) > from || (cur && timeOf(m) === from && !cur.ids.has(m.id))
+    );
+    const at = Math.max(from, ...fresh.map(timeOf));
+    const ids = new Set(list.filter((m) => timeOf(m) === at).map((m) => m.id));
+    cursors.set(key, { at, ids: cur?.at === at ? new Set([...cur.ids, ...ids]) : ids });
+    return fresh;
+  }
+  return { takeNew, forget: (key: string) => void cursors.delete(key) };
+}
+
+const FILE_LABELS: Record<string, string> = {
+  image: '[Ảnh]',
+  video: '[Video]',
+  audio: '[Tin thoại]',
+  file: '[Tệp]',
+  sticker: '[Nhãn dán]',
+};
+export const withFileLabel = (text: string, kinds: string[]): string =>
+  [...new Set(kinds.map((k) => FILE_LABELS[k] || ''))].concat(text).filter(Boolean).join(' ');
+
+/** Mã các tin vừa gửi, bỏ mã giả của phần chữ và tệp */
+export async function collectIds(
+  send: (onSent: (ids: MsgId[]) => void) => Promise<void>
+): Promise<string[]> {
+  const ids: MsgId[] = [];
+  await send((next) => ids.push(...next));
+  return ids.map(String).filter((id) => !/^[tf]:/.test(id));
 }

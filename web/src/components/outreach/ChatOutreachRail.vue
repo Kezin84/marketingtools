@@ -13,6 +13,8 @@ const TITLE: Record<OutreachPlatform, string> = {
   messenger: 'Nick cá nhân',
   page: 'Trang',
   zalo: 'Nick Zalo',
+  instagram: 'Nick Instagram',
+  threads: 'Nick Threads',
 };
 const store = useOutreachStore();
 const sections = computed(() =>

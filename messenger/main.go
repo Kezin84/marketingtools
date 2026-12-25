@@ -1,4 +1,4 @@
-// Đọc và gửi tin nhắn Messenger của MỘT nick cá nhân. Worker chạy mỗi nick một tiến trình
+// Đọc và gửi tin nhắn Messenger hoặc Instagram của MỘT nick cá nhân. Worker chạy mỗi nick một tiến trình
 // và nói chuyện qua stdin/stdout, mỗi dòng một JSON. Không mở cổng mạng nào.
 package main
 
@@ -278,6 +278,7 @@ type params struct {
 	Mime    string            `json:"mime"`
 	Message string            `json:"message"`
 	User    string            `json:"user"`
+	Query   string            `json:"query"`
 	Emoji   string            `json:"emoji"`
 	Media   string            `json:"media"`
 	Seen    bool              `json:"seen"`
@@ -309,6 +310,8 @@ func (a *app) handle(ctx context.Context, req *request) (result any, err error) 
 		return a.db.chats(time.Now().UnixMilli())
 	case "messages":
 		return a.db.messages(p.Chat, p.Before, p.BeforeI, min(max(p.Limit, 1), 100))
+	case "search":
+		return a.search(ctx, p.Query)
 	case "open":
 		return a.open(ctx, p.User)
 	case "send":
@@ -355,7 +358,7 @@ func (a *app) doLogin(ctx context.Context, cookies map[string]string) (any, erro
 	if meta := a.meta(); meta != nil {
 		meta.HistorySkipped = false // lần trước chưa có bản sao lưu thì nay vẫn được nhập PIN lại
 	}
-	login, err := a.conn.CreateLogin(ctx, user, connector.FlowIDFacebookCookies)
+	login, err := a.conn.CreateLogin(ctx, user, current.flow)
 	if err != nil {
 		return nil, err
 	}
@@ -600,11 +603,11 @@ func (a *app) remove(ctx context.Context, p *params) error {
 	select {
 	case reason := <-r.done:
 		if reason != "" {
-			return fmt.Errorf("Facebook không thu hồi được tin này: %s", reason)
+			return fmt.Errorf("%s không thu hồi được tin này: %s", current.name, reason)
 		}
 		return nil
 	case <-time.After(recallTimeout):
-		return errors.New("chưa rõ Facebook đã thu hồi chưa, xem lại sau ít phút")
+		return fmt.Errorf("chưa rõ %s đã thu hồi chưa, xem lại sau ít phút", current.name)
 	}
 }
 
@@ -633,7 +636,7 @@ func (a *app) read(ctx context.Context, p *params) error {
 	})
 }
 
-// Chạy tay một lần sau khi cài: máy này mở được dữ liệu và nối được Facebook không
+// Chạy tay một lần sau khi cài: máy này mở được dữ liệu và nối được Facebook, Instagram không
 func check() error {
 	fixDNS()
 	dir, err := os.MkdirTemp("", "fbmsg-check-*")
@@ -646,11 +649,14 @@ func check() error {
 		return fmt.Errorf("không ghi được dữ liệu: %w", err)
 	}
 	_ = s.db.Close()
-	resp, err := (&http.Client{Timeout: 20 * time.Second}).Get("https://www.facebook.com/robots.txt")
-	if err != nil {
-		return fmt.Errorf("không nối được Facebook: %w", err)
+	for _, s := range []service{messengerService, instagramService} {
+		resp, err := (&http.Client{Timeout: 20 * time.Second}).Get(s.home)
+		if err != nil {
+			return fmt.Errorf("không nối được %s: %w", s.name, err)
+		}
+		_ = resp.Body.Close()
 	}
-	return resp.Body.Close()
+	return nil
 }
 
 func main() {
@@ -662,9 +668,12 @@ func main() {
 		fmt.Println("Tin nhan ca nhan: OK, phien ban", protocolVersion)
 		return
 	}
-	conn, err := newMeta()
+	err := pickService(os.Getenv("TELEHUB_PLATFORM"))
 	if err == nil {
-		err = run(conn)
+		var conn bridgev2.NetworkConnector
+		if conn, err = current.setup(); err == nil {
+			err = run(conn)
+		}
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Lỗi:", err)

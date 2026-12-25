@@ -1,5 +1,14 @@
 <script setup lang="ts">
-import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import {
+  computed,
+  inject,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+  type Ref,
+} from 'vue';
 import {
   ArrowDownUp,
   BellOff,
@@ -80,6 +89,8 @@ const toast = useToastStore();
 const plainText = inject(PLAIN_TEXT_EDITOR, false);
 const editorRef = ref<HTMLDivElement | null>(null);
 const rawTextareaRef = ref<HTMLTextAreaElement | null>(null);
+/** Tên nền tảng chỉ gửi được chữ, trang bao ngoài báo vào */
+const textOnly = inject<Ref<string>>('textOnly', ref(''));
 const fileInputRef = ref<HTMLInputElement | null>(null);
 const linkUrlInputRef = ref<HTMLInputElement | null>(null);
 
@@ -731,6 +742,10 @@ function isCaretAtEndOf(el: HTMLElement, range: Range): boolean {
 
 async function uploadList(files: File[]) {
   if (files.length === 0) return;
+  if (textOnly.value) {
+    toast.error(`${textOnly.value} hiện chỉ gửi được chữ`);
+    return;
+  }
 
   const remaining = 10 - props.attachments.length;
   if (remaining <= 0) {
@@ -1060,6 +1075,7 @@ onBeforeUnmount(() => {
           @change="handleFileSelect"
         />
         <button
+          v-if="!textOnly"
           type="button"
           class="flex items-center gap-1.5 rounded-lg bg-sky-500/15 px-2.5 py-1.5 text-xs font-medium text-sky-300 ring-1 ring-sky-500/30 transition hover:bg-sky-500/25 disabled:opacity-50"
           :disabled="uploading || attachments.length >= 10"

@@ -24,8 +24,10 @@ import { useRingtonesStore } from '@/stores/ringtones';
 import { useSchedulesStore } from '@/stores/schedules';
 import { useSeedingStore } from '@/stores/seeding';
 import { useStoriesStore } from '@/stores/stories';
+import { useSocialStore } from '@/stores/social';
 import { useZaloStore } from '@/stores/zalo';
 import { useZaloChatStore } from '@/stores/zaloChat';
+import { SOCIAL_IDS } from '@/utils/socialApi';
 import { initPwaListeners, syncAppBadge } from '@/utils/pwa';
 import { initAudioUnlock } from '@/utils/sound';
 
@@ -50,6 +52,7 @@ const seedingStore = useSeedingStore();
 const storiesStore = useStoriesStore();
 const zaloStore = useZaloStore();
 const zaloChat = useZaloChatStore();
+const socialStores = SOCIAL_IDS.map((id) => ({ id, store: useSocialStore(id) }));
 
 // On mobile (< lg), hide bottom tab bar when inside an active chat conversation
 const hideMobileNav = computed(
@@ -57,6 +60,7 @@ const hideMobileNav = computed(
     (route.path.startsWith('/inbox') && Boolean(inboxStore.activeConversationId)) ||
     (route.path === '/facebook' && Boolean(facebookStore.activeId || messengerStore.active)) ||
     (route.path === '/zalo/chat' && Boolean(zaloChat.active)) ||
+    socialStores.some(({ id, store }) => route.path === `/${id}/chat` && Boolean(store.active)) ||
     (route.path === '/facebook/comments' && facebookComments.viewing && Boolean(facebookComments.activeId))
 );
 
@@ -79,6 +83,7 @@ watch(
       seedingStore.start();
       storiesStore.start();
       zaloChat.start();
+      for (const { store } of socialStores) store.start();
       aiReply.start();
     } else {
       accountsStore.stop();
@@ -98,6 +103,7 @@ watch(
       aiReply.stop();
       zaloChat.stop();
       zaloStore.stop();
+      for (const { store } of socialStores) store.stop();
     }
   },
   { immediate: true }
@@ -123,7 +129,7 @@ onMounted(() => {
   // Handle Service Worker notification click deep-linking
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.addEventListener('message', (ev) => {
-      if (ev.data?.type === 'OPEN_URL' && /^\/(facebook(\/(comments|messages|posts|stories))?|zalo\/chat)\?/.test(String(ev.data.url))) {
+      if (ev.data?.type === 'OPEN_URL' && /^\/(facebook(\/(comments|messages|posts|stories))?|(zalo|instagram|threads)\/chat)\?/.test(String(ev.data.url))) {
         void router.push(ev.data.url);
         return;
       }

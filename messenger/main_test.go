@@ -44,6 +44,7 @@ var (
 	_ bridgev2.ReadReceiptHandlingNetworkAPI = (*fakeClient)(nil)
 	_ bridgev2.RedactionHandlingNetworkAPI   = (*fakeClient)(nil)
 	_ bridgev2.IdentifierResolvingNetworkAPI = (*fakeClient)(nil)
+	_ bridgev2.UserSearchingNetworkAPI       = (*fakeClient)(nil)
 )
 
 func (f *fakeFB) Init(*bridgev2.Bridge)       {}
@@ -109,6 +110,21 @@ func (c *fakeClient) ResolveIdentifier(ctx context.Context, user string, _ bool)
 	ghost, err := c.login.Bridge.GetGhostByID(ctx, networkid.UserID(user))
 	return &bridgev2.ResolveIdentifierResponse{UserID: networkid.UserID(user), Ghost: ghost,
 		Chat: &bridgev2.CreateChatResponse{PortalKey: networkid.PortalKey{ID: networkid.PortalID(user), Receiver: "100"}}}, err
+}
+func (c *fakeClient) SearchUsers(ctx context.Context, query string) ([]*bridgev2.ResolveIdentifierResponse, error) {
+	var out []*bridgev2.ResolveIdentifierResponse
+	for user, name := range map[networkid.UserID]string{"100": "toi.shop", "300": "minh.shop"} {
+		if !strings.Contains(name, query) {
+			continue
+		}
+		ghost, err := c.login.Bridge.GetGhostByID(ctx, user)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, &bridgev2.ResolveIdentifierResponse{UserID: user, Ghost: ghost,
+			UserInfo: &bridgev2.UserInfo{Name: ptr("Minh"), Identifiers: []string{"instagram:" + name}}})
+	}
+	return out, nil
 }
 func (c *fakeClient) GetUserInfo(_ context.Context, g *bridgev2.Ghost) (*bridgev2.UserInfo, error) {
 	name := map[networkid.UserID]string{"100": "Tôi", "200": "Lan", "300": "Minh"}[g.ID]
@@ -339,6 +355,11 @@ func TestInbox(t *testing.T) {
 		_, err = open(bad)
 		must(err != nil && fb.opened == 0, "không mở với UID sai hoặc chính mình", bad)
 	}
+	found, err := a.search(ctx, " @shop ")
+	people, _ := found.([]person)
+	must(err == nil && len(people) == 1 && people[0].ID == "300" && people[0].Username == "minh.shop" && people[0].Name == "Minh", "tìm người theo tên, bỏ chính mình", people, err)
+	_, err = a.search(ctx, " @ ")
+	must(err != nil, "tên trống thì không tìm")
 	old, err := open("200")
 	must(err == nil && old["chat"] == c.ID && old["name"] == "Lan", "người đã nhắn thì về đúng phòng cũ", old, err)
 	fresh, err := open("300")
@@ -354,6 +375,28 @@ func TestInbox(t *testing.T) {
 	_, err = open("400")
 	must(err != nil, "không mở được thì báo lỗi")
 	fb.fail = nil
+}
+
+func TestServices(t *testing.T) {
+	defer func() { current = messengerService }()
+	for platform, name := range map[string]string{"": "Facebook", "messenger": "Facebook", "instagram": "Instagram"} {
+		if err := pickService(platform); err != nil || current.name != name {
+			t.Fatal(platform, current.name, err)
+		}
+		conn, err := current.setup()
+		if err != nil {
+			t.Fatal(platform, err)
+		}
+		if _, ok := conn.(bridgev2.DirectMediableNetwork); !ok {
+			t.Fatal("thiếu phần tải ảnh", platform)
+		}
+		if _, err = conn.CreateLogin(context.Background(), nil, current.flow); err != nil {
+			t.Fatal("cách đăng nhập không còn", platform, err)
+		}
+	}
+	if pickService("threads") == nil {
+		t.Fatal("nền tảng lạ phải báo lỗi")
+	}
 }
 
 func TestSameMillisecond(t *testing.T) {

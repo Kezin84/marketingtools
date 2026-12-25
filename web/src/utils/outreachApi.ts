@@ -1,13 +1,16 @@
 import { expandSpin } from '@/utils/spintax';
 import type { MediaAttachment } from '@/types';
 import { callWorker } from '@/utils/facebookApi';
+import { SOCIALS, type SocialId } from '@/utils/socialApi';
 
-/** Chào khách hàng loạt trên Zalo, nick Facebook (messenger) và Trang (page). */
-export type OutreachPlatform = 'zalo' | 'messenger' | 'page';
-export type OutreachGroup = 'facebook' | 'zalo';
+/** Chào khách hàng loạt trên Zalo, nick Facebook (messenger), Trang (page), Instagram và Threads. */
+export type OutreachPlatform = 'zalo' | 'messenger' | 'page' | SocialId;
+export type OutreachGroup = 'facebook' | 'zalo' | SocialId;
 export const OUTREACH_PLATFORMS: Record<OutreachGroup, OutreachPlatform[]> = {
   facebook: ['messenger', 'page'],
   zalo: ['zalo'],
+  instagram: ['instagram'],
+  threads: ['threads'],
 };
 
 export type RecipientState = 'waiting' | 'sending' | 'sent' | 'skipped' | 'failed';
@@ -139,12 +142,28 @@ function takeFacebook(cell: string): { found: string[]; rest: string } {
   const found = words.filter((w) => FB_WORD.test(w));
   return { found, rest: words.filter((w) => !FB_WORD.test(w)).join(' ') };
 }
+/** Dòng nào không có link hay dấu @ thì chữ đầu tiên là tên người dùng, phần sau là tên khách */
+function takeSocial(site: string) {
+  const link = new RegExp(
+    // Link Threads cũ còn dùng đuôi .net
+    `(?:https?:\\/\\/)?(?:[a-z-]+\\.)*${site.replace('.com', '\\.(?:com|net)')}\\/[^\\s,;|"']+`,
+    'i'
+  );
+  return (cell: string, i: number): { found: string[]; rest: string } => {
+    const hit = cell.match(link)?.[0] || cell.match(/@[a-z0-9._]{1,30}/i)?.[0];
+    if (hit) return { found: [hit], rest: cell.replace(hit, ' ') };
+    const word = cell.trim();
+    return i === 0 && /^[a-z0-9._]{1,30}$/i.test(word)
+      ? { found: [word], rest: '' }
+      : { found: [], rest: cell };
+  };
+}
 const keyOf = (platform: OutreachPlatform, to: string): string =>
   platform === 'zalo'
     ? to.replace(/\D/g, '').replace(/^(0084|840|84|0)/, '')
     : to
         .toLowerCase()
-        .replace(/^@|^(https?:\/\/)?[^/]*\/(t\/|profile\.php\?id=)?/g, '')
+        .replace(/^@|^(https?:\/\/)?[^/]*\/(t\/|@|profile\.php\?id=)?/g, '')
         .replace(/[/?&#].*$/, '');
 
 /** Mỗi dòng một người, có kèm tên cũng được. bad = dòng không thấy người nhận nào. */
@@ -155,7 +174,12 @@ export function readPeople(
   const people = new Map<string, PastedPerson>();
   const bad: string[] = [];
   let repeated = 0;
-  const take = platform === 'zalo' ? takeZalo : takeFacebook;
+  const take =
+    platform === 'zalo'
+      ? takeZalo
+      : platform === 'messenger' || platform === 'page'
+        ? takeFacebook
+        : takeSocial(SOCIALS[platform].site);
   text.split(/\r?\n/).forEach((raw, i) => {
     const line = raw.replace(/"/g, '').trim();
     if (!line) return;

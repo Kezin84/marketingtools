@@ -45,9 +45,11 @@ import { useOrdersStore } from '@/stores/orders';
 import { usePlaybooksStore } from '@/stores/playbooks';
 import { useSeedingStore } from '@/stores/seeding';
 import { useStoriesStore } from '@/stores/stories';
+import { useSocialStore } from '@/stores/social';
 import { useZaloStore } from '@/stores/zalo';
 import { useZaloChatStore } from '@/stores/zaloChat';
-import { isFacebookPath, isZaloPath } from '@/utils/platform';
+import { isFacebookPath, isZaloPath, socialOf } from '@/utils/platform';
+import { SOCIALS } from '@/utils/socialApi';
 
 const route = useRoute();
 const router = useRouter();
@@ -256,15 +258,45 @@ const zaloSections = computed<NavSection[]>(() => [
   },
 ]);
 
+/** Các nền tảng đăng nhập bằng cookie có cùng bộ trang */
+const socialSections = computed<NavSection[]>(() => {
+  const id = socialOf(route.path);
+  if (!id) return [];
+  const store = useSocialStore(id);
+  const item = (
+    page: string,
+    label: string,
+    icon: NavSection['items'][number]['icon'],
+    badge = 0,
+    badgeTone: 'alert' | 'muted' = 'muted'
+  ) => ({ to: `/${id}${page}`, label, icon, badge: badge || null, badgeTone });
+  return [
+    {
+      id,
+      title: SOCIALS[id].name,
+      items: [
+        item('/chat', 'Tin nhắn', Inbox, store.unreadCount, 'alert'),
+        item('/outreach', 'Chào khách', Send),
+        item('/auto-reply', 'Tự động trả lời', MessageSquareHeart),
+        item('/ai', 'Phản hồi AI', Bot, aiReply.draftCount(id), 'alert'),
+        item('/ai-settings', 'Cài đặt AI', SlidersHorizontal),
+        item('', `Nick ${SOCIALS[id].name}`, UserRound, store.accounts.length),
+      ],
+    },
+  ];
+});
+
 const navSections = computed<NavSection[]>(() => {
   if (isFacebookPath(route.path)) return facebookSections.value;
+  if (socialOf(route.path)) return socialSections.value;
   return isZaloPath(route.path) ? zaloSections.value : telegramSections.value;
 });
 
 function isActive(to: string): boolean {
   if (route.path === to) return true;
   // Có dấu / để /zalo/ai không sáng theo /zalo/ai-settings
-  return to !== '/facebook' && to !== '/zalo' && route.path.startsWith(`${to}/`);
+  const home = to === '/facebook' || to === '/zalo' || to === `/${socialOf(to)}`;
+  return !home && route.path.startsWith(`${to}/`);
 }
 
 const telegramSections = computed<NavSection[]>(() => [

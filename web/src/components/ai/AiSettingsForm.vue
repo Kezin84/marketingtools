@@ -78,7 +78,7 @@ Ship 30k toàn quốc, đơn từ 500k miễn ship, giao 2-4 ngày
   <div v-else class="grid grid-cols-1 items-start gap-5 lg:grid-cols-[1fr_340px]">
     <form class="space-y-5" @submit.prevent="save">
       <p class="rounded-xl border border-sky-500/25 bg-sky-500/10 px-3.5 py-2.5 text-xs text-sky-200">
-        Mục này dùng chung cho cả Telegram, Facebook và Zalo để sửa giá một chỗ là đủ. Nick nào bán khác
+        Mục này dùng chung cho mọi nền tảng để sửa giá một chỗ là đủ. Nick nào bán khác
         thì ghi ở lời dặn riêng trong mục Bật tắt, hoặc thêm kịch bản riêng cho nick đó.
       </p>
       <section :class="card">

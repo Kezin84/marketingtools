@@ -25,14 +25,12 @@ import {
 import AppleEmoji from '@/components/common/AppleEmoji.vue';
 import ChatAutoBar from '@/components/common/ChatAutoBar.vue';
 import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
-import MessengerNickAvatar from '@/components/facebook/MessengerNickAvatar.vue';
 import FacebookEmojiButton from '@/components/facebook/FacebookEmojiButton.vue';
 import ZaloShareDialog from '@/components/zalo/ZaloShareDialog.vue';
 import { buildUploadedMediaUrl } from '@/config/firebase';
 import { useAuthStore } from '@/stores/auth';
 import { useConfirmStore } from '@/stores/confirm';
 import { useToastStore } from '@/stores/toast';
-import { useZaloStore } from '@/stores/zalo';
 import { useArrivals, useChatScroll } from '@/utils/chatMotion';
 import { useChatPlatform, type ChatPlatformId } from '@/utils/chatPlatform';
 import { renderFacebookText } from '@/utils/facebookText';
@@ -61,7 +59,6 @@ const isZalo = props.platform === 'zalo';
 const platform = useChatPlatform(props.platform);
 const messenger = platform.store;
 const authStore = useAuthStore();
-const zalo = useZaloStore();
 const toast = useToastStore();
 const confirm = useConfirmStore();
 const inputRef = ref<HTMLTextAreaElement | null>(null);
@@ -175,16 +172,21 @@ function insertEmoji(emoji: string): void {
     el?.setSelectionRange(start + emoji.length, start + emoji.length);
   });
 }
+function stage(files: File[]): void {
+  if (files.length === 0) return;
+  if (platform.accept === null) toast.error(`${platform.name} hiện chỉ gửi được chữ`);
+  else void messenger.stageFiles(files);
+}
 function pickFiles(e: Event): void {
   const el = e.target as HTMLInputElement;
-  void messenger.stageFiles(Array.from(el.files || []));
+  stage(Array.from(el.files || []));
   el.value = '';
 }
 function onPaste(e: ClipboardEvent): void {
   const files = Array.from(e.clipboardData?.files || []);
   if (files.length === 0) return;
   e.preventDefault();
-  void messenger.stageFiles(files);
+  stage(files);
 }
 /** Tin lỗi: đưa chữ về ô nhập để người dùng tự bấm gửi lại */
 function retry(m: MessengerMessage): void {
@@ -336,7 +338,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
         class="h-full overflow-x-hidden overflow-y-auto bg-[#0b121c] px-3 py-3 lg:px-5 lg:py-4"
         @scroll="onScroll"
         @dragover.prevent
-        @drop.prevent="messenger.stageFiles(Array.from($event.dataTransfer?.files || []))"
+        @drop.prevent="stage(Array.from($event.dataTransfer?.files || []))"
       >
         <div ref="content" class="space-y-2.5">
           <p v-if="messenger.messagesError" class="rounded-xl bg-rose-500/10 p-3 text-xs text-rose-200">
@@ -382,15 +384,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
               @contextmenu="openMenu($event, e.m)"
             >
               <span v-if="!e.showAvatar" class="w-8 shrink-0" />
-              <template v-else-if="e.m.mine">
-                <FacebookAvatar
-                  v-if="isZalo"
-                  :src="zalo.accounts.find((a) => a.id === row?.account)?.avatarUrl"
-                  :name="row.accountName"
-                  size="sm"
-                />
-                <MessengerNickAvatar v-else :id="row.account" size="sm" />
-              </template>
+              <FacebookAvatar
+                v-else-if="e.m.mine"
+                :src="platform.nickAvatar(row.account)"
+                :name="row.accountName"
+                size="sm"
+              />
               <FacebookAvatar
                 v-else
                 :src="row.dm ? platform.mediaUrl(row.account, row.avatar) : e.m.senderAvatar"
@@ -619,8 +618,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
         <div
           class="flex min-w-0 flex-1 items-end gap-0.5 rounded-[22px] border border-slate-700/75 bg-[#131d2b] px-1.5 py-1 transition focus-within:border-sky-500/75"
         >
-          <input ref="fileRef" type="file" multiple class="hidden" @change="pickFiles" />
+          <input ref="fileRef" type="file" multiple :accept="platform.accept || undefined" class="hidden" @change="pickFiles" />
           <button
+            v-if="platform.accept !== null"
             type="button"
             :disabled="messenger.uploading"
             class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-800/90 hover:text-sky-400"
@@ -638,6 +638,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
             rows="1"
             placeholder="Nhắn tin..."
             aria-label="Nhắn tin"
+            :class="platform.accept === null && 'pl-2'"
             class="max-h-40 min-h-9 min-w-0 flex-1 resize-none bg-transparent py-1.5 text-base leading-6 text-slate-100 outline-none placeholder:text-slate-500 lg:text-sm lg:leading-6"
             @keydown="onKeydown"
             @paste="onPaste"

@@ -1465,11 +1465,8 @@ async function openDirectTargetInInbox() {
 
           <div class="mt-0.5 flex flex-wrap items-center gap-1">
             <span
-              class="inline-flex max-w-28 items-center gap-1 truncate rounded px-1.5 py-0.5 text-[10px] font-semibold"
-              :style="{
-                backgroundColor: `${conv.accountColor || '#0ea5e9'}24`,
-                color: conv.accountColor || '#38bdf8',
-              }"
+              class="max-w-40 truncate text-[11px] font-medium"
+              :style="{ color: conv.accountColor || '#38bdf8' }"
             >
               {{ accountsStore.getAccountById(conv.accountId)?.nick || conv.accountNick }}
             </span>

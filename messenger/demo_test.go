@@ -22,6 +22,9 @@ import (
 // Biên dịch bằng "go test -c" rồi chạy không kèm tham số thì thành bản giả lập cho worker và web dùng thử.
 func TestMain(m *testing.M) {
 	if len(os.Args) == 1 {
+		if err := pickService(os.Getenv("TELEHUB_PLATFORM")); err != nil {
+			panic(err)
+		}
 		if err := run(&fakeFB{}); err != nil {
 			fmt.Fprintln(os.Stderr, "Lỗi:", err)
 			os.Exit(1)
@@ -31,7 +34,7 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// PIN đúng là 246810. Cookie xs=het-han thì báo hết phiên.
+// PIN đúng là 246810. Cookie xs=het-han (Instagram: sessionid=het-han) thì báo hết phiên.
 type fakeLogin struct {
 	fb   *fakeFB
 	user *bridgev2.User
@@ -42,18 +45,24 @@ type fakeLogin struct {
 func (l *fakeLogin) Start(context.Context) (*bridgev2.LoginStep, error) { return nil, nil }
 func (l *fakeLogin) Cancel()                                            {}
 func (l *fakeLogin) SubmitCookies(ctx context.Context, c map[string]string) (*bridgev2.LoginStep, error) {
-	if c["xs"] == "het-han" {
+	if c["xs"] == "het-han" || c["sessionid"] == "het-han" {
 		return nil, loginerrors.TokenInvalidated
 	}
 	ul, err := l.user.NewLogin(ctx, &database.UserLogin{ID: "100", Metadata: &metaid.UserLoginMetadata{}}, nil)
 	if err != nil {
 		return nil, err
 	}
+	if current.name == instagramService.name {
+		ul.RemoteProfile.Name, ul.RemoteProfile.Username, ul.RemoteProfile.Avatar = "Shop Thử", "shop.thu", directURI+"YW5o"
+	}
 	l.done = &bridgev2.LoginStep{Type: bridgev2.LoginStepTypeComplete, CompleteParams: &bridgev2.LoginCompleteParams{UserLoginID: ul.ID, UserLogin: ul}}
 	go func() {
 		ul.Client.Connect(context.Background())
 		demoTalk(ul)
 	}()
+	if current.name == instagramService.name { // Instagram không có mã PIN
+		return l.done, nil
+	}
 	return &bridgev2.LoginStep{Type: bridgev2.LoginStepTypeUserInput, StepID: "fi.mau.meta.history_restore"}, nil
 }
 

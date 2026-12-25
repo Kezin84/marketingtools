@@ -3,7 +3,7 @@ import { computed, ref } from 'vue';
 import { Check, ChevronDown, Layers } from 'lucide-vue-next';
 import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
 
-/** Ô chọn nick Zalo trên điện thoại, mục đầu là Mẫu chung. */
+/** Ô chọn nick trên điện thoại, mục đầu là Mẫu chung. */
 const props = defineProps<{
   nicks: Array<{ id: string; name: string; avatar: string }>;
   status: Record<string, { label: string; active: boolean }>;
@@ -49,7 +49,7 @@ function pick(id: string): void {
       <div class="fixed inset-0 z-30" @click="open = false" />
       <div
         role="listbox"
-        aria-label="Chọn nick Zalo"
+        aria-label="Chọn nick"
         class="absolute inset-x-0 top-full z-40 mt-1.5 max-h-[60dvh] overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 p-1.5 shadow-2xl"
       >
         <button

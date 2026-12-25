@@ -46,8 +46,9 @@ import { useSchedulesStore } from '@/stores/schedules';
 import { useSeedingStore } from '@/stores/seeding';
 import { useStoriesStore } from '@/stores/stories';
 import { useAiReplyStore } from '@/stores/aiReply';
+import { useSocialStore } from '@/stores/social';
 import { useZaloChatStore } from '@/stores/zaloChat';
-import { isFacebookPath, isZaloPath } from '@/utils/platform';
+import { isFacebookPath, isZaloPath, socialOf } from '@/utils/platform';
 
 const route = useRoute();
 const router = useRouter();
@@ -102,6 +103,26 @@ const zaloNavItems = computed(() => [
   { to: '/zalo/ai', label: 'AI', icon: Bot, badge: aiReply.draftCount('zalo') },
   { to: '/zalo', label: 'Nick', icon: UserRound, badge: 0 },
 ]);
+
+/** Các nền tảng đăng nhập bằng cookie có cùng bộ trang */
+const socialNavItems = computed(() => {
+  const id = socialOf(route.path);
+  if (!id) return [];
+  return [
+    { to: `/${id}/chat`, label: 'Tin nhắn', icon: Inbox, badge: useSocialStore(id).unreadCount },
+    { to: `/${id}/outreach`, label: 'Chào', icon: Send, badge: 0 },
+    { to: `/${id}/auto-reply`, label: 'Tự rep', icon: MessageSquareHeart, badge: 0 },
+    { to: `/${id}/ai`, label: 'AI', icon: Bot, badge: aiReply.draftCount(id) },
+    { to: `/${id}`, label: 'Nick', icon: UserRound, badge: 0 },
+  ];
+});
+const cookieNav = computed(() =>
+  onZalo.value
+    ? { items: zaloNavItems.value, grid: 'grid-cols-8', on: 'text-cyan-300' }
+    : socialNavItems.value.length
+      ? { items: socialNavItems.value, grid: 'grid-cols-5', on: 'text-pink-300' }
+      : null
+);
 
 type SwitcherContext = 'inbox' | 'outreach' | 'composer' | 'scheduler' | 'other';
 
@@ -459,13 +480,13 @@ function getRowBadge(accountId: string): { value: number; colorClass: string } |
     <div class="px-2 pt-1.5">
       <PlatformTabs />
     </div>
-    <div v-if="onZalo" class="grid h-15 grid-cols-8 items-center px-1">
+    <div v-if="cookieNav" class="grid h-15 items-center px-1" :class="cookieNav.grid">
       <RouterLink
-        v-for="item in zaloNavItems"
+        v-for="item in cookieNav.items"
         :key="item.to"
         :to="item.to"
         class="flex h-full min-w-0 flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-medium transition-colors"
-        :class="route.path === item.to ? 'text-cyan-300' : 'text-slate-400 active:bg-slate-800/60'"
+        :class="route.path === item.to ? cookieNav.on : 'text-slate-400 active:bg-slate-800/60'"
       >
         <span class="relative">
           <component :is="item.icon" class="h-4.5 w-4.5" />

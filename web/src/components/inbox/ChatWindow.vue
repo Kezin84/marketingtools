@@ -3369,8 +3369,8 @@ async function deleteOrLeaveActiveChat() {
             </div>
           </div>
 
-          <!-- Retry / Dismiss Bar for Failed Optimistic Messages -->
-          <div v-if="entry.isFailed" class="flex items-center justify-end gap-1.5 pr-1 text-[11px]">
+          <!-- Retry / Dismiss Bar for Failed Optimistic Messages (right padding = avatar 32px + row gap, so it ends at the bubble edge) -->
+          <div v-if="entry.isFailed" class="flex items-center justify-end gap-1.5 pr-[38px] text-[11px] lg:pr-10">
             <span class="text-rose-400">Gửi thất bại</span>
             <button
               type="button"
@@ -3392,7 +3392,7 @@ async function deleteOrLeaveActiveChat() {
           <!-- Seen-by bar with Reader Avatars right below the latest outgoing message (Main / Bên ngoài only) -->
           <div
             v-if="isMainChat && entry.primaryMsg.isOutgoing && latestOutgoingMsg && entry.messages.some((m) => m.id === latestOutgoingMsg?.id)"
-            class="flex justify-end pr-1"
+            class="flex justify-end pr-[38px] lg:pr-10"
           >
             <button
               v-if="isOutgoingMsgRead(entry.lastMsg)"

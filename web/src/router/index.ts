@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router';
 import { useAuthStore } from '@/stores/auth';
 import { rememberPlatformPath } from '@/utils/platform';
+import { SOCIAL_IDS } from '@/utils/socialApi';
 
 const router = createRouter({
   history: createWebHistory(),
@@ -125,21 +126,47 @@ const router = createRouter({
       name: 'zalo',
       component: () => import('@/views/ZaloView.vue'),
     },
-    // Một trang chung, ba đường dẫn để menu vẫn đứng ở nền tảng đang xem
-    ...['/ai-reply', '/facebook/ai', '/zalo/ai'].map((path) => ({
+    // Một trang chung, mỗi nền tảng một đường dẫn để menu vẫn đứng ở nền tảng đang xem
+    ...['/ai-reply', '/facebook/ai', '/zalo/ai', ...SOCIAL_IDS.map((id) => `/${id}/ai`)].map((path) => ({
       path,
       component: () => import('@/views/AiReplyView.vue'),
     })),
-    ...['/ai-settings', '/facebook/ai-settings', '/zalo/ai-settings'].map((path) => ({
+    ...[
+      '/ai-settings',
+      '/facebook/ai-settings',
+      '/zalo/ai-settings',
+      ...SOCIAL_IDS.map((id) => `/${id}/ai-settings`),
+    ].map((path) => ({
       path,
       component: () => import('@/views/AiSettingsView.vue'),
     })),
-    ...(['facebook', 'zalo'] as const).map((group) => ({
+    ...(['facebook', 'zalo', ...SOCIAL_IDS] as const).map((group) => ({
       path: `/${group}/outreach`,
       name: `${group}-outreach`,
       component: () => import('@/views/ChatOutreachView.vue'),
       props: { group },
     })),
+    // Khóa theo nền tảng để đổi tab thì trang được tạo lại
+    ...SOCIAL_IDS.flatMap((platform) => [
+      {
+        path: `/${platform}`,
+        name: platform,
+        component: () => import('@/views/SocialNicksView.vue'),
+        props: { platform, key: platform },
+      },
+      {
+        path: `/${platform}/chat`,
+        name: `${platform}-chat`,
+        component: () => import('@/views/SocialChatView.vue'),
+        props: { platform, key: platform },
+      },
+      {
+        path: `/${platform}/auto-reply`,
+        name: `${platform}-auto-reply`,
+        component: () => import('@/views/SocialAutoReplyView.vue'),
+        props: { platform, key: platform },
+      },
+    ]),
     {
       path: '/zalo/auto-reply',
       name: 'zalo-auto-reply',

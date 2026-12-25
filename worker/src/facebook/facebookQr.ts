@@ -235,8 +235,11 @@ async function finish(job: QrJob, redirect: string): Promise<void> {
     const page = new URL(last || LOGIN_URL).pathname;
     console.warn(`[facebook] QR đã đồng ý nhưng chưa có phiên: trang ${page}, cookie ${names}`);
     throw new Error(
-      isCheckpointUrl(last)
-        ? 'Facebook đòi xác minh thêm cho lần đăng nhập này. Mở app Facebook xem thông báo đăng nhập, xác nhận là bạn rồi lấy mã mới.'
+      // Trang này bắt làm captcha, phải do người thật làm trên trình duyệt
+      page.startsWith('/two_step_verification/authentication')
+        ? 'Điện thoại đã đồng ý, nhưng Facebook bắt làm thêm captcha mà ở đây không làm được. Quét lại cũng vậy, hãy đăng nhập nick này bằng Cookie.'
+        : isCheckpointUrl(last)
+        ? `Điện thoại đã đồng ý, nhưng Facebook đòi xác minh thêm (trang ${page}). Hãy đăng nhập nick này bằng Cookie.`
         : `Điện thoại đã đồng ý nhưng Facebook chưa cho vào (trang ${page}). Lấy mã mới thử lại hoặc dùng Cookie.`
     );
   }

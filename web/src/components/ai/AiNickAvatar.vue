@@ -2,17 +2,15 @@
 import { computed } from 'vue';
 import TelegramAvatar from '@/components/common/TelegramAvatar.vue';
 import AccountPicture from '@/components/facebook/FacebookAvatar.vue';
-import MessengerNickAvatar from '@/components/facebook/MessengerNickAvatar.vue';
 import { useAccountsStore } from '@/stores/accounts';
-import { useZaloStore } from '@/stores/zalo';
 import type { AiPlatform } from '@/utils/aiApi';
+import { useChatPlatform } from '@/utils/chatPlatform';
 import { facebookPagePicture } from '@/utils/facebookApi';
 
 /** Ảnh đại diện của một nick, nền tảng nào cũng được. */
 const props = defineProps<{ platform: AiPlatform; id: string; name: string }>();
 
 const accounts = useAccountsStore();
-const zalo = useZaloStore();
 const telegram = computed(() => accounts.getAccountById(props.id));
 </script>
 
@@ -26,14 +24,9 @@ const telegram = computed(() => accounts.getAccountById(props.id));
     :fallback-color="telegram?.color"
     size="sm"
   />
-  <MessengerNickAvatar v-else-if="platform === 'messenger'" :id="id" size="sm" />
   <AccountPicture
     v-else
-    :src="
-      platform === 'page'
-        ? facebookPagePicture(id)
-        : zalo.accounts.find((a) => a.id === id)?.avatarUrl
-    "
+    :src="platform === 'page' ? facebookPagePicture(id) : useChatPlatform(platform).nickAvatar(id)"
     :name="name"
     size="sm"
   />

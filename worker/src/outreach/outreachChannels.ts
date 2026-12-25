@@ -17,6 +17,10 @@ import {
   type InboxMessage,
 } from '../facebook/personalInbox';
 import { openPage } from '../facebook/personalWeb';
+import type { CookieNicks } from '../inbox/cookieNicks';
+import type { NickInbox } from '../inbox/nickInbox';
+import { instagramNicks } from '../instagram/instagram';
+import { threadsNicks } from '../threads/threads';
 import { wait } from '../autoReply/plainSend';
 import { listZaloAccounts } from '../zalo/zaloAccounts';
 import { openZaloChat, requireLive, sendZalo, typeZalo, zaloContacts } from '../zalo/zaloChat';
@@ -25,7 +29,7 @@ import { threadsOf } from '../zalo/zaloThreads';
 
 /** Mỗi nền tảng tìm người và gửi tin một kiểu, phần chạy chiến dịch chỉ cần biết giao diện này. */
 
-export type OutreachPlatform = 'zalo' | 'messenger' | 'page';
+export type OutreachPlatform = 'zalo' | 'messenger' | 'page' | 'instagram' | 'threads';
 
 /** Lỗi do chính người nhận này, nick vẫn gửi cho người khác bình thường */
 export class PersonError extends Error {}
@@ -170,7 +174,8 @@ export function toFacebookPerson(input: string): string {
     if (parts[0] === 't') parts.shift();
     if (parts[0] === 'profile.php') name = url.searchParams.get('id') || '';
     else if (parts[0] === 'people') name = parts[2] || '';
-    else if (FB_NOT_PERSON.test(parts[0] || '')) throw new Error('Đây không phải link trang cá nhân');
+    else if (FB_NOT_PERSON.test(parts[0] || ''))
+      throw new Error('Đây không phải link trang cá nhân');
     else name = parts[0] || '';
   }
   if (FB_UID.test(name)) return name;
@@ -188,16 +193,22 @@ export function uidInProfile(html: string): string {
   );
 }
 
-async function waitForMessenger(account: string, chat: string, sent: InboxMessage): Promise<void> {
+async function waitForInbox(
+  inbox: Pick<NickInbox, 'inboxMessages'>,
+  service: string,
+  account: string,
+  chat: string,
+  sent: InboxMessage
+): Promise<void> {
   const until = Date.now() + channelTiming.messengerWait;
   let m: InboxMessage | undefined = sent;
   while (m?.status === 'sending' && Date.now() < until) {
     await wait(channelTiming.messengerPoll);
-    const list = await inboxMessages(account, chat, 0, '').catch(() => null);
+    const list = await inbox.inboxMessages(account, chat, 0, '').catch(() => null);
     if (list) m = (list as InboxMessage[]).find((x) => x.id === sent.id) || m;
   }
-  if (m?.status === 'failed') throw new Error(m.error || 'Facebook không nhận tin');
-  if (m?.status === 'sending') throw new UnsureError('Facebook chưa báo đã nhận tin này');
+  if (m?.status === 'failed') throw new Error(m.error || `${service} không nhận tin`);
+  if (m?.status === 'sending') throw new UnsureError(`${service} chưa báo đã nhận tin này`);
 }
 
 const messenger: OutreachChannel = {
@@ -218,7 +229,8 @@ const messenger: OutreachChannel = {
     if (to.startsWith('@')) {
       const { html } = await openPage(account, `https://www.facebook.com/${to.slice(1)}`);
       uid = uidInProfile(html);
-      if (!uid) throw new PersonError('Không mở được trang cá nhân này, có thể đã khóa hoặc sai link');
+      if (!uid)
+        throw new PersonError('Không mở được trang cá nhân này, có thể đã khóa hoặc sai link');
     }
     if (uid === getPersonalRecord(account)?.uid) throw new PersonError('Đây là chính nick này');
     const { chat, name } = await inboxOpen(account, uid);
@@ -232,7 +244,7 @@ const messenger: OutreachChannel = {
     } catch (err) {
       throw new UnsureError((err as Error).message);
     }
-    await waitForMessenger(account, chat, sent);
+    await waitForInbox({ inboxMessages }, 'Facebook', account, chat, sent);
   },
   url: (account) => `/facebook/outreach?acc=${encodeURIComponent(account)}`,
 };
@@ -297,7 +309,92 @@ const page: OutreachChannel = {
   url: (account) => `/facebook/outreach?acc=${encodeURIComponent(account)}`,
 };
 
-const channels: Record<OutreachPlatform, OutreachChannel> = { zalo, messenger, page };
+// ---- Nick Instagram và Threads ----
+const SOCIAL_NAME = /^[a-z0-9._]{1,30}$/;
+/** Đường dẫn không phải trang cá nhân */
+const NOT_PERSON =
+  /^(p|reel|reels|stories|explore|direct|accounts|tv|about|legal|developer|share|web|api|search|login|messages)$/;
+
+/** Link trang cá nhân hoặc tên người dùng đều quy về "@tên" */
+export function toSocialPerson(input: string, service: string, host: RegExp): string {
+  let name = input.trim();
+  if (/[/:]/.test(name)) {
+    let url: URL | null = null;
+    try {
+      url = new URL(/^https?:\/\//i.test(name) ? name : `https://${name}`);
+    } catch {
+      /* báo lỗi ở dưới */
+    }
+    if (!url || !host.test(url.hostname)) {
+      throw new Error(`Link hoặc tên người dùng ${service} chưa đúng`);
+    }
+    name = url.pathname.split('/').filter(Boolean)[0] || '';
+  }
+  name = name.replace(/^@/, '').toLowerCase();
+  if (NOT_PERSON.test(name)) throw new Error('Đây không phải link trang cá nhân');
+  if (!SOCIAL_NAME.test(name)) throw new Error(`Link hoặc tên người dùng ${service} chưa đúng`);
+  return `@${name}`;
+}
+
+const socialChannel = (nicks: CookieNicks, host: RegExp): OutreachChannel => {
+  const { inbox, name: service } = nicks;
+  return {
+    // Người lạ nhận tin ở mục tin nhắn chờ, nick gửi nhiều bị khóa khá nhanh
+    minGapSec: 60,
+    dayMax: 40,
+    nicks: () =>
+      nicks.records().map((r) => ({
+        id: r.id,
+        name: r.note || r.name || service,
+        offline: inbox.inboxReady(r.id) ? '' : 'Tin nhắn của nick này chưa kết nối',
+      })),
+    normalize: (input) => toSocialPerson(input, service, host),
+    isBound: () => false,
+    async find(account, to) {
+      const username = to.slice(1);
+      if (username === nicks.get(account)?.username) {
+        throw new PersonError('Đây là chính nick này');
+      }
+      try {
+        const person = (await inbox.inboxSearch(account, username)).find(
+          (p) => p.username.toLowerCase() === username
+        );
+        if (!person) throw new PersonError(`Không tìm thấy người này trên ${service}`);
+        const { chat, name } = await inbox.inboxOpen(account, person.id);
+        const list = (await inbox.inboxMessages(account, chat, 0, '')) as InboxMessage[];
+        return {
+          chat,
+          name: person.name || name,
+          known: list.some((m) => m.kind !== 'notice' && m.status !== 'failed'),
+        };
+      } catch (err) {
+        const message = (err as Error).message;
+        throw /^Người này không nhận tin nhắn/.test(message) ? new PersonError(message) : err;
+      }
+    },
+    async send(account, chat, text, file) {
+      let sent: InboxMessage;
+      try {
+        sent = (await inbox.inboxSend(account, { chat, text, replyTo: '', file })) as InboxMessage;
+      } catch (err) {
+        throw new UnsureError((err as Error).message);
+      }
+      await waitForInbox(inbox, service, account, chat, sent);
+    },
+    url: (account) => `/${nicks.platform}/outreach?acc=${encodeURIComponent(account)}`,
+  };
+};
+
+const instagram = socialChannel(instagramNicks, /(^|\.)instagram\.com$/i);
+const threads = socialChannel(threadsNicks, /(^|\.)threads\.(com|net)$/i);
+
+const channels: Record<OutreachPlatform, OutreachChannel> = {
+  zalo,
+  messenger,
+  page,
+  instagram,
+  threads,
+};
 export function outreachChannel(platform: string): OutreachChannel {
   if (!Object.hasOwn(channels, platform)) throw new Error('Nền tảng không đúng');
   return channels[platform as OutreachPlatform];

@@ -8,14 +8,15 @@ import ChatOutreachRail from '@/components/outreach/ChatOutreachRail.vue';
 import ChatOutreachResults from '@/components/outreach/ChatOutreachResults.vue';
 import { MANY, OUTREACH_NICK_KEY as NICK_KEY, scopeKey, useOutreachStore } from '@/stores/outreach';
 import { useZaloStore } from '@/stores/zalo';
+import { AI_GROUP_LABEL } from '@/utils/aiApi';
 import {
   OUTREACH_PLATFORMS,
   type OutreachGroup,
   type OutreachPlatform,
 } from '@/utils/outreachApi';
-import { isZaloPath } from '@/utils/platform';
+import { platformOf } from '@/utils/platform';
 
-/** Chào khách hàng loạt của Facebook và Zalo. Telegram có trang riêng. */
+/** Chào khách hàng loạt của các nền tảng. Telegram có trang riêng. */
 const props = defineProps<{ group: OutreachGroup }>();
 
 const store = useOutreachStore();
@@ -70,7 +71,7 @@ watch(
   [() => route.query.acc, () => scopes.value.length],
   ([acc]) => {
     const found = typeof acc === 'string' && scopes.value.find((s) => s.account === acc);
-    if (!found || isZaloPath(route.path) !== (props.group === 'zalo')) return;
+    if (!found || platformOf(route.path) !== props.group) return;
     picked.value = found.key;
     tab.value = 'results';
   },
@@ -94,7 +95,7 @@ onBeforeUnmount(() => store.setViewing(null));
       <header>
         <h1 class="flex items-center gap-2.5 text-lg font-bold text-white">
           <PlatformIcon :name="group" class="h-6 w-6 shrink-0" />
-          Chào khách {{ group === 'zalo' ? 'Zalo' : 'Facebook' }}
+          Chào khách {{ AI_GROUP_LABEL[group] }}
         </h1>
         <p class="mt-1 text-slate-400">
           Nhắn lời chào cho cả danh sách, từng người một, cách nhau ngẫu nhiên.
@@ -112,19 +113,19 @@ onBeforeUnmount(() => store.setViewing(null));
           <p class="font-semibold text-white">Chưa có nick nào để gửi</p>
           <p class="mt-1 text-slate-400">
             {{
-              group === 'zalo'
-                ? 'Thêm nick Zalo rồi quay lại đây.'
-                : 'Bật tin nhắn cho nick cá nhân, hoặc bật Trang rồi quay lại đây.'
+              group === 'facebook'
+                ? 'Bật tin nhắn cho nick cá nhân, hoặc bật Trang rồi quay lại đây.'
+                : `Thêm nick ${AI_GROUP_LABEL[group]} rồi quay lại đây.`
             }}
           </p>
           <div class="mt-3 flex flex-wrap gap-2">
             <RouterLink
-              v-for="l in group === 'zalo'
-                ? [{ to: '/zalo', label: 'Nick Zalo' }]
-                : [
+              v-for="l in group === 'facebook'
+                ? [
                     { to: '/facebook/personal', label: 'Nick cá nhân' },
                     { to: '/facebook/pages', label: 'Trang' },
-                  ]"
+                  ]
+                : [{ to: `/${group}`, label: `Nick ${AI_GROUP_LABEL[group]}` }]"
               :key="l.to"
               :to="l.to"
               class="rounded-xl border border-slate-700 px-4 py-2 font-semibold hover:bg-slate-800"

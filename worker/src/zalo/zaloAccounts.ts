@@ -48,6 +48,7 @@ export class ZaloNetworkError extends Error {}
 const filePath = path.join(env.dataDir, 'zalo-accounts.enc');
 let records: ZaloRecord[] | null = null;
 const busy = new Set<string>();
+export const zaloLoginTiming = { secondTry: 5_000 };
 
 /** Phần tin nhắn đăng ký vào đây để dùng luôn phiên vừa đăng nhập, khỏi đăng nhập thêm lần nữa */
 interface ChatHooks {
@@ -177,7 +178,7 @@ async function openApi(cred: Credentials): Promise<API> {
   } catch (err) {
     if (err instanceof ZaloNetworkError) throw err;
     // Đứt mạng giữa chừng hoặc Zalo trả lời lạ: đừng vội kết luận cookie hỏng
-    if (!(err instanceof ZaloApiError)) {
+    if (!(err instanceof ZaloApiError) || err.message.startsWith('Failed to fetch')) {
       console.warn('[zalo] Đăng nhập lỗi:', (err as Error).message);
       throw new ZaloNetworkError('Zalo trả lời không đọc được, thử lại sau');
     }
@@ -302,9 +303,29 @@ async function saveLive(id: string, api: API): Promise<void> {
   });
 }
 
+/** Báo Zalo là phiên còn đang mở, và giữ lại cookie nếu Zalo vừa đổi */
+export async function keepZaloSession(id: string, api: API): Promise<void> {
+  await api.keepAlive();
+  const cookies = cookiesOf(api);
+  const old = load().find((r) => r.id === id);
+  if (!old || cookies.length === 0 || JSON.stringify(cookies) === JSON.stringify(old.cookies)) return;
+  update(id, { cookies, cookieUpdatedAt: Date.now() });
+}
+
+/** Zalo từ chối một lần có thể do trục trặc nhất thời, hỏi lại lần nữa rồi mới coi là hết phiên */
+async function openSaved(id: string): Promise<API> {
+  try {
+    return await openApi(requireRecord(id));
+  } catch (err) {
+    if (err instanceof ZaloNetworkError) throw err;
+    await new Promise((resolve) => setTimeout(resolve, zaloLoginTiming.secondTry));
+    return openApi(requireRecord(id));
+  }
+}
+
 async function reopen(id: string): Promise<API> {
   try {
-    const api = await openApi(requireRecord(id));
+    const api = await openSaved(id);
     await saveLive(id, api);
     return api;
   } catch (err) {

@@ -46,6 +46,8 @@ export const useOutreachStore = defineStore('outreach', () => {
   const loadState = reactive<Record<OutreachGroup, 'idle' | 'ready' | 'outdated' | 'error'>>({
     facebook: 'idle',
     zalo: 'idle',
+    instagram: 'idle',
+    threads: 'idle',
   });
   const loadError = ref('');
   /** Đang soạn dở của từng nick, đổi nick hay sang trang khác không mất */

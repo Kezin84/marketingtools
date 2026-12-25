@@ -34,7 +34,14 @@ import { readEncrypted, writeEncrypted } from './aiStorage';
  * Mỗi nơi tự đăng ký cách đọc và gửi tin (AiChannel), phần này chỉ lo khi nào soạn, gửi hay chờ duyệt.
  * Mặc định mọi nick đều tắt.
  */
-export const AI_PLATFORMS = ['telegram', 'page', 'messenger', 'zalo'] as const;
+export const AI_PLATFORMS = [
+  'telegram',
+  'page',
+  'messenger',
+  'zalo',
+  'instagram',
+  'threads',
+] as const;
 export type AiPlatform = (typeof AI_PLATFORMS)[number];
 /** draft = soạn sẵn chờ duyệt, auto = tự gửi */
 export type AiMode = 'off' | 'draft' | 'auto';

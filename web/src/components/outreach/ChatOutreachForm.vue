@@ -12,6 +12,7 @@ import {
   readPeople,
   type OutreachPlatform,
 } from '@/utils/outreachApi';
+import { textOnlyName } from '@/utils/socialApi';
 
 /** Soạn một chiến dịch chào khách cho một nick, hoặc chia cho nhiều nick. */
 const props = defineProps<{ platform: OutreachPlatform; account: string }>();
@@ -19,9 +20,11 @@ const emit = defineEmits<{ created: [id: string] }>();
 
 const MAX_PEOPLE = 1000;
 const MAX_GAP = 3600;
-const HOW: Record<'zalo' | 'messenger', { label: string; hint: string }> = {
+const HOW: Record<Exclude<OutreachPlatform, 'page'>, { label: string; hint: string }> = {
   zalo: { label: 'Số điện thoại', hint: '0912345678, Nguyễn An' },
   messenger: { label: 'Link Facebook hoặc UID', hint: 'facebook.com/nguyen.an, Nguyễn An' },
+  instagram: { label: 'Link hoặc tên người dùng Instagram', hint: '@nguyen.an, Nguyễn An' },
+  threads: { label: 'Link hoặc tên người dùng Threads', hint: '@nguyen.an, Nguyễn An' },
 };
 const SPEEDS = {
   person: [
@@ -272,6 +275,7 @@ const tab = (on: boolean): string =>
       <ChatOutreachMessages
         :key="`${platform}:${account}`"
         :draft="draft"
+        :text-only="Boolean(textOnlyName(platform))"
         :sample-name="people.find((p) => p.name)?.name || 'Nguyễn Minh Anh'"
       />
     </section>
