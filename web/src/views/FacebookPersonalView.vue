@@ -12,6 +12,7 @@ import {
   KeyRound,
   Loader2,
   Pencil,
+  QrCode,
   RefreshCw,
   Search,
   ShieldAlert,
@@ -23,6 +24,7 @@ import {
   XCircle,
 } from 'lucide-vue-next';
 import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
+import FacebookQrLogin from '@/components/facebook/FacebookQrLogin.vue';
 import { useAuthStore } from '@/stores/auth';
 import { useConfirmStore } from '@/stores/confirm';
 import { useFacebookPersonalStore } from '@/stores/facebookPersonal';
@@ -42,8 +44,11 @@ const personal = useFacebookPersonalStore();
 const confirmModal = useConfirmStore();
 const toast = useToastStore();
 
+type LoginMode = 'qr' | FacebookPersonalAuthMethod;
+
 // Form đăng nhập mới
-const mode = ref<FacebookPersonalAuthMethod>('cookie');
+const mode = ref<LoginMode>('qr');
+const qrBusy = ref(false);
 const cookieInput = ref('');
 const tokenInput = ref('');
 const showToken = ref(false);
@@ -73,7 +78,7 @@ const busyById = ref<Record<string, string>>({});
 
 // Modal cập nhật Cookie / Token cho nick đã có
 const reloginTarget = ref<FacebookPersonalAccount | null>(null);
-const reloginMode = ref<FacebookPersonalAuthMethod>('cookie');
+const reloginMode = ref<LoginMode>('qr');
 const reloginCookie = ref('');
 const reloginToken = ref('');
 const reloginShowToken = ref(false);
@@ -403,8 +408,14 @@ const tokenHint = computed(() => inspectTokenText(tokenInput.value));
 const reloginCookieHint = computed(() => inspectCookieText(reloginCookie.value));
 const reloginTokenHint = computed(() => inspectTokenText(reloginToken.value));
 
+const qrBlocked = computed(() =>
+  proxyEnabled.value && (!proxyHost.value.trim() || !Number(proxyPort.value))
+    ? 'Nhập đủ Host và Port của Proxy, hoặc bỏ tick Proxy.'
+    : ''
+);
+
 const canSubmit = computed(() => {
-  if (submitting.value) return false;
+  if (submitting.value || mode.value === 'qr') return false;
   if (proxyEnabled.value && (!proxyHost.value.trim() || !Number(proxyPort.value))) return false;
   if (mode.value === 'cookie') return Boolean(cookieInput.value.trim());
   if (mode.value === 'token') return Boolean(tokenInput.value.trim());
@@ -439,8 +450,28 @@ function avatarSrc(acc: FacebookPersonalAccount): string {
   return facebookPersonalAvatarUrl(acc.id, authStore.idToken, personal.avatarVersion);
 }
 
+function resetLoginForm(): void {
+  cookieInput.value = '';
+  tokenInput.value = '';
+  noteInput.value = '';
+  userAgentInput.value = '';
+  proxyQuickInput.value = '';
+  proxyTestResult.value = null;
+  proxyTestError.value = '';
+}
+
+function handleQrDone(account: FacebookPersonalAccount): void {
+  resetLoginForm();
+  toast.success(`Đã đăng nhập nick ${account.name} (${account.uid})`);
+}
+
+function handleReloginQrDone(account: FacebookPersonalAccount): void {
+  reloginTarget.value = null;
+  toast.success(`Đã cập nhật phiên cho nick ${account.name}`);
+}
+
 async function handleLogin(): Promise<void> {
-  if (!canSubmit.value) return;
+  if (!canSubmit.value || mode.value === 'qr') return;
   submitting.value = true;
   try {
     const { account, updated } = await personal.login({
@@ -452,13 +483,7 @@ async function handleLogin(): Promise<void> {
       // Không bật thì bỏ trống: nick đã lưu giữ nguyên Proxy cũ, muốn gỡ thì vào phần cấu hình nick
       proxy: buildLoginProxyPayload() ?? undefined,
     });
-    cookieInput.value = '';
-    tokenInput.value = '';
-    noteInput.value = '';
-    userAgentInput.value = '';
-    proxyQuickInput.value = '';
-    proxyTestResult.value = null;
-    proxyTestError.value = '';
+    resetLoginForm();
     toast.success(
       updated
         ? `Đã cập nhật phiên cho nick ${account.name} (${account.uid})`
@@ -511,8 +536,7 @@ async function handleCheckAll(): Promise<void> {
 
 function openReloginModal(acc: FacebookPersonalAccount): void {
   reloginTarget.value = acc;
-  reloginMode.value =
-    acc.hasCookie && !acc.hasToken ? 'cookie' : acc.hasToken && !acc.hasCookie ? 'token' : 'cookie';
+  reloginMode.value = acc.hasToken && !acc.hasCookie ? 'token' : 'qr';
   reloginCookie.value = '';
   reloginToken.value = '';
   reloginShowToken.value = false;
@@ -520,7 +544,7 @@ function openReloginModal(acc: FacebookPersonalAccount): void {
 
 async function handleReloginSubmit(): Promise<void> {
   const acc = reloginTarget.value;
-  if (!acc || reloginBusy.value) return;
+  if (!acc || reloginBusy.value || reloginMode.value === 'qr') return;
   reloginBusy.value = true;
   try {
     const { account } = await personal.login({
@@ -686,8 +710,7 @@ const secondaryBtn =
             </span>
           </div>
           <p class="mt-1 text-slate-400">
-            Đăng nhập bằng Cookie hoặc Access Token kèm Proxy riêng từng nick, tự cập nhật Cookie Jar
-            và đồng bộ header Chrome để hạn chế Checkpoint.
+            Đăng nhập bằng mã QR, Cookie hoặc Access Token, có thể gắn Proxy riêng cho từng nick.
           </p>
         </div>
 
@@ -737,7 +760,7 @@ const secondaryBtn =
         </button>
       </div>
 
-      <!-- Khung đăng nhập bằng Cookie hoặc Token -->
+      <!-- Khung đăng nhập bằng mã QR, Cookie hoặc Token -->
       <section :class="card">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -746,15 +769,27 @@ const secondaryBtn =
               Thêm / đăng nhập nick cá nhân
             </h2>
             <p class="mt-0.5 text-xs text-slate-400">
-              Chọn đăng nhập bằng Cookie, Access Token hoặc gắn cả hai cho cùng một nick.
+              Quét mã QR là dễ nhất. Không quét được thì dùng Cookie hoặc Access Token.
             </p>
           </div>
 
-          <!-- 3-tab mode switcher -->
-          <div class="grid grid-cols-3 gap-1 rounded-xl bg-slate-950 p-1 text-xs font-semibold">
+          <div class="grid grid-cols-4 gap-1 rounded-xl bg-slate-950 p-1 text-xs font-semibold">
             <button
               type="button"
-              class="inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 transition"
+              class="inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 whitespace-nowrap transition sm:px-3"
+              :class="
+                mode === 'qr'
+                  ? 'bg-blue-600 text-white shadow'
+                  : 'text-slate-400 hover:text-slate-200'
+              "
+              @click="mode = 'qr'"
+            >
+              <QrCode class="hidden h-3.5 w-3.5 shrink-0 sm:block" />
+              Mã QR
+            </button>
+            <button
+              type="button"
+              class="inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 whitespace-nowrap transition sm:px-3"
               :class="
                 mode === 'cookie'
                   ? 'bg-blue-600 text-white shadow'
@@ -762,12 +797,12 @@ const secondaryBtn =
               "
               @click="mode = 'cookie'"
             >
-              <Cookie class="h-3.5 w-3.5" />
+              <Cookie class="hidden h-3.5 w-3.5 shrink-0 sm:block" />
               Cookie
             </button>
             <button
               type="button"
-              class="inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 transition"
+              class="inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 whitespace-nowrap transition sm:px-3"
               :class="
                 mode === 'token'
                   ? 'bg-blue-600 text-white shadow'
@@ -775,12 +810,12 @@ const secondaryBtn =
               "
               @click="mode = 'token'"
             >
-              <KeyRound class="h-3.5 w-3.5" />
+              <KeyRound class="hidden h-3.5 w-3.5 shrink-0 sm:block" />
               Token
             </button>
             <button
               type="button"
-              class="inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 transition"
+              class="inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 whitespace-nowrap transition sm:px-3"
               :class="
                 mode === 'both'
                   ? 'bg-blue-600 text-white shadow'
@@ -788,13 +823,27 @@ const secondaryBtn =
               "
               @click="mode = 'both'"
             >
-              <ShieldCheck class="h-3.5 w-3.5" />
+              <ShieldCheck class="hidden h-3.5 w-3.5 shrink-0 sm:block" />
               Cả hai
             </button>
           </div>
         </div>
 
         <form class="mt-4 space-y-4" autocomplete="off" @submit.prevent="handleLogin">
+          <template v-if="mode === 'qr'">
+            <FacebookQrLogin
+              v-model:busy="qrBusy"
+              :note="noteInput"
+              :proxy="buildLoginProxyPayload() ?? undefined"
+              :blocked="qrBlocked"
+              @done="handleQrDone"
+            />
+            <p class="text-xs text-slate-400">
+              Nick đã có trong danh sách bên dưới thì bấm <b class="text-slate-200">Cập nhật</b> ở nick
+              đó để quét lại, sẽ giữ đúng Proxy của nó.
+            </p>
+          </template>
+
           <!-- Ô nhập Cookie -->
           <div v-if="mode === 'cookie' || mode === 'both'">
             <div class="flex flex-wrap items-center justify-between gap-2">
@@ -878,7 +927,10 @@ const secondaryBtn =
           </div>
 
           <!-- Khối Proxy riêng chống Checkpoint -->
-          <div class="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5">
+          <fieldset
+            :disabled="mode === 'qr' && qrBusy"
+            class="min-w-0 rounded-xl border border-slate-800 bg-slate-950/60 p-3.5 disabled:opacity-50"
+          >
             <div class="flex flex-wrap items-center justify-between gap-2">
               <label class="flex cursor-pointer items-center gap-2.5 text-xs font-semibold text-slate-200">
                 <input
@@ -988,10 +1040,14 @@ const secondaryBtn =
                 </span>
               </div>
             </div>
-          </div>
+          </fieldset>
 
           <!-- Ghi chú + User-Agent -->
-          <div class="grid gap-3 md:grid-cols-2">
+          <fieldset
+            :disabled="mode === 'qr' && qrBusy"
+            class="grid min-w-0 gap-3 disabled:opacity-50"
+            :class="mode === 'qr' ? '' : 'md:grid-cols-2'"
+          >
             <div>
               <label for="fb-personal-note" class="block font-medium text-slate-200">
                 Ghi chú / Tên gợi nhớ <span class="font-normal text-slate-500">(tuỳ chọn)</span>
@@ -1006,7 +1062,7 @@ const secondaryBtn =
               />
             </div>
 
-            <div>
+            <div v-if="mode !== 'qr'">
               <div class="flex items-center justify-between gap-2">
                 <label for="fb-personal-ua" class="font-medium text-slate-200">
                   User-Agent <span class="font-normal text-slate-500">(khuyên khớp trình duyệt lấy Cookie)</span>
@@ -1028,9 +1084,12 @@ const secondaryBtn =
                 :class="[inputCls, 'text-xs']"
               />
             </div>
-          </div>
+          </fieldset>
 
-          <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <div
+            v-if="mode !== 'qr'"
+            class="flex flex-wrap items-center justify-between gap-3 pt-1"
+          >
             <button type="submit" :disabled="!canSubmit" :class="primaryBtn">
               <Loader2 v-if="submitting" class="h-4 w-4 animate-spin" />
               <UserRound v-else class="h-4 w-4" />
@@ -1352,7 +1411,7 @@ const secondaryBtn =
                 type="button"
                 :disabled="Boolean(busyById[acc.id])"
                 class="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-700/80 px-3 py-2 font-medium text-slate-200 transition hover:bg-slate-800"
-                title="Cập nhật hoặc bổ sung Cookie / Access Token mới"
+                title="Đăng nhập lại bằng mã QR, Cookie hoặc Access Token"
                 @click="openReloginModal(acc)"
               >
                 <KeyRound class="h-3.5 w-3.5" />
@@ -1399,7 +1458,7 @@ const secondaryBtn =
       </section>
     </div>
 
-    <!-- Modal cập nhật Cookie / Token -->
+    <!-- Modal đăng nhập lại: mã QR / Cookie / Token -->
     <Teleport to="body">
       <div
         v-if="reloginTarget"
@@ -1407,7 +1466,7 @@ const secondaryBtn =
         @click.self="reloginTarget = null"
       >
         <div
-          class="w-full max-w-lg rounded-2xl border border-slate-700/80 bg-slate-900 p-5 shadow-2xl"
+          class="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-700/80 bg-slate-900 p-5 shadow-2xl"
         >
           <div class="flex items-start justify-between gap-3">
             <div class="min-w-0">
@@ -1430,7 +1489,19 @@ const secondaryBtn =
             </button>
           </div>
 
-          <div class="mt-4 grid grid-cols-3 gap-1 rounded-xl bg-slate-950 p-1 text-xs font-semibold">
+          <div class="mt-4 grid grid-cols-4 gap-1 rounded-xl bg-slate-950 p-1 text-xs font-semibold">
+            <button
+              type="button"
+              class="rounded-lg py-1.5 transition"
+              :class="
+                reloginMode === 'qr'
+                  ? 'bg-blue-600 text-white'
+                  : 'text-slate-400 hover:text-slate-200'
+              "
+              @click="reloginMode = 'qr'"
+            >
+              Mã QR
+            </button>
             <button
               type="button"
               class="rounded-lg py-1.5 transition"
@@ -1441,7 +1512,7 @@ const secondaryBtn =
               "
               @click="reloginMode = 'cookie'"
             >
-              Cập nhật Cookie
+              Cookie
             </button>
             <button
               type="button"
@@ -1453,7 +1524,7 @@ const secondaryBtn =
               "
               @click="reloginMode = 'token'"
             >
-              Cập nhật Token
+              Token
             </button>
             <button
               type="button"
@@ -1469,7 +1540,20 @@ const secondaryBtn =
             </button>
           </div>
 
-          <form class="mt-4 space-y-3" autocomplete="off" @submit.prevent="handleReloginSubmit">
+          <FacebookQrLogin
+            v-if="reloginMode === 'qr'"
+            :key="reloginTarget.id"
+            class="mt-4"
+            :account-id="reloginTarget.id"
+            @done="handleReloginQrDone"
+          />
+
+          <form
+            v-else
+            class="mt-4 space-y-3"
+            autocomplete="off"
+            @submit.prevent="handleReloginSubmit"
+          >
             <div v-if="reloginMode === 'cookie' || reloginMode === 'both'">
               <label class="block text-xs font-medium text-slate-300">Cookie mới</label>
               <textarea

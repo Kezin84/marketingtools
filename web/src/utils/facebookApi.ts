@@ -139,6 +139,17 @@ export interface FacebookPersonalProxyInput {
   password?: string;
 }
 
+/** Một lượt đăng nhập nick cá nhân bằng mã QR */
+export interface FacebookQr {
+  job: string;
+  status: 'waiting' | 'finishing' | 'done' | 'expired' | 'declined' | 'failed';
+  url: string;
+  code: string;
+  secondsLeft: number;
+  error: string;
+  account: FacebookPersonalAccount | null;
+}
+
 export interface FacebookPersonalProxyTestResult {
   ip: string;
   country: string;
@@ -469,6 +480,14 @@ export const facebookApi = {
       updated: boolean;
       accounts: FacebookPersonalAccount[];
     }>('personal/login', input),
+  personalQrStart: (input: {
+    accountId?: string;
+    note?: string;
+    userAgent?: string;
+    proxy?: FacebookPersonalProxyInput;
+  }) => call<FacebookQr>('personal/qr/start', input),
+  personalQrStatus: (job: string) => call<FacebookQr>('personal/qr/status', { job }, 15_000),
+  personalQrCancel: (job: string) => call<null>('personal/qr/cancel', { job }, 15_000),
   personalCheck: (id: string) =>
     call<{ account: FacebookPersonalAccount; accounts: FacebookPersonalAccount[] }>(
       'personal/check',

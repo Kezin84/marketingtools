@@ -48,6 +48,7 @@ import {
   updatePersonalAccountMeta,
 } from './facebookPersonal';
 import type { PersonalProxyConfig } from './facebookHttp';
+import { cancelFacebookQr, facebookQrStatus, startFacebookQr } from './facebookQr';
 import { waitForEvents } from './facebookWatcher';
 import { getFacebookAutoReply, notePageReply, saveFacebookAutoReply } from './facebookAutoReply';
 import {
@@ -446,6 +447,28 @@ export function createFacebookRouter(): Router {
       if (mode !== 'token') reloginInbox(account.id);
       return { account, updated, accounts: listPersonalAccounts() };
     })
+  );
+  router.post(
+    '/personal/qr/start',
+    handle((req) =>
+      startFacebookQr(
+        {
+          accountId: str(req.body?.accountId),
+          note: typeof req.body?.note === 'string' ? req.body.note : undefined,
+          userAgent: str(req.body?.userAgent) || undefined,
+          proxy: readProxyBody(req.body?.proxy),
+        },
+        reloginInbox
+      )
+    )
+  );
+  router.post(
+    '/personal/qr/status',
+    handle((req) => facebookQrStatus(str(req.body?.job)))
+  );
+  router.post(
+    '/personal/qr/cancel',
+    handle((req) => cancelFacebookQr(str(req.body?.job)))
   );
   router.post(
     '/personal/check',

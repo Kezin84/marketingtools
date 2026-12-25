@@ -73,6 +73,12 @@ export const useFacebookPersonalStore = defineStore('facebookPersonal', () => {
     return { account: res.account, updated: res.updated };
   }
 
+  /** Nick vừa vào bằng mã QR đã được worker lưu, chỉ cần tải lại danh sách */
+  async function refreshAfterLogin(): Promise<void> {
+    await load(true);
+    avatarVersion.value++;
+  }
+
   async function check(id: string): Promise<FacebookPersonalAccount> {
     const res = await facebookApi.personalCheck(id);
     accounts.value = res.accounts;
@@ -160,6 +166,7 @@ export const useFacebookPersonalStore = defineStore('facebookPersonal', () => {
     load,
     testProxy,
     login,
+    refreshAfterLogin,
     check,
     checkAll,
     updateMeta,
