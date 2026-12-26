@@ -5,6 +5,7 @@ import { useAuthStore } from '@/stores/auth';
 import { MAX_FACEBOOK_FILE_BYTES } from '@/stores/facebook';
 import { useToastStore } from '@/stores/toast';
 import type { MediaAttachment } from '@/types';
+import { findMarks, type ChatMember, type MentionMark } from '@/utils/chatMentions';
 import { announceFacebook } from '@/utils/facebookAlert';
 import { WorkerOutdatedError, type UploadedFile } from '@/utils/facebookApi';
 import type {
@@ -44,6 +45,7 @@ const WARM_AT_ONCE = 2;
 const WARM_SOON_MS = 400;
 /** Tin đang về dồn dập thì chờ lắng xuống rồi mới tải lại */
 const WARM_QUIET_MS = 2_000;
+const MEMBERS_TTL_MS = 5 * 60_000;
 const PRESENCE_MS = 30_000;
 /** Vừa mở trang, worker còn đang hỏi dần từng người nên mấy lần đầu hỏi lại sớm */
 const PRESENCE_SOON_MS = 8_000;
@@ -84,9 +86,17 @@ export interface PersonalChatOptions<S extends PersonalChatState> {
       chat: string,
       before?: MessengerMessage
     ) => Promise<MessengerMessage[]>;
+    /** Người trong nhóm để tag */
+    members: (account: string, chat: string) => Promise<ChatMember[]>;
     send: (
       account: string,
-      input: { chat: string; text: string; replyTo?: string; file?: UploadedFile }
+      input: {
+        chat: string;
+        text: string;
+        replyTo?: string;
+        file?: UploadedFile;
+        mentions?: MentionMark[];
+      }
     ) => Promise<MessengerMessage>;
     react: (account: string, chat: string, message: string, emoji: string) => Promise<unknown>;
     remove: (
@@ -104,6 +114,8 @@ export interface PersonalChatOptions<S extends PersonalChatState> {
   nickName: (account: string) => string;
   /** Cuộc nào được tự tải sẵn. Cuộc phải hỏi máy chủ của nền tảng thì chỉ tải khi rê chuột tới. */
   autoWarm?: (row: PersonalChatRow) => boolean;
+  /** Nền tảng này gửi được tag người trong nhóm, bỏ trống = được */
+  canTag?: boolean;
   /** Trang mở khi bấm vào thông báo */
   path: string;
   alertTag: string;
@@ -124,6 +136,7 @@ interface OutgoingPart {
   /** Nhãn dán hoặc GIF, worker tự lấy tệp */
   sticker?: StickerRef;
   reply: MessengerMessage | null;
+  mentions?: MentionMark[];
 }
 
 const fileKind = (mime: string): MessengerMessage['kind'] =>
@@ -522,7 +535,7 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
   }
 
   const post = createOutbox<OutgoingPart>(
-    async ({ chat, target, tempId, text, file, sticker, reply }) => {
+    async ({ chat, target, tempId, text, file, sticker, reply, mentions }) => {
       const sent = sticker
         ? await stickerApi
             .sendTo(stickerAccount(target.account), {
@@ -547,6 +560,7 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
                   },
                 }
               : { replyTo: reply?.id }),
+            ...(mentions?.length ? { mentions } : {}),
           });
       if (activeKey.value === chat) {
         messages.value = pending.settle(chat, tempId, sent, messages.value);
@@ -571,6 +585,32 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
     }
   );
 
+  // ---- Tag người trong nhóm ----
+
+  const memberLists = new Map<string, { at: number; list: Promise<ChatMember[]> }>();
+  /** Những người đã chọn trong từng cuộc trò chuyện. Giữ lại để tin gửi lỗi soạn lại vẫn còn tag */
+  const chosen = new Map<string, ChatMember[]>();
+
+  /** Người trong nhóm đang mở */
+  function loadMembers(): Promise<ChatMember[]> {
+    const target = active.value;
+    if (!target) return Promise.resolve([]);
+    const key = activeKey.value;
+    const known = memberLists.get(key);
+    if (known && Date.now() - known.at < MEMBERS_TTL_MS) return known.list;
+    const list = api.members(target.account, target.chat);
+    memberLists.set(key, { at: Date.now(), list });
+    // Lỗi hoặc chưa có ai thì lần sau hỏi lại
+    const forget = (): void => void memberLists.delete(key);
+    list.then((found) => found.length === 0 && forget(), forget);
+    return list;
+  }
+  const taggedHere = (): ChatMember[] => chosen.get(activeKey.value) || [];
+  function tag(member: ChatMember): void {
+    const rest = taggedHere().filter((m) => m.id !== member.id);
+    chosen.set(activeKey.value, [...rest, member]);
+  }
+
   /** Hiện tin ngay rồi gửi lần lượt ở dưới nền, gõ và gửi tiếp được luôn */
   function send(text: string): void {
     const target = active.value;
@@ -587,7 +627,10 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
       file,
       reply: null,
     }));
-    if (clean) parts.push({ ...base, tempId: newTempId(), text: clean, reply });
+    if (clean) {
+      const mentions = findMarks(clean, taggedHere());
+      parts.push({ ...base, tempId: newTempId(), text: clean, reply, mentions });
+    }
     const now = Date.now();
     const shown = parts.map((p): MessengerMessage => ({
       id: p.tempId,
@@ -847,6 +890,8 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
     window.clearTimeout(warmTimer);
     warming.clear();
     stale.clear();
+    memberLists.clear();
+    chosen.clear();
     cache.clear();
     pending.clear();
   }
@@ -891,6 +936,10 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
     markSeen,
     stageFiles,
     unstage,
+    canTag: options.canTag !== false,
+    loadMembers,
+    taggedHere,
+    tag,
     send,
     sendSticker,
     react,

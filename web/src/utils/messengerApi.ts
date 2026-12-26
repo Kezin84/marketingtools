@@ -1,4 +1,5 @@
 import { getWorkerBaseUrl } from '@/config/firebase';
+import type { ChatMember, MentionMark } from '@/utils/chatMentions';
 import { callWorker, qs, type UploadedFile } from '@/utils/facebookApi';
 import type { PersonalPresence, RemoveScope } from '@/utils/personalChat';
 
@@ -23,7 +24,7 @@ export interface MessengerMessage {
   id: string;
   ts: number;
   senderName: string;
-  /** Ảnh người gửi trong nhóm Zalo. Worker cũ không gửi */
+  /** Ảnh người gửi trong nhóm. Worker cũ không gửi */
   senderAvatar?: string;
   mine: boolean;
   kind: 'text' | 'image' | 'video' | 'audio' | 'file' | 'sticker' | 'notice';
@@ -55,6 +56,8 @@ export interface MessengerChat {
   id: string;
   name: string;
   avatar: string;
+  /** Nhóm chưa có ảnh: ảnh vài thành viên để ghép. Worker cũ không gửi */
+  faces?: string[];
   dm: boolean;
   muted: boolean;
   unread: number;
@@ -116,9 +119,17 @@ export const createInboxApi = (base: string) => ({
         beforeId: before?.id || '',
       })}`
     ),
+  members: (id: string, chat: string) =>
+    callWorker<ChatMember[]>(`${base}/members?${qs({ id, chat })}`),
   send: (
     id: string,
-    input: { chat: string; text: string; replyTo?: string; file?: UploadedFile }
+    input: {
+      chat: string;
+      text: string;
+      replyTo?: string;
+      file?: UploadedFile;
+      mentions?: MentionMark[];
+    }
   ) => callWorker<MessengerMessage>(`${base}/send`, { id, ...input }, 90_000),
   react: (id: string, _chat: string, message: string, emoji: string) =>
     callWorker<null>(`${base}/react`, { id, message, emoji }),

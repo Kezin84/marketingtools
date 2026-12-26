@@ -57,7 +57,6 @@ import {
 } from 'lucide-vue-next';
 import AppleEmoji from '@/components/common/AppleEmoji.vue';
 import ChatAutoBar from '@/components/common/ChatAutoBar.vue';
-import ChatTypeIcon from '@/components/common/ChatTypeIcon.vue';
 import ImageEditModal from '@/components/common/ImageEditModal.vue';
 import TelegramAvatar from '@/components/common/TelegramAvatar.vue';
 import TelegramMediaGrid, { type MediaGridItem } from '@/components/common/TelegramMediaGrid.vue';
@@ -228,8 +227,7 @@ let highlightClearTimer: number | null = null;
 let activeJumpKey = '';
 
 // Unified Message Action Menu (PC Floating Context Menu + Mobile Bottom Sheet) & Multi-Select
-const mobileMenuOpen = ref(false);
-const desktopHeaderMenuOpen = ref(false);
+const headerMenuOpen = ref(false);
 const activeMenuMsg = ref<MessageDoc | null>(null);
 const activeMenuGroup = ref<MessageDoc[]>([]);
 const menuMode = ref<'context' | 'sheet'>('context');
@@ -641,7 +639,7 @@ function openMessageMenu(
   const selText = typeof window !== 'undefined' ? window.getSelection?.()?.toString().trim() || '' : '';
   capturedSelectionText.value = selText;
   menuExpandedReactions.value = false;
-  mobileMenuOpen.value = false;
+  headerMenuOpen.value = false;
   emojiPickerOpen.value = false;
   quickReplyManualOpen.value = false;
 
@@ -1010,9 +1008,8 @@ function handleGlobalKeydown(ev: KeyboardEvent) {
   if (ev.key !== 'Escape') return;
   if (activeMenuMsg.value) {
     closeMessageMenu();
-  } else if (desktopHeaderMenuOpen.value || mobileMenuOpen.value) {
-    desktopHeaderMenuOpen.value = false;
-    mobileMenuOpen.value = false;
+  } else if (headerMenuOpen.value) {
+    headerMenuOpen.value = false;
   } else if (selectionMode.value) {
     exitSelectionMode();
   }
@@ -1282,6 +1279,24 @@ const allConvQuickReplies = computed(() => {
 });
 
 const draftPlainText = computed(() => extractPlainText(draft.value || ''));
+/** Định dạng, mẫu nhanh, tag chỉ hiện khi đang gõ. Lúc chưa bấm vào ô thì CSS focus-within lo */
+const composerInUse = computed(() =>
+  Boolean(
+    draftPlainText.value.trim() ||
+      editingMessage.value ||
+      formatBarOpen.value ||
+      quickReplyManualOpen.value ||
+      mentionOpen.value
+  )
+);
+const composerPlaceholder = computed(() => {
+  if (editingMessage.value) return 'Chỉnh sửa tin nhắn...';
+  const tips = [
+    allConvQuickReplies.value.length > 0 && '/ để lấy mẫu',
+    isGroupChat.value && '@ để tag',
+  ].filter(Boolean);
+  return layoutStore.isDesktop && tips.length ? `Nhắn tin, gõ ${tips.join(', ')}` : 'Nhắn tin...';
+});
 
 const availableQuickReplies = computed(() => {
   if (!conv.value) return [];
@@ -1325,8 +1340,7 @@ watch(
       window.clearTimeout(highlightClearTimer);
       highlightClearTimer = null;
     }
-    mobileMenuOpen.value = false;
-    desktopHeaderMenuOpen.value = false;
+    headerMenuOpen.value = false;
     closeLightbox();
     imageEditorOpen.value = false;
     profileViewerOpen.value = false;
@@ -2315,6 +2329,14 @@ const isActiveConvForum = computed(() => {
   return Boolean(list.find((d) => d.id === conv.value!.chatId)?.isForum);
 });
 
+const chatKindLabel = computed(() => {
+  const type = conv.value?.chatType;
+  if (isSavedMessagesChat.value) return 'Tin tự lưu của nick này';
+  if (type === 'private') return 'Tin nhắn riêng';
+  if (type === 'channel') return 'Kênh';
+  return isActiveConvForum.value ? 'Nhóm chia chủ đề' : 'Nhóm';
+});
+
 const isActiveConvWatched = computed(() => {
   if (!conv.value || conv.value.chatType === 'private') return false;
   const list = accountsStore.dialogsByAccount[conv.value.accountId] || [];
@@ -2676,7 +2698,7 @@ async function deleteOrLeaveActiveChat() {
       <!-- Normal Chat Header -->
       <header
         v-else
-        class="relative flex items-center justify-between gap-2 border-b border-black/25 bg-[#17212b] px-3 py-3 lg:px-5"
+        class="relative flex items-center justify-between gap-2 border-b border-black/25 bg-[#17212b] px-3 py-2.5 lg:px-5"
       >
         <div class="flex min-w-0 flex-1 items-center gap-2 lg:gap-2.5">
           <!-- Desktop Restore Controls when Left Panes are Collapsed -->
@@ -2732,426 +2754,247 @@ async function deleteOrLeaveActiveChat() {
             />
             <div class="min-w-0 flex-1">
               <div class="flex items-center gap-1.5 lg:gap-2">
-                <ChatTypeIcon :type="conv.chatType" :is-forum="isActiveConvForum" size="sm" />
-                <h3 class="truncate text-sm font-bold text-white">{{ conv.chatTitle }}</h3>
-                <span
-                  class="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold"
-                  :style="{
-                    backgroundColor: `${conv.accountColor || '#0ea5e9'}26`,
-                    color: conv.accountColor || '#38bdf8',
-                  }"
-                >
-                  {{ activeAccountNick }}
-                </span>
-                <span
-                  v-if="conv.archived"
-                  class="hidden shrink-0 rounded-full bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300 sm:inline"
-                >
-                  Archive
-                </span>
-                <span
-                  v-if="conv.muted"
-                  class="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-medium text-rose-300 lg:px-2"
-                >
-                  <BellOff class="h-2.5 w-2.5" />
-                  <span class="hidden sm:inline">Tắt TB</span>
-                </span>
+                <h3 class="truncate text-sm font-bold text-white lg:text-[15px]" :title="conv.chatTitle">
+                  {{ conv.chatTitle }}
+                </h3>
+                <Pin v-if="conv.pinned" class="h-3 w-3 shrink-0 text-slate-400" aria-label="Đã ghim" />
+                <BellOff v-if="conv.muted" class="h-3 w-3 shrink-0 text-slate-400" aria-label="Đã tắt thông báo" />
+                <Archive v-if="conv.archived" class="h-3 w-3 shrink-0 text-slate-400" aria-label="Đã lưu trữ" />
               </div>
-              <p class="truncate text-[11px] text-slate-400">
-                <span
-                  v-if="presence.activity.text"
-                  :class="presence.activity.on ? 'text-emerald-400' : ''"
-                  >{{ presence.activity.text }}</span
+              <!-- Thiếu chỗ thì cắt phần khác, tên nick luôn phải thấy -->
+              <p class="flex min-w-0 text-[11px] whitespace-pre text-slate-400 lg:text-xs">
+                <span class="truncate" :class="presence.activity.on ? 'text-emerald-400' : ''">{{
+                  presence.activity.text || chatKindLabel
+                }}</span>
+                <span v-if="activeAccountNick" class="max-w-[60%] shrink-0 truncate">
+                  <span>&nbsp;·&nbsp;</span
+                  ><span :class="presence.activity.text && 'hidden lg:inline'">nhắn bằng </span
+                  ><b class="font-semibold text-(--chat-tick)">{{ activeAccountNick }}</b>
+                </span>
+                <span v-if="conv.chatUsername && !isSavedMessagesChat" class="shrink-[3] truncate"
+                  >&nbsp;· @{{ conv.chatUsername }}</span
                 >
-                <template v-else>{{
-                  isSavedMessagesChat
-                    ? 'Tin tự lưu của nick này'
-                    : conv.chatType === 'private'
-                      ? 'Tin nhắn riêng (DM)'
-                      : `Nhóm (${conv.chatType})`
-                }}</template>
-                <span v-if="conv.chatUsername && !isSavedMessagesChat"> · @{{ conv.chatUsername }}</span>
-                <span v-if="conv.note" class="ml-1.5 inline-flex items-center gap-1 text-amber-300">
-                  · <StickyNote class="inline h-3 w-3 shrink-0" /> {{ conv.note }}
+                <span v-if="conv.note" class="shrink-[3] truncate text-amber-300">
+                  <span>&nbsp;·&nbsp;</span><StickyNote class="inline h-3 w-3" /> {{ conv.note }}
                 </span>
               </p>
             </div>
           </button>
         </div>
 
-        <!-- Mobile Compact Header Controls -->
-        <div class="relative flex shrink-0 items-center gap-1 lg:hidden">
+        <!-- Chỉ để hai việc hay làm với khách, phần còn lại nằm trong nút ba chấm -->
+        <div class="relative flex shrink-0 items-center gap-0.5">
           <button
             type="button"
-            class="flex h-9 w-9 items-center justify-center rounded-xl text-slate-300 active:bg-slate-800 disabled:opacity-50"
-            title="Làm mới tin nhắn"
-            :disabled="loadingHistory"
-            @click="refreshHistory"
-          >
-            <RefreshCw class="h-4 w-4" :class="loadingHistory ? 'animate-spin text-sky-400' : ''" />
-          </button>
-          <button
-            type="button"
-            class="flex h-9 w-9 items-center justify-center rounded-xl text-slate-300 active:bg-slate-800"
-            title="Tuỳ chọn hội thoại"
-            @click.stop="mobileMenuOpen = !mobileMenuOpen"
-          >
-            <MoreVertical class="h-5 w-5" />
-          </button>
-
-          <!-- Mobile Dropdown Menu -->
-          <div
-            v-if="mobileMenuOpen"
-            class="fixed inset-0 z-40 lg:hidden"
-            @click="mobileMenuOpen = false"
-          />
-          <div
-            v-if="mobileMenuOpen"
-            class="absolute top-11 right-0 z-50 w-60 overflow-hidden rounded-2xl border border-slate-700/90 bg-slate-900 py-1.5 text-xs shadow-2xl"
-          >
-            <button
-              type="button"
-              class="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left text-slate-200 active:bg-slate-800"
-              @click="mobileMenuOpen = false; openEntityProfile(conv.chatId)"
-            >
-              <User v-if="conv.chatType === 'private'" class="h-4 w-4 text-sky-400" />
-              <Info v-else class="h-4 w-4 text-sky-400" />
-              <span>{{ conv.chatType === 'private' ? 'Xem hồ sơ người dùng' : 'Thông tin nhóm / kênh' }}</span>
-            </button>
-            <button
-              type="button"
-              class="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left text-slate-200 active:bg-slate-800"
-              :disabled="togglingMeta"
-              @click="mobileMenuOpen = false; toggleMute()"
-            >
-              <BellOff v-if="conv.muted" class="h-4 w-4 text-rose-400" />
-              <Bell v-else class="h-4 w-4 text-slate-400" />
-              <span>{{ conv.muted ? 'Bật lại thông báo' : 'Tắt thông báo nhóm/chat' }}</span>
-            </button>
-            <button
-              type="button"
-              class="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left text-slate-200 active:bg-slate-800"
-              :disabled="togglingMeta"
-              @click="mobileMenuOpen = false; togglePin()"
-            >
-              <PinOff v-if="conv.pinned" class="h-4 w-4 text-sky-400" />
-              <Pin v-else class="h-4 w-4 text-slate-400" />
-              <span>{{ conv.pinned ? 'Bỏ ghim hội thoại' : 'Ghim lên đầu' }}</span>
-            </button>
-            <button
-              type="button"
-              class="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left text-slate-200 active:bg-slate-800"
-              :disabled="togglingMeta"
-              @click="mobileMenuOpen = false; toggleArchive()"
-            >
-              <ArchiveRestore v-if="conv.archived" class="h-4 w-4 text-amber-300" />
-              <Archive v-else class="h-4 w-4 text-slate-400" />
-              <span>{{ conv.archived ? 'Đưa ra ngoài (Unarchive)' : 'Chuyển vào Archive' }}</span>
-            </button>
-            <button
-              v-if="conv.chatType !== 'private'"
-              type="button"
-              class="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left text-slate-200 active:bg-slate-800"
-              @click="mobileMenuOpen = false; toggleWatchActiveGroup()"
-            >
-              <EyeOff v-if="isActiveConvWatched" class="h-4 w-4 text-amber-400" />
-              <Eye v-else class="h-4 w-4 text-emerald-400" />
-              <span>{{ isActiveConvWatched ? 'Tắt theo dõi Inbox nhóm' : 'Bật theo dõi Inbox nhóm' }}</span>
-            </button>
-            <button
-              type="button"
-              class="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left text-slate-200 active:bg-slate-800"
-              @click="mobileMenuOpen = false; showCrmPanel = !showCrmPanel"
-            >
-              <Tag class="h-4 w-4 text-sky-400" />
-              <span>Hồ sơ & Nhãn CRM khách</span>
-            </button>
-            <button
-              type="button"
-              class="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left text-slate-200 active:bg-slate-800"
-              @click="mobileMenuOpen = false; showReminderModal = true"
-            >
-              <AlarmClock class="h-4 w-4 text-amber-400" />
-              <span>Hẹn nhắc chăm khách</span>
-            </button>
-            <button
-              type="button"
-              class="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left text-slate-200 active:bg-slate-800"
-              @click="mobileMenuOpen = false; goToComposerForActiveChat()"
-            >
-              <CalendarClock class="h-4 w-4 text-indigo-400" />
-              <span>Soạn & Hẹn giờ bài vào đây</span>
-            </button>
-            <button
-              type="button"
-              class="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left text-sky-300 active:bg-slate-800"
-              @click="mobileMenuOpen = false; conv.unreadCount > 0 ? markReadNow() : markUnreadNow()"
-            >
-              <CheckCheck v-if="conv.unreadCount > 0" class="h-4 w-4" />
-              <Mail v-else class="h-4 w-4" />
-              <span>{{ conv.unreadCount > 0 ? 'Đánh dấu đã đọc' : 'Đánh dấu chưa đọc' }}</span>
-            </button>
-            <div class="my-1 border-t border-slate-800" />
-            <button
-              v-if="conv.chatType === 'private' || conv.chatType === 'group'"
-              type="button"
-              class="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left text-amber-300 active:bg-amber-500/10"
-              @click="mobileMenuOpen = false; clearActiveChatHistory()"
-            >
-              <Eraser class="h-4 w-4" />
-              <span>Xoá lịch sử tin nhắn</span>
-            </button>
-            <button
-              v-if="conv.chatType === 'private'"
-              type="button"
-              class="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left text-rose-400 active:bg-rose-500/10"
-              @click="mobileMenuOpen = false; blockActiveUser()"
-            >
-              <Ban class="h-4 w-4" />
-              <span>Chặn người dùng</span>
-            </button>
-            <button
-              type="button"
-              class="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left text-rose-400 active:bg-rose-500/15"
-              @click="mobileMenuOpen = false; deleteOrLeaveActiveChat()"
-            >
-              <Trash2 v-if="conv.chatType === 'private'" class="h-4 w-4" />
-              <LogOut v-else class="h-4 w-4" />
-              <span>
-                {{
-                  conv.chatType === 'private'
-                    ? 'Xoá cuộc trò chuyện'
-                    : conv.chatType === 'channel'
-                      ? 'Rời kênh'
-                      : 'Rời nhóm'
-                }}
-              </span>
-            </button>
-          </div>
-        </div>
-
-        <!-- Màn hẹp thì chỉ hiện biểu tượng để còn chỗ cho tên khách, ghim và lưu trữ nằm trong nút ⋮ -->
-        <div class="hidden items-center gap-1.5 lg:flex">
-          <button
-            type="button"
-            class="flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs transition disabled:opacity-50"
+            class="relative h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full transition hidden lg:flex"
             :class="
-              conv.muted
-                ? 'border-rose-500/40 bg-rose-500/15 text-rose-300 hover:bg-rose-500/25'
-                : 'border-slate-700/80 text-slate-300 hover:bg-slate-800 hover:text-amber-300'
+              showCrmPanel
+                ? 'bg-(--chat-accent)/25 text-(--chat-tick)'
+                : hasCrmData
+                  ? 'text-(--chat-tick) hover:bg-slate-800'
+                  : 'text-slate-400 hover:bg-slate-800 hover:text-white'
             "
-            :title="conv.muted ? 'Bật lại thông báo cho nhóm/người này' : 'Tắt thông báo cho nhóm/người này (đồng bộ Telegram)'"
-            :disabled="togglingMeta"
-            @click="toggleMute"
-          >
-            <BellOff v-if="conv.muted" class="h-3.5 w-3.5" />
-            <Bell v-else class="h-3.5 w-3.5" />
-            <span class="hidden 2xl:inline">{{ conv.muted ? 'Đã tắt TB' : 'Tắt TB' }}</span>
-          </button>
-          <button
-            type="button"
-            class="hidden rounded-lg border border-slate-700/80 p-1.5 text-slate-300 hover:bg-slate-800 hover:text-sky-300 disabled:opacity-50 2xl:block"
-            :title="conv.pinned ? 'Bỏ ghim trên Telegram' : 'Ghim lên đầu trên Telegram'"
-            :disabled="togglingMeta"
-            @click="togglePin"
-          >
-            <PinOff v-if="conv.pinned" class="h-4 w-4 text-sky-400" />
-            <Pin v-else class="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            class="hidden rounded-lg border border-slate-700/80 p-1.5 text-slate-300 hover:bg-slate-800 hover:text-amber-300 disabled:opacity-50 2xl:block"
-            :title="conv.archived ? 'Đưa ra ngoài (Unarchive)' : 'Chuyển vào Archive trên Telegram'"
-            :disabled="togglingMeta"
-            @click="toggleArchive"
-          >
-            <ArchiveRestore v-if="conv.archived" class="h-4 w-4 text-amber-300" />
-            <Archive v-else class="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            class="flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition"
-            :class="
-              showCrmPanel || hasCrmData
-                ? 'border-sky-500/40 bg-sky-500/15 text-sky-300 hover:bg-sky-500/25'
-                : 'border-slate-700/80 text-slate-300 hover:bg-slate-800'
-            "
-            title="Nhãn CRM, địa chỉ giao hàng, SĐT & ghi chú khách"
+            title="Hồ sơ khách (CRM): nhãn, số điện thoại, địa chỉ, ghi chú"
+            aria-label="Hồ sơ khách"
+            :aria-expanded="showCrmPanel"
             @click="showCrmPanel = !showCrmPanel"
           >
-            <Tag class="h-3.5 w-3.5" />
-            <span class="hidden 2xl:inline">CRM</span>
+            <Tag class="h-4.5 w-4.5" />
             <span
               v-if="activeCrmTags.length > 0"
-              class="rounded-full bg-sky-500/30 px-1.5 text-[10px] font-bold"
+              class="absolute -top-0.5 -right-0.5 min-w-4 rounded-full px-1 text-center text-[10px] leading-4 font-bold text-white"
+              :class="'bg-(--chat-accent)'"
             >
               {{ activeCrmTags.length }}
             </span>
           </button>
           <button
             type="button"
-            class="flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition"
+            class="relative h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full transition flex"
             :class="
               activeConvDueCount > 0
-                ? 'border-rose-500/50 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25'
-                : activeConvReminders.length > 0
-                  ? 'border-amber-500/40 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25'
-                  : 'border-slate-700/80 text-slate-300 hover:bg-slate-800'
+                ? 'text-rose-300 hover:bg-rose-500/15'
+                : 'text-slate-400 hover:bg-slate-800 hover:text-white'
             "
-            title="Đặt nhắc hẹn chăm khách (tự báo sang Bot Telegram)"
+            title="Hẹn nhắc chăm khách"
+            aria-label="Hẹn nhắc"
             @click="showReminderModal = true"
           >
-            <AlarmClock class="h-3.5 w-3.5" :class="activeConvDueCount > 0 ? 'animate-pulse text-rose-400' : ''" />
-            <span class="hidden 2xl:inline">Hẹn nhắc</span>
+            <AlarmClock class="h-4.5 w-4.5" :class="activeConvDueCount > 0 ? 'animate-pulse' : ''" />
             <span
               v-if="activeConvReminders.length > 0"
-              class="rounded-full px-1.5 text-[10px] font-bold"
-              :class="activeConvDueCount > 0 ? 'bg-rose-500 text-white' : 'bg-amber-500/30 text-amber-200'"
+              class="absolute -top-0.5 -right-0.5 min-w-4 rounded-full px-1 text-center text-[10px] leading-4 font-bold text-white"
+              :class="activeConvDueCount > 0 ? 'bg-rose-500' : 'bg-(--chat-accent)'"
             >
               {{ activeConvReminders.length }}
             </span>
           </button>
           <button
             type="button"
-            class="flex items-center gap-1.5 rounded-lg border border-slate-700/80 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-800 disabled:opacity-50"
-            title="Làm mới tin nhắn"
-            :disabled="loadingHistory"
-            @click="refreshHistory"
+            class="relative h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full transition flex"
+            :class="headerMenuOpen ? 'bg-slate-800 text-white' : 'text-slate-400 hover:bg-slate-800 hover:text-white'"
+            title="Thêm tuỳ chọn"
+            aria-label="Thêm tuỳ chọn"
+            aria-haspopup="menu"
+            :aria-expanded="headerMenuOpen"
+            @click.stop="headerMenuOpen = !headerMenuOpen"
           >
-            <RefreshCw class="h-3.5 w-3.5" :class="loadingHistory ? 'animate-spin' : ''" />
-            <span class="hidden 2xl:inline">Làm mới</span>
-          </button>
-          <button
-            type="button"
-            class="rounded-lg border border-slate-700/80 p-1.5 text-slate-300 hover:bg-slate-800 hover:text-sky-400"
-            title="Đánh dấu đã đọc trên Telegram"
-            @click="markReadNow"
-          >
-            <CheckCheck class="h-4 w-4" />
+            <MoreVertical class="h-5 w-5" />
           </button>
 
-          <!-- Desktop Chat Overflow Menu (⋮) with all Telegram Chat/Group Options -->
-          <div class="relative">
+          <div v-if="headerMenuOpen" class="fixed inset-0 z-40" @click="headerMenuOpen = false" />
+          <div
+            v-if="headerMenuOpen"
+            role="menu"
+            aria-label="Tuỳ chọn cuộc trò chuyện"
+            class="absolute top-11 right-0 z-50 max-h-[calc(100dvh-6rem)] w-60 overflow-y-auto rounded-2xl border border-slate-700/90 bg-slate-900 p-1.5 text-[13px] font-medium shadow-2xl"
+            @click.stop
+          >
             <button
               type="button"
-              class="rounded-lg border border-slate-700/80 p-1.5 text-slate-300 transition hover:bg-slate-800 hover:text-white"
-              :class="desktopHeaderMenuOpen ? 'bg-slate-800 text-white' : ''"
-              title="Thêm tuỳ chọn hội thoại (như app Telegram)"
-              @click.stop="desktopHeaderMenuOpen = !desktopHeaderMenuOpen"
+              role="menuitem"
+              class="flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 text-left transition disabled:opacity-50 lg:py-2 text-slate-100 hover:bg-slate-800 active:bg-slate-800"
+              @click="headerMenuOpen = false; openEntityProfile(conv.chatId)"
             >
-              <MoreVertical class="h-4 w-4" />
+              <User v-if="conv.chatType === 'private'" class="h-4 w-4 shrink-0 text-slate-400" />
+              <Info v-else class="h-4 w-4 shrink-0 text-slate-400" />
+              <span>{{
+                conv.chatType === 'private'
+                  ? 'Xem hồ sơ'
+                  : conv.chatType === 'channel'
+                    ? 'Thông tin kênh'
+                    : 'Thông tin nhóm'
+              }}</span>
             </button>
-
-            <div
-              v-if="desktopHeaderMenuOpen"
-              class="fixed inset-0 z-40"
-              @click="desktopHeaderMenuOpen = false"
-            />
-            <div
-              v-if="desktopHeaderMenuOpen"
-              class="absolute top-10 right-0 z-50 w-60 overflow-hidden rounded-2xl border border-slate-700/90 bg-slate-900/95 p-1.5 text-xs font-medium shadow-2xl backdrop-blur-md"
-              @click.stop
+            <button
+              type="button"
+              role="menuitem"
+              class="flex w-full lg:hidden cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 text-left transition disabled:opacity-50 lg:py-2 text-slate-100 hover:bg-slate-800 active:bg-slate-800"
+              @click="headerMenuOpen = false; showCrmPanel = !showCrmPanel"
             >
-              <button
-                type="button"
-                class="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-slate-100 transition hover:bg-slate-800"
-                @click="desktopHeaderMenuOpen = false; openEntityProfile(conv.chatId)"
-              >
-                <User v-if="conv.chatType === 'private'" class="h-4 w-4 text-sky-400" />
-                <Info v-else class="h-4 w-4 text-sky-400" />
-                <span>{{ conv.chatType === 'private' ? 'Xem hồ sơ người dùng' : 'Thông tin nhóm / kênh' }}</span>
-              </button>
-
-              <button
-                type="button"
-                class="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-slate-100 transition hover:bg-slate-800 disabled:opacity-50 2xl:hidden"
-                :disabled="togglingMeta"
-                @click="desktopHeaderMenuOpen = false; togglePin()"
-              >
-                <PinOff v-if="conv.pinned" class="h-4 w-4 text-sky-400" />
-                <Pin v-else class="h-4 w-4 text-sky-400" />
-                <span>{{ conv.pinned ? 'Bỏ ghim hội thoại' : 'Ghim lên đầu' }}</span>
-              </button>
-              <button
-                type="button"
-                class="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-slate-100 transition hover:bg-slate-800 disabled:opacity-50 2xl:hidden"
-                :disabled="togglingMeta"
-                @click="desktopHeaderMenuOpen = false; toggleArchive()"
-              >
-                <ArchiveRestore v-if="conv.archived" class="h-4 w-4 text-amber-300" />
-                <Archive v-else class="h-4 w-4 text-amber-300" />
-                <span>{{ conv.archived ? 'Đưa ra ngoài (Unarchive)' : 'Chuyển vào Archive' }}</span>
-              </button>
-
-              <button
-                type="button"
-                class="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-slate-100 transition hover:bg-slate-800"
-                @click="desktopHeaderMenuOpen = false; markUnreadNow()"
-              >
-                <Mail class="h-4 w-4 text-sky-400" />
-                <span>Đánh dấu chưa đọc</span>
-              </button>
-
-              <button
-                v-if="conv.chatType !== 'private'"
-                type="button"
-                class="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-slate-100 transition hover:bg-slate-800"
-                @click="desktopHeaderMenuOpen = false; toggleWatchActiveGroup()"
-              >
-                <EyeOff v-if="isActiveConvWatched" class="h-4 w-4 text-amber-400" />
-                <Eye v-else class="h-4 w-4 text-emerald-400" />
-                <span>{{ isActiveConvWatched ? 'Tắt theo dõi Inbox nhóm' : 'Bật theo dõi Inbox nhóm' }}</span>
-              </button>
-
-              <button
-                type="button"
-                class="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-slate-100 transition hover:bg-slate-800"
-                @click="desktopHeaderMenuOpen = false; goToComposerForActiveChat()"
-              >
-                <CalendarClock class="h-4 w-4 text-indigo-400" />
-                <span>Soạn & Hẹn giờ bài vào đây</span>
-              </button>
-
-              <div class="my-1 border-t border-slate-800" />
-
-              <button
-                v-if="conv.chatType === 'private' || conv.chatType === 'group'"
-                type="button"
-                class="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-amber-300 transition hover:bg-amber-500/10"
-                @click="desktopHeaderMenuOpen = false; clearActiveChatHistory()"
-              >
-                <Eraser class="h-4 w-4" />
-                <span>Xoá lịch sử tin nhắn</span>
-              </button>
-
-              <button
-                v-if="conv.chatType === 'private'"
-                type="button"
-                class="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-rose-400 transition hover:bg-rose-500/10"
-                @click="desktopHeaderMenuOpen = false; blockActiveUser()"
-              >
-                <Ban class="h-4 w-4" />
-                <span>Chặn người dùng</span>
-              </button>
-
-              <button
-                type="button"
-                class="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-rose-400 transition hover:bg-rose-500/15"
-                @click="desktopHeaderMenuOpen = false; deleteOrLeaveActiveChat()"
-              >
-                <Trash2 v-if="conv.chatType === 'private'" class="h-4 w-4" />
-                <LogOut v-else class="h-4 w-4" />
-                <span>
-                  {{
-                    conv.chatType === 'private'
-                      ? 'Xoá cuộc trò chuyện'
-                      : conv.chatType === 'channel'
-                        ? 'Rời kênh'
-                        : 'Rời nhóm'
-                  }}
-                </span>
-              </button>
-            </div>
+              <Tag class="h-4 w-4 shrink-0 text-slate-400" />
+              <span>Hồ sơ khách (CRM)</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              class="flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 text-left transition disabled:opacity-50 lg:py-2 text-slate-100 hover:bg-slate-800 active:bg-slate-800"
+              :disabled="togglingMeta"
+              @click="headerMenuOpen = false; toggleMute()"
+            >
+              <Bell v-if="conv.muted" class="h-4 w-4 shrink-0 text-slate-400" />
+              <BellOff v-else class="h-4 w-4 shrink-0 text-slate-400" />
+              <span>{{ conv.muted ? 'Bật lại thông báo' : 'Tắt thông báo' }}</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              class="flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 text-left transition disabled:opacity-50 lg:py-2 text-slate-100 hover:bg-slate-800 active:bg-slate-800"
+              :disabled="togglingMeta"
+              @click="headerMenuOpen = false; togglePin()"
+            >
+              <PinOff v-if="conv.pinned" class="h-4 w-4 shrink-0 text-slate-400" />
+              <Pin v-else class="h-4 w-4 shrink-0 text-slate-400" />
+              <span>{{ conv.pinned ? 'Bỏ ghim' : 'Ghim lên đầu' }}</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              class="flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 text-left transition disabled:opacity-50 lg:py-2 text-slate-100 hover:bg-slate-800 active:bg-slate-800"
+              :disabled="togglingMeta"
+              @click="headerMenuOpen = false; toggleArchive()"
+            >
+              <ArchiveRestore v-if="conv.archived" class="h-4 w-4 shrink-0 text-slate-400" />
+              <Archive v-else class="h-4 w-4 shrink-0 text-slate-400" />
+              <span>{{ conv.archived ? 'Bỏ lưu trữ' : 'Lưu trữ' }}</span>
+            </button>
+            <button
+              v-if="conv.unreadCount > 0 || isViewingHidden"
+              type="button"
+              role="menuitem"
+              class="flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 text-left transition disabled:opacity-50 lg:py-2 text-slate-100 hover:bg-slate-800 active:bg-slate-800"
+              @click="headerMenuOpen = false; markReadNow()"
+            >
+              <CheckCheck class="h-4 w-4 shrink-0 text-slate-400" />
+              <span>Đánh dấu đã đọc</span>
+            </button>
+            <button
+              v-else
+              type="button"
+              role="menuitem"
+              class="flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 text-left transition disabled:opacity-50 lg:py-2 text-slate-100 hover:bg-slate-800 active:bg-slate-800"
+              @click="headerMenuOpen = false; markUnreadNow()"
+            >
+              <Mail class="h-4 w-4 shrink-0 text-slate-400" />
+              <span>Đánh dấu chưa đọc</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              class="flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 text-left transition disabled:opacity-50 lg:py-2 text-slate-100 hover:bg-slate-800 active:bg-slate-800"
+              :disabled="loadingHistory"
+              @click="headerMenuOpen = false; refreshHistory()"
+            >
+              <RefreshCw :class="loadingHistory && 'animate-spin'" class="h-4 w-4 shrink-0 text-slate-400" />
+              <span>Làm mới tin nhắn</span>
+            </button>
+            <button
+              v-if="conv.chatType !== 'private'"
+              type="button"
+              role="menuitem"
+              class="flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 text-left transition disabled:opacity-50 lg:py-2 text-slate-100 hover:bg-slate-800 active:bg-slate-800"
+              @click="headerMenuOpen = false; toggleWatchActiveGroup()"
+            >
+              <EyeOff v-if="isActiveConvWatched" class="h-4 w-4 shrink-0 text-slate-400" />
+              <Eye v-else class="h-4 w-4 shrink-0 text-slate-400" />
+              <span>{{ isActiveConvWatched ? 'Ngừng theo dõi nhóm' : 'Theo dõi nhóm' }}</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              class="flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 text-left transition disabled:opacity-50 lg:py-2 text-slate-100 hover:bg-slate-800 active:bg-slate-800"
+              @click="headerMenuOpen = false; goToComposerForActiveChat()"
+            >
+              <CalendarClock class="h-4 w-4 shrink-0 text-slate-400" />
+              <span>Soạn và hẹn giờ bài</span>
+            </button>
+            <div class="my-1 border-t border-slate-800" />
+            <button
+              v-if="conv.chatType === 'private' || conv.chatType === 'group'"
+              type="button"
+              role="menuitem"
+              class="flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 text-left transition disabled:opacity-50 lg:py-2 text-amber-300 hover:bg-amber-500/10 active:bg-amber-500/10"
+              @click="headerMenuOpen = false; clearActiveChatHistory()"
+            >
+              <Eraser class="h-4 w-4 shrink-0" />
+              <span>Xoá lịch sử tin nhắn</span>
+            </button>
+            <button
+              v-if="conv.chatType === 'private'"
+              type="button"
+              role="menuitem"
+              class="flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 text-left transition disabled:opacity-50 lg:py-2 text-rose-400 hover:bg-rose-500/10 active:bg-rose-500/10"
+              @click="headerMenuOpen = false; blockActiveUser()"
+            >
+              <Ban class="h-4 w-4 shrink-0" />
+              <span>Chặn người dùng</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              class="flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 text-left transition disabled:opacity-50 lg:py-2 text-rose-400 hover:bg-rose-500/10 active:bg-rose-500/10"
+              @click="headerMenuOpen = false; deleteOrLeaveActiveChat()"
+            >
+              <Trash2 v-if="conv.chatType === 'private'" class="h-4 w-4 shrink-0" />
+              <LogOut v-else class="h-4 w-4 shrink-0" />
+              <span>{{
+                conv.chatType === 'private'
+                  ? 'Xoá cuộc trò chuyện'
+                  : conv.chatType === 'channel'
+                    ? 'Rời kênh'
+                    : 'Rời nhóm'
+              }}</span>
+            </button>
           </div>
         </div>
       </header>
@@ -3255,9 +3098,9 @@ async function deleteOrLeaveActiveChat() {
           class="tg-chat-bg h-full overflow-x-hidden overflow-y-auto px-2.5 py-3 lg:px-5 lg:py-4"
           :data-tg-account="conv.accountId"
           @scroll="handleMessagesScroll"
-          @click="closeMessageMenu(); mobileMenuOpen = false; emojiPickerOpen = false; quickReplyManualOpen = false; formatBarOpen = false"
+          @click="closeMessageMenu(); headerMenuOpen = false; emojiPickerOpen = false; quickReplyManualOpen = false; formatBarOpen = false"
         >
-        <div ref="messagesRef" class="mx-auto max-w-[880px]">
+        <div ref="messagesRef">
         <div
           v-if="loadingHistory && inboxStore.messages.length === 0"
           class="late-in flex items-center justify-center gap-2 py-12 text-xs text-slate-400"
@@ -3270,7 +3113,7 @@ async function deleteOrLeaveActiveChat() {
           v-else-if="inboxStore.messages.length === 0"
           class="late-in py-12 text-center text-xs text-slate-500"
         >
-          Chưa có tin nhắn nào. Bấm <b>Làm mới</b> ở góc trên để tải từ Telegram.
+          Chưa có tin nhắn nào. Bấm nút ba chấm ở góc trên rồi chọn <b>Làm mới tin nhắn</b>.
         </div>
 
         <!-- Top Lazy-Load Older Messages Indicator -->
@@ -3415,7 +3258,7 @@ async function deleteOrLeaveActiveChat() {
                         ? entry.widthPx
                           ? 'max-w-[82%]'
                           : 'w-min max-w-[285px] min-w-[220px] sm:max-w-[330px]'
-                        : 'max-w-[82%] px-2.5 py-1.5 lg:max-w-[72%]',
+                        : 'max-w-[82%] px-2.5 py-1.5 lg:max-w-[min(72%,680px)]',
                   entry.isPending ? 'opacity-85' : '',
                 ]"
                 :style="{
@@ -4037,12 +3880,12 @@ async function deleteOrLeaveActiveChat() {
           />
 
           <div
-            class="relative flex min-w-0 flex-1 items-end gap-0.5 rounded-[22px] border border-transparent bg-[#0e1621] px-1.5 py-1 transition focus-within:border-[#5288c1]/70"
+            class="group/composer relative flex min-w-0 flex-1 items-end gap-0.5 rounded-[22px] border border-transparent bg-[#0e1621] px-1.5 py-1 transition focus-within:border-[#5288c1]/70"
           >
             <!-- Attach Image / File -->
             <button
               type="button"
-              class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-800/90 hover:text-sky-400 active:scale-95 disabled:opacity-45"
+              class="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-800/90 hover:text-sky-400 active:scale-95 disabled:opacity-45"
               title="Đính kèm ảnh/video/tệp (hoặc Ctrl+V để dán ảnh)"
               :disabled="uploading"
               @click="fileInputRef?.click()"
@@ -4057,13 +3900,7 @@ async function deleteOrLeaveActiveChat() {
               v-model="draft"
               v-model:format-bar-open="formatBarOpen"
               :mention-open="mentionOpen && isGroupChat && mentionCandidates.length > 0"
-              :placeholder="
-                editingMessage
-                  ? 'Chỉnh sửa tin nhắn...'
-                  : isGroupChat
-                    ? 'Nhắn tin tới nhóm...'
-                    : 'Nhắn tin...'
-              "
+              :placeholder="composerPlaceholder"
               @submit="sendReply"
               @escape="editingMessage && cancelEditMessage()"
               @paste-files="uploadFiles"
@@ -4071,57 +3908,63 @@ async function deleteOrLeaveActiveChat() {
               @mention-nav="handleMentionNav"
             />
 
-            <!-- Inline Right Actions inside Capsule -->
+            <!-- Bấm vào ô để gõ thì ba nút này mới hiện -->
             <div class="flex shrink-0 items-center">
-              <button
-                type="button"
-                class="flex h-9 w-9 items-center justify-center rounded-full transition active:scale-95"
-                :class="
-                  formatBarOpen
-                    ? 'bg-sky-500/20 text-sky-300'
-                    : 'text-slate-400 hover:bg-slate-800/90 hover:text-sky-300'
-                "
-                title="Định dạng chữ (Đậm, Nghiêng, Gạch chân, Gạch ngang, Spoiler, Mã, Trích dẫn, Link)"
-                @mousedown.prevent
-                @click.stop="emojiPickerOpen = false; quickReplyManualOpen = false; formatBarOpen = !formatBarOpen"
+              <div
+                class="items-center opacity-100 transition-opacity duration-200 group-focus-within/composer:flex starting:opacity-0"
+                :class="composerInUse ? 'flex' : 'hidden'"
               >
-                <Type class="h-4 w-4" />
-              </button>
+                <button
+                  type="button"
+                  class="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full transition active:scale-95"
+                  :class="
+                    formatBarOpen
+                      ? 'bg-sky-500/20 text-sky-300'
+                      : 'text-slate-400 hover:bg-slate-800/90 hover:text-sky-300'
+                  "
+                  title="Định dạng chữ: đậm, nghiêng, gạch chân, trích dẫn, link (hoặc bôi đen chữ)"
+                  @mousedown.prevent
+                  @click.stop="emojiPickerOpen = false; quickReplyManualOpen = false; formatBarOpen = !formatBarOpen"
+                >
+                  <Type class="h-4 w-4" />
+                </button>
+
+                <button
+                  v-if="allConvQuickReplies.length > 0"
+                  type="button"
+                  class="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full transition active:scale-95"
+                  :class="
+                    quickReplyManualOpen || draftPlainText.startsWith('/')
+                      ? 'bg-sky-500/20 text-sky-300'
+                      : 'text-slate-400 hover:bg-slate-800/90 hover:text-amber-300'
+                  "
+                  title="Mẫu trả lời nhanh (/)"
+                  @mousedown.prevent
+                  @click.stop="emojiPickerOpen = false; formatBarOpen = false; quickReplyManualOpen = !quickReplyManualOpen"
+                >
+                  <Zap class="h-4 w-4" />
+                </button>
+
+                <button
+                  v-if="isGroupChat"
+                  type="button"
+                  class="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full transition active:scale-95"
+                  :class="
+                    mentionOpen
+                      ? 'bg-sky-500/20 text-sky-300'
+                      : 'text-slate-400 hover:bg-slate-800/90 hover:text-sky-400'
+                  "
+                  title="Tag @ thành viên trong nhóm"
+                  @mousedown.prevent
+                  @click="triggerManualMention"
+                >
+                  <AtSign class="h-4 w-4" />
+                </button>
+              </div>
 
               <button
-                v-if="allConvQuickReplies.length > 0"
                 type="button"
-                class="flex h-9 w-9 items-center justify-center rounded-full transition active:scale-95"
-                :class="
-                  quickReplyManualOpen || draftPlainText.startsWith('/')
-                    ? 'bg-sky-500/20 text-sky-300'
-                    : 'text-slate-400 hover:bg-slate-800/90 hover:text-amber-300'
-                "
-                title="Mẫu trả lời nhanh (/)"
-                @click.stop="emojiPickerOpen = false; formatBarOpen = false; quickReplyManualOpen = !quickReplyManualOpen"
-              >
-                <Zap class="h-4 w-4" />
-              </button>
-
-              <button
-                v-if="isGroupChat"
-                type="button"
-                class="flex h-9 w-9 items-center justify-center rounded-full transition active:scale-95"
-                :class="
-                  mentionOpen
-                    ? 'bg-sky-500/20 text-sky-300'
-                    : 'text-slate-400 hover:bg-slate-800/90 hover:text-sky-400'
-                "
-                title="Tag @ thành viên trong nhóm"
-                @mousedown.prevent
-                @click="triggerManualMention"
-              >
-                <AtSign class="h-4 w-4" />
-              </button>
-
-              <button
-                type="button"
-                class="flex h-9 w-9 items-center justify-center rounded-full transition active:scale-95"
+                class="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full transition active:scale-95"
                 :class="
                   emojiPickerOpen
                     ? 'bg-sky-500/20 text-amber-300'
@@ -4148,24 +3991,13 @@ async function deleteOrLeaveActiveChat() {
                   ? 'bg-amber-500 text-slate-950 shadow-lg shadow-amber-500/25 hover:bg-amber-400'
                   : 'cursor-pointer bg-[#5288c1] text-white hover:bg-[#6297cf]'
             "
-            :title="editingMessage ? 'Lưu chỉnh sửa (Enter)' : 'Gửi tin nhắn (Enter)'"
+            :title="editingMessage ? 'Lưu chỉnh sửa (Enter)' : 'Gửi (Enter), xuống dòng (Shift+Enter)'"
             @click="sendReply"
           >
             <Loader2 v-if="sending" class="h-4.5 w-4.5 animate-spin" />
             <Check v-else-if="editingMessage" class="h-5 w-5 stroke-[2.5]" />
             <Send v-else class="h-4.5 w-4.5 -translate-x-[0.5px] translate-y-[0.5px]" />
           </button>
-        </div>
-
-        <!-- Subtle Desktop Keyboard Shortcuts Hint -->
-        <div class="mt-1.5 hidden items-center justify-between px-3 text-[10.5px] text-slate-500 lg:flex">
-          <span>Enter gửi · Shift+Enter xuống dòng · Bôi đen chữ (hoặc Ctrl+B/I/U/K) định dạng · Ctrl+V dán ảnh</span>
-          <span>
-            Gõ <code class="rounded bg-slate-800/80 px-1 text-slate-400">/</code> mẫu nhanh
-            <template v-if="isGroupChat">
-              · Gõ <code class="rounded bg-slate-800/80 px-1 text-slate-400">@</code> tag thành viên
-            </template>
-          </span>
         </div>
       </div>
     </template>

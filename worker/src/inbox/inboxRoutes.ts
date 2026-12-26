@@ -1,7 +1,7 @@
 import type { Request, Response, Router } from 'express';
 import type { PersonalProxyConfig } from '../facebook/facebookHttp';
 import type { UploadedFile } from '../facebook/facebookService';
-import type { NickInbox } from './nickInbox';
+import type { InboxMention, NickInbox } from './nickInbox';
 
 /** Đường dẫn tin nhắn dùng chung cho Messenger và Instagram. */
 
@@ -16,6 +16,26 @@ export const readFile = (v: unknown): UploadedFile => {
     ...(f.alt ? { alt: str(f.alt).slice(0, 1000) } : {}),
   };
 };
+
+const MAX_MENTIONS = 50;
+/** Chỉ giữ chỗ tag đúng là một chữ "@..." trong tin */
+export const readMentions = (v: unknown, said: string): InboxMention[] =>
+  (Array.isArray(v) ? v : [])
+    .slice(0, MAX_MENTIONS)
+    .map((x: Record<string, unknown> | null) => ({
+      id: str(x?.id),
+      offset: Number(x?.offset),
+      length: Number(x?.length),
+    }))
+    .filter(
+      (m) =>
+        m.id &&
+        Number.isInteger(m.offset) &&
+        Number.isInteger(m.length) &&
+        m.length > 1 &&
+        m.offset + m.length <= said.length &&
+        said[m.offset] === '@'
+    );
 
 export function readProxyBody(
   raw: unknown
@@ -80,16 +100,23 @@ export function mountInboxRoutes(router: Router, prefix: string, inbox: NickInbo
       )
     )
   );
+  router.get(
+    `${prefix}/members`,
+    handle((req) => inbox.inboxMembers(str(req.query.id), str(req.query.chat)))
+  );
   router.post(
     `${prefix}/send`,
-    handle((req) =>
-      inbox.inboxSend(str(req.body?.id), {
+    handle((req) => {
+      const text = String(req.body?.text ?? '');
+      const mentions = readMentions(req.body?.mentions, text);
+      return inbox.inboxSend(str(req.body?.id), {
         chat: str(req.body?.chat),
-        text: String(req.body?.text ?? ''),
+        text,
         replyTo: str(req.body?.replyTo),
         ...(req.body?.file ? { file: readFile(req.body.file) } : {}),
-      })
-    )
+        ...(mentions.length ? { mentions } : {}),
+      });
+    })
   );
   router.post(
     `${prefix}/react`,

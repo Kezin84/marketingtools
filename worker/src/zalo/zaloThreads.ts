@@ -12,6 +12,8 @@ export interface ZaloThread {
   id: string;
   name: string;
   avatar: string;
+  /** Nhóm chưa đặt ảnh: ảnh vài thành viên để ghép */
+  faces?: string[];
   /** Tin của người khác sau mốc này là chưa đọc */
   readTs: number;
   /** Người kia đã xem tới mốc này */

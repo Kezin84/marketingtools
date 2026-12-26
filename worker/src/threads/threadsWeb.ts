@@ -30,7 +30,13 @@ import {
  */
 
 /** Quét tệp mã của trang tốn mạng: tìm đủ thì 1 giờ sau mới quét lại, tìm không ra thì nửa ngày */
-export const scanTiming = { found: 60 * 60_000, missing: 12 * 60 * 60_000, broken: 5 * 60_000 };
+export const scanTiming = {
+  found: 60 * 60_000,
+  missing: 12 * 60 * 60_000,
+  broken: 5 * 60_000,
+  /** Mở trang một cuộc trò chuyện để tìm mã, không ra thì chờ chừng này */
+  thread: 30 * 60_000,
+};
 
 export const threadsSite = {
   origin: process.env.THREADS_ORIGIN || 'https://www.threads.com',
@@ -180,6 +186,8 @@ export class ThreadsWeb {
   private pageAt = 0;
   private viewer: Viewer | null = null;
   private opening: Promise<Viewer> | null = null;
+  private looking: Promise<void> | null = null;
+  private lookAfter = 0;
   private count = 0;
   private closed = false;
 
@@ -375,6 +383,50 @@ export class ThreadsWeb {
   }
 
   /**
+   * Trang chung không kèm mã của lệnh đọc trò chuyện. Mở trang của chính cuộc trò chuyện đó thì có,
+   * vì trang phải tự hỏi câu này. Chỉ mở trang thôi thì khách chưa thấy "đã xem".
+   */
+  private look(thread: string): Promise<void> {
+    if (this.looking) return this.looking;
+    if (Date.now() < this.lookAfter) return Promise.resolve();
+    this.lookAfter = Date.now() + scanTiming.thread;
+    this.looking = this.openPage(`/messages/t/${thread}/`)
+      .then(({ html }) => {
+        const page = readPage(html);
+        const found: Record<string, Operation> = {};
+        for (const name of SEARCHED) {
+          const q = page.queries.get(name);
+          if (!q) continue;
+          const flags = Object.keys(q.variables).flatMap(
+            (k) => /^__relay_internal__pv__(\w+)relayprovider$/.exec(k)?.[1] || []
+          );
+          found[name] = { id: q.id, flags };
+        }
+        if (Object.keys(found).length > 0) remember(found);
+        // Trang này có thể kèm tệp mã mà trang chung không có
+        const old = new Set(this.page!.scripts);
+        const more = page.scripts.filter((u) => !old.has(u));
+        if (more.length > 0) {
+          this.page!.scripts = [...more, ...old];
+          scanAfter = 0;
+        }
+      })
+      .finally(() => {
+        this.looking = null;
+      });
+    return this.looking;
+  }
+
+  /** Tìm mã mới cho một lệnh, cách nhẹ trước cách nặng sau */
+  private async renew(name: string, variables: Json): Promise<void> {
+    const before = this.operation(name)?.id;
+    if (this.page?.queries.has(name)) await this.open(true);
+    const thread = text(variables.thread_fbid) || text(variables.id);
+    if (SEARCHED.includes(name) && /^\d{5,40}$/.test(thread)) await this.look(thread);
+    if (this.operation(name)?.id === before) await this.scan([...new Set([name, ...SEARCHED])]);
+  }
+
+  /**
    * Hỏi Threads một câu. write = lệnh có tác dụng thật (gửi, thu hồi…): mất mạng giữa chừng thì không gửi lại,
    * báo mã "unsure" để nơi gọi tự kiểm tra.
    */
@@ -386,7 +438,7 @@ export class ThreadsWeb {
       if (!this.operation(name)) {
         if (scanned) throw changed();
         scanned = true;
-        await this.scan([...new Set([name, ...SEARCHED])]);
+        await this.renew(name, variables);
         if (!this.operation(name)) throw changed();
       }
       try {
@@ -408,7 +460,7 @@ export class ThreadsWeb {
         }
         if (err.code === 'changed' && !scanned) {
           scanned = true;
-          await this.scan([...new Set([name, ...SEARCHED])]);
+          await this.renew(name, variables);
           continue;
         }
         throw err;

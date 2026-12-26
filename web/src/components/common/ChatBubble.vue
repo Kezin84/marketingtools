@@ -107,7 +107,7 @@ const meta = computed(() => ({
                   ? width
                     ? 'max-w-[82%]'
                     : 'max-w-[285px] lg:max-w-[330px]'
-                  : 'max-w-[82%] px-2.5 py-1.5 lg:max-w-[72%]',
+                  : 'max-w-[82%] px-2.5 py-1.5 lg:max-w-[min(72%,680px)]',
               ],
         ]"
         :style="{ '--meta-w': metaWidth, width: width || undefined }"

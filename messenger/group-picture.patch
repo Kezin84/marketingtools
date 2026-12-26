@@ -1,0 +1,23 @@
+--- a/pkg/messagix/table/threads.go
++++ b/pkg/messagix/table/threads.go
+@@ -138,6 +138,10 @@
+ }
+ 
+ func (lsdt *LSDeleteThenInsertThread) GetThreadPictureUrl() string {
++	// TeleHub: a group with its own picture sometimes only comes with the fallback link.
++	if lsdt.ThreadPictureUrl == "" && lsdt.IsCustomThreadPicture {
++		return lsdt.ThreadPictureUrlFallback
++	}
+ 	return lsdt.ThreadPictureUrl
+ }
+ 
+@@ -597,6 +601,9 @@
+ }
+ 
+ func (lsui *LSUpdateOrInsertThread) GetThreadPictureUrl() string {
++	if lsui.ThreadPictureUrl == "" && lsui.IsCustomThreadPicture {
++		return lsui.ThreadPictureUrlFallback
++	}
+ 	return lsui.ThreadPictureUrl
+ }
+ 

@@ -100,6 +100,7 @@ onBeforeUnmount(cancelPress);
       <span class="relative shrink-0">
         <FacebookAvatar
           :src="platform.mediaUrl(row.account, row.avatar)"
+          :faces="platform.faces(row)"
           :name="row.name"
         />
         <ActiveBadge :online="online" :at="messenger.lastActive(row)" />

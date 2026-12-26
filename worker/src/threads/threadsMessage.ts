@@ -14,6 +14,8 @@ export interface ThreadsMessage {
   ts: number;
   sender: string;
   senderName: string;
+  /** Ảnh người gửi, tin của mình thì không có */
+  senderAvatar?: string;
   mine: boolean;
   kind: 'text' | 'image' | 'video' | 'audio' | 'notice';
   text: string;
@@ -33,6 +35,8 @@ export interface ThreadsChat {
   id: string;
   name: string;
   avatar: string;
+  /** Nhóm: ảnh vài thành viên để ghép khi chưa có ảnh nhóm */
+  faces?: string[];
   dm: boolean;
   muted: boolean;
   /** Khách lạ, còn nằm trong mục Yêu cầu */
@@ -185,13 +189,18 @@ export function readMessage(
   if (!id || !ts || obj(raw.content).should_hide_for_viewer) return [];
   const from = text(raw.sender_fbid) || text(obj(raw.sender).id);
   const writer = personOf(obj(raw.sender));
-  if (from && writer.name) people.set(from, { ...people.get(from), ...writer, id: from });
+  if (from && writer.name) {
+    const known = people.get(from)?.picture || '';
+    people.set(from, { ...writer, id: from, picture: writer.picture || known });
+  }
   const mine = Boolean(me) && from === me;
+  const face = mine ? '' : people.get(from)?.picture;
   const replied = flat(raw.replied_to_message);
   const base = {
     ts,
     sender: `@threads_${from || '0'}:threads`,
     senderName: people.get(from)?.name || writer.name,
+    ...(face ? { senderAvatar: keep(face) } : {}),
     mine,
     ...(mine ? { status: 'sent' as const } : {}),
     ...(raw.is_forwarded ? { forwarded: true } : {}),
@@ -259,6 +268,7 @@ export function readChat(
         .join(', ') ||
       'Người dùng Threads',
     avatar: image ? keep(image) : '',
+    ...(dm ? {} : { faces: others.flatMap((p) => (p.picture ? keep(p.picture) : [])).slice(0, 2) }),
     dm,
     muted: mute < 0 || mute > now,
     request: text(thread.folder) === 'PENDING',

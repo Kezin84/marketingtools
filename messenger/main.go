@@ -105,6 +105,8 @@ func openSession(path string) (*sql.DB, *dbutil.Database, error) {
 	return raw, db, err
 }
 
+var reconnectAfter = 3 * time.Minute
+
 func newBridge(db *dbutil.Database, log zerolog.Logger, h *hub, network bridgev2.NetworkConnector, proxy string) *bridgev2.Bridge {
 	cfg := &bridgeconfig.BridgeConfig{
 		CommandPrefix:         "\x00telehub",
@@ -119,8 +121,10 @@ func newBridge(db *dbutil.Database, log zerolog.Logger, h *hub, network bridgev2
 			Queue: bridgeconfig.BackfillQueueConfig{Enabled: true, BatchSize: 50, BatchDelay: 20, MaxBatches: 4},
 		},
 	}
-	if current.linked { // WhatsApp thỉnh thoảng ngắt với mã lỗi lạ, thư viện không tự nối lại
-		cfg.UnknownErrorAutoReconnect, cfg.UnknownErrorMaxAutoReconnects = 3*time.Minute, 20
+	// Gặp mã lỗi lạ là thư viện nằm im. Riêng Instagram chỉ cần rớt mạng đúng lúc đang nối cũng vậy, nên phải bật tự nối lại.
+	cfg.UnknownErrorAutoReconnect, cfg.UnknownErrorMaxAutoReconnects = reconnectAfter, 20
+	if !current.linked {
+		cfg.UnknownErrorMaxAutoReconnects = 480 // cỡ một ngày, đủ cho lúc điện thoại mất mạng lâu
 	}
 	return bridgev2.NewBridge("", db, log, cfg, h, network, commands.NewProcessor)
 }
@@ -293,6 +297,8 @@ type params struct {
 	Media   string            `json:"media"`
 	Seen    bool              `json:"seen"`
 	All     bool              `json:"all"`
+	// Người được tag trong tin
+	Mentions []mention `json:"mentions"`
 	// Nhãn dán và GIF
 	URL     string   `json:"url"`
 	Sticker *sticker `json:"sticker"`
@@ -338,6 +344,8 @@ func (a *app) handle(ctx context.Context, req *request) (result any, err error) 
 		return a.db.chats(time.Now().UnixMilli())
 	case "messages":
 		return a.db.messages(p.Chat, p.Before, p.BeforeI, min(max(p.Limit, 1), 100))
+	case "members":
+		return a.db.members(p.Chat)
 	case "message":
 		return a.db.message(p.Message)
 	case "sticker-packs":
@@ -548,6 +556,13 @@ func (a *app) send(ctx context.Context, p *params) (any, error) {
 		}
 		// WhatsApp gửi GIF bằng video có dấu riêng, Messenger và Instagram thì bằng ảnh GIF
 		content.Info.MauGIF = p.GIF && current.linked && content.MsgType == event.MsgVideo
+	}
+	if len(p.Mentions) > 0 && p.File == "" {
+		people, err := a.db.members(p.Chat)
+		if err != nil {
+			return nil, err
+		}
+		addMentions(content, p.Mentions, people)
 	}
 	if p.ReplyTo != "" {
 		if a.db.roomOf(p.ReplyTo) != p.Chat {

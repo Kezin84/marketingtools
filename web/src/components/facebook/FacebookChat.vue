@@ -3,17 +3,17 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   ArrowDown,
   ArrowLeft,
+  BellOff,
   CheckCheck,
   Copy,
   ExternalLink,
-  Eye,
   FileText,
   Loader2,
   MessageCircle,
-  MoreHorizontal,
+  MoreVertical,
   Paperclip,
+  Pin,
   Plus,
-  RefreshCw,
   Reply,
   Send,
   Smile,
@@ -35,6 +35,7 @@ import { useAuthStore } from '@/stores/auth';
 import { useConfirmStore } from '@/stores/confirm';
 import { STICKER_NAME, stickerAccountOf, useFacebookStore } from '@/stores/facebook';
 import { useInboxStore } from '@/stores/inbox';
+import { useLayoutStore } from '@/stores/layout';
 import { useTelegramStickersStore } from '@/stores/telegramStickers';
 import { useToastStore } from '@/stores/toast';
 import type { QuickReplyDoc } from '@/types';
@@ -58,6 +59,7 @@ const isGif = (a: { name: string }): boolean => /\.gif$/i.test(a.name) || a.name
 const fb = useFacebookStore();
 const authStore = useAuthStore();
 const inboxStore = useInboxStore();
+const layoutStore = useLayoutStore();
 const toast = useToastStore();
 const confirm = useConfirmStore();
 const inputRef = ref<HTMLTextAreaElement | null>(null);
@@ -348,53 +350,46 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
       />
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-1.5 lg:gap-2">
-          <h3 class="truncate text-sm font-bold text-white">
+          <h3
+            class="truncate text-sm font-bold text-white lg:text-[15px]"
+            :title="fb.activeConversation.customerName"
+          >
             {{ fb.activeConversation.customerName }}
           </h3>
-          <span
-            class="min-w-9 shrink-[4] truncate rounded-full bg-(--chat-accent)/25 px-2 py-0.5 text-[10px] font-semibold text-(--chat-tick)"
-          >
-            {{ fb.activeConversation.pageName }}
-          </span>
+          <Pin
+            v-if="fb.flagsFor(fb.activeConversation).pinned"
+            class="h-3 w-3 shrink-0 text-slate-400"
+            aria-label="Đã ghim"
+          />
+          <BellOff
+            v-if="fb.isMuted(fb.activeConversation)"
+            class="h-3 w-3 shrink-0 text-slate-400"
+            aria-label="Đã tắt thông báo"
+          />
         </div>
-        <p class="truncate text-[11px] text-slate-400">Tin nhắn Trang Facebook</p>
+        <p class="truncate text-[11px] text-slate-400 lg:text-xs">
+          Trả lời bằng Trang
+          <b class="font-semibold text-(--chat-tick)">{{ fb.activeConversation.pageName }}</b>
+        </p>
       </div>
       <button
         v-if="fb.needsReply(fb.activeConversation)"
         type="button"
-        class="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl text-emerald-300 transition hover:bg-emerald-500/15"
+        class="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-emerald-300 transition hover:bg-emerald-500/15"
         title="Đánh dấu đã xem, khách không biết"
         aria-label="Đánh dấu đã xem"
         @click="fb.markRead(fb.activeConversation)"
       >
-        <CheckCheck class="h-4 w-4" />
+        <CheckCheck class="h-4.5 w-4.5" />
       </button>
       <button
         type="button"
-        class="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl text-slate-300 transition hover:bg-slate-800 hover:text-white"
-        title='Báo "đã xem" cho khách'
-        aria-label="Báo đã xem cho khách"
-        @click="fb.markSeen()"
-      >
-        <Eye class="h-4 w-4" />
-      </button>
-      <button
-        type="button"
-        class="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl text-slate-300 transition hover:bg-slate-800 hover:text-white"
-        title="Làm mới tin nhắn"
-        aria-label="Làm mới tin nhắn"
-        @click="fb.loadMessages()"
-      >
-        <RefreshCw class="h-4 w-4" :class="fb.messagesLoading ? 'animate-spin text-(--chat-tick)' : ''" />
-      </button>
-      <button
-        type="button"
-        class="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl text-slate-300 transition hover:bg-slate-800 hover:text-white"
+        class="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-800 hover:text-white"
         title="Tuỳ chọn khách này"
         aria-label="Tuỳ chọn khách này"
         @click="openConvMenu"
       >
-        <MoreHorizontal class="h-4 w-4" />
+        <MoreVertical class="h-5 w-5" />
       </button>
     </header>
     <ChatAutoBar
@@ -415,7 +410,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
         @dragover.prevent
         @drop.prevent="onDropFiles"
       >
-        <div ref="content" class="mx-auto max-w-[880px]">
+        <div ref="content">
           <p v-if="fb.messagesError" class="rounded-xl bg-rose-500/10 p-3 text-xs text-rose-200">
             {{ fb.messagesError }}
           </p>
@@ -562,7 +557,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
 
       <div class="flex items-end gap-2 lg:gap-2.5">
         <div
-          class="flex min-w-0 flex-1 items-end gap-0.5 rounded-[22px] border border-white/10 bg-[#0e1621] px-1.5 py-1 transition focus-within:border-(--chat-accent)"
+          class="group/composer flex min-w-0 flex-1 items-end gap-0.5 rounded-[22px] border border-white/10 bg-[#0e1621] px-1.5 py-1 transition focus-within:border-(--chat-accent)"
         >
           <input ref="fileRef" type="file" multiple class="hidden" @change="pickFiles" />
           <button
@@ -581,7 +576,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
             data-spin="one"
             v-model="draft"
             rows="1"
-            placeholder="Nhắn tin..."
+            :placeholder="
+              layoutStore.isDesktop && hasQuickReplies ? 'Nhắn tin, gõ / để lấy mẫu' : 'Nhắn tin...'
+            "
             aria-label="Câu trả lời"
             class="max-h-40 min-h-9 min-w-0 flex-1 resize-none bg-transparent py-1.5 text-base leading-6 text-slate-100 outline-none placeholder:text-slate-500 lg:text-sm lg:leading-6"
             @keydown="onKeydown"
@@ -590,14 +587,16 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
           <button
             v-if="hasQuickReplies"
             type="button"
-            class="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full transition active:scale-95"
-            :class="
+            class="h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full opacity-100 transition group-focus-within/composer:flex active:scale-95 starting:opacity-0"
+            :class="[
+              quickOpen || draft.trim() ? 'flex' : 'hidden',
               quickOpen
                 ? 'bg-sky-500/20 text-sky-300'
-                : 'text-slate-400 hover:bg-slate-800/90 hover:text-amber-300'
-            "
+                : 'text-slate-400 hover:bg-slate-800/90 hover:text-amber-300',
+            ]"
             title="Mẫu trả lời nhanh (/)"
             aria-label="Mẫu trả lời nhanh"
+            @mousedown.prevent
             @click="emojiOpen = false; quickOpen = !quickOpen"
           >
             <Zap class="h-4 w-4" />
@@ -627,7 +626,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
               ? 'cursor-pointer bg-(--chat-accent) text-white hover:brightness-110'
               : 'cursor-not-allowed bg-slate-800/80 text-slate-500'
           "
-          title="Gửi tin nhắn (Enter)"
+          title="Gửi (Enter), xuống dòng (Shift+Enter)"
           aria-label="Gửi"
           @click="submit"
         >
@@ -636,10 +635,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
       </div>
       <p v-if="draftLength > MAX_TEXT" class="mt-1.5 px-3 text-xs text-rose-300">
         Tin dài {{ draftLength }} ký tự, Facebook chỉ cho tối đa {{ MAX_TEXT }}.
-      </p>
-      <p class="mt-1.5 hidden px-3 text-[10.5px] text-slate-500 lg:block">
-        Enter gửi · Shift+Enter xuống dòng · Ctrl+V dán ảnh · Chuột phải vào tin để trả lời, thả cảm
-        xúc
       </p>
     </footer>
 

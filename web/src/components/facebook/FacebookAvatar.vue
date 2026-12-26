@@ -2,8 +2,14 @@
 import { computed, ref, watch } from 'vue';
 
 const props = withDefaults(
-  defineProps<{ src?: string; name: string; size?: 'tiny' | 'badge' | 'sm' | 'md' }>(),
-  { src: '', size: 'md' }
+  defineProps<{
+    src?: string;
+    name: string;
+    size?: 'tiny' | 'badge' | 'sm' | 'md';
+    /** Nhóm: ảnh vài thành viên, ghép lại khi nhóm chưa có ảnh */
+    faces?: string[];
+  }>(),
+  { src: '', size: 'md', faces: () => [] }
 );
 
 const COLORS = ['#0ea5e9', '#8b5cf6', '#10b981', '#f59e0b', '#ec4899', '#14b8a6', '#f97316', '#6366f1'];
@@ -15,6 +21,13 @@ watch(
     failed.value = false;
   }
 );
+
+const lostFaces = ref<string[]>([]);
+const pair = computed(() => {
+  if (props.src && !failed.value) return [];
+  const shown = props.faces.filter((f) => !lostFaces.value.includes(f)).slice(0, 2);
+  return shown.length === 2 ? shown : [];
+});
 
 const initials = computed(() => {
   const words = (props.name || '?').trim().split(/\s+/).filter(Boolean);
@@ -37,7 +50,21 @@ const sizeClass = computed(
 </script>
 
 <template>
+  <span v-if="pair.length" class="relative block shrink-0" :class="sizeClass" :title="name">
+    <img
+      v-for="(face, i) in pair"
+      :key="face"
+      :src="face"
+      alt=""
+      loading="lazy"
+      referrerpolicy="no-referrer"
+      class="absolute h-[68%] w-[68%] rounded-full bg-slate-700 object-cover"
+      :class="i ? 'bottom-0 left-0 ring-2 ring-[#17212b]' : 'top-0 right-0'"
+      @error="lostFaces.push(face)"
+    />
+  </span>
   <span
+    v-else
     class="relative flex shrink-0 items-center justify-center overflow-hidden rounded-full font-bold text-white select-none"
     :class="sizeClass"
     :style="{ backgroundColor: color }"

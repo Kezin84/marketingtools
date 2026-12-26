@@ -117,6 +117,13 @@ export const inboxTiming = {
   restart: 5_000,
   maxRestart: 5 * 60_000,
   stop: 10_000,
+  /** Báo hết phiên thì tự đăng nhập lại bằng cookie đang lưu, qua các lần này vẫn hỏng mới báo người dùng */
+  confirm: [60_000, 3 * 60_000],
+  /** Đã báo người dùng thì vẫn thỉnh thoảng thử lại, càng lâu càng thưa */
+  recheck: 30 * 60_000,
+  maxRecheck: 6 * 60 * 60_000,
+  /** Nối lại mà giữ được chừng này mới tính là nick đã ổn */
+  stable: 10 * 60_000,
   hold: 25_000,
   /** Gom nhiều thay đổi liền nhau rồi mới báo web một lần */
   settle: 300,
@@ -132,6 +139,15 @@ export interface InboxState {
   /** Đã nhập mã PIN nên đọc được tin mã hóa cũ */
   history: boolean;
 }
+
+/** Một chỗ tag người trong tin, vị trí tính theo chuỗi của JavaScript */
+export interface InboxMention {
+  id: string;
+  offset: number;
+  length: number;
+}
+/** Người trong nhóm để tag */
+export type InboxMember = Pick<InboxPerson, 'id' | 'name' | 'avatar'>;
 
 export interface InboxMessage {
   id: string;
@@ -237,6 +253,9 @@ export interface InboxEvents {
 
 const isChat = (v: string): boolean => /^![^\s]{1,200}$/.test(v);
 
+const SIGNED_OUT =
+  /META_TOKEN_ERROR|cookie-removed|not-logged-in|redirected-to-login|user-id-is-zero|unauthorized/i;
+
 const reasonsOf = (service: string, help: string): Array<[RegExp, string]> => [
   [/MISSING_COOKIES/, `Cookie bị thiếu. ${help}`],
   [
@@ -247,10 +266,7 @@ const reasonsOf = (service: string, help: string): Array<[RegExp, string]> => [
     /CHALLENGE|CONSENT/i,
     `${service} đang chờ bạn xác nhận gì đó. Mở ${service} bằng trình duyệt để xác nhận trước.`,
   ],
-  [
-    /META_TOKEN_ERROR|cookie-removed|not-logged-in|redirected-to-login|user-id-is-zero|unauthorized/i,
-    `Phiên đăng nhập đã hết hạn. ${help}`,
-  ],
+  [SIGNED_OUT, `Phiên đăng nhập đã hết hạn. ${help}`],
   [
     /RATE_LIMITED/,
     `${service} đang chặn đăng nhập quá nhiều lần từ mạng này. Chờ ít phút rồi thử lại.`,
@@ -270,7 +286,7 @@ const reasonsOf = (service: string, help: string): Array<[RegExp, string]> => [
   [/proxy|socks/i, 'Không kết nối được qua proxy của nick này.'],
   [/not match cookies/, `Cookie không khớp với nick này. ${help}`],
   [
-    /transient|connect-error|timeout|no such host|connection refused/i,
+    /transient|connect-error|timeout|no such host|connection (refused|reset)|unreachable/i,
     `Mất kết nối tới ${service}, đang tự nối lại.`,
   ],
 ];
@@ -342,6 +358,10 @@ export function createNickInbox(opt: NickInboxOptions) {
   const sessions = new Map<string, Session>();
   const states = new Map<string, InboxState>();
   const retries = new Map<string, { failures: number; timer: NodeJS.Timeout | null }>();
+  /** Nick bị báo hết phiên. times = số lần đã thử, timer = đang chờ hoặc đang thử, okAt = lúc nối lại được */
+  const revivals = new Map<string, { times: number; timer: NodeJS.Timeout | null; okAt: number }>();
+  /** Threads tự lo việc này, WhatsApp không dùng cookie */
+  const canRevive = opt.platform === 'messenger' || opt.platform === 'instagram';
   const busy = new Set<string>();
   let callId = 0;
 
@@ -544,20 +564,114 @@ export function createNickInbox(opt: NickInboxOptions) {
           (phase === 'connected' && !warning) || (!code && !ev.message)
             ? ''
             : explain(code, String(ev.message || code));
-        setState(id, { phase, history: ev.history === true, error });
-        const account = opt.get(id);
-        if (phase === 'logged_out' && was !== 'logged_out' && account?.inboxEnabled) {
-          push(account, {
-            dm: true,
-            name: 'SUPER SONAI',
-            title: `Mất kết nối tin nhắn ${service}`,
-            text: error,
-            tag: `${opt.alertTag}_state_${id}`,
-            url: `${opt.path}?acc=${encodeURIComponent(id)}`,
-          });
+        if (phase !== was && phase !== 'connected' && code) {
+          console.warn(`[${opt.name} ${id}] Rớt kết nối: ${code}`);
         }
+        if (phase === 'logged_out' && canRevive && opt.get(id)?.inboxEnabled) {
+          signedOut(id, error, SIGNED_OUT.test(code));
+          break;
+        }
+        // Đang chờ đăng nhập lại thì chỉ nghe khi đã nối được, thư viện có thể tự nối lại trước
+        const revival = revivals.get(id);
+        if (revival?.timer) {
+          if (phase !== 'connected') break;
+          clearTimeout(revival.timer);
+          revival.timer = null;
+          revival.okAt = Date.now();
+        }
+        setState(id, { phase, history: ev.history === true, error });
+        if (phase === 'logged_out' && was !== 'logged_out') announceLost(id, error);
         break;
       }
+    }
+  }
+
+  function announceLost(id: string, error: string): void {
+    const account = opt.get(id);
+    if (!account?.inboxEnabled) return;
+    push(account, {
+      dm: true,
+      name: 'SUPER SONAI',
+      title: `Mất kết nối tin nhắn ${service}`,
+      text: error,
+      tag: `${opt.alertTag}_state_${id}`,
+      url: `${opt.path}?acc=${encodeURIComponent(id)}`,
+    });
+  }
+
+  /**
+   * Thư viện chỉ cần gặp một lần báo hết phiên là bỏ cookie và nằm im, dù cookie vẫn còn dùng được.
+   * unsure = có thể là báo nhầm, thử lại vài lần rồi mới báo người dùng.
+   */
+  function signedOut(id: string, error: string, unsure: boolean): void {
+    const { confirm, recheck, maxRecheck, stable } = inboxTiming;
+    const r = revivals.get(id) || { times: 0, timer: null, okAt: 0 };
+    if (r.timer) return;
+    if (r.okAt && Date.now() - r.okAt > stable) r.times = 0;
+    r.okAt = 0;
+    if (!unsure) r.times = Math.max(r.times, confirm.length);
+    revivals.set(id, r);
+    const late = r.times - confirm.length;
+    if (late >= 0) {
+      const told = states.get(id)?.phase === 'logged_out';
+      if (!told) setState(id, { phase: 'logged_out', error });
+      // Vào lại được rồi lại bị đẩy ra thì lần đầu đã báo
+      if (!told && late === 0) announceLost(id, error);
+    } else if (error === expired()) {
+      setState(id, {
+        phase: 'connecting',
+        error: `${service} vừa báo hết phiên, đang thử nối lại cho chắc.`,
+      });
+    } else setState(id, { phase: 'error', error });
+    const wait =
+      late < 0 ? confirm[r.times] : Math.min(maxRecheck, recheck * 2 ** Math.min(late, 10));
+    r.timer = setTimeout(() => void revive(id), wait);
+  }
+  const expired = (): string => explain('not-logged-in', '');
+
+  function cancelRevival(id: string): void {
+    const r = revivals.get(id);
+    if (r?.timer) clearTimeout(r.timer);
+    revivals.delete(id);
+  }
+
+  /** Người dùng vừa tự đăng nhập mà hỏng: họ biết rồi, chỉ hẹn thử lại chứ không báo thêm */
+  function retryLater(id: string, error: string): void {
+    setState(id, { phase: 'logged_out', error });
+    signedOut(id, error, false);
+  }
+
+  /** Đăng nhập lại bằng cookie đang lưu */
+  async function revive(id: string): Promise<void> {
+    const r = revivals.get(id);
+    const account = opt.get(id);
+    if (!r || !account?.inboxEnabled) return void revivals.delete(id);
+    if (busy.has(id)) {
+      r.timer = setTimeout(() => void revive(id), inboxTiming.maxRestart);
+      return;
+    }
+    busy.add(id);
+    try {
+      await login(account);
+      if (revivals.get(id) !== r) return;
+      // Vẫn nhớ số lần: vừa nối lại đã bị đẩy ra nữa thì phải tới lúc báo người dùng
+      r.timer = null;
+      r.times += 1;
+      r.okAt = Date.now();
+      if (states.get(id)?.phase !== 'connected') setState(id, { phase: 'connecting', error: '' });
+      console.log(`[${opt.name} ${id}] Đăng nhập lại bằng cookie đang lưu được`);
+    } catch (err) {
+      const { message } = err as Error;
+      console.warn(`[${opt.name} ${id}] Đăng nhập lại chưa được: ${message}`);
+      if (revivals.get(id) !== r) return;
+      r.timer = null;
+      // Mất mạng thì chưa biết cookie còn hay hết nên không tính
+      const offline =
+        message === explain('transient', '') || /^Chưa nối được|quá lâu|proxy/.test(message);
+      if (!offline) r.times += 1;
+      signedOut(id, message, true);
+    } finally {
+      busy.delete(id);
     }
   }
 
@@ -680,6 +794,7 @@ export function createNickInbox(opt: NickInboxOptions) {
   }
 
   function cancelRestart(id: string): void {
+    cancelRevival(id);
     const r = retries.get(id);
     if (r?.timer) clearTimeout(r.timer);
     retries.delete(id);
@@ -743,7 +858,9 @@ export function createNickInbox(opt: NickInboxOptions) {
       const { loggedIn } = await s.ready;
       if (!loggedIn) await login(r);
     } catch (err) {
-      setState(id, { phase: 'error', error: (err as Error).message });
+      const { message } = err as Error;
+      if (canRevive && sessions.has(id)) return signedOut(id, message, true);
+      setState(id, { phase: 'error', error: message });
       if (!sessions.has(id) && !retries.get(id)?.timer) scheduleRestart(id, false);
     }
   }
@@ -763,6 +880,7 @@ export function createNickInbox(opt: NickInboxOptions) {
   function enableInbox(id: string): Promise<{ needPin: boolean }> {
     return exclusive(id, async (r) => {
       opt.cookies(r);
+      const waiting = revivals.get(id)?.timer;
       cancelRestart(id);
       try {
         const res = await login(r);
@@ -774,6 +892,7 @@ export function createNickInbox(opt: NickInboxOptions) {
           await wipe(id);
         } else {
           setState(id, { phase: 'error', error: (err as Error).message });
+          if (waiting) retryLater(id, (err as Error).message);
         }
         throw err;
       }
@@ -823,6 +942,8 @@ export function createNickInbox(opt: NickInboxOptions) {
     busy.add(id);
     const known = opt.get(id);
     const moved = Boolean(known && proxyUrl(known) !== proxyUrl(r));
+    const waiting = revivals.get(id)?.timer;
+    const lost = states.get(id)?.error || '';
     cancelRestart(id);
     try {
       if (moved) await stopSession(id);
@@ -836,6 +957,7 @@ export function createNickInbox(opt: NickInboxOptions) {
       } else {
         if (moved) await stopSession(id);
         if (!sessions.has(id)) scheduleRestart(id, false);
+        else if (waiting) retryLater(id, lost);
       }
       throw err;
     } finally {
@@ -919,7 +1041,10 @@ export function createNickInbox(opt: NickInboxOptions) {
       cancelRestart(id);
       await stopSession(id);
       await login(r);
-    }).catch((err) => setState(id, { phase: 'error', error: (err as Error).message }));
+    }).catch((err) => {
+      setState(id, { phase: 'error', error: (err as Error).message });
+      if (canRevive && sessions.has(id)) retryLater(id, (err as Error).message);
+    });
   }
 
   /** Vừa đổi proxy: chạy lại qua đường mới. */
@@ -956,6 +1081,12 @@ export function createNickInbox(opt: NickInboxOptions) {
     return call(active(id), 'messages', { chat, before, beforeId, limit: 40 });
   }
 
+  /** Người trong nhóm, không có chính nick này */
+  function inboxMembers(id: string, chat: string): Promise<InboxMember[]> {
+    if (!isChat(chat)) throw new Error('Thiếu cuộc trò chuyện');
+    return call(active(id), 'members', { chat });
+  }
+
   /** Tìm người theo tên người dùng, ở WhatsApp là số điện thoại hoặc tên trong danh bạ */
   const inboxSearch = (id: string, query: string): Promise<InboxPerson[]> =>
     call(active(id), 'search', { query });
@@ -966,7 +1097,13 @@ export function createNickInbox(opt: NickInboxOptions) {
 
   async function inboxSend(
     id: string,
-    input: { chat: string; text: string; replyTo: string; file?: UploadedFile }
+    input: {
+      chat: string;
+      text: string;
+      replyTo: string;
+      file?: UploadedFile;
+      mentions?: InboxMention[];
+    }
   ): Promise<unknown> {
     if (!isChat(input.chat)) throw new Error('Thiếu cuộc trò chuyện');
     if (input.text.trim().length > opt.maxText) {
@@ -1156,6 +1293,7 @@ export function createNickInbox(opt: NickInboxOptions) {
     inboxHasHistory,
     inboxChats,
     inboxMessages,
+    inboxMembers,
     inboxSearch,
     inboxOpen,
     inboxSend,

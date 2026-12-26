@@ -44,6 +44,13 @@ export const threadsTiming = {
   watchFor: 2 * 60_000,
   retry: 20_000,
   maxRetry: 10 * 60_000,
+  /** Mất mạng thì thử lại dày hơn, để có mạng là nối ngay */
+  maxOffline: 2 * 60_000,
+  /** Threads báo hết phiên: hỏi lại vài lần cho chắc rồi mới báo người dùng */
+  confirm: 60_000,
+  /** Đã báo hết phiên vẫn thỉnh thoảng thử lại, càng lâu càng thưa */
+  recheck: 30 * 60_000,
+  maxRecheck: 6 * 60 * 60_000,
   slowDown: 15 * 60_000,
   /** Đọc lại cả cuộc trò chuyện để thấy cảm xúc, thu hồi mới */
   threadAge: 3 * 60_000,
@@ -54,6 +61,8 @@ export const threadsTiming = {
 };
 /** Cứ mấy lần hỏi hộp thư chính thì hỏi mục Yêu cầu một lần */
 const REQUESTS_EVERY = 3;
+/** Hết phiên phải gặp liền chừng này lần mới tin */
+const SIGNED_OUT_TIMES = 3;
 const KEEP_FILES_MS = 14 * 24 * 60 * 60_000;
 const MAX_CACHED = 400;
 
@@ -130,6 +139,7 @@ export function createThreadsEngine({
   let polling: Promise<void> | null = null;
   let watchedAt = 0;
   let failures = 0;
+  let signedOut = 0;
   let polls = 0;
   let requestsOff = 0;
   let ended = false;
@@ -352,8 +362,9 @@ export function createThreadsEngine({
       // Danh sách chỉ kèm vài tin cuối: thiếu đoạn giữa thì đọc cả cuộc trò chuyện
       const gap = box.hole || !box.messages[0] || box.messages[0].ts > known;
       if (!first && gap && Math.max(box.ts, lastTs(box)) > known) {
+        // Một cuộc trò chuyện không đọc được thì vẫn báo tin có sẵn, không làm rớt cả nick
         await readThread(id).catch((err) => {
-          if (err instanceof ThreadsError && err.code !== 'refused') throw err;
+          if (!unreadable(err)) throw err;
         });
       }
       const fresh = first ? [] : box.messages.filter((m) => m.ts > known);
@@ -380,6 +391,10 @@ export function createThreadsEngine({
     saveState();
   }
 
+  /** Lỗi của riêng một cuộc trò chuyện, không phải của cả nick */
+  const unreadable = (err: unknown): boolean =>
+    !(err instanceof ThreadsError) || err.code === 'refused' || err.code === 'changed';
+
   const signature = (box: ChatBox): string =>
     [
       box.name,
@@ -390,9 +405,9 @@ export function createThreadsEngine({
       ...box.messages.slice(-3).map((m) => `${m.id}${m.text}${JSON.stringify(m.reactions || '')}`),
     ].join('|');
 
-  function schedule(delay: number): void {
+  function schedule(delay: number, job: () => Promise<void> = poll): void {
     if (timer) clearTimeout(timer);
-    timer = ended ? null : setTimeout(() => void poll(), delay);
+    timer = ended ? null : setTimeout(() => void job(), delay);
   }
 
   const nextDelay = (): number => {
@@ -404,7 +419,9 @@ export function createThreadsEngine({
     polling ??= (async () => {
       try {
         await pollOnce();
+        if (failures > 0) console.log(`[Threads ${nick.id}] Đã nối lại sau ${failures} lần lỗi`);
         failures = 0;
+        signedOut = 0;
         if (!phase.startsWith('CONNECTED')) report('CONNECTED');
         schedule(nextDelay());
       } catch (err) {
@@ -417,22 +434,39 @@ export function createThreadsEngine({
     return polling;
   }
 
-  function onPollError(err: Error): void {
-    failures += 1;
+  /** job = việc làm lại sau khi chờ */
+  function onPollError(err: Error, job?: () => Promise<void>): void {
+    const T = threadsTiming;
+    const later = (wait: number): void => schedule(wait * (0.8 + Math.random() * 0.4), job);
     const code = err instanceof ThreadsError ? err.code : '';
+    failures += 1;
     if (!code) console.warn(`[Threads ${nick.id}] Lỗi đọc tin:`, err);
+    else if (failures <= 5 || failures % 20 === 0)
+      console.warn(`[Threads ${nick.id}] Lỗi lần ${failures} (${code}): ${err.message}`);
+
     if (code === 'signed-out' || code === 'checkpoint') {
-      // Hỏi tiếp cũng vô ích, chờ người dùng đăng nhập lại
+      signedOut += 1;
+      // Có lúc Threads trả nhầm trang chưa đăng nhập, hỏi lại rồi mới bắt người dùng làm gì đó
+      if (code === 'signed-out' && signedOut < SIGNED_OUT_TIMES) {
+        later(T.confirm * signedOut);
+        return;
+      }
       report('BAD_CREDENTIALS', err.message);
+    }
+    if (phase.startsWith('BAD_CREDENTIALS')) {
+      // Người dùng có thể vừa xác minh xong trên trình duyệt, thỉnh thoảng thử lại cookie đang có
+      const times = Math.max(0, signedOut - SIGNED_OUT_TIMES);
+      later(Math.min(T.maxRecheck, T.recheck * 2 ** Math.min(times, 10)));
       return;
     }
-    const wait =
-      code === 'slow-down'
-        ? threadsTiming.slowDown
-        : Math.min(threadsTiming.maxRetry, threadsTiming.retry * 2 ** (failures - 1));
-    if (failures >= 2 || code === 'slow-down' || !phase)
+    const offline = code === 'network';
+    if (failures >= (offline ? 3 : 2) || code === 'slow-down' || !phase)
       report('TRANSIENT_DISCONNECT', err.message);
-    schedule(wait * (0.8 + Math.random() * 0.4));
+    later(
+      code === 'slow-down'
+        ? T.slowDown
+        : Math.min(offline ? T.maxOffline : T.maxRetry, T.retry * 2 ** Math.min(failures - 1, 10))
+    );
   }
 
   /** Có người đang xem: hỏi tin nhanh hơn từ lượt này */
@@ -480,6 +514,7 @@ export function createThreadsEngine({
     // Nick mới được lưu ngay sau bước này, ghi trước thì bị đè mất
     flushIn(threadsTiming.cookies);
     failures = 0;
+    signedOut = 0;
     report('CONNECTED');
     // Hộp thư đọc ở lượt hỏi đầu tiên, không bắt người dùng chờ ở bước đăng nhập
     schedule(0);
@@ -502,11 +537,7 @@ export function createThreadsEngine({
       await login(cookies);
     } catch (err) {
       if (ended || web) return;
-      onPollError(err as Error);
-      if (phase.startsWith('BAD_CREDENTIALS')) return;
-      if (timer) clearTimeout(timer);
-      const wait = Math.min(threadsTiming.maxRetry, threadsTiming.retry * 2 ** (failures - 1));
-      timer = setTimeout(() => void resume(cookies), wait);
+      onPollError(err as Error, () => resume(cookies));
     }
   }
 
@@ -534,6 +565,7 @@ export function createThreadsEngine({
           id: chatKey(box.id),
           name: box.name,
           avatar: box.avatar,
+          ...(box.faces?.length ? { faces: box.faces } : {}),
           dm: box.dm,
           muted: box.muted,
           unread:
@@ -552,7 +584,12 @@ export function createThreadsEngine({
     let box = boxes.get(id);
     if (!p.before) {
       if (!box || box.hole || Date.now() - box.loadedAt > threadsTiming.threadAge) {
-        box = await readThread(id);
+        const old = box;
+        box = await readThread(id).catch((err) => {
+          // Đọc trọn không được thì vẫn cho xem mấy tin cuối đã có
+          if (old?.messages.length && unreadable(err)) return old;
+          throw err;
+        });
       }
       return shown(box).slice(-limit);
     }

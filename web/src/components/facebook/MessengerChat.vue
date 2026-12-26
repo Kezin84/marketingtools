@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   ArrowDown,
   ArrowLeft,
+  BellOff,
   Copy,
   Eye,
   EyeOff,
@@ -12,8 +13,9 @@ import {
   Library,
   Loader2,
   MessageCircle,
-  MoreHorizontal,
+  MoreVertical,
   Paperclip,
+  Pin,
   Reply,
   RotateCcw,
   Send,
@@ -27,6 +29,7 @@ import AppleEmoji from '@/components/common/AppleEmoji.vue';
 import ChatAutoBar from '@/components/common/ChatAutoBar.vue';
 import ChatBubble from '@/components/common/ChatBubble.vue';
 import ChatSkeleton from '@/components/common/ChatSkeleton.vue';
+import MentionPicker from '@/components/common/MentionPicker.vue';
 import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
 import PackModal from '@/components/telegram/PackModal.vue';
 import StickerPanel from '@/components/telegram/StickerPanel.vue';
@@ -34,8 +37,10 @@ import ZaloShareDialog from '@/components/zalo/ZaloShareDialog.vue';
 import { buildUploadedMediaUrl } from '@/config/firebase';
 import { useAuthStore } from '@/stores/auth';
 import { useConfirmStore } from '@/stores/confirm';
+import { useLayoutStore } from '@/stores/layout';
 import { useTelegramStickersStore } from '@/stores/telegramStickers';
 import { useToastStore } from '@/stores/toast';
+import { useMentions } from '@/utils/chatMentions';
 import { isBigEmoji, placeInRuns, type BubbleView } from '@/utils/chatLook';
 import { jumpToMessage, useArrivals, useChatScroll } from '@/utils/chatMotion';
 import { useChatPlatform, type ChatPlatformId } from '@/utils/chatPlatform';
@@ -65,6 +70,7 @@ const isZalo = props.platform === 'zalo';
 const platform = useChatPlatform(props.platform);
 const messenger = platform.store;
 const authStore = useAuthStore();
+const layoutStore = useLayoutStore();
 const toast = useToastStore();
 const confirm = useConfirmStore();
 const inputRef = ref<HTMLTextAreaElement | null>(null);
@@ -218,10 +224,22 @@ function fitInput(): void {
 }
 watch([draft, inputRef], () => void nextTick(fitInput));
 
+const mentions = useMentions({
+  input: inputRef,
+  draft,
+  chat: () => messenger.activeKey,
+  enabled: () => messenger.canTag && row.value?.dm === false,
+  load: messenger.loadMembers,
+  chosen: messenger.taggedHere,
+  choose: messenger.tag,
+});
+
 function submit(): void {
   if (canSend.value) void messenger.send(draft.value);
+  mentions.hide();
 }
 function onKeydown(e: KeyboardEvent): void {
+  if (mentions.onKey(e)) return;
   // isComposing: đang gõ dở dấu tiếng Việt thì Enter không gửi
   if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
   if (window.matchMedia('(pointer: coarse)').matches) return;
@@ -409,41 +427,46 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
       </button>
       <FacebookAvatar
         :src="platform.mediaUrl(row.account, row.avatar)"
+        :faces="platform.faces(row)"
         :name="row.name"
       />
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-1.5 lg:gap-2">
-          <h3 class="truncate text-sm font-bold text-white">{{ row.name }}</h3>
-          <span
-            class="min-w-9 shrink-[4] truncate rounded-full bg-(--chat-accent)/25 px-2 py-0.5 text-[10px] font-semibold text-(--chat-tick)"
-            :title="`Đang nhắn bằng nick ${row.accountName}`"
-          >
-            {{ row.accountName }}
-          </span>
+          <h3 class="truncate text-sm font-bold text-white lg:text-[15px]" :title="row.name">
+            {{ row.name }}
+          </h3>
+          <Pin v-if="row.pinned" class="h-3 w-3 shrink-0 text-slate-400" aria-label="Đã ghim" />
+          <BellOff v-if="row.muted" class="h-3 w-3 shrink-0 text-slate-400" aria-label="Đã tắt thông báo" />
         </div>
-        <p class="line-clamp-2 text-[11px] leading-tight text-slate-400 lg:line-clamp-1">
-          <span v-if="activity" :class="online ? 'text-emerald-400' : ''">{{ activity }}</span>
-          <template v-else>{{ row.dm ? 'Tin nhắn riêng' : 'Nhóm' }}</template>
+        <!-- Thiếu chỗ thì cắt phần trạng thái, tên nick luôn phải thấy -->
+        <p class="flex min-w-0 text-[11px] whitespace-pre text-slate-400 lg:text-xs">
+          <span class="truncate" :class="online && activity ? 'text-emerald-400' : ''">{{
+            activity || (row.dm ? 'Tin nhắn riêng' : 'Nhóm')
+          }}</span>
+          <span class="max-w-[60%] shrink-0 truncate">
+            <span>&nbsp;·&nbsp;</span><span :class="activity && 'hidden lg:inline'">nhắn bằng </span
+            ><b class="font-semibold text-(--chat-tick)">{{ row.accountName }}</b>
+          </span>
         </p>
       </div>
       <button
         type="button"
-        class="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl text-slate-300 transition hover:bg-slate-800 hover:text-white"
+        class="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-800 hover:text-white"
         title='Báo "đã xem" cho người kia'
         aria-label="Báo đã xem cho người kia"
         @click="messenger.markSeen()"
       >
-        <Eye class="h-4 w-4" />
+        <Eye class="h-4.5 w-4.5" />
       </button>
       <button
         v-if="isZalo"
         type="button"
-        class="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl text-slate-300 transition hover:bg-slate-800 hover:text-white"
+        class="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-800 hover:text-white"
         title="Ghim, ẩn, tắt thông báo, xóa"
         aria-label="Tuỳ chọn cuộc trò chuyện"
         @click="openChatMenu"
       >
-        <MoreHorizontal class="h-4 w-4" />
+        <MoreVertical class="h-5 w-5" />
       </button>
     </header>
     <ChatAutoBar
@@ -464,7 +487,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
         @dragover.prevent
         @drop.prevent="stage(Array.from($event.dataTransfer?.files || []))"
       >
-        <div ref="content" class="mx-auto max-w-[880px]">
+        <div ref="content">
           <p v-if="messenger.messagesError" class="rounded-xl bg-rose-500/10 p-3 text-xs text-rose-200">
             {{ messenger.messagesError }}
             <button type="button" class="ml-1 font-semibold underline" @click="messenger.loadMessages()">
@@ -506,7 +529,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
           >
             <template #avatar>
               <FacebookAvatar
-                :src="row.dm ? platform.mediaUrl(row.account, row.avatar) : e.m.senderAvatar"
+                :src="platform.mediaUrl(row.account, row.dm ? row.avatar : e.m.senderAvatar)"
                 :name="row.dm ? row.name : e.m.senderName || platform.stranger"
                 :title="row.dm ? row.name : e.m.senderName"
                 size="sm"
@@ -552,6 +575,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
         @sticker="messenger.sendSticker($event, false)"
         @gif="messenger.sendSticker($event, true)"
         @close="panelOpen = false"
+      />
+      <MentionPicker
+        v-if="mentions.open.value"
+        :list="mentions.list.value"
+        :index="mentions.index.value"
+        :loading="mentions.loading.value"
+        :error="mentions.error.value"
+        :photo="(m) => platform.mediaUrl(row?.account || '', m.avatar)"
+        @pick="mentions.pick"
       />
       <p v-if="offline" class="mb-2 rounded-2xl bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
         {{ offline }}
@@ -623,11 +655,20 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
             data-spin="one"
             v-model="draft"
             rows="1"
-            placeholder="Nhắn tin..."
+            :placeholder="
+              layoutStore.isDesktop && messenger.canTag && !row.dm
+                ? 'Nhắn tin, gõ @ để tag'
+                : 'Nhắn tin...'
+            "
             aria-label="Nhắn tin"
             :class="platform.accept === null && 'pl-2'"
             class="max-h-40 min-h-9 min-w-0 flex-1 resize-none bg-transparent py-1.5 text-base leading-6 text-slate-100 outline-none placeholder:text-slate-500 lg:text-sm lg:leading-6"
             @keydown="onKeydown"
+            @input="mentions.update"
+            @click="mentions.update"
+            @keyup.left="mentions.update"
+            @keyup.right="mentions.update"
+            @blur="mentions.hide"
             @paste="onPaste"
           />
           <button
@@ -655,7 +696,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
               ? 'cursor-pointer bg-(--chat-accent) text-white hover:brightness-110'
               : 'cursor-not-allowed bg-slate-800/80 text-slate-500'
           "
-          title="Gửi tin nhắn (Enter)"
+          title="Gửi (Enter), xuống dòng (Shift+Enter)"
           aria-label="Gửi"
           @click="submit"
         >

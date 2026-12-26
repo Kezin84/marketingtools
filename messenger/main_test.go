@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,10 +25,12 @@ import (
 	"maunium.net/go/mautrix/mediaproxy"
 
 	"go.mau.fi/mautrix-meta/pkg/metaid"
+	"go.mau.fi/mautrix-meta/pkg/msgconv/textfmt"
 )
 
 // Facebook giả: cùng giao diện với mautrix-meta, để thử phần ghi và đọc tin mà không cần nick thật.
 type fakeFB struct {
+	down      atomic.Int32 // còn bao nhiêu lần nối bị lỗi lạ
 	login     *bridgev2.UserLogin
 	mu        sync.Mutex
 	sent      []*bridgev2.MatrixMessage
@@ -56,7 +59,7 @@ func (f *fakeFB) GetName() bridgev2.BridgeName {
 	return bridgev2.BridgeName{DisplayName: "Fake", NetworkID: "fake", BeeperBridgeType: "fake"}
 }
 func (f *fakeFB) GetDBMetaTypes() database.MetaTypes {
-	return database.MetaTypes{UserLogin: func() any { return &metaid.UserLoginMetadata{} }}
+	return database.MetaTypes{UserLogin: func() any { return &metaid.UserLoginMetadata{} }, Ghost: func() any { return &metaid.GhostMetadata{} }}
 }
 func (f *fakeFB) SetUseDirectMedia() {}
 func (f *fakeFB) Download(context.Context, networkid.MediaID, map[string]string) (mediaproxy.GetMediaResponse, error) {
@@ -89,6 +92,10 @@ func (f *fakeFB) GetBridgeInfoVersion() (int, int) { return 1, 1 }
 type fakeClient struct{ *fakeFB }
 
 func (c *fakeClient) Connect(context.Context) {
+	if c.down.Add(-1) >= 0 {
+		c.login.BridgeState.Send(status.BridgeState{StateEvent: status.StateUnknownError, Error: "meta-connect-error"})
+		return
+	}
 	c.login.BridgeState.Send(status.BridgeState{StateEvent: status.StateConnected})
 }
 func (c *fakeClient) Disconnect()                                           {}
@@ -437,6 +444,11 @@ func TestInbox(t *testing.T) {
 	push(&simplevent.PreConvertedMessage{EventMeta: meta(bridgev2.RemoteEventMessage, lan), ID: "m9", Data: fwd})
 	list, _ = db.messages(c.ID, 0, "", 100)
 	must(list[len(list)-1].Forwarded && !list[len(list)-2].Forwarded, "tin chuyển tiếp được đánh dấu", list[len(list)-1])
+	res = send(&params{Chat: c.ID, Text: "chào\n😀 @Lan & <b>  nhé", Mentions: []mention{{ID: ghostPrefix + "200:" + domain, Offset: 8, Length: 4}, {ID: ghostPrefix + "999:" + domain, Offset: 0, Length: 4}}})
+	sent := fb.sent[len(fb.sent)-1]
+	out, tags := textfmt.NewMatrixParser(br).Parse(ctx, sent.Content, sent.Portal)
+	must(res.Status == "sent" && res.Body == "chào\n😀 @Lan & <b>  nhé" && len(sent.Content.Mentions.UserIDs) == 1, "tin có tag giữ nguyên chữ", res)
+	must(out == "chào\n😀 @Lan & <b> nhé" && len(tags) == 1 && tags[0].ID == 200 && tags[0].Offset == 8 && tags[0].Length == 4, "gửi đi thành tag thật, đúng chỗ", out, tags)
 	fb.fail = os.ErrDeadlineExceeded
 	_, err = open("400")
 	must(err != nil, "không mở được thì báo lỗi")
@@ -465,6 +477,36 @@ func TestServices(t *testing.T) {
 	}
 	if pickService("threads") == nil {
 		t.Fatal("nền tảng lạ phải báo lỗi")
+	}
+}
+
+func TestGroupPeople(t *testing.T) {
+	db, err := openStore(filepath.Join(t.TempDir(), "x.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.db.Close()
+	defer func(old string) { self = old }(self)
+	self = "100"
+	user := func(n string) string { return ghostPrefix + n + ":" + domain }
+	_ = db.exec("INSERT INTO rooms (id,name) VALUES ('!g','Nhóm')")
+	for _, p := range [][3]string{{"100", "Tôi", "mxc://local/me"}, {"1", "Lan", ""}, {"2", "Minh", "mxc://local/m"}, {"3", "An", "mxc://local/a"}, {"4", "Hà", "mxc://local/h"}} {
+		_ = db.exec("INSERT INTO profiles (user,name,avatar) VALUES (?,?,?)", user(p[0]), p[1], p[2])
+	}
+	_ = db.putMessage(&message{ID: "a", Room: "!g", TS: 5, Kind: "text", Body: "x", Sender: user("2")})
+	list, err := db.members("!g")
+	if err != nil || len(list) != 1 || list[0].Name != "Minh" {
+		t.Fatal("chưa có thành viên thì lấy người đã nhắn", list, err)
+	}
+	for _, n := range []string{"100", "1", "2", "3", "4"} {
+		_ = db.exec("INSERT INTO members (room,user) VALUES ('!g',?)", user(n))
+	}
+	if list, err = db.members("!g"); err != nil || len(list) != 4 || list[0].Name != "An" {
+		t.Fatal("danh sách để tag, không có mình", list, err)
+	}
+	chats, err := db.chats(0)
+	if err != nil || len(chats) != 1 || strings.Join(chats[0].Faces, " ") != "mxc://local/m mxc://local/a" || chats[0].Last.Avatar != "mxc://local/m" {
+		t.Fatal("ảnh ghép của nhóm và ảnh người nhắn", chats, err)
 	}
 }
 

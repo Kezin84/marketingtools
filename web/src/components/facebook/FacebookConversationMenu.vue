@@ -15,6 +15,7 @@ import {
   MessageCircle,
   Pin,
   PinOff,
+  RefreshCw,
   ShieldAlert,
 } from 'lucide-vue-next';
 import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
@@ -196,6 +197,16 @@ const normal = 'text-slate-100 hover:bg-slate-800';
         >
           <MessageCircle class="h-4 w-4 shrink-0 text-sky-400" />
           Xem tin, không báo đã xem
+        </button>
+        <button
+          v-if="fb.activeId === conv.id"
+          type="button"
+          role="menuitem"
+          :class="[itemClass, normal]"
+          @click="take(); fb.loadMessages()"
+        >
+          <RefreshCw class="h-4 w-4 shrink-0 text-sky-400" />
+          Làm mới tin nhắn
         </button>
         <button type="button" role="menuitem" :class="[itemClass, normal]" @click="fb.markSeen(take())">
           <Eye class="h-4 w-4 shrink-0 text-emerald-400" />

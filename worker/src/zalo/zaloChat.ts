@@ -14,6 +14,7 @@ import {
 import { aiIncoming, aiOutgoing, forgetAiChat, registerAiChannel } from '../ai/aiReply';
 import { dispatchPushNotification, getNotificationSettings } from '../db/firebase';
 import { resolveUpload, type UploadedFile } from '../facebook/facebookService';
+import type { InboxMember, InboxMention } from '../inbox/nickInbox';
 import { formatExternalPushNotification } from '../utils/notificationFormat';
 import {
   keepZaloSession,
@@ -70,6 +71,11 @@ export const zaloChatTiming = {
   heartbeat: 60_000,
   /** Zalo Web cứ 2 phút báo một lần là còn đang mở */
   keepAlive: 120_000,
+  /** Zalo báo hết phiên: thử lại vài lần cho chắc rồi mới báo người dùng */
+  confirm: [60_000, 3 * 60_000],
+  /** Đã báo người dùng thì vẫn thỉnh thoảng thử lại, càng lâu càng thưa */
+  recheck: 30 * 60_000,
+  maxRecheck: 6 * 60 * 60_000,
   /** Bị nơi khác giành kết nối thì chờ lâu dần rồi mới thử lại */
   regain: [10 * 60_000, 30 * 60_000, 60 * 60_000],
   hold: 25_000,
@@ -108,6 +114,7 @@ interface Contact {
   chat: string;
   name: string;
   avatar: string;
+  faces?: string[];
 }
 interface Live {
   id: string;
@@ -301,7 +308,9 @@ function applyContact(id: string, c: Contact): void {
   const known = contacts.get(id)?.list;
   known?.set(c.chat, c);
   const thread = threadsOf(id).get(c.chat);
-  if (!thread || (thread.name === c.name && thread.avatar === c.avatar)) return;
+  const same = String(thread?.faces || '') === String(c.faces || '');
+  if (!thread || (thread.name === c.name && thread.avatar === c.avatar && same)) return;
+  if (c.faces || c.avatar) thread.faces = c.faces;
   thread.name = c.name || thread.name;
   thread.avatar = c.avatar || thread.avatar;
   changed(id, thread);
@@ -309,10 +318,24 @@ function applyContact(id: string, c: Contact): void {
 
 async function readGroups(api: API, ids: string[]): Promise<Contact[]> {
   const out: Contact[] = [];
+  const me = String(api.getOwnId());
   for (let i = 0; i < ids.length; i += GROUP_BATCH) {
     const { gridInfoMap } = await api.getGroupInfo(ids.slice(i, i + GROUP_BATCH));
     for (const [gid, g] of Object.entries(gridInfoMap || {})) {
-      out.push({ chat: `g${gid}`, name: g.name || 'Nhóm Zalo', avatar: g.fullAvt || g.avt || '' });
+      const avatar = g.fullAvt || g.avt || '';
+      // Nhóm chưa đặt ảnh thì app Zalo tự ghép ảnh vài thành viên
+      const faces = avatar
+        ? []
+        : (g.currentMems || [])
+            .filter((m) => String(m.id).split('_')[0] !== me && m.avatar)
+            .slice(0, 2)
+            .map((m) => m.avatar);
+      out.push({
+        chat: `g${gid}`,
+        name: g.name || 'Nhóm Zalo',
+        avatar,
+        ...(faces.length ? { faces } : {}),
+      });
     }
   }
   return out;
@@ -372,6 +395,15 @@ async function lookUp(live: Live, thread: ZaloThread): Promise<void> {
 const FACE_BATCH = 50;
 const faceOf = (id: string, uid: string): string =>
   contacts.get(id)?.list.get(`u${uid}`)?.avatar || lives.get(id)?.faces.get(uid) || '';
+
+/** Những người đã nhắn trong nhóm */
+export function zaloWriters(id: string, chat: string): InboxMember[] {
+  const names = new Map<string, string>();
+  for (const m of threadsOf(id).get(chat)?.messages || []) {
+    if (!m.mine && m.sender && m.senderName) names.set(m.sender, m.senderName);
+  }
+  return [...names].map(([uid, name]) => ({ id: uid, name, avatar: faceOf(id, uid) }));
+}
 
 /** Hỏi ảnh của những người lạ trong nhóm, có rồi thì báo web tải lại */
 async function lookUpFaces(live: Live, thread: ZaloThread, messages: ZaloMessage[]): Promise<void> {
@@ -820,6 +852,7 @@ function attach(id: string, api: API): void {
     faces: new Map(),
   };
   lives.set(id, live);
+  signedOut.delete(id);
   setState(id, 'connecting');
   listen(live);
   open(live);
@@ -842,20 +875,42 @@ function restartIn(id: string, wait: number, failures = 0): void {
   retries.set(id, r);
 }
 
+/** Số lần liền nhau Zalo báo nick này hết phiên */
+const signedOut = new Map<string, number>();
+const SIGNED_OUT = 'Phiên đăng nhập Zalo đã hết hạn. Vào Nick Zalo bấm Đăng nhập lại.';
+
+function onSignedOut(id: string): void {
+  const { confirm, recheck, maxRecheck } = zaloChatTiming;
+  const times = signedOut.get(id) || 0;
+  signedOut.set(id, times + 1);
+  console.warn(`[zalo] ${label(accountOf(id))}: Zalo báo hết phiên lần ${times + 1}`);
+  if (times < confirm.length) {
+    setState(id, 'connecting', RECONNECTING);
+    restartIn(id, confirm[times]);
+    return;
+  }
+  const late = times - confirm.length;
+  lost(id, SIGNED_OUT, late > 0);
+  restartIn(id, Math.min(maxRecheck, recheck * 2 ** Math.min(late, 10)));
+}
+
 async function connect(id: string): Promise<void> {
   if (!accountOf(id) || lives.has(id)) return;
-  if (states.get(id)?.phase !== 'connecting') setState(id, 'connecting');
+  // Đã báo hết phiên thì thử lại trong im lặng
+  const told = (signedOut.get(id) || 0) > zaloChatTiming.confirm.length;
+  if (!told && states.get(id)?.phase !== 'connecting') setState(id, 'connecting');
   try {
     const api = await reopenZalo(id);
     if (accountOf(id) && !lives.has(id)) attach(id, api);
   } catch (err) {
     if (!accountOf(id)) return;
     const { message } = err as Error;
-    // Sai phiên thì thử lại cũng vô ích, còn lại là lỗi mạng hoặc nick đang bận
-    if (accountOf(id)?.status === 'expired') {
-      lost(id, 'Phiên đăng nhập Zalo đã hết hạn. Vào Nick Zalo bấm Đăng nhập lại.');
+    const offline = err instanceof ZaloNetworkError;
+    if (!offline && accountOf(id)?.status === 'expired') {
+      onSignedOut(id);
+    } else if (told) {
+      restartIn(id, zaloChatTiming.maxRestart);
     } else {
-      const offline = err instanceof ZaloNetworkError;
       setState(id, 'error', offline ? message : 'Chưa nối được tới Zalo, đang thử lại.');
       scheduleRestart(id, offline ? zaloChatTiming.maxOffline : undefined);
     }
@@ -867,11 +922,14 @@ export async function reconnectZalo(id: string): Promise<void> {
   if (!accountOf(id)) throw new Error('Không tìm thấy nick Zalo này');
   if (states.get(id)?.phase === 'connected') return;
   kicks.delete(id);
+  // Người dùng tự bấm thì hỏng là trả lời ngay, khỏi gửi thêm thông báo
+  if (signedOut.has(id)) signedOut.set(id, zaloChatTiming.confirm.length + 1);
   cancelRestart(id);
   stop(id);
   await connect(id);
   const s = states.get(id);
   if (s?.phase === 'logged_out' || s?.phase === 'error') throw new Error(s.error);
+  if (signedOut.has(id)) throw new Error(RECONNECTING);
 }
 
 registerAiChannel('zalo', {
@@ -914,6 +972,7 @@ export function startZaloChats(): void {
       forgetThreads(id);
       states.delete(id);
       kicks.delete(id);
+      signedOut.delete(id);
       contacts.delete(id);
       flags.delete(id);
       dropOldPinKeys(id);
@@ -925,11 +984,9 @@ export function startZaloChats(): void {
   });
   listZaloAccounts().forEach((a, i) => {
     if (a.status === 'expired') {
-      states.set(a.id, {
-        phase: 'logged_out',
-        error: 'Phiên đăng nhập Zalo đã hết hạn. Vào Nick Zalo bấm Đăng nhập lại.',
-      });
-      return;
+      // Lần trước có thể Zalo báo nhầm, vẫn thử lại một lần
+      states.set(a.id, { phase: 'logged_out', error: SIGNED_OUT });
+      signedOut.set(a.id, zaloChatTiming.confirm.length + 1);
     }
     setTimeout(() => void connect(a.id), zaloChatTiming.firstStart + i * zaloChatTiming.startGap);
   });
@@ -1005,6 +1062,7 @@ export function zaloChats(id: string, key = '') {
         id: t.id,
         name: threadName(t),
         avatar: t.avatar,
+        ...(t.faces?.length ? { faces: t.faces } : {}),
         dm: t.id.startsWith('u'),
         muted: isMuted(t),
         pinned: Boolean(t.pinned),
@@ -1158,9 +1216,17 @@ export async function sendZaloSticker(
   return settleSent(id, thread, message, Boolean(msgId));
 }
 
+interface ZaloText {
+  chat: string;
+  text: string;
+  replyTo: string;
+  /** Người được tag, id là mã người dùng Zalo */
+  mentions?: InboxMention[];
+}
+
 export async function sendZalo(
   id: string,
-  input: { chat: string; text: string; replyTo: string; file?: UploadedFile }
+  input: ZaloText & { file?: UploadedFile }
 ) {
   if (!input.file) return sendZaloContent(id, input);
   const { path: filePath, mime } = await resolveUpload(input.file, MAX_FILE_MB);
@@ -1170,7 +1236,7 @@ export async function sendZalo(
 
 export async function sendZaloContent(
   id: string,
-  input: { chat: string; text: string; replyTo: string },
+  input: ZaloText,
   file?: { data: Buffer; name: string; mime: string }
 ) {
   const live = requireLive(id);
@@ -1191,6 +1257,11 @@ export async function sendZaloContent(
     live.api.sendMessage(
       {
         msg: input.text,
+        ...(input.mentions?.length
+          ? {
+              mentions: input.mentions.map((m) => ({ pos: m.offset, uid: m.id, len: m.length })),
+            }
+          : {}),
         ...(quote && quoted ? { quote: { ...quote, msgId: quoted.id } } : {}),
         ...(attachment ? { attachments: [attachment] } : {}),
       },

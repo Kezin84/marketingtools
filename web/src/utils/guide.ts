@@ -23,7 +23,7 @@ export interface GuideStep {
 }
 
 /** Bản gói điện thoại mới nhất lúc viết */
-export const GUIDE_PACKAGE = '61';
+export const GUIDE_PACKAGE = '64';
 
 const text = (t: string): GuideBlock => ({ kind: 'text', text: t });
 const title = (t: string): GuideBlock => ({ kind: 'title', text: t });
@@ -361,6 +361,9 @@ export const DAILY_STEPS: GuideStep[] = [
       ),
       text(
         'Gửi **icon, nhãn dán, GIF** ở mọi khung chat: bấm nút mặt cười cạnh ô nhắn tin (Threads chỉ có icon). Telegram, Zalo và WhatsApp có dấu cộng để thêm bộ nhãn dán mới. Muốn giữ nhãn dán hay GIF khách gửi thì bấm chuột phải vào nó, trên điện thoại bấm nút ba chấm.'
+      ),
+      text(
+        'Trong nhóm, gõ **@** rồi chọn tên để **tag thành viên**. Có ở Telegram, Facebook cá nhân, Zalo, Instagram và WhatsApp, chưa có ở Threads.'
       ),
     ],
   },

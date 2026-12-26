@@ -37,6 +37,8 @@ const define = (platform: SocialId) =>
       tooBig: `${info.name} chỉ nhận tệp tối đa 25 MB`,
       // Threads không giữ tin trên điện thoại, mỗi cuộc là một lần hỏi máy chủ
       autoWarm: () => platform !== 'threads',
+      // Chưa rõ Threads nhận tag trong nhóm chat thế nào nên không mở
+      canTag: platform !== 'threads',
       // Thêm, xóa nick hoặc nick vừa nối được: tải lại tên và ảnh
       onEvents: ({ states }) => {
         const next = JSON.stringify(Object.entries(states).map(([id, s]) => [id, s.phase]));

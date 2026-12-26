@@ -1,4 +1,5 @@
 import { Router, type Request, type Response } from 'express';
+import { readMentions } from '../inbox/inboxRoutes';
 import {
   checkZaloAccount,
   listZaloAccounts,
@@ -35,7 +36,7 @@ import {
   type FriendQueueAction,
 } from './zaloFriendQueue';
 import { acceptZaloFriend, addZaloFriend, findZaloPerson } from './zaloFriends';
-import { zaloGroupMembers, zaloGroups } from './zaloGroups';
+import { zaloGroupMembers, zaloGroups, zaloTagList } from './zaloGroups';
 import {
   controlZaloPost,
   listZaloPosts,
@@ -262,14 +263,21 @@ export function createZaloRouter(): Router {
     '/chat/reconnect',
     handle((req) => reconnectZalo(str(req.body?.id)))
   );
+  router.get(
+    '/chat/members',
+    onChat((req) => zaloTagList(str(req.query.id), str(req.query.chat)))
+  );
   router.post(
     '/chat/send',
     onChat((req) => {
       const file = req.body?.file;
+      const text = String(req.body?.text ?? '');
+      const mentions = readMentions(req.body?.mentions, text).filter((m) => /^\d+$/.test(m.id));
       return sendZalo(str(req.body?.id), {
         chat: str(req.body?.chat),
-        text: String(req.body?.text ?? ''),
+        text,
         replyTo: str(req.body?.replyTo),
+        ...(mentions.length ? { mentions } : {}),
         ...(file
           ? {
               file: {

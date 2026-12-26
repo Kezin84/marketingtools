@@ -1,5 +1,6 @@
 import type { AutoReplySettingsDoc } from '@/types';
 import type { AutoReplyStatus } from '@/utils/autoReplyMenu';
+import type { ChatMember, MentionMark } from '@/utils/chatMentions';
 import { callWorker, qs, type UploadedFile } from '@/utils/facebookApi';
 import type { MessengerChat, MessengerMessage } from '@/utils/messengerApi';
 import type {
@@ -275,9 +276,17 @@ export const zaloChatApi = {
   open: (id: string, chat: string) =>
     callWorker<null>('zalo/chat/open', { id, chat, ...keyOf(id) }),
   reconnect: (id: string) => callWorker<null>('zalo/chat/reconnect', { id }, 90_000),
+  members: (id: string, chat: string) =>
+    callWorker<ChatMember[]>(`zalo/chat/members?${qs({ id, chat, ...keyOf(id) })}`),
   send: (
     id: string,
-    input: { chat: string; text: string; replyTo?: string; file?: UploadedFile }
+    input: {
+      chat: string;
+      text: string;
+      replyTo?: string;
+      file?: UploadedFile;
+      mentions?: MentionMark[];
+    }
   ) => callWorker<MessengerMessage>('zalo/chat/send', { id, ...input, ...keyOf(id) }, 100_000),
   react: (id: string, chat: string, message: string, emoji: string) =>
     callWorker<null>('zalo/chat/react', { id, chat, message, emoji, ...keyOf(id) }),

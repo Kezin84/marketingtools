@@ -282,12 +282,51 @@ export async function disconnectFacebook(): Promise<{ revoked: boolean }> {
   return { revoked };
 }
 
+export const tokenTiming = { checkGap: 10 * 60_000 };
+let checkedAt = 0;
+let checking: Promise<void> | null = null;
+
+/**
+ * Facebook chê mã của một Trang chưa chắc là cả kết nối đã hỏng, có khi nick vừa mất quyền ở riêng Trang đó.
+ * Hỏi lại bằng mã của nick: vẫn dùng được thì chỉ lấy mã mới cho các Trang, các Trang khác chạy bình thường.
+ */
+async function checkConnection(): Promise<void> {
+  const { userToken, appSecret } = getFacebookState();
+  if (!userToken) return;
+  try {
+    await graph('me', { token: userToken, appSecret, params: { fields: 'id' } });
+    const fresh = new Map((await fetchPages(userToken)).map((p) => [p.id, p.token]));
+    const s = getFacebookState();
+    if (s.userToken !== userToken) return;
+    updateFacebookState({
+      needsReconnect: false,
+      pages: s.pages.map((p) => ({ ...p, token: fresh.get(p.id) || p.token })),
+    });
+  } catch (err) {
+    const dead = err instanceof FacebookError && err.isTokenDead;
+    console.warn('[Facebook] Kiểm tra lại kết nối:', (err as Error).message);
+    if (dead && getFacebookState().userToken === userToken)
+      updateFacebookState({ needsReconnect: true });
+  }
+}
+
+/** Mỗi lần gọi cách nhau một quãng, để một Trang hỏng hẳn không làm hỏi Facebook liên tục */
+export function recheckConnection(): Promise<void> {
+  if (checking) return checking;
+  if (Date.now() - checkedAt < tokenTiming.checkGap) return Promise.resolve();
+  checkedAt = Date.now();
+  checking = checkConnection().finally(() => {
+    checking = null;
+  });
+  return checking;
+}
+
 export async function guarded<T>(fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
   } catch (err) {
     if (err instanceof FacebookError && err.isTokenDead && !getFacebookState().needsReconnect) {
-      updateFacebookState({ needsReconnect: true });
+      await recheckConnection();
     }
     throw err;
   }

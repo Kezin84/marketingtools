@@ -56,6 +56,7 @@ type message struct {
 	TS        int64      `json:"ts"`
 	Sender    string     `json:"sender"`
 	Name      string     `json:"senderName"`
+	Avatar    string     `json:"senderAvatar,omitempty"`
 	Mine      bool       `json:"mine"`
 	Kind      string     `json:"kind"`
 	Body      string     `json:"text"`
@@ -86,6 +87,7 @@ type chat struct {
 	ID          string   `json:"id"`
 	Name        string   `json:"name"`
 	Avatar      string   `json:"avatar"`
+	Faces       []string `json:"faces,omitempty"` // nhóm: ảnh vài thành viên
 	DM          bool     `json:"dm"`
 	Muted       bool     `json:"muted"`
 	Unread      int      `json:"unread"`
@@ -160,16 +162,19 @@ func (s *store) roomOf(id string) (room string) {
 	return
 }
 
-const messageCols = `m.id, m.room, m.ts, m.sender, COALESCE(p.name,''), m.mine, m.kind, m.body, m.media, m.mime, m.filename,
+const messageCols = `m.id, m.room, m.ts, m.sender, COALESCE(p.name,''), COALESCE(p.avatar,''), m.mine, m.kind, m.body, m.media, m.mime, m.filename,
 	m.size, m.width, m.height, m.reply_to, m.status, m.error, m.edited, m.deleted, m.forwarded, m.extra`
 
 func scanMessage(row interface{ Scan(...any) error }) (*message, error) {
 	var m message
 	var more string
-	err := row.Scan(&m.ID, &m.Room, &m.TS, &m.Sender, &m.Name, &m.Mine, &m.Kind, &m.Body, &m.Media, &m.Mime, &m.FileName,
+	err := row.Scan(&m.ID, &m.Room, &m.TS, &m.Sender, &m.Name, &m.Avatar, &m.Mine, &m.Kind, &m.Body, &m.Media, &m.Mime, &m.FileName,
 		&m.Size, &m.Width, &m.Height, &m.ReplyTo, &m.Status, &m.Error, &m.Edited, &m.Deleted, &m.Forwarded, &more)
 	if err != nil {
 		return nil, err
+	}
+	if m.Mine {
+		m.Avatar = ""
 	}
 	if m.Deleted {
 		m.Body, m.Media, m.FileName = "", "", ""
@@ -268,6 +273,11 @@ func (s *store) chats(now int64) ([]*chat, error) {
 	for i, c := range list {
 		if c.Last, err = s.message(lastIDs[i]); err != nil {
 			return nil, err
+		}
+		if !c.DM {
+			if c.Faces, err = s.faces(c.ID); err != nil {
+				return nil, err
+			}
 		}
 		if c.Name == "" {
 			c.Name, c.Avatar = s.fallbackName(c)

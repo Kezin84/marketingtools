@@ -1,6 +1,7 @@
 import type { API } from 'zca-js';
 import { wait } from '../autoReply/plainSend';
-import { askZalo, isZaloLocked, requireLive, zaloFriendChats } from './zaloChat';
+import type { InboxMember } from '../inbox/nickInbox';
+import { askZalo, isZaloLocked, requireLive, zaloFriendChats, zaloWriters } from './zaloChat';
 
 /** Đọc danh sách nhóm và thành viên nhóm mà nick đang tham gia. Chỉ đọc, không đổi gì trên Zalo. */
 
@@ -38,6 +39,8 @@ export const zaloGroupTiming = {
   gap: 400,
   /** Nhóm rất đông thì trả về phần đã đọc, bấm quét lại sẽ đọc tiếp phần còn thiếu */
   names: 75_000,
+  /** Đang gõ chữ @ thì không chờ lâu, đọc được bao nhiêu tên đưa bấy nhiêu */
+  tagNames: 5_000,
 };
 
 /** Tên đã đọc, theo nick vì mã người dùng của mỗi nick một khác */
@@ -80,8 +83,8 @@ export async function zaloGroups(id: string): Promise<ZaloGroup[]> {
     .sort((a, b) => a.name.localeCompare(b.name, 'vi'));
 }
 
-async function readNames(id: string, api: API, uids: string[]): Promise<void> {
-  const until = Date.now() + zaloGroupTiming.names;
+async function readNames(id: string, api: API, uids: string[], ms: number): Promise<void> {
+  const until = Date.now() + ms;
   const missing = uids.filter((uid) => !profiles.has(`${id}|${uid}`));
   for (let i = 0; i < missing.length && Date.now() < until; i += NAME_BATCH) {
     if (i > 0) await wait(zaloGroupTiming.gap);
@@ -98,22 +101,20 @@ async function readNames(id: string, api: API, uids: string[]): Promise<void> {
   }
 }
 
-export async function zaloGroupMembers(
+/** Nhóm và mã các thành viên, uids rỗng khi trưởng nhóm khóa danh sách */
+async function readGroup(
   id: string,
-  chat: string
-): Promise<{ group: ZaloGroup; members: ZaloGroupMember[] }> {
+  chat: string,
+  namesMs: number
+): Promise<{ g: GroupInfo; group: ZaloGroup; uids: string[] }> {
   if (!/^g\d+$/.test(chat)) throw new Error('Chưa chọn nhóm');
-  if (isZaloLocked(id, chat, '')) throw new Error('Nhóm này đang ẩn bằng mã PIN');
   const { api } = requireLive(id);
   const me = clean(api.getOwnId());
   const gid = chat.slice(1);
   const g = (await askZalo(api.getGroupInfo(gid))).gridInfoMap?.[gid];
   if (!g) throw new Error('Không đọc được nhóm này, có thể nick đã rời nhóm');
   const group = toGroup(gid, g, me);
-  if (group.locked) throw new Error('Trưởng nhóm đã khóa xem danh sách thành viên');
-
-  const owner = clean(g.creatorId);
-  const deputies = new Set((g.adminIds || []).map(clean));
+  if (group.locked) return { g, group, uids: [] };
   for (const m of g.currentMems || []) remember(id, clean(m.id), m.dName || m.zaloName, m.avatar);
   const uids = new Set(
     [
@@ -126,7 +127,30 @@ export async function zaloGroupMembers(
   );
   uids.delete(me);
   const list = [...uids].filter((uid) => /^[1-9]\d*$/.test(uid));
-  await readNames(id, api, list);
+  await readNames(id, api, list, namesMs);
+  return { g, group, uids: list };
+}
+
+/** Người trong nhóm để tag khi nhắn. Người gọi đã kiểm tra nhóm ẩn. */
+export async function zaloTagList(id: string, chat: string): Promise<InboxMember[]> {
+  const { group, uids } = await readGroup(id, chat, zaloGroupTiming.tagNames);
+  // Trưởng nhóm khóa danh sách thì vẫn tag được người đã nhắn trong nhóm
+  if (group.locked) return zaloWriters(id, chat);
+  return uids
+    .map((uid) => ({ id: uid, ...(profiles.get(`${id}|${uid}`) || { name: '', avatar: '' }) }))
+    .filter((m) => m.name)
+    .sort((a, b) => a.name.localeCompare(b.name, 'vi'));
+}
+
+export async function zaloGroupMembers(
+  id: string,
+  chat: string
+): Promise<{ group: ZaloGroup; members: ZaloGroupMember[] }> {
+  if (isZaloLocked(id, chat, '')) throw new Error('Nhóm này đang ẩn bằng mã PIN');
+  const { g, group, uids: list } = await readGroup(id, chat, zaloGroupTiming.names);
+  if (group.locked) throw new Error('Trưởng nhóm đã khóa xem danh sách thành viên');
+  const owner = clean(g.creatorId);
+  const deputies = new Set((g.adminIds || []).map(clean));
   const friends = await zaloFriendChats(id).catch(() => new Set<string>());
   return {
     group,
