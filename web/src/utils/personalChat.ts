@@ -22,6 +22,13 @@ import {
   newTempId,
 } from '@/utils/outgoing';
 import { timeAgoAt } from '@/utils/clock';
+import {
+  loadSticker,
+  stickerApi,
+  type StickerItem,
+  type StickerPlatform,
+  type StickerRef,
+} from '@/utils/telegramStickers';
 
 const RETRY_MS = 5_000;
 const OUTDATED_RETRY_MS = 60_000;
@@ -86,6 +93,8 @@ export interface PersonalChatOptions<S extends PersonalChatState> {
     /** online = mã cuộc trò chuyện của người đang hoạt động, theo từng nick. lastSeen = 0 là không rõ */
     presence: (account: string, chat: string) => Promise<PersonalPresence>;
   };
+  /** Kho nhãn dán và GIF dùng trong khung chat */
+  stickers: Exclude<StickerPlatform, 'telegram' | 'page'>;
   nickName: (account: string) => string;
   /** Trang mở khi bấm vào thông báo */
   path: string;
@@ -104,6 +113,8 @@ interface OutgoingPart {
   tempId: string;
   text: string;
   file?: MediaAttachment;
+  /** Nhãn dán hoặc GIF, worker tự lấy tệp */
+  sticker?: StickerRef;
   reply: MessengerMessage | null;
 }
 
@@ -284,9 +295,10 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
       // Giữ phần tin cũ đã kéo thêm phía trên
       // Trang mới không nối liền với phần đang có thì bỏ phần cũ, không thì thiếu tin ở giữa
       const joined = page.length < PAGE || messages.value.some((m) => ids.has(m.id));
-      const older = first && joined
-        ? messages.value.filter((m) => m.ts <= first.ts && !ids.has(m.id) && !isTempId(m.id))
-        : [];
+      const older =
+        first && joined
+          ? messages.value.filter((m) => m.ts <= first.ts && !ids.has(m.id) && !isTempId(m.id))
+          : [];
       if (older.length === 0) hasOlder.value = page.length >= PAGE;
       pending.absorb(key, page);
       messages.value = [...older, ...page, ...pending.of(key)];
@@ -438,14 +450,32 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
   }
 
   const post = createOutbox<OutgoingPart>(
-    async ({ chat, target, tempId, text, file, reply }) => {
-      const sent = await api.send(target.account, {
-        chat: target.chat,
-        text,
-        ...(file
-          ? { file: { filename: file.filename, mimeType: file.mimeType, name: file.originalName } }
-          : { replyTo: reply?.id }),
-      });
+    async ({ chat, target, tempId, text, file, sticker, reply }) => {
+      const sent = sticker
+        ? await stickerApi
+            .sendTo(stickerAccount(target.account), {
+              chat: target.chat,
+              item: sticker,
+              replyTo: reply?.id,
+            })
+            .catch((err: unknown) => {
+              throw err instanceof WorkerOutdatedError
+                ? new Error('Cần cài gói mới trên điện thoại mới gửi được nhãn dán và GIF')
+                : err;
+            })
+        : await api.send(target.account, {
+            chat: target.chat,
+            text,
+            ...(file
+              ? {
+                  file: {
+                    filename: file.filename,
+                    mimeType: file.mimeType,
+                    name: file.originalName,
+                  },
+                }
+              : { replyTo: reply?.id }),
+          });
       if (activeKey.value === chat) {
         messages.value = pending.settle(chat, tempId, sent, messages.value);
       } else pending.take(chat, tempId);
@@ -487,22 +517,20 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
     }));
     if (clean) parts.push({ ...base, tempId: newTempId(), text: clean, reply });
     const now = Date.now();
-    const shown = parts.map(
-      (p): MessengerMessage => ({
-        id: p.tempId,
-        ts: now,
-        senderName: '',
-        mine: true,
-        kind: p.file ? fileKind(p.file.mimeType) : 'text',
-        text: p.text,
-        status: 'sending',
-        ...(p.file ? { fileName: p.file.originalName } : {}),
-        ...(p.file
-          ? { localUrl: buildUploadedMediaUrl(p.file.filename, authStore.idToken || '') }
-          : {}),
-        ...(p.reply ? { replyTo: p.reply.id } : {}),
-      })
-    );
+    const shown = parts.map((p): MessengerMessage => ({
+      id: p.tempId,
+      ts: now,
+      senderName: '',
+      mine: true,
+      kind: p.file ? fileKind(p.file.mimeType) : 'text',
+      text: p.text,
+      status: 'sending',
+      ...(p.file ? { fileName: p.file.originalName } : {}),
+      ...(p.file
+        ? { localUrl: buildUploadedMediaUrl(p.file.filename, authStore.idToken || '') }
+        : {}),
+      ...(p.reply ? { replyTo: p.reply.id } : {}),
+    }));
     pending.add(chat, shown, messages.value);
     messages.value = [...messages.value, ...shown];
     drafts.value = { ...drafts.value, [chat]: '' };
@@ -511,9 +539,57 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
     post(parts);
   }
 
+  /** Tên nick khi gọi kho nhãn dán */
+  const stickerAccount = (account: string): string => `${options.stickers}:${account}`;
+
+  /** Gửi nhãn dán hoặc GIF chọn từ bảng, hiện ngay bằng hình đang có trên bảng */
+  async function sendSticker(item: StickerItem, gif: boolean): Promise<void> {
+    const target = active.value;
+    const chat = activeKey.value;
+    if (!target) return;
+    // Zalo không cho gửi nhãn dán kèm trả lời, giữ lại để trả lời bằng chữ
+    const reply = options.stickers === 'zalo' && !gif ? null : replyingTo.value;
+    if (reply) replyingTo.value = null;
+    const ref: StickerRef = { id: item.id, set: item.set };
+    const file = await loadSticker(
+      stickerAccount(target.account),
+      ref,
+      gif ? 'small' : 'full'
+    ).catch(() => null);
+    const video = file?.blob.type === 'video/mp4';
+    const shown: MessengerMessage = {
+      id: newTempId(),
+      ts: Date.now(),
+      senderName: '',
+      mine: true,
+      kind: !gif ? 'sticker' : video ? 'video' : 'image',
+      text: '',
+      status: 'sending',
+      ...(gif ? { gif } : {}),
+      ...(item.w && item.h ? { width: item.w, height: item.h } : {}),
+      ...(file ? { mime: file.blob.type, localUrl: URL.createObjectURL(file.blob) } : {}),
+      ...(reply ? { replyTo: reply.id } : {}),
+    };
+    pending.add(chat, [shown], activeKey.value === chat ? messages.value : []);
+    if (activeKey.value === chat) messages.value = [...messages.value, shown];
+    post([
+      {
+        lane: target.account,
+        chat,
+        target,
+        tempId: shown.id,
+        text: '',
+        sticker: ref,
+        reply,
+      },
+    ]);
+  }
+
   /** Ảnh, tệp vừa gửi thì dùng bản có sẵn, khỏi tải lại */
   const localUrlOf = (m: MessengerMessage): string =>
     m.localUrl || pending.tempOf(m.id)?.localUrl || '';
+  /** Loại tệp thật đang hiện: bản có sẵn trên máy có thể khác bản máy chủ trả về */
+  const mimeOf = (m: MessengerMessage): string => pending.tempOf(m.id)?.mime || m.mime || '';
 
   async function react(message: MessengerMessage, emoji: string): Promise<void> {
     const target = active.value;
@@ -713,6 +789,8 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
     messages,
     viewKey: pending.viewKey,
     localUrlOf,
+    mimeOf,
+    stickerAccount,
     messagesLoading,
     messagesError,
     hasOlder,
@@ -735,6 +813,7 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
     stageFiles,
     unstage,
     send,
+    sendSticker,
     react,
     remove,
     nudge,

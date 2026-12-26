@@ -213,6 +213,23 @@ func TestWhatsApp(t *testing.T) {
 	m, err := db.message(res.(*message).ID)
 	must(err == nil && m.Status == "failed" && m.Error != "", "chưa nối thì báo gửi lỗi", m)
 
+	say("S1", false, &waE2E.Message{VideoMessage: &waE2E.VideoMessage{Mimetype: proto.String("video/mp4"), GifPlayback: proto.Bool(true),
+		DirectPath: proto.String("/v/t62/gif"), MediaKey: make([]byte, 32), FileSHA256: make([]byte, 32), FileEncSHA256: make([]byte, 32), FileLength: proto.Uint64(99)}})
+	must(last().Kind == "video" && last().GIF, "khách gửi GIF", last())
+	soft := func(mime string, s sticker) (*event.MessageEventContent, event.Type, error) {
+		content := &event.MessageEventContent{MsgType: event.MsgFile, Info: &event.FileInfo{MimeType: mime, Width: 300, Height: 200}}
+		kind, err := a.asSticker(ctx, content, &s)
+		return content, kind, err
+	}
+	out, kind, err := soft("image/webp", sticker{})
+	must(err == nil && kind == event.EventSticker && out.MsgType == "" && out.Info.Width == 512 && out.Info.Height == 512 && out.Info.BridgedSticker == nil, "nhãn dán đã lưu", err, out.Info)
+	out, _, err = soft("video/lottie+json", sticker{Network: "whatsapp", ID: "aGFzaA==", Pack: "https://wa.me/stickerpack/x"})
+	must(err == nil && out.Info.BridgedSticker.PackURL == "https://wa.me/stickerpack/x", "nhãn dán động trong bộ", err)
+	_, _, err = soft("video/lottie+json", sticker{Network: "whatsapp"})
+	must(err != nil, "nhãn dán động không rõ bộ thì không gửi được")
+	_, _, err = soft("image/png", sticker{})
+	must(err != nil, "WhatsApp chỉ nhận webp")
+
 	meta := login.Metadata.(*waid.UserLoginMetadata)
 	meta.LoggedInAt = jsontime.U(time.Now().Add(-time.Hour))
 	must(a.hasHistory(), "lâu không có lịch sử thì coi như không có tin cũ")

@@ -5,6 +5,7 @@ import { useToastStore } from '@/stores/toast';
 import { WorkerOutdatedError } from '@/utils/facebookApi';
 import {
   stickerApi,
+  stickerPlatform,
   type PackKind,
   type StickerItem,
   type StickerLibrary,
@@ -27,7 +28,7 @@ function readRecent(): Record<string, RecentEmoji[]> {
   }
 }
 
-/** Kho nhãn dán, icon và GIF của từng nick Telegram. */
+/** Kho nhãn dán, icon và GIF của từng nick. Mã nick không phải Telegram có dạng "zalo:mã". */
 export const useTelegramStickersStore = defineStore('telegramStickers', () => {
   const accounts = useAccountsStore();
   const toast = useToastStore();
@@ -37,8 +38,13 @@ export const useTelegramStickersStore = defineStore('telegramStickers', () => {
   const packs = ref<Record<string, StickerItem[]>>({});
   const errors = ref<Record<string, string>>({});
   const recentEmoji = ref(readRecent());
-  /** Gói trên điện thoại chưa có phần này */
-  const outdated = ref(false);
+  /** Gói trên điện thoại chưa có phần này, theo từng nền tảng */
+  const outdated = ref<Record<string, boolean>>({});
+  const isOutdated = (account: string): boolean =>
+    outdated.value[stickerPlatform(account)] === true;
+  function setOutdated(account: string, on: boolean): void {
+    outdated.value = { ...outdated.value, [stickerPlatform(account)]: on };
+  }
   const packJobs = new Map<string, Promise<StickerItem[]>>();
 
   /** Các nick khác đang đăng nhập, cho nút "Thêm cho tất cả nick" */
@@ -52,9 +58,9 @@ export const useTelegramStickersStore = defineStore('telegramStickers', () => {
       const lib = await stickerApi.library(account);
       libraries.value = { ...libraries.value, [account]: lib };
       errors.value = { ...errors.value, [account]: '' };
-      outdated.value = false;
+      setOutdated(account, false);
     } catch (err) {
-      outdated.value = err instanceof WorkerOutdatedError;
+      setOutdated(account, err instanceof WorkerOutdatedError);
       errors.value = { ...errors.value, [account]: (err as Error).message };
     }
   }
@@ -128,7 +134,7 @@ export const useTelegramStickersStore = defineStore('telegramStickers', () => {
       patch(account, {
         [list]: (libraries.value[account]?.[list] || []).filter((p) => p.name !== pack.name),
       });
-      toast.success(`Đã bỏ "${pack.title}" khỏi nick`);
+      toast.success(`Đã bỏ "${pack.title}"`);
       return true;
     } catch (err) {
       toast.error((err as Error).message);
@@ -155,17 +161,33 @@ export const useTelegramStickersStore = defineStore('telegramStickers', () => {
     }
   }
 
+  function fail(err: unknown, what: string): void {
+    toast.error(
+      err instanceof WorkerOutdatedError
+        ? `Cần cài gói mới trên điện thoại mới ${what}`
+        : (err as Error).message
+    );
+  }
+
   async function saveGif(account: string, item: StickerRef, on: boolean): Promise<void> {
     try {
       await stickerApi.saveGif(account, item, on);
-      toast.success(on ? 'Đã lưu GIF vào nick' : 'Đã bỏ GIF khỏi nick');
+      toast.success(on ? 'Đã lưu GIF' : 'Đã bỏ GIF khỏi mục đã lưu');
       await loadGifs(account);
     } catch (err) {
-      toast.error(
-        err instanceof WorkerOutdatedError
-          ? 'Cần cài gói mới trên điện thoại mới lưu được GIF'
-          : (err as Error).message
-      );
+      fail(err, 'lưu được GIF');
+    }
+  }
+
+  /** Lưu nhãn dán khách gửi vào mục Yêu thích */
+  async function faveMessage(account: string, item: StickerRef): Promise<void> {
+    try {
+      const saved = await stickerApi.fave(account, item, true);
+      const before = libraries.value[account]?.faved || [];
+      if (saved) patch(account, { faved: [saved, ...before.filter((s) => s.id !== saved.id)] });
+      toast.success('Đã thêm vào nhãn dán yêu thích');
+    } catch (err) {
+      fail(err, 'lưu được nhãn dán');
     }
   }
 
@@ -194,7 +216,8 @@ export const useTelegramStickersStore = defineStore('telegramStickers', () => {
     packs,
     errors,
     recentEmoji,
-    outdated,
+    isOutdated,
+    setOutdated,
     nickCount,
     packKey,
     open,
@@ -206,6 +229,7 @@ export const useTelegramStickersStore = defineStore('telegramStickers', () => {
     isLocked,
     isFaved,
     fave,
+    faveMessage,
     saveGif,
     noteSticker,
     noteEmoji,

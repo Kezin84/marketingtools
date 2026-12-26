@@ -38,6 +38,7 @@ import {
   type BatchOutboxRequestItem,
 } from '../telegram/readReceipts';
 import { documentThumb } from '../telegram/messageMedia';
+import { createChatStickerRouter } from '../stickers/chatStickerRoutes';
 import { createStickerRouter } from '../telegram/stickerRoutes';
 import { downloadStoryMediaBuffer } from '../telegram/storyEngine';
 import type { MediaAttachment } from '../types';
@@ -310,6 +311,8 @@ export function startMediaServer(): void {
 
   // Nhãn dán, icon động và GIF của từng nick Telegram
   app.use('/api/telegram/stickers', requireFirebaseAuth, createStickerRouter());
+  // Nhãn dán và GIF của Zalo, Messenger, Instagram, WhatsApp và Trang
+  app.use('/api/chat-stickers', requireFirebaseAuth, createChatStickerRouter());
 
   // Phản hồi khách bằng AI, dùng chung cho mọi nền tảng
   app.use('/api/ai', requireFirebaseAuth, createAiRouter());

@@ -20,6 +20,7 @@ import {
   type DocRef,
   type FileSize,
   type PackKind,
+  type StickerFile,
 } from './stickers';
 
 const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
@@ -37,6 +38,29 @@ function accountOf(req: Request): string {
   return account;
 }
 
+/** Nội dung một tệp không bao giờ đổi nên trình duyệt được giữ lâu */
+export const sendStickerFile =
+  (
+    find: (req: Request) => Promise<StickerFile>,
+    explain: (req: Request, err: unknown) => Error = (_req, err) => err as Error
+  ) =>
+  async (req: Request, res: Response): Promise<void> => {
+    try {
+      const found = await find(req);
+      res.sendFile(found.path, {
+        headers: {
+          'Content-Type': found.mime,
+          'Cache-Control': 'private, max-age=2592000, immutable',
+          'X-Content-Type-Options': 'nosniff',
+        },
+        cacheControl: false,
+        dotfiles: 'allow',
+      });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: explain(req, err).message });
+    }
+  };
+
 export function createStickerRouter(): Router {
   const router = Router();
   const handle =
@@ -50,26 +74,11 @@ export function createStickerRouter(): Router {
         res.status(400).json({ ok: false, error: explainStickerError(account, err).message });
       }
     };
-  /** Nội dung một tệp không bao giờ đổi nên trình duyệt được giữ lâu */
-  const file =
-    (find: (req: Request, account: string) => ReturnType<typeof stickerFile>) =>
-    async (req: Request, res: Response): Promise<void> => {
-      let account = '';
-      try {
-        account = accountOf(req);
-        const found = await find(req, account);
-        res.sendFile(found.path, {
-          headers: {
-            'Content-Type': found.mime,
-            'Cache-Control': 'private, max-age=2592000, immutable',
-          },
-          cacheControl: false,
-          dotfiles: 'allow',
-        });
-      } catch (err) {
-        res.status(400).json({ ok: false, error: explainStickerError(account, err).message });
-      }
-    };
+  const file = (find: (req: Request, account: string) => Promise<StickerFile>) =>
+    sendStickerFile(
+      async (req) => find(req, accountOf(req)),
+      (req, err) => explainStickerError(str(req.query.account), err)
+    );
 
   router.get(
     '/library',

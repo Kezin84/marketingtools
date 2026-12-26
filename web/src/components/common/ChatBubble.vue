@@ -4,6 +4,7 @@ import { Forward, MoreHorizontal } from 'lucide-vue-next';
 import AppleEmoji from '@/components/common/AppleEmoji.vue';
 import FileBubble from '@/components/telegram/FileBubble.vue';
 import MessageMeta from '@/components/telegram/MessageMeta.vue';
+import TgSticker from '@/components/telegram/TgSticker.vue';
 import VideoBubble from '@/components/telegram/VideoBubble.vue';
 import VoiceBubble from '@/components/telegram/VoiceBubble.vue';
 import { mediaWidth, nameColor, type BubbleView } from '@/utils/chatLook';
@@ -20,6 +21,7 @@ const emit = defineEmits<{
   menu: [e: MouseEvent];
   react: [emoji: string];
   zoom: [url: string];
+  sticker: [];
   jump: [id: string];
 }>();
 
@@ -157,15 +159,17 @@ const meta = computed(() => ({
           v-if="view.sticker"
           type="button"
           class="block cursor-pointer"
-          title="Xem ảnh lớn"
-          @click="emit('zoom', view.sticker)"
+          title="Xem nhãn dán"
+          @click="emit('sticker')"
         >
+          <TgSticker v-if="view.stickerMoves" account="" :src="view.sticker" class="h-36 w-36" />
           <img
+            v-else
             :src="view.sticker"
             alt="Nhãn dán"
             loading="lazy"
             referrerpolicy="no-referrer"
-            class="h-32 w-32 object-contain"
+            class="h-36 w-36 object-contain"
           />
         </button>
         <div
@@ -180,8 +184,21 @@ const meta = computed(() => ({
           :class="view.visuals.length > 1 ? 'grid grid-cols-2 gap-0.5' : ''"
         >
           <template v-for="(a, i) in view.visuals" :key="i">
+            <video
+              v-if="a.kind === 'video' && a.gif"
+              :src="a.url"
+              :width="a.w || undefined"
+              :height="a.h || undefined"
+              autoplay
+              loop
+              muted
+              playsinline
+              disablepictureinpicture
+              aria-label="GIF"
+              class="h-auto max-h-[460px] min-h-20 w-full bg-black/20 object-cover"
+            />
             <VideoBubble
-              v-if="a.kind === 'video'"
+              v-else-if="a.kind === 'video'"
               :src="a.url"
               :peek="peekVideo"
               :w="single ? a.w : wide(i) ? 2 : 1"
@@ -221,7 +238,7 @@ const meta = computed(() => ({
             </button>
           </template>
           <MessageMeta
-            v-if="floating && single?.kind !== 'video'"
+            v-if="floating && (single?.kind !== 'video' || single.gif)"
             class="pointer-events-none absolute right-2 bottom-2 rounded-full bg-black/60 px-2 py-1 text-white"
             v-bind="meta"
           />

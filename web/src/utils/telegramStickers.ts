@@ -1,8 +1,39 @@
 import { fetchWithAuth, getWorkerBaseUrl } from '@/config/firebase';
-import type { MessageDoc } from '@/types';
+import type { MediaAttachment, MessageDoc } from '@/types';
 import { callWorker, qs } from '@/utils/facebookApi';
+import type { MessengerMessage } from '@/utils/messengerApi';
+import { zaloHiddenKey } from '@/utils/zaloApi';
 
-/** Nhãn dán, icon động và GIF của từng nick Telegram, worker trên điện thoại lấy từ Telegram. */
+/**
+ * Nhãn dán, icon động và GIF, worker trên điện thoại lấy từ chính nền tảng của nick đang chat.
+ * account là mã nick Telegram, hoặc "zalo:mã nick" với các nền tảng khác.
+ */
+
+export type StickerPlatform =
+  'telegram' | 'zalo' | 'messenger' | 'instagram' | 'whatsapp' | 'page' | 'threads';
+
+export interface StickerPlatformInfo {
+  name: string;
+  /** Chọn thêm bộ ngay trong SUPER SONAI, không thì bảng hiện đúng kho của nick trong app */
+  canAdd: boolean;
+  /** Gửi được nhãn dán và GIF, không thì chỉ có icon */
+  media: boolean;
+}
+const PLATFORMS: Record<StickerPlatform, StickerPlatformInfo> = {
+  telegram: { name: 'Telegram', canAdd: true, media: true },
+  zalo: { name: 'Zalo', canAdd: true, media: true },
+  messenger: { name: 'Messenger', canAdd: false, media: true },
+  instagram: { name: 'Instagram', canAdd: false, media: true },
+  whatsapp: { name: 'WhatsApp', canAdd: true, media: true },
+  page: { name: 'Facebook', canAdd: false, media: true },
+  threads: { name: 'Threads', canAdd: false, media: false },
+};
+export function stickerPlatform(account: string): StickerPlatform {
+  const [head, id] = account.split(':');
+  return id ? (head as StickerPlatform) : 'telegram';
+}
+export const stickerPlatformInfo = (account: string): StickerPlatformInfo =>
+  PLATFORMS[stickerPlatform(account)];
 
 export type PackKind = 'sticker' | 'emoji';
 
@@ -10,7 +41,9 @@ export interface StickerItem {
   id: string;
   set: string;
   alt: string;
-  format: 'image' | 'tgs' | 'webm' | 'mp4';
+  /** Chữ mô tả hình, Telegram không có */
+  label?: string;
+  format: 'image' | 'tgs' | 'webm' | 'mp4' | 'lottie';
   w: number;
   h: number;
   thumb: boolean;
@@ -34,6 +67,8 @@ export interface StickerLibrary {
   faved: StickerItem[];
   packs: StickerPack[];
   emojiPacks: StickerPack[];
+  /** Vì sao chưa lấy được các bộ, Telegram không có */
+  notice?: string;
 }
 
 export interface PackResult {
@@ -48,46 +83,69 @@ export interface StickerRef {
   id: string;
   set?: string;
   chat?: string;
-  msg?: number;
+  msg?: number | string;
+  /** Ảnh trong tin của Trang */
+  url?: string;
 }
 
-const call = <T>(path: string, body?: unknown, timeoutMs?: number): Promise<T> =>
-  callWorker<T>(`telegram/stickers/${path}`, body, timeoutMs);
+const baseOf = (account: string): string =>
+  stickerPlatform(account) === 'telegram' ? 'telegram/stickers' : 'chat-stickers';
+/** Cuộc trò chuyện Zalo đang ẩn thì phải kèm chìa khóa */
+const scopeOf = (account: string): { account: string; key?: string } => ({
+  account,
+  ...(stickerPlatform(account) === 'zalo' ? zaloHiddenKey(account.slice('zalo:'.length)) : {}),
+});
+const get = <T>(account: string, path: string, query: Record<string, string> = {}): Promise<T> =>
+  callWorker<T>(`${baseOf(account)}/${path}?${qs({ ...scopeOf(account), ...query })}`);
+const post = <T>(account: string, path: string, body: object, timeoutMs?: number): Promise<T> =>
+  callWorker<T>(`${baseOf(account)}/${path}`, { ...scopeOf(account), ...body }, timeoutMs);
+const SEND_MS = 100_000;
 
 export const stickerApi = {
-  library: (account: string) => call<StickerLibrary>(`library?${qs({ account })}`),
+  library: (account: string) => get<StickerLibrary>(account, 'library'),
   pack: (account: string, set: string) =>
-    call<{ pack: StickerPack; items: StickerItem[] }>(`pack?${qs({ account, set })}`),
-  /** q rỗng = các bộ đang nổi bật, q là đường dẫn t.me thì mở đúng bộ đó */
+    get<{ pack: StickerPack; items: StickerItem[] }>(account, 'pack', { set }),
+  /** q rỗng = các bộ đang nổi bật, q là đường dẫn của một bộ thì mở đúng bộ đó */
   search: (account: string, kind: PackKind, q: string) =>
-    call<StickerPack[]>(`search?${qs({ account, kind, q })}`),
+    get<StickerPack[]>(account, 'search', { kind, q }),
+  /** Tìm từng nhãn dán bằng chữ, Telegram không có */
+  find: (account: string, q: string) => get<StickerItem[]>(account, 'find', { q }),
+  /** Bộ của nhãn dán trong một tin, Telegram không có */
+  packOfMessage: (account: string, chat: string, msg: string) =>
+    get<{ set: string; id: string }>(account, 'of-message', { chat, msg }),
   /** Mã bộ chứa một icon động */
-  packOfEmoji: (account: string, id: string) => call<string>(`emoji-set?${qs({ account, id })}`),
-  keywords: (account: string) => call<Record<string, string[]>>(`keywords?${qs({ account })}`),
-  gifs: (account: string) => call<StickerItem[]>(`gifs?${qs({ account })}`),
+  packOfEmoji: (account: string, id: string) => get<string>(account, 'emoji-set', { id }),
+  keywords: (account: string) => get<Record<string, string[]>>(account, 'keywords'),
+  gifs: (account: string) => get<StickerItem[]>(account, 'gifs'),
   searchGifs: (account: string, q: string, offset = '') =>
-    call<{ items: StickerItem[]; next: string }>(`gifs/search?${qs({ account, q, offset })}`),
+    get<{ items: StickerItem[]; next: string }>(account, 'gifs/search', { q, offset }),
   add: (account: string, name: string, others: string[] = []) =>
-    call<PackResult[]>('add', { account, name, others }, 60_000 + others.length * 15_000),
-  remove: (account: string, name: string) => call<null>('remove', { account, name }),
+    post<PackResult[]>(account, 'add', { name, others }, 60_000 + others.length * 15_000),
+  remove: (account: string, name: string) => post<null>(account, 'remove', { name }),
   fave: (account: string, item: StickerRef, on: boolean) =>
-    call<unknown>('fave', { account, item, on }),
+    post<StickerItem | null>(account, 'fave', { item, on }),
   saveGif: (account: string, item: StickerRef, on: boolean) =>
-    call<unknown>('gifs/save', { account, item, on }),
+    post<unknown>(account, 'gifs/save', { item, on }),
   send: (input: {
     account: string;
     chat: string;
     item: StickerRef;
     replyToMsgId: number | null;
     replyPreview: string | null;
-  }) => call<{ sentMessages: MessageDoc[] }>('send', input),
+  }) => post<{ sentMessages: MessageDoc[] }>(input.account, 'send', input),
+  /** Gửi ở Zalo, Messenger, Instagram, WhatsApp */
+  sendTo: (account: string, input: { chat: string; item: StickerRef; replyTo?: string }) =>
+    post<MessengerMessage>(account, 'send', input, SEND_MS),
+  /** Trang gửi nhãn dán như một tệp đã tải lên */
+  upload: (account: string, item: StickerRef) =>
+    post<MediaAttachment>(account, 'upload', { item }, SEND_MS),
 };
 
 /* ---------- Tải tệp, giữ trong bộ nhớ để cuộn lại là có ngay ---------- */
 
 export type StickerFileSize = 'thumb' | 'small' | 'full';
 export interface StickerFile {
-  kind: 'image' | 'tgs' | 'video';
+  kind: 'image' | 'tgs' | 'lottie' | 'video';
   url: string;
   blob: Blob;
 }
@@ -111,19 +169,24 @@ async function inTurn<T>(job: () => Promise<T>): Promise<T> {
   }
 }
 
-const kindOf = (type: string): StickerFile['kind'] =>
-  type.startsWith('video/') ? 'video' : type.includes('tgsticker') ? 'tgs' : 'image';
+const kindOf = (type: string): StickerFile['kind'] => {
+  if (type.includes('lottie')) return 'lottie';
+  if (type.startsWith('video/')) return 'video';
+  return type.includes('tgsticker') ? 'tgs' : 'image';
+};
 
 /** Worker bản cũ chưa có phần này thì thôi hỏi một lúc, khỏi gọi hụt hàng loạt */
-let missingUntil = 0;
+const missingUntil: Record<string, number> = {};
 
-function load(path: string): Promise<StickerFile> {
+function load(account: string, name: string): Promise<StickerFile> {
+  const base = baseOf(account);
+  const path = `${base}/${name}`;
   const known = files.get(path);
   if (known) return known;
   const job = inTurn(async () => {
-    if (Date.now() < missingUntil) throw new Error('Worker chưa có phần nhãn dán');
-    const res = await fetchWithAuth(`${getWorkerBaseUrl()}/api/telegram/stickers/${path}`);
-    if (res.status === 404) missingUntil = Date.now() + 60_000;
+    if (Date.now() < (missingUntil[base] || 0)) throw new Error('Worker chưa có phần nhãn dán');
+    const res = await fetchWithAuth(`${getWorkerBaseUrl()}/api/${path}`);
+    if (res.status === 404) missingUntil[base] = Date.now() + 60_000;
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const blob = await res.blob();
     return { kind: kindOf(blob.type), url: URL.createObjectURL(blob), blob };
@@ -145,6 +208,7 @@ export const loadSticker = (
   size: StickerFileSize
 ): Promise<StickerFile> =>
   load(
+    account,
     `file?${qs({
       account,
       id: ref.id,
@@ -155,4 +219,12 @@ export const loadSticker = (
   );
 
 export const loadPackIcon = (account: string, set: string): Promise<StickerFile> =>
-  load(`icon?${qs({ account, set })}`);
+  load(account, `icon?${qs({ account, set })}`);
+
+/** Nhãn dán động khách gửi, mở thẳng từ tin nhắn */
+export async function loadStickerUrl(url: string): Promise<StickerFile> {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const blob = await res.blob();
+  return { kind: kindOf(blob.type), url, blob };
+}

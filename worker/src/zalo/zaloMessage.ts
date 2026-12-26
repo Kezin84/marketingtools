@@ -24,6 +24,7 @@ export interface ZaloMessage {
   size?: number;
   width?: number;
   height?: number;
+  gif?: boolean;
   replyTo?: string;
   /** Nội dung tin được trả lời, dùng khi tin gốc không còn trong SUPER SONAI */
   replyText?: string;
@@ -93,6 +94,7 @@ function readContent(msgType: string, content: Message['data']['content']): Part
         media: href || link(c.thumb),
         width: num(p.width),
         height: num(p.height),
+        ...(msgType === 'chat.gif' ? { gif: true } : {}),
       };
     case 'chat.video.msg':
       return { kind: 'video', text: title, media: href };

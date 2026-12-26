@@ -22,6 +22,12 @@ import {
 } from '@/utils/facebookApi';
 import { announceFacebook } from '@/utils/facebookAlert';
 import { createChatCache, createOutbox, createPendingBook, newTempId } from '@/utils/outgoing';
+import {
+  loadSticker,
+  stickerApi,
+  type StickerItem,
+  type StickerRef,
+} from '@/utils/telegramStickers';
 
 /** Chỉ dùng khi worker trên điện thoại còn bản cũ, chưa biết tự báo tin */
 const OLD_WORKER_POLL_MS = 12_000;
@@ -41,8 +47,15 @@ interface OutgoingPart {
   tempId: string;
   text: string;
   file?: MediaAttachment;
+  /** Nhãn dán hoặc GIF, worker chép thành tệp rồi mới gửi */
+  sticker?: StickerRef;
   reply: FacebookMessage | null;
 }
+
+/** Tên worker đặt cho nhãn dán khách gửi */
+export const STICKER_NAME = 'Nhãn dán';
+/** Tên nick khi gọi kho nhãn dán của Trang */
+export const stickerAccountOf = (pageId: string): string => `page:${pageId}`;
 
 const fileKind = (mime: string): 'image' | 'video' | 'file' =>
   (['image', 'video'] as const).find((k) => mime.startsWith(`${k}/`)) || 'file';
@@ -484,7 +497,8 @@ export const useFacebookStore = defineStore('facebook', () => {
   }
 
   const post = createOutbox<OutgoingPart>(
-    async ({ conv, tempId, text, file, reply }) => {
+    async ({ conv, tempId, text, file: chosen, sticker, reply }) => {
+      const file = sticker ? await toFile(conv.pageId, sticker) : chosen;
       const { messageId } = file
         ? await facebookApi.sendAttachment(conv.pageId, conv.customerId, {
             filename: file.filename,
@@ -529,6 +543,49 @@ export const useFacebookStore = defineStore('facebook', () => {
       toast.error(err.message);
     }
   );
+
+  const toFile = (pageId: string, sticker: StickerRef): Promise<MediaAttachment> =>
+    stickerApi.upload(stickerAccountOf(pageId), sticker).catch((err: unknown) => {
+      throw err instanceof WorkerOutdatedError
+        ? new Error('Cần cài gói mới trên điện thoại mới gửi được nhãn dán và GIF')
+        : err;
+    });
+
+  /** Gửi nhãn dán hoặc GIF chọn từ bảng, hiện ngay bằng hình đang có trên bảng */
+  async function sendSticker(item: StickerItem, gif: boolean): Promise<void> {
+    const conv = activeConversation.value;
+    if (!conv) return;
+    const sticker: StickerRef = { id: item.id, set: item.set };
+    const file = await loadSticker(
+      stickerAccountOf(conv.pageId),
+      sticker,
+      gif ? 'small' : 'full'
+    ).catch(() => null);
+    const mime = file?.blob.type || 'image/png';
+    const shown: FacebookMessage = {
+      id: newTempId(),
+      text: '',
+      fromCustomer: false,
+      senderName: conv.pageName,
+      createdAt: Date.now(),
+      attachments: file
+        ? [
+            {
+              kind: fileKind(mime),
+              url: URL.createObjectURL(file.blob),
+              name: gif ? `gif.${mime.split('/')[1]}` : STICKER_NAME,
+            },
+          ]
+        : [],
+      pending: true,
+    };
+    const open = activeId.value === conv.id;
+    pending.add(conv.id, [shown], open ? messages.value : []);
+    if (open) messages.value = [...messages.value, shown];
+    post([
+      { lane: conv.pageId, chat: conv.id, conv, tempId: shown.id, text: '', sticker, reply: null },
+    ]);
+  }
 
   /** Hiện tin ngay rồi gửi lần lượt ở dưới nền, gõ và gửi tiếp được luôn */
   function send(text: string): void {
@@ -782,6 +839,7 @@ export const useFacebookStore = defineStore('facebook', () => {
     loadMessages,
     select,
     send,
+    sendSticker,
     stageFiles,
     stageUploaded,
     unstage,

@@ -3,6 +3,7 @@ import { detectIsAppleWebKit } from '@/utils/pwa';
 import {
   loadPackIcon,
   loadSticker,
+  loadStickerUrl,
   type StickerFile,
   type StickerRef,
 } from '@/utils/telegramStickers';
@@ -17,6 +18,8 @@ export interface StickerSource {
   ref?: StickerRef;
   /** Hình đại diện của một bộ, thay cho ref */
   packIcon?: string;
+  /** Địa chỉ mở thẳng được, thay cho ref */
+  url?: string;
   /** Có ảnh nhỏ để hiện trước */
   thumb?: boolean;
   /** Chỉ cần ảnh đứng yên */
@@ -68,12 +71,19 @@ let lottie: Promise<typeof import('lottie-web').default> | null = null;
 const loadLottie = () =>
   (lottie ||= import('lottie-web/build/player/lottie_light_canvas').then((m) => m.default));
 
-/** Nhãn dán động của Telegram là tệp Lottie nén gzip */
-async function readTgs(blob: Blob): Promise<unknown> {
-  const stream = blob.stream().pipeThrough(new DecompressionStream('gzip'));
-  const data = (await new Response(stream).json()) as { assets?: Array<{ p?: unknown }> };
-  // Nhãn dán không được kèm ảnh ngoài, nếu có thì bỏ để không gọi ra địa chỉ lạ
-  if (Array.isArray(data.assets)) data.assets = data.assets.filter((a) => a.p === undefined);
+/** Nhãn dán động là tệp Lottie, của Telegram thì nén gzip */
+async function readLottie({ kind, blob }: StickerFile): Promise<unknown> {
+  const stream =
+    kind === 'tgs' ? blob.stream().pipeThrough(new DecompressionStream('gzip')) : blob.stream();
+  const data = (await new Response(stream).json()) as {
+    assets?: Array<{ p?: unknown; u?: string }>;
+  };
+  // Chỉ nhận ảnh nằm sẵn trong tệp, để không gọi ra địa chỉ lạ
+  if (Array.isArray(data.assets)) {
+    data.assets = data.assets
+      .filter((a) => a.p === undefined || String(a.p).startsWith('data:image/'))
+      .map((a) => (a.p === undefined ? a : { ...a, u: '', e: 1 }));
+  }
   return data;
 }
 
@@ -148,8 +158,8 @@ export function mountSticker(
     if (visible) void el.play().catch(() => undefined);
   }
 
-  async function showTgs(file: StickerFile): Promise<void> {
-    const [player, data] = await Promise.all([loadLottie(), readTgs(file.blob)]);
+  async function showLottie(file: StickerFile): Promise<void> {
+    const [player, data] = await Promise.all([loadLottie(), readLottie(file)]);
     if (gone) return;
     const box = document.createElement('span');
     box.className = 'tg-sticker-canvas';
@@ -169,16 +179,18 @@ export function mountSticker(
     if (visible) play(lottiePlay);
   }
 
+  const show = (file: StickerFile): Promise<void> => {
+    if (file.kind === 'image') return showImage(file);
+    return file.kind === 'video' ? showVideo(file) : showLottie(file);
+  };
+
   async function start(): Promise<void> {
-    const { account, ref, packIcon } = source;
+    const { account, ref, packIcon, url } = source;
     const still = source.still || prefersStill();
     try {
-      if (packIcon || !ref) {
-        const file = await loadPackIcon(account, packIcon || '');
-        if (gone) return;
-        if (file.kind === 'image') await showImage(file);
-        else if (file.kind === 'tgs') await showTgs(file);
-        else await showVideo(file);
+      if (url || packIcon || !ref) {
+        const file = await (url ? loadStickerUrl(url) : loadPackIcon(account, packIcon || ''));
+        if (!gone) await show(file);
         return;
       }
       if (source.thumb) {
@@ -189,10 +201,9 @@ export function mountSticker(
       }
       const file = await loadSticker(account, ref, source.gif ? 'small' : 'full');
       if (gone) return;
-      if (file.kind === 'image') await showImage(file);
-      else if (file.kind === 'tgs') await showTgs(file);
       // Safari không hiện được nền trong suốt của video nhãn dán, giữ ảnh đứng yên cho sạch
-      else if (source.gif || !has || !detectIsAppleWebKit()) await showVideo(file);
+      if (file.kind === 'video' && !source.gif && has && detectIsAppleWebKit()) return;
+      await show(file);
     } catch {
       if (!gone && !has) on.failed?.();
     }

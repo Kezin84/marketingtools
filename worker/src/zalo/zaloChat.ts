@@ -1109,14 +1109,60 @@ function requireRaw(m: ZaloMessage): NonNullable<ZaloMessage['raw']> {
   return m.raw;
 }
 
+/** Chờ Zalo báo lại tin vừa gửi. Chưa báo thì tự thêm vào khung chat. */
+async function settleSent(id: string, thread: ZaloThread, message: ZaloMessage, wait: boolean) {
+  if (wait) await waitForEcho(thread, message.id);
+  if (putMessage(thread, message)) changed(id, thread);
+  return toView(thread.messages.find((m) => m.id === message.id) || message);
+}
+
+/** Nhãn dán trong kho của Zalo. Zalo không cho gửi nhãn dán kèm trả lời tin khác. */
+export async function sendZaloSticker(
+  id: string,
+  chat: string,
+  sticker: { id: number; cateId: number; type: number },
+  media: string
+) {
+  const live = requireLive(id);
+  const { threadId, type } = parseChatId(chat);
+  const thread = getThread(id, chat);
+  if (media) stickers.set(sticker.id, media);
+  const startedAt = Date.now();
+  const res = await askZalo(live.api.sendSticker(sticker, threadId, type));
+  const msgId = String(res?.msgId || '');
+  const message: ZaloMessage = {
+    id: msgId || `tam-${startedAt}`,
+    ts: startedAt,
+    sender: '',
+    senderName: '',
+    mine: true,
+    kind: 'sticker',
+    text: '',
+    stickerId: sticker.id,
+    ...(media ? { media } : {}),
+  };
+  return settleSent(id, thread, message, Boolean(msgId));
+}
+
 export async function sendZalo(
   id: string,
   input: { chat: string; text: string; replyTo: string; file?: UploadedFile }
 ) {
+  if (!input.file) return sendZaloContent(id, input);
+  const { path: filePath, mime } = await resolveUpload(input.file, MAX_FILE_MB);
+  const data = await fs.promises.readFile(filePath);
+  return sendZaloContent(id, input, { data, name: input.file.name || input.file.filename, mime });
+}
+
+export async function sendZaloContent(
+  id: string,
+  input: { chat: string; text: string; replyTo: string },
+  file?: { data: Buffer; name: string; mime: string }
+) {
   const live = requireLive(id);
   const { threadId, type } = parseChatId(input.chat);
   const thread = getThread(id, input.chat);
-  if (!input.text.trim() && !input.file) throw new Error('Chưa nhập nội dung');
+  if (!input.text.trim() && !file) throw new Error('Chưa nhập nội dung');
 
   let quoted: ZaloMessage | undefined;
   let quote: NonNullable<ZaloMessage['raw']> | undefined;
@@ -1124,15 +1170,7 @@ export async function sendZalo(
     quoted = requireMessage(id, input.chat, input.replyTo).m;
     quote = requireRaw(quoted);
   }
-  let attachment: ReturnType<typeof toAttachment> | undefined;
-  if (input.file) {
-    const { path: filePath, mime } = await resolveUpload(input.file, MAX_FILE_MB);
-    attachment = toAttachment(
-      await fs.promises.readFile(filePath),
-      input.file.name || input.file.filename,
-      mime
-    );
-  }
+  const attachment = file && toAttachment(file.data, file.name, file.mime);
 
   const startedAt = Date.now();
   const res = await askZalo(
@@ -1147,7 +1185,6 @@ export async function sendZalo(
     )
   );
   const msgId = String(res.attachment[0]?.msgId || res.message?.msgId || '');
-  if (attachment) await waitForEcho(thread, msgId);
   const message: ZaloMessage = {
     id: msgId || `tam-${startedAt}`,
     ts: startedAt,
@@ -1163,10 +1200,10 @@ export async function sendZalo(
           : 'file',
     text: input.text,
     ...(attachment ? { fileName: attachment.filename } : {}),
+    ...(attachment?.filename.endsWith('.gif') ? { gif: true } : {}),
     ...(quoted ? { replyTo: quoted.id, replyText: previewOf(quoted) } : {}),
   };
-  if (putMessage(thread, message)) changed(id, thread);
-  return toView(thread.messages.find((m) => m.id === message.id) || message);
+  return settleSent(id, thread, message, Boolean(attachment));
 }
 
 /** Gửi một bài đăng: ảnh thành một album, rồi tới tệp khác, chữ nằm dưới cùng. Tin tự hiện trong khung chat. */

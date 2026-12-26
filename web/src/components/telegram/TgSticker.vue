@@ -4,12 +4,14 @@ import AppleEmoji from '@/components/common/AppleEmoji.vue';
 import { mountSticker } from '@/utils/stickerPlayer';
 import type { StickerRef } from '@/utils/telegramStickers';
 
-/** Một nhãn dán, icon động hoặc GIF của Telegram, tự lấp đầy khung bao ngoài. */
+/** Một nhãn dán, icon động hoặc GIF, tự lấp đầy khung bao ngoài. */
 const props = defineProps<{
   account: string;
   item?: StickerRef;
   /** Hình đại diện của một bộ, thay cho item */
   packIcon?: string;
+  /** Địa chỉ mở thẳng được, thay cho item */
+  src?: string;
   thumb?: boolean;
   still?: boolean;
   gif?: boolean;
@@ -26,10 +28,10 @@ function start(): void {
   stop?.();
   failed.value = false;
   if (!host.value) return;
-  const { account, item, packIcon, thumb, still, gif } = props;
+  const { account, item, packIcon, src: url, thumb, still, gif } = props;
   stop = mountSticker(
     host.value,
-    { account, ref: item, packIcon, thumb, still, gif },
+    { account, ref: item, packIcon, url, thumb, still, gif },
     {
       failed: () => {
         failed.value = true;
@@ -40,7 +42,7 @@ function start(): void {
 }
 onMounted(start);
 onBeforeUnmount(() => stop?.());
-watch(() => [props.account, props.item?.id, props.packIcon], start);
+watch(() => [props.account, props.item?.id, props.packIcon, props.src], start);
 </script>
 
 <template>

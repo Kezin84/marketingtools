@@ -12,12 +12,17 @@ import { EMOJI_GROUPS } from '@/utils/emojiData';
 import { WorkerOutdatedError } from '@/utils/facebookApi';
 import {
   stickerApi,
+  stickerPlatform,
+  stickerPlatformInfo,
   type PackKind,
   type StickerItem,
   type StickerPack,
 } from '@/utils/telegramStickers';
 
-/** Bảng Biểu cảm, Nhãn dán, GIF của khung chat Telegram, nội dung lấy từ chính nick đang chat. */
+/**
+ * Bảng Biểu cảm, Nhãn dán, GIF của khung chat, nội dung lấy từ chính nick đang chat.
+ * Nick không phải Telegram thì account có dạng "zalo:mã". Màu lấy từ data-chat.
+ */
 const props = defineProps<{
   account: string;
   nick: string;
@@ -39,12 +44,15 @@ const TABS: Array<{ id: Tab; name: string }> = [
   { id: 'gif', name: 'GIF' },
 ];
 const TAB_KEY = 'telehub_sticker_tab';
+const isTelegram = stickerPlatform(props.account) === 'telegram';
+const platform = stickerPlatformInfo(props.account);
+const tabs = platform.media ? TABS : TABS.slice(0, 1);
 
 const store = useTelegramStickersStore();
 const toast = useToastStore();
 
 const savedTab = localStorage.getItem(TAB_KEY) as Tab | null;
-const tab = ref<Tab>(TABS.some((t) => t.id === savedTab) ? (savedTab as Tab) : 'emoji');
+const tab = ref<Tab>(tabs.some((t) => t.id === savedTab) ? (savedTab as Tab) : 'emoji');
 const words = ref('');
 /** Đang ở màn thêm bộ mới */
 const adding = ref(false);
@@ -56,12 +64,17 @@ const viewing = ref<{ set: string; id?: string } | null>(null);
 const lib = computed(() => store.libraries[props.account]);
 const loading = computed(() => !lib.value && !store.errors[props.account]);
 const kind = computed<PackKind>(() => (tab.value === 'emoji' ? 'emoji' : 'sticker'));
-const isLink = computed(() => /(t\.me|telegram\.me)\/add|^tg:/i.test(words.value));
-const showPacks = computed(
-  () =>
-    tab.value !== 'gif' &&
-    (adding.value || isLink.value || (tab.value === 'sticker' && Boolean(words.value.trim())))
+const isLink = computed(() =>
+  isTelegram
+    ? /(t\.me|telegram\.me)\/add|^tg:/i.test(words.value)
+    : tab.value === 'sticker' && /\/stickerpack\//i.test(words.value)
 );
+const searching = computed(() => tab.value === 'sticker' && Boolean(words.value.trim()));
+const showPacks = computed(
+  () => tab.value !== 'gif' && (adding.value || isLink.value || searching.value)
+);
+/** Bấm dấu cộng để tìm bộ mới. Bộ icon động thì chỉ Telegram có. */
+const canAddHere = computed(() => platform.canAdd && (isTelegram || tab.value === 'sticker'));
 
 /* ---------- Bố cục: mỗi mục biết trước chiều cao nên bấm biểu tượng bên dưới là nhảy đúng chỗ ---------- */
 
@@ -83,14 +96,19 @@ const cols = computed(() =>
 const cell = computed(() => (width.value - 16) / cols.value);
 const heightOf = (count: number): number => HEAD + Math.ceil(count / cols.value) * cell.value + 6;
 
+/** Có nền tảng chưa cho biết bộ có mấy hình, mở ra mới rõ */
+const GUESSED_COUNT = 16;
 const packSections = (packs: StickerPack[]): Section[] =>
-  packs.map((pack) => ({
-    id: `p${pack.set}`,
-    title: pack.title,
-    count: pack.count,
-    pack,
-    items: store.packs[store.packKey(props.account, pack.set)],
-  }));
+  packs.map((pack) => {
+    const items = store.packs[store.packKey(props.account, pack.set)];
+    return {
+      id: `p${pack.set}`,
+      title: pack.title,
+      count: items?.length || pack.count || GUESSED_COUNT,
+      pack,
+      items,
+    };
+  });
 
 const recentEmoji = computed(() => store.recentEmoji[props.account] || []);
 const sections = computed<Section[]>(() => {
@@ -170,6 +188,8 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   resize?.disconnect();
+  findTurn++;
+  window.clearTimeout(findTyping);
   window.clearTimeout(gifTyping);
   gifTurn++;
 });
@@ -249,6 +269,34 @@ function pickCustomEmoji(item: StickerItem): void {
 
 /* ---------- Nhãn dán ---------- */
 
+/** Telegram chỉ tìm được cả bộ, các nền tảng khác tìm ra từng nhãn dán */
+const found = ref<StickerItem[]>([]);
+const finding = ref(false);
+const findError = ref('');
+let findTurn = 0;
+let findTyping = 0;
+watch(
+  () => !isTelegram && searching.value && !adding.value && !isLink.value && words.value.trim(),
+  (q) => {
+    window.clearTimeout(findTyping);
+    const mine = ++findTurn;
+    found.value = [];
+    findError.value = '';
+    finding.value = Boolean(q);
+    if (!q) return;
+    findTyping = window.setTimeout(async () => {
+      try {
+        const items = await stickerApi.find(props.account, q);
+        if (mine === findTurn) found.value = items;
+      } catch (err) {
+        if (mine === findTurn) findError.value = (err as Error).message;
+      } finally {
+        if (mine === findTurn) finding.value = false;
+      }
+    }, 450);
+  }
+);
+
 function pickSticker(item: StickerItem): void {
   if (locked(item)) {
     toast.info(`Telegram chỉ cho nick có Premium gửi nhãn dán này, ${props.nick} chưa có.`);
@@ -273,11 +321,25 @@ const gifError = ref('');
 let gifTurn = 0;
 let gifTyping = 0;
 const savedGifs = computed(() => store.gifs[props.account] || []);
-const gifList = computed(() => (words.value.trim() ? gifFound.value : savedGifs.value));
+/** Chưa gõ gì thì hiện GIF đã lưu, rồi tới GIF đang nổi bật nếu nền tảng có */
+const gifGroups = computed(() =>
+  [
+    ...(words.value.trim()
+      ? []
+      : [
+          {
+            title: isTelegram ? `GIF đã lưu của ${props.nick}` : 'GIF đã lưu',
+            items: savedGifs.value,
+          },
+        ]),
+    { title: words.value.trim() ? 'GIF tìm thấy' : 'GIF đang nổi bật', items: gifFound.value },
+  ].filter((g) => g.items.length)
+);
 const isSavedGif = (item: StickerItem): boolean => savedGifs.value.some((g) => g.id === item.id);
 
 async function openGifs(): Promise<void> {
   await gifJob(() => store.loadGifs(props.account));
+  if (!isTelegram && !words.value.trim() && !gifFound.value.length) await searchGifs(false);
 }
 async function gifJob(job: () => Promise<unknown>): Promise<void> {
   gifLoading.value = true;
@@ -289,7 +351,7 @@ async function gifJob(job: () => Promise<unknown>): Promise<void> {
     if (mine === gifTurn && !(err instanceof WorkerOutdatedError)) {
       gifError.value = (err as Error).message;
     }
-    if (err instanceof WorkerOutdatedError) store.outdated = true;
+    if (err instanceof WorkerOutdatedError) store.setOutdated(props.account, true);
   } finally {
     if (mine === gifTurn) gifLoading.value = false;
   }
@@ -316,30 +378,31 @@ watch(words, (w) => {
   gifNext.value = '';
   gifError.value = '';
   gifLoading.value = Boolean(w.trim());
-  if (w.trim()) gifTyping = window.setTimeout(() => void searchGifs(false), 500);
+  if (w.trim() || !isTelegram) gifTyping = window.setTimeout(() => void searchGifs(false), 500);
 });
 
 /** Xếp GIF thành hai hoặc ba cột, cột nào ngắn hơn thì nhận hình tiếp theo */
-const gifColumns = computed(() => {
+function gifColumns(list: StickerItem[]): StickerItem[][] {
   const n = width.value > 430 ? 3 : 2;
   const columns = Array.from({ length: n }, () => ({ height: 0, items: [] as StickerItem[] }));
-  for (const item of gifList.value) {
+  for (const item of list) {
     const short = columns.reduce((a, b) => (b.height < a.height ? b : a));
     short.items.push(item);
     short.height += item.w && item.h ? Math.min(1.6, item.h / item.w) : 0.75;
   }
   return columns.map((c) => c.items);
-});
+}
 const gifRatio = (g: StickerItem): string =>
   g.w && g.h ? `${g.w} / ${Math.min(g.h, g.w * 1.6)}` : '4 / 3';
 
-const placeholder = computed(() =>
-  adding.value || tab.value === 'sticker'
-    ? `Tìm bộ ${tab.value === 'emoji' ? 'icon' : 'nhãn dán'} hoặc dán đường dẫn t.me`
-    : tab.value === 'emoji'
-      ? 'Tìm icon, ví dụ: cười, tim, lửa'
-      : 'Tìm GIF, ví dụ: cảm ơn'
-);
+const placeholder = computed(() => {
+  if (tab.value === 'gif') return 'Tìm GIF, ví dụ: cảm ơn';
+  if (!adding.value && tab.value === 'emoji') return 'Tìm icon, ví dụ: cười, tim, lửa';
+  if (isTelegram) {
+    return `Tìm bộ ${tab.value === 'emoji' ? 'icon' : 'nhãn dán'} hoặc dán đường dẫn t.me`;
+  }
+  return adding.value ? 'Tìm bộ nhãn dán' : 'Tìm nhãn dán, ví dụ: cảm ơn';
+});
 </script>
 
 <template>
@@ -351,13 +414,13 @@ const placeholder = computed(() =>
   >
     <div class="flex items-center gap-1 p-2 pb-1.5" role="tablist">
       <button
-        v-for="t in TABS"
+        v-for="t in tabs"
         :key="t.id"
         type="button"
         role="tab"
         :aria-selected="tab === t.id"
         class="h-10 flex-1 cursor-pointer rounded-xl text-sm font-semibold transition-colors"
-        :class="tab === t.id ? 'bg-[#2b5278] text-white' : 'text-[#8a9bac] hover:text-slate-200'"
+        :class="tab === t.id ? 'bg-(--chat-own) text-white' : 'text-[#8a9bac] hover:text-slate-200'"
         @click="setTab(t.id)"
       >
         {{ t.name }}
@@ -386,7 +449,7 @@ const placeholder = computed(() =>
         <ArrowLeft class="h-4 w-4" />
       </button>
       <label
-        class="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-xl bg-[#0e1621] px-3 ring-[#5288c1] focus-within:ring-1"
+        class="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-xl bg-[#0e1621] px-3 ring-(--chat-accent) focus-within:ring-1"
       >
         <Search class="h-4 w-4 shrink-0 text-[#8a9bac]" />
         <input
@@ -415,34 +478,72 @@ const placeholder = computed(() =>
     >
       <!-- Gói trên điện thoại còn cũ: icon thường vẫn dùng được -->
       <p
-        v-if="store.outdated && (tab !== 'emoji' || showPacks)"
+        v-if="store.isOutdated(account) && (tab !== 'emoji' || showPacks)"
         class="px-6 py-12 text-center text-sm leading-relaxed text-slate-300"
       >
         Phần này cần cài gói mới trên điện thoại. Cài xong mở lại bảng là có.
       </p>
 
-      <PackList
-        v-else-if="showPacks"
-        :account="account"
-        :kind="kind"
-        :query="words"
-        @view="viewing = { set: $event.name }"
-      />
+      <template v-else-if="showPacks">
+        <!-- Từng nhãn dán tìm thấy, bấm là gửi -->
+        <template v-if="!isTelegram && !adding && !isLink">
+          <p class="px-1 pt-1 pb-1.5 text-xs font-medium text-[#8a9bac]">Nhãn dán tìm thấy</p>
+          <p v-if="findError" class="px-4 py-6 text-center text-xs text-rose-300">
+            {{ findError }}
+          </p>
+          <p
+            v-else-if="finding"
+            class="flex items-center justify-center gap-2 py-6 text-xs text-slate-400"
+          >
+            <Loader2 class="h-4 w-4 animate-spin" />Đang tìm
+          </p>
+          <p
+            v-else-if="!found.length"
+            class="px-4 py-6 text-center text-xs leading-relaxed text-slate-400"
+          >
+            Không thấy nhãn dán nào, thử từ khác.
+          </p>
+          <div class="grid" :style="{ gridTemplateColumns: `repeat(${cols}, 1fr)` }">
+            <button
+              v-for="item in found"
+              :key="item.id"
+              type="button"
+              class="cursor-pointer rounded-xl p-1 hover:bg-white/10"
+              :style="{ height: `${cell}px` }"
+              :title="item.label"
+              :aria-label="`Gửi nhãn dán ${item.label || ''}`"
+              @click="pickSticker(item)"
+              @contextmenu.prevent="item.set && (viewing = { set: item.set, id: item.id })"
+            >
+              <TgSticker
+                :account="account"
+                :item="item"
+                :thumb="item.thumb"
+                :alt="item.alt"
+                class="h-full w-full"
+              />
+            </button>
+          </div>
+        </template>
+        <PackList
+          v-if="platform.canAdd"
+          :account="account"
+          :kind="kind"
+          :query="words"
+          @view="viewing = { set: $event.name }"
+        />
+      </template>
 
       <!-- GIF -->
       <template v-else-if="tab === 'gif'">
-        <p class="px-1 pt-1 pb-1.5 text-xs font-medium text-[#8a9bac]">
-          {{ words.trim() ? 'GIF tìm thấy' : `GIF đã lưu của ${nick}` }}
-        </p>
-        <p v-if="gifError" class="px-4 py-10 text-center text-xs text-rose-300">{{ gifError }}</p>
         <p
-          v-else-if="gifLoading && !gifList.length"
+          v-if="!gifError && gifLoading && !gifGroups.length"
           class="flex items-center justify-center gap-2 py-10 text-xs text-slate-400"
         >
           <Loader2 class="h-4 w-4 animate-spin" />Đang lấy GIF
         </p>
         <p
-          v-else-if="!gifList.length"
+          v-else-if="!gifError && !gifGroups.length"
           class="px-4 py-10 text-center text-xs leading-relaxed text-slate-400"
         >
           {{
@@ -451,49 +552,53 @@ const placeholder = computed(() =>
               : 'Nick này chưa lưu GIF nào. Gõ từ khóa ở trên để tìm.'
           }}
         </p>
-        <div class="flex gap-1.5">
-          <div
-            v-for="(column, i) in gifColumns"
-            :key="i"
-            class="flex min-w-0 flex-1 flex-col gap-1.5"
-          >
+        <template v-for="group in gifGroups" :key="group.title">
+          <p class="px-1 pt-1 pb-1.5 text-xs font-medium text-[#8a9bac]">{{ group.title }}</p>
+          <div class="mb-1.5 flex gap-1.5">
             <div
-              v-for="g in column"
-              :key="g.id"
-              class="group relative overflow-hidden rounded-xl bg-[#0e1621]"
-              :style="{ aspectRatio: gifRatio(g) }"
+              v-for="(column, i) in gifColumns(group.items)"
+              :key="i"
+              class="flex min-w-0 flex-1 flex-col gap-1.5"
             >
-              <button
-                type="button"
-                class="absolute inset-0 cursor-pointer"
-                aria-label="Gửi GIF này"
-                @click="emit('gif', g)"
+              <div
+                v-for="g in column"
+                :key="g.id"
+                class="group relative overflow-hidden rounded-xl bg-[#0e1621]"
+                :style="{ aspectRatio: gifRatio(g) }"
               >
-                <TgSticker
-                  :account="account"
-                  :item="g"
-                  :thumb="g.thumb"
-                  gif
-                  class="tg-gif h-full w-full"
-                />
-              </button>
-              <button
-                type="button"
-                class="absolute top-1 right-1 flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-black/55 text-white opacity-100 transition-opacity hover:bg-black/75 focus-visible:opacity-100 lg:opacity-0 lg:group-hover:opacity-100"
-                :title="isSavedGif(g) ? 'Bỏ khỏi GIF đã lưu' : 'Lưu GIF vào nick'"
-                :aria-label="isSavedGif(g) ? 'Bỏ khỏi GIF đã lưu' : 'Lưu GIF vào nick'"
-                @click="store.saveGif(account, { id: g.id }, !isSavedGif(g))"
-              >
-                <Star
-                  class="h-3.5 w-3.5"
-                  :class="isSavedGif(g) ? 'fill-amber-300 text-amber-300' : ''"
-                />
-              </button>
+                <button
+                  type="button"
+                  class="absolute inset-0 cursor-pointer"
+                  aria-label="Gửi GIF này"
+                  @click="emit('gif', g)"
+                >
+                  <TgSticker
+                    :account="account"
+                    :item="g"
+                    :thumb="g.thumb"
+                    gif
+                    class="tg-gif h-full w-full"
+                  />
+                </button>
+                <button
+                  type="button"
+                  class="absolute top-1 right-1 flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-black/55 text-white opacity-100 transition-opacity hover:bg-black/75 focus-visible:opacity-100 lg:opacity-0 lg:group-hover:opacity-100"
+                  :title="isSavedGif(g) ? 'Bỏ khỏi GIF đã lưu' : 'Lưu GIF'"
+                  :aria-label="isSavedGif(g) ? 'Bỏ khỏi GIF đã lưu' : 'Lưu GIF'"
+                  @click="store.saveGif(account, { id: g.id }, !isSavedGif(g))"
+                >
+                  <Star
+                    class="h-3.5 w-3.5"
+                    :class="isSavedGif(g) ? 'fill-amber-300 text-amber-300' : ''"
+                  />
+                </button>
+              </div>
             </div>
           </div>
-        </div>
+        </template>
+        <p v-if="gifError" class="px-4 py-8 text-center text-xs text-rose-300">{{ gifError }}</p>
         <button
-          v-if="words.trim() && gifNext && gifFound.length"
+          v-if="gifNext && gifFound.length"
           type="button"
           :disabled="gifLoading"
           class="my-2 flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-white/5 text-xs font-semibold text-slate-200 hover:bg-white/10 disabled:cursor-default"
@@ -551,15 +656,23 @@ const placeholder = computed(() =>
           v-else-if="tab === 'sticker' && !sections.length"
           class="px-4 py-12 text-center text-sm text-slate-300"
         >
-          <p>{{ nick }} chưa có bộ nhãn dán nào.</p>
+          <p>{{ lib?.notice || `${nick} chưa có bộ nhãn dán nào.` }}</p>
           <button
+            v-if="platform.canAdd"
             type="button"
-            class="mt-3 h-10 cursor-pointer rounded-xl bg-[#5288c1] px-4 text-sm font-semibold hover:bg-[#6297cf]"
+            class="mt-3 h-10 cursor-pointer rounded-xl bg-(--chat-accent) px-4 text-sm font-semibold hover:brightness-110"
             @click="adding = true"
           >
             Tìm bộ để thêm
           </button>
         </div>
+
+        <p
+          v-else-if="tab === 'sticker' && lib?.notice"
+          class="mb-1 rounded-xl bg-amber-500/10 px-3 py-2 text-xs leading-relaxed text-amber-200"
+        >
+          {{ lib.notice }}
+        </p>
 
         <LazyBlock
           v-for="s in sections"
@@ -624,7 +737,10 @@ const placeholder = computed(() =>
                 class="relative cursor-pointer rounded-xl hover:bg-white/10"
                 :class="tab === 'emoji' ? 'p-1.5' : 'p-1'"
                 :style="{ height: `${cell}px` }"
-                :aria-label="tab === 'emoji' ? `Chèn ${item.alt}` : `Gửi nhãn dán ${item.alt}`"
+                :title="item.label"
+                :aria-label="
+                  tab === 'emoji' ? `Chèn ${item.alt}` : `Gửi nhãn dán ${item.label || item.alt}`
+                "
                 @mousedown.prevent
                 @click="pickItem(item)"
                 @contextmenu.prevent="item.set && (viewing = { set: item.set, id: item.id })"
@@ -653,10 +769,13 @@ const placeholder = computed(() =>
     <!-- Hàng biểu tượng các bộ -->
     <div v-if="tab !== 'gif'" class="flex items-center gap-1 border-t border-white/10 px-1.5 py-1">
       <button
+        v-if="canAddHere"
         type="button"
         class="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-lg"
         :class="
-          adding ? 'bg-[#2b5278] text-white' : 'text-[#8a9bac] hover:bg-white/10 hover:text-white'
+          adding
+            ? 'bg-(--chat-own) text-white'
+            : 'text-[#8a9bac] hover:bg-white/10 hover:text-white'
         "
         :title="tab === 'emoji' ? 'Thêm bộ icon' : 'Thêm bộ nhãn dán'"
         :aria-label="tab === 'emoji' ? 'Thêm bộ icon' : 'Thêm bộ nhãn dán'"
@@ -676,7 +795,7 @@ const placeholder = computed(() =>
           class="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-lg p-1.5"
           :class="
             active === s.id && !adding
-              ? 'bg-[#2b5278] text-white'
+              ? 'bg-(--chat-own) text-white'
               : 'text-[#8a9bac] hover:bg-white/10'
           "
           :title="s.title"

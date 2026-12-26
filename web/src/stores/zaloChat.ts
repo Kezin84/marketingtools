@@ -15,6 +15,7 @@ export const useZaloChatStore = defineStore('zaloChat', () => {
 
   const chat = createPersonalChat<ZaloChatState>({
     api: zaloChatApi,
+    stickers: 'zalo',
     nickName: (id) => {
       const a = zalo.accounts.find((x) => x.id === id);
       return a?.note || a?.name || 'Nick Zalo';

@@ -8,6 +8,8 @@ import {
   EyeOff,
   FileText,
   Forward,
+  Image as ImageIcon,
+  Library,
   Loader2,
   MessageCircle,
   MoreHorizontal,
@@ -15,6 +17,8 @@ import {
   Reply,
   RotateCcw,
   Send,
+  Smile,
+  Star,
   Trash2,
   Undo2,
   X,
@@ -23,11 +27,13 @@ import AppleEmoji from '@/components/common/AppleEmoji.vue';
 import ChatAutoBar from '@/components/common/ChatAutoBar.vue';
 import ChatBubble from '@/components/common/ChatBubble.vue';
 import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
-import FacebookEmojiButton from '@/components/facebook/FacebookEmojiButton.vue';
+import PackModal from '@/components/telegram/PackModal.vue';
+import StickerPanel from '@/components/telegram/StickerPanel.vue';
 import ZaloShareDialog from '@/components/zalo/ZaloShareDialog.vue';
 import { buildUploadedMediaUrl } from '@/config/firebase';
 import { useAuthStore } from '@/stores/auth';
 import { useConfirmStore } from '@/stores/confirm';
+import { useTelegramStickersStore } from '@/stores/telegramStickers';
 import { useToastStore } from '@/stores/toast';
 import { isBigEmoji, placeInRuns, type BubbleView } from '@/utils/chatLook';
 import { jumpToMessage, useArrivals, useChatScroll } from '@/utils/chatMotion';
@@ -36,6 +42,7 @@ import { renderFacebookText } from '@/utils/facebookText';
 import { clampToScreen } from '@/utils/menuPosition';
 import { messengerPreview, type MessengerMessage } from '@/utils/messengerApi';
 import type { PersonalChatRow, RemoveScope } from '@/utils/personalChat';
+import { stickerApi, stickerPlatformInfo, type StickerItem } from '@/utils/telegramStickers';
 
 const props = withDefaults(
   defineProps<{
@@ -64,6 +71,10 @@ const fileRef = ref<HTMLInputElement | null>(null);
 const menuPanel = ref<HTMLElement | null>(null);
 const menu = ref<{ message: MessengerMessage; x: number; y: number; sheet: boolean } | null>(null);
 const lightboxUrl = ref('');
+const stickerStore = useTelegramStickersStore();
+/** Bảng Biểu cảm, Nhãn dán, GIF */
+const panelOpen = ref(false);
+const packView = ref<{ set: string; id?: string } | null>(null);
 
 const row = computed(() => messenger.activeRow);
 const draft = computed({
@@ -114,6 +125,7 @@ const entries = computed(() => {
     }
     const url = m.deleted ? '' : mediaUrl(m);
     const kind = url ? m.kind : 'text';
+    const mime = messenger.mimeOf(m);
     const html = m.text && !m.deleted ? renderFacebookText(m.text) : '';
     const view: BubbleView = {
       ...places[i],
@@ -131,9 +143,20 @@ const entries = computed(() => {
           }
         : null,
       sticker: kind === 'sticker' ? url : '',
+      stickerMoves: mime.includes('lottie'),
       visuals:
         kind === 'image' || kind === 'video'
-          ? [{ kind, url, name: m.fileName, w: m.width, h: m.height }]
+          ? [
+              {
+                // GIF vừa gửi: bản trên máy có thể là ảnh còn máy chủ trả về video, hoặc ngược lại
+                kind: !m.gif || !mime ? kind : mime.startsWith('video/') ? 'video' : 'image',
+                url,
+                name: m.fileName,
+                w: m.width,
+                h: m.height,
+                gif: m.gif,
+              },
+            ]
           : [],
       voice: kind === 'audio' ? url : '',
       files: url && (kind === 'file' || kind === 'text') ? [{ url, name: m.fileName, size: m.size }] : [],
@@ -172,6 +195,8 @@ watch(
   () => messenger.activeKey,
   () => {
     menu.value = null;
+    panelOpen.value = false;
+    packView.value = null;
   }
 );
 
@@ -212,6 +237,52 @@ function insertEmoji(emoji: string): void {
     el?.setSelectionRange(start + emoji.length, start + emoji.length);
   });
 }
+// ---- Nhãn dán và GIF ----
+
+const stickerAccount = computed(() =>
+  row.value ? messenger.stickerAccount(row.value.account) : ''
+);
+const hasStickers = computed(
+  () => Boolean(stickerAccount.value) && stickerPlatformInfo(stickerAccount.value).media
+);
+/** Biết được nhãn dán này thuộc bộ nào thì mở được cả bộ */
+const hasPack = (m: MessengerMessage): boolean =>
+  hasStickers.value && m.kind === 'sticker' && !m.deleted && (isZalo || Boolean(m.sticker?.pack));
+
+async function openPack(m: MessengerMessage): Promise<void> {
+  if (!row.value) return;
+  const { account, id: chat } = row.value;
+  try {
+    const { set, id } = await stickerApi.packOfMessage(
+      messenger.stickerAccount(account),
+      chat,
+      m.id
+    );
+    if (set) packView.value = { set, id };
+    else toast.info('Nhãn dán này không thuộc bộ nào');
+  } catch (err) {
+    toast.error((err as Error).message);
+  }
+}
+/** Bấm vào nhãn dán: mở cả bộ, không rõ bộ thì xem hình lớn */
+function onSticker(m: MessengerMessage, view: BubbleView): void {
+  if (hasPack(m)) void openPack(m);
+  else if (!view.stickerMoves) lightboxUrl.value = view.sticker;
+}
+function pickSticker(item: StickerItem): void {
+  packView.value = null;
+  void messenger.sendSticker(item, false);
+}
+function menuSticker(action: 'pack' | 'fave' | 'gif'): void {
+  const message = menu.value?.message;
+  menu.value = null;
+  if (!message || !row.value) return;
+  const ref = { id: '', chat: row.value.id, msg: message.id };
+  if (action === 'pack') void openPack(message);
+  else if (action === 'fave') void stickerStore.faveMessage(stickerAccount.value, ref);
+  else void stickerStore.saveGif(stickerAccount.value, ref, true);
+}
+
 function stage(files: File[]): void {
   if (files.length === 0) return;
   if (platform.accept === null) toast.error(`${platform.name} hiện chỉ gửi được chữ`);
@@ -311,6 +382,7 @@ function onEscape(e: KeyboardEvent): void {
   if (e.key !== 'Escape') return;
   if (lightboxUrl.value) lightboxUrl.value = '';
   else if (menu.value) menu.value = null;
+  else if (panelOpen.value) panelOpen.value = false;
   else messenger.replyingTo = null;
 }
 onMounted(() => window.addEventListener('keydown', onEscape));
@@ -429,6 +501,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
             @menu="openMenu($event, e.m)"
             @react="messenger.react(e.m, $event)"
             @zoom="lightboxUrl = $event"
+            @sticker="onSticker(e.m, e.view)"
             @jump="jumpToMessage(scroller, $event)"
           >
             <template #avatar>
@@ -468,6 +541,18 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
       class="relative shrink-0 border-t border-black/25 bg-[#17212b] px-2.5 pt-2 lg:px-4 lg:pt-2.5"
       style="padding-bottom: max(0.625rem, env(safe-area-inset-bottom))"
     >
+      <!-- Điện thoại nằm trên ô nhập, máy tính nổi lên -->
+      <StickerPanel
+        v-if="panelOpen"
+        :key="stickerAccount"
+        :account="stickerAccount"
+        :nick="row.accountName"
+        class="z-20 mb-2 lg:absolute lg:right-3 lg:bottom-full lg:w-[440px]"
+        @emoji="insertEmoji"
+        @sticker="messenger.sendSticker($event, false)"
+        @gif="messenger.sendSticker($event, true)"
+        @close="panelOpen = false"
+      />
       <p v-if="offline" class="mb-2 rounded-2xl bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
         {{ offline }}
       </p>
@@ -545,7 +630,21 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
             @keydown="onKeydown"
             @paste="onPaste"
           />
-          <FacebookEmojiButton @pick="insertEmoji" />
+          <button
+            type="button"
+            class="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full transition active:scale-95"
+            :class="
+              panelOpen
+                ? 'bg-(--chat-accent)/25 text-(--chat-tick)'
+                : 'text-slate-400 hover:bg-slate-800/90 hover:text-(--chat-tick)'
+            "
+            :title="hasStickers ? 'Biểu cảm, nhãn dán, GIF' : 'Biểu cảm'"
+            :aria-label="hasStickers ? 'Biểu cảm, nhãn dán, GIF' : 'Biểu cảm'"
+            :aria-expanded="panelOpen"
+            @click="panelOpen = !panelOpen"
+          >
+            <Smile class="h-4.5 w-4.5" />
+          </button>
         </div>
         <button
           type="button"
@@ -565,6 +664,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
       </div>
     </footer>
 
+    <PackModal
+      v-if="packView"
+      :account="stickerAccount"
+      :set="packView.set"
+      :picked-id="packView.id"
+      @close="packView = null"
+      @pick="pickSticker"
+    />
     <ZaloShareDialog v-if="sharing" v-bind="sharing" @close="sharing = null" />
     <Teleport to="body">
       <div
@@ -626,6 +733,38 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
           >
             <Copy class="h-4 w-4 text-slate-300" /> Sao chép văn bản
           </button>
+          <template v-if="hasStickers && !menu.message.deleted">
+            <button
+              v-if="hasPack(menu.message)"
+              type="button"
+              role="menuitem"
+              class="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-3 text-left font-medium text-slate-100 transition hover:bg-slate-800"
+              :class="menu.sheet ? 'py-3 text-sm' : 'py-2 text-xs'"
+              @click="menuSticker('pack')"
+            >
+              <Library class="h-4 w-4 text-sky-400" /> Xem cả bộ nhãn dán
+            </button>
+            <button
+              v-if="menu.message.kind === 'sticker'"
+              type="button"
+              role="menuitem"
+              class="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-3 text-left font-medium text-slate-100 transition hover:bg-slate-800"
+              :class="menu.sheet ? 'py-3 text-sm' : 'py-2 text-xs'"
+              @click="menuSticker('fave')"
+            >
+              <Star class="h-4 w-4 text-amber-300" /> Thêm vào nhãn dán yêu thích
+            </button>
+            <button
+              v-if="menu.message.gif"
+              type="button"
+              role="menuitem"
+              class="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-3 text-left font-medium text-slate-100 transition hover:bg-slate-800"
+              :class="menu.sheet ? 'py-3 text-sm' : 'py-2 text-xs'"
+              @click="menuSticker('gif')"
+            >
+              <ImageIcon class="h-4 w-4 text-sky-400" /> Lưu GIF
+            </button>
+          </template>
           <button
             v-if="isZalo && canShare(menu.message)"
             type="button"

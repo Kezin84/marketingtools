@@ -237,6 +237,7 @@ const keyOf = (id: string): { key?: string } => {
   const key = hiddenKeys.get(id);
   return key ? { key } : {};
 };
+export { keyOf as zaloHiddenKey };
 
 export const zaloChatApi = {
   /** Sai mã PIN thì báo lỗi */

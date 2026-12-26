@@ -23,7 +23,8 @@ CREATE TABLE IF NOT EXISTS messages (
 	media TEXT NOT NULL DEFAULT '', mime TEXT NOT NULL DEFAULT '', filename TEXT NOT NULL DEFAULT '',
 	size INTEGER NOT NULL DEFAULT 0, width INTEGER NOT NULL DEFAULT 0, height INTEGER NOT NULL DEFAULT 0,
 	reply_to TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '',
-	edited INTEGER NOT NULL DEFAULT 0, deleted INTEGER NOT NULL DEFAULT 0, forwarded INTEGER NOT NULL DEFAULT 0
+	edited INTEGER NOT NULL DEFAULT 0, deleted INTEGER NOT NULL DEFAULT 0, forwarded INTEGER NOT NULL DEFAULT 0,
+	extra TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS messages_room_ts ON messages (room, ts);
 CREATE TABLE IF NOT EXISTS reactions (
@@ -34,6 +35,20 @@ CREATE TABLE IF NOT EXISTS members (room TEXT NOT NULL, user TEXT NOT NULL, PRIM
 CREATE TABLE IF NOT EXISTS profiles (user TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', avatar TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS files (uri TEXT PRIMARY KEY, path TEXT NOT NULL, mime TEXT NOT NULL, name TEXT NOT NULL);
 `
+
+// Phần phụ của tin, cất chung một cột
+type extra struct {
+	Sticker *sticker `json:"sticker,omitempty"`
+	GIF     bool     `json:"gif,omitempty"`
+}
+
+func (e extra) text() string {
+	if e.Sticker == nil && !e.GIF {
+		return ""
+	}
+	data, _ := json.Marshal(e)
+	return string(data)
+}
 
 type message struct {
 	ID        string     `json:"id"`
@@ -57,6 +72,8 @@ type message struct {
 	Deleted   bool       `json:"deleted,omitempty"`
 	Forwarded bool       `json:"forwarded,omitempty"`
 	Reactions []reaction `json:"reactions,omitempty"`
+
+	extra
 }
 
 type reaction struct {
@@ -85,10 +102,12 @@ func openStore(path string) (*store, error) {
 	if _, err = db.Exec(schema); err != nil {
 		return nil, err
 	}
-	// Hộp thư của bản cũ chưa có cột này
-	if _, err = db.Exec(`SELECT forwarded FROM messages LIMIT 0`); err != nil {
-		if _, err = db.Exec(`ALTER TABLE messages ADD COLUMN forwarded INTEGER NOT NULL DEFAULT 0`); err != nil {
-			return nil, err
+	// Hộp thư của bản cũ chưa có các cột này
+	for name, kind := range map[string]string{"forwarded": "INTEGER NOT NULL DEFAULT 0", "extra": "TEXT NOT NULL DEFAULT ''"} {
+		if _, err = db.Exec(`SELECT ` + name + ` FROM messages LIMIT 0`); err != nil {
+			if _, err = db.Exec(`ALTER TABLE messages ADD COLUMN ` + name + ` ` + kind); err != nil {
+				return nil, err
+			}
 		}
 	}
 	// Tin đang gửi dở khi tắt máy: không biết đã tới Facebook chưa, không tự gửi lại
@@ -120,15 +139,15 @@ func (s *store) strings(query string, args ...any) ([]string, error) {
 }
 
 func (s *store) putMessage(m *message) error {
-	return s.exec(`INSERT INTO messages (id,room,ts,sender,mine,kind,body,media,mime,filename,size,width,height,reply_to,status,forwarded)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (id) DO NOTHING`,
-		m.ID, m.Room, m.TS, m.Sender, m.Mine, m.Kind, m.Body, m.Media, m.Mime, m.FileName, m.Size, m.Width, m.Height, m.ReplyTo, m.Status, m.Forwarded)
+	return s.exec(`INSERT INTO messages (id,room,ts,sender,mine,kind,body,media,mime,filename,size,width,height,reply_to,status,forwarded,extra)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (id) DO NOTHING`,
+		m.ID, m.Room, m.TS, m.Sender, m.Mine, m.Kind, m.Body, m.Media, m.Mime, m.FileName, m.Size, m.Width, m.Height, m.ReplyTo, m.Status, m.Forwarded, m.extra.text())
 }
 
 // Dòng báo "đang chờ tin này" được thay bằng tin thật
 func (s *store) fillNotice(m *message) (bool, error) {
-	res, err := s.db.Exec(`UPDATE messages SET kind=?, body=?, media=?, mime=?, filename=?, size=?, width=?, height=?, forwarded=?
-		WHERE id=? AND kind='notice' AND deleted=0`, m.Kind, m.Body, m.Media, m.Mime, m.FileName, m.Size, m.Width, m.Height, m.Forwarded, m.ID)
+	res, err := s.db.Exec(`UPDATE messages SET kind=?, body=?, media=?, mime=?, filename=?, size=?, width=?, height=?, forwarded=?, extra=?
+		WHERE id=? AND kind='notice' AND deleted=0`, m.Kind, m.Body, m.Media, m.Mime, m.FileName, m.Size, m.Width, m.Height, m.Forwarded, m.extra.text(), m.ID)
 	if err != nil {
 		return false, err
 	}
@@ -142,17 +161,20 @@ func (s *store) roomOf(id string) (room string) {
 }
 
 const messageCols = `m.id, m.room, m.ts, m.sender, COALESCE(p.name,''), m.mine, m.kind, m.body, m.media, m.mime, m.filename,
-	m.size, m.width, m.height, m.reply_to, m.status, m.error, m.edited, m.deleted, m.forwarded`
+	m.size, m.width, m.height, m.reply_to, m.status, m.error, m.edited, m.deleted, m.forwarded, m.extra`
 
 func scanMessage(row interface{ Scan(...any) error }) (*message, error) {
 	var m message
+	var more string
 	err := row.Scan(&m.ID, &m.Room, &m.TS, &m.Sender, &m.Name, &m.Mine, &m.Kind, &m.Body, &m.Media, &m.Mime, &m.FileName,
-		&m.Size, &m.Width, &m.Height, &m.ReplyTo, &m.Status, &m.Error, &m.Edited, &m.Deleted, &m.Forwarded)
+		&m.Size, &m.Width, &m.Height, &m.ReplyTo, &m.Status, &m.Error, &m.Edited, &m.Deleted, &m.Forwarded, &more)
 	if err != nil {
 		return nil, err
 	}
 	if m.Deleted {
 		m.Body, m.Media, m.FileName = "", "", ""
+	} else if more != "" {
+		_ = json.Unmarshal([]byte(more), &m.extra)
 	}
 	return &m, nil
 }

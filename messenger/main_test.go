@@ -20,6 +20,7 @@ import (
 	"maunium.net/go/mautrix/bridgev2/simplevent"
 	"maunium.net/go/mautrix/bridgev2/status"
 	"maunium.net/go/mautrix/event"
+	"maunium.net/go/mautrix/id"
 	"maunium.net/go/mautrix/mediaproxy"
 
 	"go.mau.fi/mautrix-meta/pkg/metaid"
@@ -46,6 +47,7 @@ var (
 	_ bridgev2.RedactionHandlingNetworkAPI   = (*fakeClient)(nil)
 	_ bridgev2.IdentifierResolvingNetworkAPI = (*fakeClient)(nil)
 	_ bridgev2.UserSearchingNetworkAPI       = (*fakeClient)(nil)
+	_ bridgev2.StickerImportingNetworkAPI    = (*fakeClient)(nil)
 )
 
 func (f *fakeFB) Init(*bridgev2.Bridge)       {}
@@ -95,7 +97,30 @@ func (c *fakeClient) LogoutRemote(context.Context)                          {}
 func (c *fakeClient) IsThisUser(_ context.Context, u networkid.UserID) bool { return u == me.Sender }
 func (c *fakeClient) GetCapabilities(context.Context, *bridgev2.Portal) *event.RoomFeatures {
 	return &event.RoomFeatures{ID: "x", Reply: event.CapLevelFullySupported, Reaction: event.CapLevelFullySupported,
-		File: event.FileFeatureMap{event.MsgImage: {MimeTypes: map[string]event.CapabilitySupportLevel{"*/*": event.CapLevelFullySupported}, MaxSize: maxFileSize}}}
+		File: event.FileFeatureMap{
+			event.MsgImage:      {MimeTypes: map[string]event.CapabilitySupportLevel{"*/*": event.CapLevelFullySupported}, MaxSize: maxFileSize},
+			event.CapMsgSticker: {MimeTypes: map[string]event.CapabilitySupportLevel{"image/webp": event.CapLevelFullySupported}, MaxSize: maxFileSize},
+		}}
+}
+
+const trayURL = "facebook://sticker-pack/11"
+
+func (c *fakeClient) ListImagePacks(context.Context) ([]*event.ImagePackMetadata, error) {
+	return []*event.ImagePackMetadata{
+		{DisplayName: "Mèo", AvatarURL: localURI + "icon", BridgedPack: &event.BridgedStickerPack{Network: "facebook", URL: trayURL}},
+		{DisplayName: "Không có mã"},
+	}, c.fail
+}
+func (c *fakeClient) DownloadImagePack(_ context.Context, url string) (*bridgev2.ImportedImagePack, error) {
+	if url != trayURL {
+		return nil, os.ErrNotExist
+	}
+	img := func(sid string) *event.ImagePackImage {
+		return &event.ImagePackImage{URL: id.ContentURIString(localURI + "f" + sid), Body: "mèo cười", Info: &event.FileInfo{MimeType: "image/webp", Width: 96, Height: 80,
+			BridgedSticker: &event.BridgedSticker{Network: "facebook", ID: sid, PackURL: url}}}
+	}
+	return &bridgev2.ImportedImagePack{Content: &event.ImagePackEventContent{Metadata: event.ImagePackMetadata{DisplayName: "Mèo", BridgedPack: &event.BridgedStickerPack{URL: url}},
+		Images: map[string]*event.ImagePackImage{"100": img("100"), "9": img("9"), "20": img("20"), "x": {Body: "hỏng"}}}}, nil
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -319,6 +344,31 @@ func TestInbox(t *testing.T) {
 	res = send(&params{Chat: c.ID, File: pic, Name: "a.png", Mime: "image/png"})
 	must(res.Status == "sent" && res.Kind == "image" && res.Body == "", "gửi ảnh", res)
 
+	packs, err := a.stickerPacks(ctx)
+	must(err == nil && len(packs) == 1 && packs[0].Title == "Mèo" && packs[0].URL == trayURL && packs[0].Avatar != "", "các bộ nhãn dán của nick", packs, err)
+	opened, err := a.stickerPack(ctx, trayURL)
+	items, _ := opened.(map[string]any)["items"].([]packItem)
+	must(err == nil && len(items) == 3 && items[0].ID == "9" && items[2].ID == "100" && items[0].Pack == trayURL && items[0].Label == "mèo cười" && items[0].Height == 80, "mở một bộ, đúng thứ tự, bỏ hình hỏng", items, err)
+	_, err = a.stickerPack(ctx, "facebook://sticker-pack/0")
+	must(err != nil, "bộ lạ thì báo lỗi")
+	mark := func() *event.BridgedSticker { return fb.sent[len(fb.sent)-1].Content.Info.BridgedSticker }
+	res = send(&params{Chat: c.ID, File: pic, Name: "s.webp", Mime: "image/webp", Width: 96, Height: 96, Sticker: &sticker{Network: "facebook", ID: "9", Pack: trayURL}})
+	must(res.Status == "sent" && res.Kind == "sticker" && res.Sticker != nil && res.Sticker.ID == "9" && res.Body == "", "gửi nhãn dán", res)
+	must(fb.sent[len(fb.sent)-1].Event.Type == event.EventSticker && mark().PackURL == trayURL && mark().ID == "9", "đi đúng dạng nhãn dán", mark())
+	send(&params{Chat: c.ID, File: pic, Name: "s.webp", Mime: "image/webp", Sticker: &sticker{Network: "facebook", ID: "77", Pack: "facebook://sticker-pack/99"}})
+	must(mark().ID == "77" && mark().PackURL == trayURL, "bộ không có trong khay vẫn gửi dạng nhãn dán", mark())
+	res = send(&params{Chat: c.ID, File: pic, Name: "s.jpg", Mime: "image/jpeg", Sticker: &sticker{}})
+	must(res.Status == "sent" && res.Kind == "image", "loại ảnh không làm nhãn dán được thì gửi như ảnh", res)
+	res = send(&params{Chat: c.ID, File: pic, Name: "s.webp", Mime: "image/webp", Sticker: &sticker{}})
+	must(res.Kind == "sticker" && mark() == nil && res.Sticker == nil, "nhãn dán đã lưu, không rõ bộ", res)
+	res = send(&params{Chat: c.ID, File: pic, Name: "g.gif", Mime: "image/gif", GIF: true, Width: 200, Height: 100})
+	must(res.Kind == "image" && res.GIF && res.Width == 200, "gửi GIF", res)
+	fb.fail = os.ErrDeadlineExceeded
+	res = send(&params{Chat: c.ID, File: pic, Name: "s.webp", Mime: "image/webp", Sticker: &sticker{}})
+	must(res.Status == "failed" && res.Error != "", "nhãn dán gửi lỗi thì báo lỗi", res)
+	fb.fail = nil
+	_ = db.exec("DELETE FROM messages WHERE kind='sticker' OR mime IN ('image/gif','image/jpeg')")
+
 	m1 := list[1].ID
 	must(settle(a.react(ctx, &params{Message: m1, Emoji: "👍"})) && len(fb.reacted) == 1 && all()[1].Reactions[0].Emoji == "👍", "thả cảm xúc", fb.reacted)
 	must(settle(a.react(ctx, &params{Message: m1, Emoji: "😂"})) && len(all()[1].Reactions) == 1 && all()[1].Reactions[0].Emoji == "😂", "đổi cảm xúc", all()[1].Reactions)
@@ -478,8 +528,10 @@ func TestOldInbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = db.putMessage(&message{ID: "a", Room: "!r", TS: 5, Kind: "text", Body: "cũ"})
-	if err = db.exec("ALTER TABLE messages DROP COLUMN forwarded"); err != nil {
-		t.Fatal(err)
+	for _, column := range []string{"forwarded", "extra"} {
+		if err = db.exec("ALTER TABLE messages DROP COLUMN " + column); err != nil {
+			t.Fatal(err)
+		}
 	}
 	_ = db.db.Close()
 	for range 2 {

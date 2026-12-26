@@ -64,7 +64,17 @@ export interface BubbleView {
   /** id rỗng = tin đó không có trong khung, không bấm tới được */
   quoted: { id: string; name: string; text: string } | null;
   sticker: string;
-  visuals: Array<{ kind: 'image' | 'video'; url: string; name?: string; w?: number; h?: number }>;
+  /** Nhãn dán là hình vẽ động, phải có trình phát riêng */
+  stickerMoves?: boolean;
+  visuals: Array<{
+    kind: 'image' | 'video';
+    url: string;
+    name?: string;
+    w?: number;
+    h?: number;
+    /** Video ngắn tự chạy, lặp lại, không tiếng */
+    gif?: boolean;
+  }>;
   voice: string;
   files: Array<{ url: string; name?: string; size?: number }>;
   /** Đã khử HTML của người gửi */

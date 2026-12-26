@@ -23,7 +23,7 @@ export interface GuideStep {
 }
 
 /** Bản gói điện thoại mới nhất lúc viết */
-export const GUIDE_PACKAGE = '58';
+export const GUIDE_PACKAGE = '59';
 
 const text = (t: string): GuideBlock => ({ kind: 'text', text: t });
 const title = (t: string): GuideBlock => ({ kind: 'title', text: t });
@@ -360,7 +360,7 @@ export const DAILY_STEPS: GuideStep[] = [
         'Ở hầu hết ô soạn chữ, bôi đen một đoạn rồi bấm nút **Spin AI** hiện cạnh đó để AI viết thêm vài cách nói khác.'
       ),
       text(
-        'Gửi **nhãn dán, GIF, icon động** trong [Hộp thư](/inbox) Telegram: bấm nút mặt cười cạnh ô nhắn tin. Bấm dấu cộng để thêm bộ mới, trong bộ có nút **Thêm cho tất cả nick**.'
+        'Gửi **icon, nhãn dán, GIF** ở mọi khung chat: bấm nút mặt cười cạnh ô nhắn tin (Threads chỉ có icon). Telegram, Zalo và WhatsApp có dấu cộng để thêm bộ nhãn dán mới. Muốn giữ nhãn dán hay GIF khách gửi thì bấm chuột phải vào nó, trên điện thoại bấm nút ba chấm.'
       ),
     ],
   },

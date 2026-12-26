@@ -293,6 +293,12 @@ type params struct {
 	Media   string            `json:"media"`
 	Seen    bool              `json:"seen"`
 	All     bool              `json:"all"`
+	// Nhãn dán và GIF
+	URL     string   `json:"url"`
+	Sticker *sticker `json:"sticker"`
+	GIF     bool     `json:"gif"`
+	Width   int      `json:"width"`
+	Height  int      `json:"height"`
 	// Liên kết WhatsApp
 	Phone  string   `json:"phone"`
 	Ref    string   `json:"ref"`    // để worker biết sự kiện thuộc lần xin mã nào
@@ -332,6 +338,12 @@ func (a *app) handle(ctx context.Context, req *request) (result any, err error) 
 		return a.db.chats(time.Now().UnixMilli())
 	case "messages":
 		return a.db.messages(p.Chat, p.Before, p.BeforeI, min(max(p.Limit, 1), 100))
+	case "message":
+		return a.db.message(p.Message)
+	case "sticker-packs":
+		return a.stickerPacks(ctx)
+	case "sticker-pack":
+		return a.stickerPack(ctx, p.URL)
 	case "search":
 		return a.search(ctx, p.Query)
 	case "open":
@@ -488,6 +500,7 @@ func (a *app) send(ctx context.Context, p *params) (any, error) {
 		return nil, errors.New("tin nhắn trống")
 	}
 	content := &event.MessageEventContent{MsgType: event.MsgText, Body: text}
+	kind := event.EventMessage
 	if p.File != "" {
 		f, err := os.Open(p.File)
 		if err != nil {
@@ -525,6 +538,16 @@ func (a *app) send(ctx context.Context, p *params) (any, error) {
 		if current.linked {
 			content.MsgType = whatsappKind(content.MsgType, p.Mime, text != "")
 		}
+		if content.Info.Width == 0 {
+			content.Info.Width, content.Info.Height = p.Width, p.Height
+		}
+		if p.Sticker != nil {
+			if kind, err = a.asSticker(ctx, content, p.Sticker); err != nil {
+				return nil, err
+			}
+		}
+		// WhatsApp gửi GIF bằng video có dấu riêng, Messenger và Instagram thì bằng ảnh GIF
+		content.Info.MauGIF = p.GIF && current.linked && content.MsgType == event.MsgVideo
 	}
 	if p.ReplyTo != "" {
 		if a.db.roomOf(p.ReplyTo) != p.Chat {
@@ -533,7 +556,7 @@ func (a *app) send(ctx context.Context, p *params) (any, error) {
 		content.RelatesTo = (&event.RelatesTo{}).SetReplyTo(id.EventID(p.ReplyTo))
 	}
 	evt := &event.Event{
-		ID: newEventID(), Sender: meID, RoomID: id.RoomID(p.Chat), Type: event.EventMessage,
+		ID: newEventID(), Sender: meID, RoomID: id.RoomID(p.Chat), Type: kind,
 		Timestamp: time.Now().UnixMilli(), Content: event.Content{Parsed: content},
 	}
 	m := toMessage(evt.RoomID, evt.ID, evt.Sender, evt.Type, content, evt.Timestamp)

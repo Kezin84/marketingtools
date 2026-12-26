@@ -146,6 +146,35 @@ export interface InboxMessage {
   error?: string;
 }
 
+/** Nhãn dán của nền tảng: bộ và mã, có đủ thì bên kia thấy đúng là nhãn dán */
+export interface InboxSticker {
+  network: string;
+  id: string;
+  pack: string;
+  emoji?: string;
+}
+/** Một tin kèm phần tệp, chương trình tin nhắn trả về khi hỏi riêng */
+export interface InboxMediaMessage extends InboxMessage {
+  media?: string;
+  mime?: string;
+  width?: number;
+  height?: number;
+  sticker?: InboxSticker;
+  gif?: boolean;
+}
+export interface InboxStickerPack {
+  url: string;
+  title: string;
+  avatar?: string;
+}
+export interface InboxStickerItem extends InboxSticker {
+  label: string;
+  media: string;
+  mime: string;
+  width: number;
+  height: number;
+}
+
 type RecentEvent = { seq: number; account: string; chat: string } & (
   | {
       type: 'message';
@@ -957,6 +986,38 @@ export function createNickInbox(opt: NickInboxOptions) {
     });
   }
 
+  /** Gửi nhãn dán hoặc GIF đã có sẵn trên điện thoại */
+  async function inboxSendMedia(
+    id: string,
+    input: {
+      chat: string;
+      replyTo: string;
+      file: string;
+      name: string;
+      mime: string;
+      width: number;
+      height: number;
+      sticker?: InboxSticker;
+      gif?: boolean;
+    }
+  ): Promise<unknown> {
+    if (!isChat(input.chat)) throw new Error('Thiếu cuộc trò chuyện');
+    return call(active(id), 'send', { ...input, text: '' });
+  }
+
+  const inboxMessage = (id: string, message: string): Promise<InboxMediaMessage> =>
+    call(active(id), 'message', { message });
+
+  /** Các bộ nhãn dán nick đang có trong app */
+  const inboxStickerPacks = (id: string): Promise<InboxStickerPack[]> =>
+    call(active(id), 'sticker-packs');
+
+  const inboxStickerPack = (
+    id: string,
+    url: string
+  ): Promise<{ pack: InboxStickerPack; items: InboxStickerItem[] }> =>
+    call(active(id), 'sticker-pack', { url });
+
   const inboxReact = (id: string, message: string, emoji: string): Promise<unknown> =>
     call(active(id), 'react', { message, emoji });
 
@@ -1098,6 +1159,10 @@ export function createNickInbox(opt: NickInboxOptions) {
     inboxSearch,
     inboxOpen,
     inboxSend,
+    inboxSendMedia,
+    inboxMessage,
+    inboxStickerPacks,
+    inboxStickerPack,
     inboxReact,
     inboxRemove,
     inboxRead,

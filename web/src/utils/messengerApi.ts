@@ -34,6 +34,10 @@ export interface MessengerMessage {
   size?: number;
   width?: number;
   height?: number;
+  /** Ảnh động hoặc video ngắn tự chạy */
+  gif?: boolean;
+  /** Nhãn dán của nền tảng, pack rỗng = không rõ thuộc bộ nào */
+  sticker?: { id: string; pack: string; emoji?: string };
   replyTo?: string;
   /** Nội dung tin được trả lời, có khi tin đó không nằm trong danh sách */
   replyText?: string;

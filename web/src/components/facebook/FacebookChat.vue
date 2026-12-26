@@ -17,6 +17,7 @@ import {
   Reply,
   Send,
   Smile,
+  Star,
   Trash2,
   Undo2,
   X,
@@ -27,16 +28,18 @@ import ChatAutoBar from '@/components/common/ChatAutoBar.vue';
 import ChatBubble from '@/components/common/ChatBubble.vue';
 import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
 import FacebookConversationMenu from '@/components/facebook/FacebookConversationMenu.vue';
+import StickerPanel from '@/components/telegram/StickerPanel.vue';
 import { buildUploadedMediaUrl } from '@/config/firebase';
 import { useAuthStore } from '@/stores/auth';
 import { useConfirmStore } from '@/stores/confirm';
-import { useFacebookStore } from '@/stores/facebook';
+import { STICKER_NAME, stickerAccountOf, useFacebookStore } from '@/stores/facebook';
 import { useInboxStore } from '@/stores/inbox';
+import { useTelegramStickersStore } from '@/stores/telegramStickers';
 import { useToastStore } from '@/stores/toast';
 import type { QuickReplyDoc } from '@/types';
 import { isBigEmoji, placeInRuns, type BubbleView } from '@/utils/chatLook';
 import { jumpToMessage, useArrivals, useChatScroll } from '@/utils/chatMotion';
-import { COMPOSER_EMOJIS, MORE_REACTIONS, QUICK_REACTIONS } from '@/utils/composerEmojis';
+import { MORE_REACTIONS, QUICK_REACTIONS } from '@/utils/composerEmojis';
 import { facebookInboxUrl, type FacebookMessage } from '@/utils/facebookApi';
 import { renderFacebookText } from '@/utils/facebookText';
 import { clampToScreen } from '@/utils/menuPosition';
@@ -46,6 +49,10 @@ const MAX_TEXT = 2000;
 const DAY_MS = 24 * 60 * 60_000;
 /** Tên tệp của tin thoại và nhạc */
 const AUDIO_FILE = /^audioclip-|\.(mp3|m4a|aac|ogg|opus|wav)$/i;
+/** Nhãn dán khách gửi, hoặc nhãn dán Trang gửi từ SUPER SONAI */
+const isSticker = (a?: { kind: string; name: string }): boolean =>
+  a?.kind === 'image' && (a.name === STICKER_NAME || a.name.startsWith('nhan-dan.'));
+const isGif = (a: { name: string }): boolean => /\.gif$/i.test(a.name) || a.name === 'gif.mp4';
 
 const fb = useFacebookStore();
 const authStore = useAuthStore();
@@ -54,7 +61,10 @@ const toast = useToastStore();
 const confirm = useConfirmStore();
 const inputRef = ref<HTMLTextAreaElement | null>(null);
 const fileRef = ref<HTMLInputElement | null>(null);
+/** Bảng Biểu cảm, Nhãn dán, GIF */
 const emojiOpen = ref(false);
+const stickerStore = useTelegramStickersStore();
+const stickerAccount = computed(() => stickerAccountOf(fb.activeConversation?.pageId || ''));
 const quickOpen = ref(false);
 const menu = ref<{ message: FacebookMessage; x: number; y: number; sheet: boolean } | null>(null);
 const menuPanel = ref<HTMLElement | null>(null);
@@ -103,6 +113,8 @@ const entries = computed(() => {
     // Ảnh vừa gửi thì giữ bản có sẵn, khỏi tải lại từ Facebook
     const own = fb.tempOf(m.id)?.attachments;
     const attachments = own?.length ? own : m.attachments;
+    const sticker =
+      attachments.length === 1 && isSticker(attachments[0]) ? attachments[0].url : '';
     const files = attachments.filter((a) => a.kind === 'file');
     const voice = files.find((a) => AUDIO_FILE.test(a.name));
     const quoted = m.replyToId ? byId.get(m.replyToId) : undefined;
@@ -124,9 +136,11 @@ const entries = computed(() => {
             text: previewOf(quoted) || 'Tin nhắn cũ',
           }
         : null,
-      sticker: '',
+      sticker,
       visuals: attachments.flatMap((a) =>
-        a.kind === 'file' ? [] : [{ kind: a.kind, url: a.url, name: a.name }]
+        a.kind === 'file' || sticker
+          ? []
+          : [{ kind: a.kind, url: a.url, name: a.name, gif: isGif(a) }]
       ),
       voice: voice?.url || '',
       files: files.filter((a) => a !== voice).map((a) => ({ url: a.url, name: a.name })),
@@ -261,6 +275,13 @@ function openMenu(e: MouseEvent, message: FacebookMessage): void {
 function menuReact(emoji: string): void {
   if (menu.value) void fb.react(menu.value.message, emoji);
   menu.value = null;
+}
+
+/** Lưu nhãn dán hoặc GIF khách gửi để dùng lại */
+function menuSave(url: string, gif: boolean): void {
+  menu.value = null;
+  if (gif) void stickerStore.saveGif(stickerAccount.value, { id: '', url }, true);
+  else void stickerStore.faveMessage(stickerAccount.value, { id: '', url });
 }
 
 function menuReply(): void {
@@ -417,6 +438,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
             @menu="openMenu($event, e.source)"
             @react="fb.react(e.source, $event)"
             @zoom="lightboxUrl = $event"
+            @sticker="lightboxUrl = e.view.sticker"
             @jump="jumpToMessage(scroller, $event)"
           >
             <template #avatar>
@@ -446,33 +468,18 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
       class="relative shrink-0 border-t border-black/25 bg-[#17212b] px-2.5 pt-2 lg:px-4 lg:pt-2.5"
       style="padding-bottom: max(0.625rem, env(safe-area-inset-bottom))"
     >
-      <div
+      <!-- Điện thoại nằm trên ô nhập, máy tính nổi lên -->
+      <StickerPanel
         v-if="emojiOpen"
-        class="absolute right-3 bottom-full z-20 mb-2 w-72 max-w-[calc(100vw-1.5rem)] rounded-2xl border border-slate-700/90 bg-slate-900 p-2.5 shadow-2xl"
-      >
-        <div class="mb-1.5 flex items-center justify-between px-1 text-[11px] font-semibold text-slate-300">
-          <span>Biểu cảm nhanh</span>
-          <button
-            type="button"
-            class="rounded-md p-0.5 text-slate-400 hover:text-white"
-            aria-label="Đóng"
-            @click="emojiOpen = false"
-          >
-            <X class="h-3.5 w-3.5" />
-          </button>
-        </div>
-        <div class="grid grid-cols-8 gap-0.5">
-          <button
-            v-for="em in COMPOSER_EMOJIS"
-            :key="em"
-            type="button"
-            class="flex h-8 w-8 items-center justify-center rounded-lg transition hover:bg-slate-800"
-            @click="insertEmoji(em)"
-          >
-            <AppleEmoji :emoji="em" :size="22" />
-          </button>
-        </div>
-      </div>
+        :key="stickerAccount"
+        :account="stickerAccount"
+        :nick="fb.activeConversation.pageName"
+        class="z-20 mb-2 lg:absolute lg:right-3 lg:bottom-full lg:w-[440px]"
+        @emoji="insertEmoji"
+        @sticker="fb.sendSticker($event, false)"
+        @gif="fb.sendSticker($event, true)"
+        @close="emojiOpen = false"
+      />
 
       <div
         v-if="quickReplies.length > 0"
@@ -604,8 +611,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
                 ? 'bg-sky-500/20 text-amber-300'
                 : 'text-slate-400 hover:bg-slate-800/90 hover:text-amber-300'
             "
-            title="Chèn biểu cảm"
-            aria-label="Chèn biểu cảm"
+            title="Biểu cảm, nhãn dán, GIF"
+            aria-label="Biểu cảm, nhãn dán, GIF"
+            :aria-expanded="emojiOpen"
             @click="quickOpen = false; emojiOpen = !emojiOpen"
           >
             <Smile class="h-4.5 w-4.5" />
@@ -705,6 +713,19 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
             <Copy class="h-4 w-4 text-slate-300" />
             Sao chép văn bản
           </button>
+          <template v-for="a in menu.message.attachments" :key="a.url">
+            <button
+              v-if="isSticker(a) || isGif(a)"
+              type="button"
+              role="menuitem"
+              class="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-3 text-left font-medium text-slate-100 transition hover:bg-slate-800"
+              :class="menu.sheet ? 'py-3 text-sm' : 'py-2 text-xs'"
+              @click="menuSave(a.url, isGif(a))"
+            >
+              <Star class="h-4 w-4 text-amber-300" />
+              {{ isGif(a) ? 'Lưu GIF' : 'Thêm vào nhãn dán yêu thích' }}
+            </button>
+          </template>
           <a
             v-for="(a, i) in menu.message.attachments"
             :key="a.url"

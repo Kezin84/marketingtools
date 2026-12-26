@@ -4,7 +4,13 @@ import { Check, Loader2, Plus, Send, Star, Trash2, Users, X } from 'lucide-vue-n
 import TgSticker from '@/components/telegram/TgSticker.vue';
 import { useAccountsStore } from '@/stores/accounts';
 import { useTelegramStickersStore } from '@/stores/telegramStickers';
-import { stickerApi, type StickerItem, type StickerPack } from '@/utils/telegramStickers';
+import {
+  stickerApi,
+  stickerPlatform,
+  stickerPlatformInfo,
+  type StickerItem,
+  type StickerPack,
+} from '@/utils/telegramStickers';
 
 /** Xem cả bộ nhãn dán hoặc icon, thêm vào nick, thêm cho mọi nick, bỏ khỏi nick. */
 const props = defineProps<{
@@ -17,6 +23,9 @@ const emit = defineEmits<{ close: []; pick: [item: StickerItem] }>();
 
 const store = useTelegramStickersStore();
 const nick = computed(() => useAccountsStore().getAccountById(props.account)?.nick || 'nick này');
+/** Telegram thêm vào từng nick, nền tảng khác thì mọi nick dùng chung một kho */
+const isTelegram = stickerPlatform(props.account) === 'telegram';
+const platform = stickerPlatformInfo(props.account);
 
 const pack = ref<StickerPack | null>(null);
 const items = ref<StickerItem[]>([]);
@@ -64,6 +73,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true));
 <template>
   <Teleport to="body">
     <div
+      :data-chat="stickerPlatform(account)"
       class="fixed inset-0 z-[90] flex items-end justify-center bg-black/60 sm:items-center sm:p-4"
       @click.self="emit('close')"
     >
@@ -103,7 +113,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true));
           <div class="flex min-w-0 flex-1 flex-col items-start gap-1.5">
             <button
               type="button"
-              class="flex h-10 cursor-pointer items-center gap-2 rounded-lg bg-[#5288c1] px-3.5 text-sm font-semibold hover:bg-[#6297cf]"
+              class="flex h-10 cursor-pointer items-center gap-2 rounded-lg bg-(--chat-accent) px-3.5 text-sm font-semibold hover:brightness-110"
               @click="emit('pick', picked)"
             >
               <Send class="h-4 w-4" />{{ isEmoji ? 'Chèn icon này' : 'Gửi nhãn dán này' }}
@@ -129,7 +139,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true));
             v-else-if="!pack"
             class="flex items-center justify-center gap-2 py-12 text-sm text-slate-400"
           >
-            <Loader2 class="h-4 w-4 animate-spin" />Đang lấy từ Telegram
+            <Loader2 class="h-4 w-4 animate-spin" />Đang lấy từ {{ platform.name }}
           </p>
           <div
             v-else
@@ -141,8 +151,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true));
               :key="item.id"
               type="button"
               class="aspect-square cursor-pointer rounded-xl p-1.5 hover:bg-white/10"
-              :class="picked?.id === item.id ? 'bg-[#2b5278]' : ''"
-              :aria-label="`Chọn ${item.alt || 'hình này'}`"
+              :class="picked?.id === item.id ? 'bg-(--chat-own)' : ''"
+              :title="item.label"
+              :aria-label="`Chọn ${item.label || item.alt || 'hình này'}`"
               :aria-pressed="picked?.id === item.id"
               @click="picked = item"
             >
@@ -157,21 +168,26 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true));
           </div>
         </div>
 
-        <div v-if="pack" class="flex flex-wrap gap-2 border-t border-white/10 p-3">
+        <div
+          v-if="pack && platform.canAdd"
+          class="flex flex-wrap gap-2 border-t border-white/10 p-3"
+        >
           <button
             v-if="!added"
             type="button"
             :disabled="Boolean(busy)"
-            class="flex h-11 min-w-0 flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#5288c1] px-3 text-sm font-semibold hover:bg-[#6297cf] disabled:cursor-default disabled:opacity-60"
+            class="flex h-11 min-w-0 flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-(--chat-accent) px-3 text-sm font-semibold hover:brightness-110 disabled:cursor-default disabled:opacity-60"
             @click="run('one')"
           >
             <Loader2 v-if="busy === 'one'" class="h-4 w-4 shrink-0 animate-spin" />
             <Plus v-else class="h-4 w-4 shrink-0" />
-            <span class="truncate">Thêm vào {{ nick }}</span>
+            <span class="truncate">{{ isTelegram ? `Thêm vào ${nick}` : 'Thêm bộ này' }}</span>
           </button>
           <template v-else>
             <span class="flex h-11 items-center gap-1.5 px-1 text-sm text-[#8a9bac]">
-              <Check class="h-4 w-4 shrink-0" />{{ nick }} đã có
+              <Check class="h-4 w-4 shrink-0" />{{
+                isTelegram ? `${nick} đã có` : 'Đã có trong bảng'
+              }}
             </span>
             <button
               type="button"
@@ -184,7 +200,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true));
             </button>
           </template>
           <button
-            v-if="store.nickCount > 1"
+            v-if="isTelegram && store.nickCount > 1"
             type="button"
             :disabled="Boolean(busy)"
             class="flex h-11 flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-white/10 px-3 text-sm font-semibold whitespace-nowrap hover:bg-white/15 disabled:cursor-default disabled:opacity-60"

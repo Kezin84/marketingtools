@@ -168,7 +168,7 @@ func (h *hub) SendMessageStatus(_ context.Context, ms *bridgev2.MessageStatus, i
 		return
 	}
 	_ = h.db.exec(`UPDATE messages SET status=?, error=? WHERE id=? AND mine=1`, result, reason, string(info.SourceEventID))
-	if result == "failed" && info.EventType != event.EventMessage {
+	if result == "failed" && info.EventType != event.EventMessage && info.EventType != event.EventSticker {
 		_ = h.db.exec(`DELETE FROM reactions WHERE id=?`, string(info.SourceEventID))
 		h.emit(map[string]any{"event": "error", "chat": string(info.RoomID), "message": reason})
 	}
@@ -293,6 +293,7 @@ func toMessage(room id.RoomID, evtID id.EventID, sender id.UserID, t event.Type,
 	}
 	if c.Info != nil {
 		m.Mime, m.Size, m.Width, m.Height = c.Info.MimeType, c.Info.Size, c.Info.Width, c.Info.Height
+		m.extra = extraOf(m.Kind, c.Info)
 	}
 	if current.linked {
 		m.Body = whatsappText(c, m.Body)

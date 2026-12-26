@@ -16,6 +16,7 @@ export const useMessengerStore = defineStore('messenger', () => {
 
   const chat = createPersonalChat<MessengerState>({
     api: messengerApi,
+    stickers: 'messenger',
     nickName: (id) => {
       const a = personal.accounts.find((x) => x.id === id);
       return a?.note || a?.name || 'Nick Facebook';
