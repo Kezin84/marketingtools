@@ -428,12 +428,36 @@ export const useFacebookStore = defineStore('facebook', () => {
     void loadAvatars();
   }
 
+  /** Lượt tải sẵn đang chạy, lỗi thì ra undefined */
+  const warming = new Map<string, Promise<FacebookMessage[] | undefined>>();
+  /** Mốc của cuộc trò chuyện lúc tải sẵn, có tin mới thì mốc này đổi */
+  const warmedAt = new Map<string, number>();
+
+  /** Rê chuột tới thì tải sẵn tin. Mỗi lần là một lượt hỏi Facebook nên không tự tải cả danh sách. */
+  async function warm(conv: FacebookConversation): Promise<void> {
+    const { id, updatedAt } = conv;
+    if (id === activeId.value || warming.has(id)) return;
+    if (cache.get(id) && warmedAt.get(id) === updatedAt) return;
+    const job = facebookApi.messages(conv.pageId, id).catch(() => undefined);
+    warming.set(id, job);
+    warmedAt.set(id, updatedAt);
+    const list = await job;
+    if (warming.get(id) !== job) return;
+    warming.delete(id);
+    if (!list?.length) warmedAt.delete(id);
+    else if (id !== activeId.value) cache.put(id, list);
+  }
+
   async function loadMessages(silent = false): Promise<void> {
     const conv = activeConversation.value;
     if (!conv) return;
     if (!silent) messagesLoading.value = true;
     try {
-      const list = await facebookApi.messages(conv.pageId, conv.id);
+      // Đang tải sẵn dở thì chờ luôn lượt đó, trừ khi giữa chừng đã có tin mới
+      const fresh = !silent && warmedAt.get(conv.id) === conv.updatedAt;
+      const ready = fresh ? await warming.get(conv.id) : undefined;
+      if (activeId.value !== conv.id) return;
+      const list = ready || (await facebookApi.messages(conv.pageId, conv.id));
       if (activeId.value !== conv.id) return;
       pending.absorb(conv.id, list);
       messages.value = [...list, ...pending.of(conv.id)];
@@ -450,7 +474,10 @@ export const useFacebookStore = defineStore('facebook', () => {
     if (activeId.value === id) return;
     const leaving = activeId.value;
     const seen = messages.value.filter((m) => !m.pending);
-    if (leaving && seen.length > 0) cache.put(leaving, seen);
+    if (leaving && seen.length > 0) {
+      cache.put(leaving, seen);
+      warmedAt.set(leaving, activeConversation.value?.updatedAt || 0);
+    }
     pending.release();
     activeId.value = id;
     messages.value = id ? [...(cache.get(id) || []), ...pending.of(id)] : [];
@@ -788,6 +815,8 @@ export const useFacebookStore = defineStore('facebook', () => {
     selectedPageId.value = 'all';
     select(null);
     cache.clear();
+    warming.clear();
+    warmedAt.clear();
     pending.clear();
   }
 
@@ -838,6 +867,7 @@ export const useFacebookStore = defineStore('facebook', () => {
     loadMore,
     loadMessages,
     select,
+    warm,
     send,
     sendSticker,
     stageFiles,

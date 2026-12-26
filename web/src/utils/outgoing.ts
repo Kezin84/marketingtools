@@ -112,9 +112,9 @@ export function createOutbox<P extends { lane: string; chat: string }>(
   };
 }
 
-const MAX_CACHED = 30;
+const MAX_CACHED = 60;
 
-/** Tin của các cuộc trò chuyện vừa xem, để mở lại là hiện ngay trong lúc tải bản mới */
+/** Tin của các cuộc trò chuyện vừa xem hoặc đã tải sẵn, để mở ra là hiện ngay trong lúc tải bản mới */
 export function createChatCache<T>() {
   const saved = new Map<string, T>();
   return {

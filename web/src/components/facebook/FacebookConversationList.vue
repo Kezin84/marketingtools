@@ -27,6 +27,7 @@ import { useToastStore } from '@/stores/toast';
 import { facebookPagePicture, type FacebookConversation } from '@/utils/facebookApi';
 import { messengerPreview } from '@/utils/messengerApi';
 import { timeAgo } from '@/utils/clock';
+import { useHoverIntent } from '@/utils/hoverIntent';
 import { plainName } from '@/utils/plainName';
 import { formatDateTimeVN } from '@/utils/time';
 
@@ -34,6 +35,8 @@ defineEmits<{ manage: [] }>();
 
 const fb = useFacebookStore();
 const messenger = useMessengerStore();
+/** Sắp bấm vào thì tải sẵn tin */
+const hover = useHoverIntent<FacebookConversation>((c) => void fb.warm(c));
 const { scope, showPages, showNicks } = useFacebookInbox();
 const layoutStore = useLayoutStore();
 const confirm = useConfirmStore();
@@ -505,6 +508,8 @@ const errorRows = computed(() =>
           :class="fb.activeId === c.id ? 'bg-sky-500/12' : 'hover:bg-slate-800/40'"
           style="-webkit-touch-callout: none"
           @contextmenu.prevent="menu?.open(c, $event.clientX, $event.clientY)"
+          @pointerenter="hover.enter($event, c)"
+          @pointerleave="hover.leave"
           @touchstart.passive="onTouchStart($event, c)"
           @touchmove.passive="onTouchMove"
           @touchend="cancelPress"

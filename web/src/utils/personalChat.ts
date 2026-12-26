@@ -38,6 +38,12 @@ const IDLE_MS = 30_000;
 const MIN_GAP_MS = 600;
 const MAX_FILES = 10;
 const PAGE = 40;
+/** Tải sẵn tin của chừng này cuộc trò chuyện trên cùng, để bấm vào là có ngay */
+const WARM_TOP = 15;
+const WARM_AT_ONCE = 2;
+const WARM_SOON_MS = 400;
+/** Tin đang về dồn dập thì chờ lắng xuống rồi mới tải lại */
+const WARM_QUIET_MS = 2_000;
 const PRESENCE_MS = 30_000;
 /** Vừa mở trang, worker còn đang hỏi dần từng người nên mấy lần đầu hỏi lại sớm */
 const PRESENCE_SOON_MS = 8_000;
@@ -96,6 +102,8 @@ export interface PersonalChatOptions<S extends PersonalChatState> {
   /** Kho nhãn dán và GIF dùng trong khung chat */
   stickers: Exclude<StickerPlatform, 'telegram' | 'page'>;
   nickName: (account: string) => string;
+  /** Cuộc nào được tự tải sẵn. Cuộc phải hỏi máy chủ của nền tảng thì chỉ tải khi rê chuột tới. */
+  autoWarm?: (row: PersonalChatRow) => boolean;
   /** Trang mở khi bấm vào thông báo */
   path: string;
   alertTag: string;
@@ -288,7 +296,10 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
     const key = activeKey.value;
     if (!silent) messagesLoading.value = true;
     try {
-      const page = await api.messages(target.account, target.chat);
+      // Vừa mở mà đang tải sẵn dở thì chờ luôn lượt đó, trừ khi giữa chừng đã có tin mới
+      const ready = silent || stale.has(key) ? undefined : await warming.get(key);
+      if (activeKey.value !== key) return;
+      const page = ready || (await api.messages(target.account, target.chat));
       if (activeKey.value !== key) return;
       const first = page[0];
       const ids = new Set(page.map((m) => m.id));
@@ -309,6 +320,66 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
       if (activeKey.value === key) messagesLoading.value = false;
     }
     void markRead();
+  }
+
+  // ---- Tải sẵn tin, chỉ đọc nên không ảnh hưởng số chưa đọc và "Đã xem" ----
+
+  /** Lượt tải sẵn đang chạy, lỗi thì ra undefined */
+  const warming = new Map<string, Promise<MessengerMessage[] | undefined>>();
+  /** Đã có tin mới kể từ lần tải sẵn */
+  const stale = new Set<string>();
+  let warmRun = 0;
+  let warmTimer = 0;
+
+  const rowOf = (key: string): PersonalChatRow | undefined =>
+    rows.value.find((r) => keyOf(r.account, r.id) === key);
+
+  async function warm(row: PersonalChatRow): Promise<void> {
+    const key = keyOf(row.account, row.id);
+    if (row.hidden || key === activeKey.value || warming.has(key)) return;
+    if (cache.get(key) && !stale.has(key)) return;
+    stale.delete(key);
+    const run = warmRun;
+    const job = api.messages(row.account, row.id).catch(() => undefined);
+    warming.set(key, job);
+    const page = await job;
+    if (warming.get(key) === job) warming.delete(key);
+    const now = rowOf(key);
+    if (run !== warmRun || !page?.length || key === activeKey.value || !now || now.hidden) return;
+    cache.put(key, { messages: page, hasOlder: page.length >= PAGE });
+  }
+
+  async function warmTop(): Promise<void> {
+    const run = warmRun;
+    const queue = rows.value
+      .filter((r) => selectedAccount.value === 'all' || r.account === selectedAccount.value)
+      .slice(0, WARM_TOP)
+      .filter((r) => !options.autoWarm || options.autoWarm(r));
+    const work = async (): Promise<void> => {
+      while (run === warmRun && viewing.value && !document.hidden) {
+        const row = queue.shift();
+        if (!row) return;
+        await warm(row);
+      }
+    };
+    await Promise.all(Array.from({ length: WARM_AT_ONCE }, work));
+  }
+
+  function warmLater(ms: number): void {
+    window.clearTimeout(warmTimer);
+    if (viewing.value) warmTimer = window.setTimeout(() => void warmTop(), ms);
+  }
+  watch([viewing, selectedAccount], () => warmLater(WARM_SOON_MS));
+
+  /** Cuộc trò chuyện khác vừa thay đổi: bản đang giữ đã cũ, còn cuộc bị xóa hoặc bị ẩn thì bỏ hẳn */
+  function noteChanges(changes: Array<{ account: string; chat: string }>): void {
+    for (const c of changes) {
+      const key = keyOf(c.account, c.chat);
+      if (!c.chat || key === activeKey.value) continue;
+      const row = rowOf(key);
+      if (row && !row.hidden) stale.add(key);
+      else cache.drop(key);
+    }
   }
 
   async function loadOlder(): Promise<void> {
@@ -378,6 +449,7 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
     const key = activeKey.value;
     const list = messages.value.filter((m) => !isTempId(m.id));
     if (!activeRow.value || activeRow.value.hidden || list.length === 0) return cache.drop(key);
+    stale.delete(key);
     cache.put(key, {
       messages: list.slice(-PAGE),
       hasOlder: hasOlder.value || list.length > PAGE,
@@ -704,6 +776,8 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
         // Nick đang khởi động lại thì chưa đọc được, lát nữa đổi trạng thái sẽ tải lại
         await Promise.all([...touched].map((id) => loadChats(id).catch(() => {})));
         if (run !== listenRun) return;
+        noteChanges(res.changes);
+        if (touched.size > 0) warmLater(boot ? WARM_QUIET_MS : WARM_SOON_MS);
         const open = active.value;
         const restarted = boot !== '' && boot !== res.boot;
         if (
@@ -739,6 +813,7 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
     if (document.hidden) return;
     nudge();
     void markRead();
+    warmLater(WARM_QUIET_MS);
   }
 
   function setViewing(on: boolean): void {
@@ -768,6 +843,10 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
     staged.value = {};
     selectedAccount.value = 'all';
     select(null);
+    warmRun++;
+    window.clearTimeout(warmTimer);
+    warming.clear();
+    stale.clear();
     cache.clear();
     pending.clear();
   }
@@ -817,6 +896,7 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
     react,
     remove,
     nudge,
+    warm,
     setViewing,
     start,
     stop,

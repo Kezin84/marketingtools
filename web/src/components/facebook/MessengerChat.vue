@@ -26,6 +26,7 @@ import {
 import AppleEmoji from '@/components/common/AppleEmoji.vue';
 import ChatAutoBar from '@/components/common/ChatAutoBar.vue';
 import ChatBubble from '@/components/common/ChatBubble.vue';
+import ChatSkeleton from '@/components/common/ChatSkeleton.vue';
 import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
 import PackModal from '@/components/telegram/PackModal.vue';
 import StickerPanel from '@/components/telegram/StickerPanel.vue';
@@ -470,12 +471,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
               Thử lại
             </button>
           </p>
-          <div
+          <ChatSkeleton
             v-else-if="messenger.messagesLoading && messenger.messages.length === 0"
-            class="late-in flex items-center justify-center gap-2 py-12 text-xs text-slate-400"
-          >
-            <Loader2 class="h-4 w-4 animate-spin text-(--chat-tick)" /> Đang tải tin nhắn...
-          </div>
+            :last="row.last.id ? messengerPreview(row.last) : ''"
+            :mine="row.last.mine"
+          />
           <button
             v-if="messenger.hasOlder"
             type="button"

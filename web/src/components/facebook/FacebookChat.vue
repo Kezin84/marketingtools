@@ -26,6 +26,7 @@ import {
 import AppleEmoji from '@/components/common/AppleEmoji.vue';
 import ChatAutoBar from '@/components/common/ChatAutoBar.vue';
 import ChatBubble from '@/components/common/ChatBubble.vue';
+import ChatSkeleton from '@/components/common/ChatSkeleton.vue';
 import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
 import FacebookConversationMenu from '@/components/facebook/FacebookConversationMenu.vue';
 import StickerPanel from '@/components/telegram/StickerPanel.vue';
@@ -418,13 +419,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
           <p v-if="fb.messagesError" class="rounded-xl bg-rose-500/10 p-3 text-xs text-rose-200">
             {{ fb.messagesError }}
           </p>
-          <div
+          <ChatSkeleton
             v-else-if="fb.messagesLoading && fb.messages.length === 0"
-            class="late-in flex items-center justify-center gap-2 py-12 text-xs text-slate-400"
-          >
-            <Loader2 class="h-4 w-4 animate-spin text-(--chat-tick)" />
-            <span>Đang tải tin nhắn từ Facebook...</span>
-          </div>
+            :last="fb.activeConversation.lastText"
+            :mine="!fb.activeConversation.lastFromCustomer"
+          />
           <p v-if="fb.messages.length >= 20" class="py-1.5 text-center text-[11px] text-slate-400">
             Facebook chỉ cho xem 20 tin gần nhất
           </p>

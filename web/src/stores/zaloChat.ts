@@ -24,6 +24,8 @@ export const useZaloChatStore = defineStore('zaloChat', () => {
     alertTag: 'zalo',
     tooBig: 'Mỗi tệp gửi qua Zalo tối đa 25 MB',
     hiddenPollMs: 10_000,
+    // Nhóm ít tin thì worker phải hỏi Zalo để kéo thêm tin cũ
+    autoWarm: (row) => row.dm,
     // Thêm, xóa nick hoặc nick đổi trạng thái: tải lại tên, ảnh và tình trạng đăng nhập
     onEvents: ({ states, boot: now }) => {
       // Worker chạy lại thì mất hết chìa khóa, phải nhập mã PIN lại

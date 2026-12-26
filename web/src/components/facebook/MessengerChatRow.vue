@@ -8,6 +8,7 @@ import { useChatPlatform, type ChatPlatformId } from '@/utils/chatPlatform';
 import { messengerPreview } from '@/utils/messengerApi';
 import type { PersonalChatRow } from '@/utils/personalChat';
 import { timeAgo } from '@/utils/clock';
+import { useHoverIntent } from '@/utils/hoverIntent';
 import { plainName } from '@/utils/plainName';
 import { formatDateTimeVN } from '@/utils/time';
 
@@ -28,6 +29,8 @@ const LONG_PRESS_MS = 420;
 
 const platform = useChatPlatform(props.platform);
 const messenger = platform.store;
+/** Sắp bấm vào thì tải sẵn tin */
+const hover = useHoverIntent<PersonalChatRow>((row) => void messenger.warm(row));
 const hasMenu = props.platform === 'zalo';
 const nick = computed(() => plainName(props.row.accountName));
 /** Tin cuối là của mình trong chat riêng thì mới có dấu đã gửi, đã xem */
@@ -82,6 +85,8 @@ onBeforeUnmount(cancelPress);
       hasMenu ? 'select-none [-webkit-touch-callout:none]' : '',
     ]"
     @contextmenu="onContextMenu"
+    @pointerenter="hover.enter($event, row)"
+    @pointerleave="hover.leave"
     @touchstart.passive="onTouchStart"
     @touchmove.passive="onTouchMove"
     @touchend="onTouchEnd"

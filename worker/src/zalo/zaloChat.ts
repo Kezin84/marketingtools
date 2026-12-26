@@ -1026,8 +1026,18 @@ export function zaloChats(id: string, key = '') {
     });
 }
 
-/** Nhóm thì Zalo cho kéo tin cũ, tin nhắn riêng thì không */
-async function pullOlder(live: Live, thread: ZaloThread): Promise<void> {
+const pulling = new WeakMap<ZaloThread, Promise<void>>();
+
+/** Nhóm thì Zalo cho kéo tin cũ, tin nhắn riêng thì không. Đang kéo dở thì chờ chung một lượt. */
+function pullOlder(live: Live, thread: ZaloThread): Promise<void> {
+  const running = pulling.get(thread);
+  if (running) return running;
+  const job = askOlder(live, thread).finally(() => pulling.delete(thread));
+  pulling.set(thread, job);
+  return job;
+}
+
+async function askOlder(live: Live, thread: ZaloThread): Promise<void> {
   const at = live.cloud.get(thread.id) || { last: thread.messages[0]?.id || '', isOld: 0, done: false };
   if (at.done || !thread.id.startsWith('g')) return;
   live.cloud.set(thread.id, at);
@@ -1060,7 +1070,11 @@ export async function zaloMessages(id: string, chat: string, before: number, bef
     return list.slice(-PAGE);
   };
   const live = lives.get(id);
-  if (page().length < PAGE && live && states.get(id)?.phase === 'connected') await pullOlder(live, thread);
+  if (page().length < PAGE && live && states.get(id)?.phase === 'connected') {
+    const older = pullOlder(live, thread);
+    // Có sẵn tin mới nhất thì trả ngay, tin cũ về sau sẽ tự báo cho web tải lại
+    if (before || page().length === 0) await older;
+  }
   const list = page();
   if (!chat.startsWith('g')) return list.map(toView);
   if (live && states.get(id)?.phase === 'connected') {
