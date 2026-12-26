@@ -327,6 +327,42 @@ tg-cemoji.is-shown > :not(.tg-sticker-layer) {
 }
 
 /* Nền khung chat Telegram, hoa văn chìm */
+/* Màu tin của mình, dấu đã xem, nút bấm trong khung chat. Mặc định là Telegram */
+:root {
+  --chat-own: #2b5278;
+  --chat-tick: #8fd0ff;
+  --chat-accent: #5288c1;
+}
+[data-chat='page'] {
+  --chat-own: #28478f;
+  --chat-tick: #a9c4ff;
+  --chat-accent: #1877f2;
+}
+[data-chat='messenger'] {
+  --chat-own: #55409f;
+  --chat-tick: #cdbdff;
+  --chat-accent: #8b5cf6;
+}
+[data-chat='zalo'] {
+  --chat-own: #0b559f;
+  --chat-tick: #a9d2ff;
+  --chat-accent: #0a7cff;
+}
+[data-chat='instagram'] {
+  --chat-own: #7b3590;
+  --chat-tick: #f6c6ec;
+  --chat-accent: #d62f7f;
+}
+[data-chat='threads'] {
+  --chat-own: #3d444e;
+  --chat-tick: #dbe1e8;
+  --chat-accent: #6b7684;
+}
+[data-chat='whatsapp'] {
+  --chat-own: #005c4b;
+  --chat-tick: #8fe3c5;
+  --chat-accent: #1b9e52;
+}
 .tg-chat-bg {
   background-color: #0e1621;
   background-image: url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 width=%27260%27 height=%27260%27 fill=%27none%27 stroke=%27%239fc4e8%27 stroke-width=%272%27 opacity=%27.1%27%3E%3Ccircle cx=%2730%27 cy=%2730%27 r=%2711%27/%3E%3Cpath d=%27M120 14l8 17 18 2-13 12 4 18-17-9-16 9 3-18-13-12 18-2z%27/%3E%3Cpath d=%27M170 70q14-18 28 0t28 0 28 0%27/%3E%3Crect x=%2746%27 y=%27106%27 width=%2724%27 height=%2718%27 rx=%272%27/%3E%3Cpath d=%27M46 108l12 9 12-9M214 118l11 11-11 11-11-11zM16 176q14-18 28 0t28 0%27/%3E%3Ccircle cx=%27150%27 cy=%27150%27 r=%2711%27/%3E%3Cpath d=%27M96 206l11 11-11 11-11-11z%27/%3E%3Crect x=%27176%27 y=%27206%27 width=%2724%27 height=%2718%27 rx=%272%27/%3E%3Cpath d=%27M176 208l12 9 12-9%27/%3E%3C/svg%3E");

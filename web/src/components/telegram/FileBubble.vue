@@ -18,7 +18,7 @@ const ext = computed(() => /\.(\w{1,5})$/.exec(props.name || '')?.[1]?.toUpperCa
     class="flex max-w-72 min-w-44 items-center gap-2.5"
   >
     <span
-      class="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#5288c1] text-[11px] font-bold text-white"
+      class="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-(--chat-accent) text-[11px] font-bold text-white"
     >
       <template v-if="ext">{{ ext }}</template>
       <Download v-else class="h-5 w-5" />

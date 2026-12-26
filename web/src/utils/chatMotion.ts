@@ -22,6 +22,20 @@ export function glideUp(el: HTMLElement | null, distance: number): Animation | n
 export const fadeIn = (el: HTMLElement | null): Animation | null =>
   play(el, { opacity: 0, transform: 'translateY(6px)' }, 180);
 
+/** Đưa một tin vào giữa khung và nháy nền để dễ thấy */
+export function jumpToMessage(scroller: HTMLElement | null, id: string): void {
+  const el = scroller?.querySelector<HTMLElement>(`[data-msg="${CSS.escape(id)}"]`);
+  if (!scroller || !el) return;
+  const box = el.getBoundingClientRect();
+  const gap = (scroller.clientHeight - box.height) / 2;
+  const top = scroller.scrollTop + box.top - scroller.getBoundingClientRect().top - gap;
+  scroller.scrollTo({ top, behavior: 'smooth' });
+  el.animate([{ backgroundColor: 'rgb(245 158 11 / 0.3)' }, { backgroundColor: 'transparent' }], {
+    duration: 2000,
+    easing: 'ease-in',
+  });
+}
+
 /** Những tin vừa tới ở cuối khung chat đang mở, không tính tin tải lúc mở hay kéo thêm tin cũ */
 export function useArrivals(chat: () => string, keys: () => string[]) {
   const arrived = shallowRef(new Set<string>());

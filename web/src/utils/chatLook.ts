@@ -1,6 +1,6 @@
 import type { MessageDoc } from '@/types';
 
-/** Cách nhìn của khung chat Telegram: gộp tin, chia ngày, màu tên, giờ. */
+/** Cách nhìn của các khung chat: gộp tin, chia ngày, màu tên, giờ. */
 
 const VN = 'Asia/Ho_Chi_Minh';
 const timeFormat = new Intl.DateTimeFormat('vi-VN', {
@@ -26,11 +26,61 @@ export function dayLabel(ms: number, now = Date.now()): string {
 
 /** Cách nhau quá 15 phút thì tách nhóm, giống app Telegram */
 const GROUP_GAP_MS = 15 * 60_000;
+const closeInTime = (a: number, b: number): boolean =>
+  Math.abs(b - a) < GROUP_GAP_MS && dayKey(a) === dayKey(b);
 export const sameRun = (a: MessageDoc, b: MessageDoc): boolean =>
   a.isOutgoing === b.isOutgoing &&
   (a.isOutgoing || (a.senderId || a.senderName) === (b.senderId || b.senderName)) &&
-  Math.abs(b.createdAt - a.createdAt) < GROUP_GAP_MS &&
-  dayKey(a.createdAt) === dayKey(b.createdAt);
+  closeInTime(a.createdAt, b.createdAt);
+
+/** Chỗ của mỗi tin trong nhóm: đầu, cuối, có mở ngày mới không. `from` khác nhau = người khác */
+export function placeInRuns(
+  list: Array<{ at: number; from: string }>
+): Array<{ first: boolean; last: boolean; day: string }> {
+  const joined = (i: number): boolean => {
+    const [a, b] = [list[i - 1], list[i]];
+    return Boolean(a && b) && a.from === b.from && closeInTime(a.at, b.at);
+  };
+  return list.map((x, i) => ({
+    first: !joined(i),
+    last: !joined(i + 1),
+    day: i > 0 && dayKey(list[i - 1].at) === dayKey(x.at) ? '' : dayLabel(x.at),
+  }));
+}
+
+/** Một tin đã tính sẵn để ChatBubble vẽ */
+export interface BubbleView {
+  id: string;
+  mine: boolean;
+  first: boolean;
+  last: boolean;
+  /** Có chữ = mở đầu một ngày mới */
+  day: string;
+  /** Dòng báo ở giữa, có thì bỏ qua mọi phần dưới */
+  notice: string;
+  /** Tên người gửi trong nhóm, rỗng = không hiện */
+  name: string;
+  forwarded: boolean;
+  /** id rỗng = tin đó không có trong khung, không bấm tới được */
+  quoted: { id: string; name: string; text: string } | null;
+  sticker: string;
+  visuals: Array<{ kind: 'image' | 'video'; url: string; name?: string; w?: number; h?: number }>;
+  voice: string;
+  files: Array<{ url: string; name?: string; size?: number }>;
+  /** Đã khử HTML của người gửi */
+  html: string;
+  bigEmoji: boolean;
+  /** Chữ nghiêng thay cho nội dung không có, ví dụ tin đã thu hồi */
+  note: string;
+  reactions: Array<{ emoji: string; count: number; title: string; mine: boolean }>;
+  at: number;
+  edited: boolean;
+  state: '' | 'pending' | 'failed' | 'sent' | 'read';
+}
+
+/** Bề ngang ảnh, video trong khung chat, 0 = chưa biết cỡ */
+export const mediaWidth = (w?: number, h?: number): number =>
+  w && h ? Math.round(Math.max(190, Math.min(330, 380 * (w / h)))) : 0;
 
 const NAME_COLORS = ['#f28b82', '#f6ad6b', '#b39ddb', '#8fce7e', '#6fcfcf', '#7ab8ea', '#f08fb8'];
 export function nameColor(id: string): string {

@@ -36,11 +36,11 @@ const emit = defineEmits<{ readers: [] }>();
       title="Đã xem, bấm để xem ai đã xem"
       @click.stop="emit('readers')"
     >
-      <CheckCheck class="h-3.5 w-3.5 text-[#8fd0ff]" />
+      <CheckCheck class="h-3.5 w-3.5 text-(--chat-tick)" />
     </button>
     <CheckCheck
       v-else-if="state === 'read'"
-      class="h-3.5 w-3.5 text-[#8fd0ff]"
+      class="h-3.5 w-3.5 text-(--chat-tick)"
       aria-label="Đã xem"
     />
     <Check v-else-if="state === 'sent'" class="h-3 w-3" aria-label="Đã gửi, chưa xem" />

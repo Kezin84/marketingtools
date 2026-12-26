@@ -86,7 +86,7 @@ function seek(e: MouseEvent): void {
     />
     <button
       type="button"
-      class="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[#5288c1] text-white transition hover:bg-[#6297cf] active:scale-95"
+      class="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full bg-(--chat-accent) text-white transition hover:brightness-110 active:scale-95"
       :aria-label="playing ? 'Dừng' : 'Nghe'"
       @click="toggle"
     >
@@ -102,12 +102,12 @@ function seek(e: MouseEvent): void {
             v-for="(h, i) in bars"
             :key="i"
             class="min-w-0 flex-1 rounded-full"
-            :class="i / bars.length < ratio ? 'bg-[#8fd0ff]' : 'bg-[#8fd0ff]/35'"
+            :class="i / bars.length < ratio ? 'bg-(--chat-tick)' : 'bg-(--chat-tick)/35'"
             :style="{ height: `${h}px` }"
           />
         </template>
-        <span v-else class="h-1 w-full overflow-hidden rounded-full bg-[#8fd0ff]/30">
-          <span class="block h-full bg-[#8fd0ff]" :style="{ width: `${ratio * 100}%` }" />
+        <span v-else class="h-1 w-full overflow-hidden rounded-full bg-(--chat-tick)/30">
+          <span class="block h-full bg-(--chat-tick)" :style="{ width: `${ratio * 100}%` }" />
         </span>
       </div>
       <p class="text-[11px] leading-none text-white/60">

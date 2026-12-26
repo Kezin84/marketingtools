@@ -102,7 +102,7 @@ import type {
   QuickReplyDoc,
 } from '@/types';
 import { fadeIn, glideUp, useArrivals } from '@/utils/chatMotion';
-import { dayKey, dayLabel, isBigEmoji, nameColor, sameRun } from '@/utils/chatLook';
+import { dayKey, dayLabel, isBigEmoji, mediaWidth, nameColor, sameRun } from '@/utils/chatLook';
 import { dispatchWorkerCommand } from '@/utils/commands';
 import { WorkerOutdatedError } from '@/utils/facebookApi';
 import { stickerApi, type StickerItem } from '@/utils/telegramStickers';
@@ -478,7 +478,7 @@ const displayEntries = computed<DisplayChatEntry[]>(() => {
       last: !after || !sameRun(lastMsg, after),
       day: newDay ? dayLabel(msgs[0].createdAt) : '',
       bare,
-      widthPx: isVisual && !isAlbum ? mediaWidth(primaryMsg.media) : 0,
+      widthPx: isVisual && !isAlbum ? mediaWidth(primaryMsg.media?.w, primaryMsg.media?.h) : 0,
       // Chừa chỗ cuối dòng chữ cho giờ gửi và dấu tích
       metaPx:
         42 +
@@ -505,11 +505,6 @@ const displayEntries = computed<DisplayChatEntry[]>(() => {
 });
 
 /** Khung ảnh theo đúng tỉ lệ, để lúc ảnh tải xong khung chat không bị giật */
-function mediaWidth(media?: MessageMedia): number {
-  if (!media?.w || !media.h) return 0;
-  return Math.round(Math.max(190, Math.min(330, 380 * (media.w / media.h))));
-}
-
 function entryState(entry: DisplayChatEntry): '' | 'pending' | 'failed' | 'sent' | 'read' {
   if (!entry.primaryMsg.isOutgoing) return '';
   if (entry.isPending) return 'pending';

@@ -12,6 +12,8 @@ const props = defineProps<{
   h?: number;
   /** Video tròn quay bằng camera trước */
   round?: boolean;
+  /** Không có ảnh bìa thì tải trước khung hình đầu */
+  peek?: boolean;
 }>();
 
 const playing = ref(false);
@@ -23,8 +25,11 @@ const ratio = computed(() =>
 
 <template>
   <div
-    class="relative overflow-hidden bg-black/40"
-    :class="round ? 'h-52 w-52 rounded-full' : 'w-full'"
+    class="relative overflow-hidden"
+    :class="[
+      round ? 'h-52 w-52 rounded-full' : 'w-full',
+      playing || (poster && !noPoster) ? 'bg-black/40' : 'bg-[#22303f]',
+    ]"
     :style="round ? undefined : { aspectRatio: ratio }"
     @click.stop
   >
@@ -52,6 +57,15 @@ const ratio = computed(() =>
         loading="lazy"
         class="absolute inset-0 h-full w-full object-cover"
         @error="noPoster = true"
+      />
+      <video
+        v-else-if="peek"
+        :src="`${src}#t=0.1`"
+        preload="metadata"
+        muted
+        playsinline
+        tabindex="-1"
+        class="pointer-events-none absolute inset-0 h-full w-full object-cover"
       />
       <span
         class="relative flex h-12 w-12 items-center justify-center rounded-full bg-black/60 text-white transition group-hover:scale-105"
