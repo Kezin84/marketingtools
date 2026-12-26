@@ -15,9 +15,11 @@ import {
   SlidersHorizontal,
   UserCog,
 } from 'lucide-vue-next';
+import CustomerChips from '@/components/crm/CustomerChips.vue';
 import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
 import FacebookConversationMenu from '@/components/facebook/FacebookConversationMenu.vue';
 import MessengerChatRow from '@/components/facebook/MessengerChatRow.vue';
+import { crmConvId } from '@/utils/crmTarget';
 import { useFacebookInbox } from '@/utils/facebookInbox';
 import { useConfirmStore } from '@/stores/confirm';
 import { useFacebookStore } from '@/stores/facebook';
@@ -572,13 +574,14 @@ const errorRows = computed(() =>
                   {{ fb.waitingLabel(c) }}
                 </span>
               </span>
-              <span
-                v-if="fb.selectedPageId === 'all'"
-                class="mt-1.5 flex items-center gap-1.5 text-[11px] text-slate-400"
-                :title="`Trang: ${plainName(c.pageName)}`"
-              >
-                <FacebookAvatar :src="facebookPagePicture(c.pageId)" :name="c.pageName" size="tiny" />
-                <span class="truncate">{{ plainName(c.pageName) }}</span>
+              <span class="mt-1.5 flex items-center gap-1.5 text-[11px] text-slate-400 empty:hidden">
+                <template v-if="fb.selectedPageId === 'all'">
+                  <FacebookAvatar :src="facebookPagePicture(c.pageId)" :name="c.pageName" size="tiny" />
+                  <span class="truncate" :title="`Trang: ${plainName(c.pageName)}`">
+                    {{ plainName(c.pageName) }}
+                  </span>
+                </template>
+                <CustomerChips :conv-id="crmConvId('page', c.pageId, `${c.id}:${c.customerId}`)" />
               </span>
             </span>
           </button>

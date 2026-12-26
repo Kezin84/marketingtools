@@ -23,7 +23,7 @@ export interface GuideStep {
 }
 
 /** Bản gói điện thoại mới nhất lúc viết */
-export const GUIDE_PACKAGE = '64';
+export const GUIDE_PACKAGE = '65';
 
 const text = (t: string): GuideBlock => ({ kind: 'text', text: t });
 const title = (t: string): GuideBlock => ({ kind: 'title', text: t });
@@ -353,7 +353,18 @@ export const DAILY_STEPS: GuideStep[] = [
             '[Tự động trả lời](/facebook/auto-reply)',
             '[Tự động trả lời](/zalo/auto-reply)',
           ],
-          ['**Theo dõi đơn**', '[Đơn hàng](/orders)', '', ''],
+          [
+            '**Chăm khách cũ**',
+            '[Khách hàng](/customers)',
+            '[Khách hàng](/facebook/customers)',
+            '[Khách hàng](/zalo/customers)',
+          ],
+          [
+            '**Theo dõi đơn**',
+            '[Đơn hàng](/orders)',
+            '[Đơn hàng](/facebook/orders)',
+            '[Đơn hàng](/zalo/orders)',
+          ],
         ],
       },
       text(
@@ -361,6 +372,9 @@ export const DAILY_STEPS: GuideStep[] = [
       ),
       text(
         'Gửi **icon, nhãn dán, GIF** ở mọi khung chat: bấm nút mặt cười cạnh ô nhắn tin (Threads chỉ có icon). Telegram, Zalo và WhatsApp có dấu cộng để thêm bộ nhãn dán mới. Muốn giữ nhãn dán hay GIF khách gửi thì bấm chuột phải vào nó, trên điện thoại bấm nút ba chấm.'
+      ),
+      text(
+        'Trong khung chat, bấm hình chiếc nhãn ở góc trên để mở **Hồ sơ khách**: chọn khách đang ở bước nào, lưu số điện thoại, địa chỉ, hẹn giờ nhắn lại và tạo đơn. Riêng Telegram trên điện thoại thì bấm nút ba chấm rồi chọn **Hồ sơ khách**. Mọi khách đã lưu nằm chung ở trang [Khách hàng](/customers), kéo thẻ sang cột khác là đổi bước.'
       ),
       text(
         'Trong nhóm, gõ **@** rồi chọn tên để **tag thành viên**. Có ở Telegram, Facebook cá nhân, Zalo, Instagram và WhatsApp, chưa có ở Threads.'

@@ -6,6 +6,7 @@ import {
   Bot,
   CalendarClock,
   ClipboardList,
+  Contact,
   Flag,
   Heart,
   Inbox,
@@ -44,6 +45,7 @@ import { useMessengerStore } from '@/stores/messenger';
 import { useInboxStore } from '@/stores/inbox';
 import { LAYOUT_DEFAULTS, useLayoutStore } from '@/stores/layout';
 import { useMonitorStore } from '@/stores/monitor';
+import { useCrmStore } from '@/stores/crm';
 import { useOrdersStore } from '@/stores/orders';
 import { usePlaybooksStore } from '@/stores/playbooks';
 import { useSeedingStore } from '@/stores/seeding';
@@ -74,6 +76,7 @@ const storiesStore = useStoriesStore();
 const zaloStore = useZaloStore();
 const zaloChat = useZaloChatStore();
 const layoutStore = useLayoutStore();
+const crmStore = useCrmStore();
 
 const NAV_COLLAPSED_WIDTH = 68;
 
@@ -115,6 +118,20 @@ const facebookSections = computed<NavSection[]>(() => [
         label: 'Bình luận',
         icon: MessageCircle,
         badge: facebookComments.waitingCount || null,
+        badgeTone: 'alert',
+      },
+      {
+        to: '/facebook/customers',
+        label: 'Khách hàng',
+        icon: Contact,
+        badge: crmStore.dueCount || null,
+        badgeTone: 'alert',
+      },
+      {
+        to: '/facebook/orders',
+        label: 'Đơn hàng',
+        icon: ClipboardList,
+        badge: ordersStore.todoCount || null,
         badgeTone: 'alert',
       },
       {
@@ -210,6 +227,20 @@ const zaloSections = computed<NavSection[]>(() => [
         badgeTone: 'alert',
       },
       {
+        to: '/zalo/customers',
+        label: 'Khách hàng',
+        icon: Contact,
+        badge: crmStore.dueCount || null,
+        badgeTone: 'alert',
+      },
+      {
+        to: '/zalo/orders',
+        label: 'Đơn hàng',
+        icon: ClipboardList,
+        badge: ordersStore.todoCount || null,
+        badgeTone: 'alert',
+      },
+      {
         to: '/zalo/posts',
         label: 'Soạn & Đăng bài',
         icon: PenSquare,
@@ -287,6 +318,8 @@ const socialSections = computed<NavSection[]>(() => {
       title: SOCIALS[id].name,
       items: [
         item('/chat', 'Tin nhắn', Inbox, store.unreadCount, 'alert'),
+        item('/customers', 'Khách hàng', Contact, crmStore.dueCount, 'alert'),
+        item('/orders', 'Đơn hàng', ClipboardList, ordersStore.todoCount, 'alert'),
         item('/outreach', 'Chào khách', Send),
         item('/auto-reply', 'Tự động trả lời', MessageSquareHeart),
         item('/ai', 'Phản hồi AI', Bot, aiReply.draftCount(id), 'alert'),
@@ -320,6 +353,13 @@ const telegramSections = computed<NavSection[]>(() => [
         label: 'Hộp thư (Rep)',
         icon: Inbox,
         badge: inboxStore.totalUnread > 0 ? inboxStore.totalUnread : null,
+        badgeTone: 'alert',
+      },
+      {
+        to: '/customers',
+        label: 'Khách hàng',
+        icon: Contact,
+        badge: crmStore.dueCount || null,
         badgeTone: 'alert',
       },
       {

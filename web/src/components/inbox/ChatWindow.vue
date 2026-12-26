@@ -2,7 +2,6 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import {
-  AlarmClock,
   Archive,
   ArchiveRestore,
   ArrowDown,
@@ -29,13 +28,11 @@ import {
   Loader2,
   LogOut,
   Mail,
-  MapPin,
   MoreHorizontal,
   MoreVertical,
   PanelLeftOpen,
   Paperclip,
   Pencil,
-  Phone,
   Pin,
   PinOff,
   Plus,
@@ -56,12 +53,13 @@ import {
   Zap,
 } from 'lucide-vue-next';
 import AppleEmoji from '@/components/common/AppleEmoji.vue';
+import CustomerButtons from '@/components/crm/CustomerButtons.vue';
+import CustomerPanel from '@/components/crm/CustomerPanel.vue';
 import ChatAutoBar from '@/components/common/ChatAutoBar.vue';
 import ImageEditModal from '@/components/common/ImageEditModal.vue';
 import TelegramAvatar from '@/components/common/TelegramAvatar.vue';
 import TelegramMediaGrid, { type MediaGridItem } from '@/components/common/TelegramMediaGrid.vue';
 import ChatRichInput from '@/components/inbox/ChatRichInput.vue';
-import CustomerCrmPanel from '@/components/inbox/CustomerCrmPanel.vue';
 import ForwardMessageModal from '@/components/inbox/ForwardMessageModal.vue';
 import FileBubble from '@/components/telegram/FileBubble.vue';
 import MessageMeta from '@/components/telegram/MessageMeta.vue';
@@ -71,7 +69,6 @@ import StickerPanel from '@/components/telegram/StickerPanel.vue';
 import TgSticker from '@/components/telegram/TgSticker.vue';
 import VideoBubble from '@/components/telegram/VideoBubble.vue';
 import VoiceBubble from '@/components/telegram/VoiceBubble.vue';
-import ReminderModal from '@/components/inbox/ReminderModal.vue';
 import TelegramProfileModal from '@/components/inbox/TelegramProfileModal.vue';
 import {
   buildTelegramMediaUrl,
@@ -103,6 +100,8 @@ import type {
 import { fadeIn, glideUp, useArrivals } from '@/utils/chatMotion';
 import { dayKey, dayLabel, isBigEmoji, mediaWidth, nameColor, sameRun } from '@/utils/chatLook';
 import { dispatchWorkerCommand } from '@/utils/commands';
+import type { CrmTarget } from '@/utils/crmTarget';
+import type { CustomerLine } from '@/utils/customerText';
 import { WorkerOutdatedError } from '@/utils/facebookApi';
 import { stickerApi, type StickerItem } from '@/utils/telegramStickers';
 import { extractPlainText, renderTelegramHtmlSafe } from '@/utils/telegramFormat';
@@ -145,8 +144,6 @@ const hasMoreOlder = ref(true);
 let olderLoadCooldownUntil = 0;
 let preservingScrollForOlder = false;
 const togglingMeta = ref(false);
-const showCrmPanel = ref(false);
-const showReminderModal = ref(false);
 const autoFetchedChats = new Set<string>();
 
 // Live read-receipts & "Ai đã xem" state for Main (Bên ngoài) chats
@@ -1080,25 +1077,22 @@ const activeAccountNick = computed(() => {
 const isGroupChat = computed(() => Boolean(conv.value && conv.value.chatType !== 'private'));
 const isMainChat = computed(() => Boolean(conv.value && !conv.value.archived));
 
-const activeCrmCustomer = computed(() =>
-  conv.value ? crmStore.getCustomer(conv.value.id) : null
+const crmTarget = computed<CrmTarget | null>(() =>
+  conv.value
+    ? {
+        convId: conv.value.id,
+        accountId: conv.value.accountId,
+        accountNick: activeAccountNick.value,
+        chatId: conv.value.chatId,
+        chatTitle: conv.value.chatTitle,
+        chatUsername: conv.value.chatUsername,
+        chatType: conv.value.chatType,
+        note: conv.value.note,
+      }
+    : null
 );
-const activeCrmTags = computed(() =>
-  conv.value ? crmStore.getCustomerTags(conv.value.id) : []
-);
-const activeConvReminders = computed(() =>
-  conv.value ? crmStore.getConvReminders(conv.value.id) : []
-);
-const activeConvDueCount = computed(() =>
-  conv.value ? crmStore.getConvDueCount(conv.value.id) : 0
-);
-const hasCrmData = computed(
-  () =>
-    activeCrmTags.value.length > 0 ||
-    Boolean(activeCrmCustomer.value?.phone) ||
-    Boolean(activeCrmCustomer.value?.address) ||
-    Boolean(activeCrmCustomer.value?.note || conv.value?.note) ||
-    activeConvReminders.value.length > 0
+const customerLines = computed<CustomerLine[]>(() =>
+  inboxStore.messages.map((m) => ({ text: m.text || '', mine: m.isOutgoing, at: m.createdAt }))
 );
 
 const latestOutgoingMsg = computed<MessageDoc | null>(() => {
@@ -1322,8 +1316,6 @@ watch(
     editingMessage.value = null;
     forwardingMessages.value = [];
     attachments.value = [];
-    showCrmPanel.value = false;
-    showReminderModal.value = false;
     mentionOpen.value = false;
     remoteMembers.value = [];
     liveReadStatus.value = null;
@@ -2752,7 +2744,7 @@ async function deleteOrLeaveActiveChat() {
               :fallback-color="conv.accountColor"
               size="md"
             />
-            <div class="min-w-0 flex-1">
+            <div class="@container min-w-0 flex-1">
               <div class="flex items-center gap-1.5 lg:gap-2">
                 <h3 class="truncate text-sm font-bold text-white lg:text-[15px]" :title="conv.chatTitle">
                   {{ conv.chatTitle }}
@@ -2768,7 +2760,7 @@ async function deleteOrLeaveActiveChat() {
                 }}</span>
                 <span v-if="activeAccountNick" class="max-w-[60%] shrink-0 truncate">
                   <span>&nbsp;·&nbsp;</span
-                  ><span :class="presence.activity.text && 'hidden lg:inline'">nhắn bằng </span
+                  ><span :class="presence.activity.text && 'hidden @xs:inline'">nhắn bằng </span
                   ><b class="font-semibold text-(--chat-tick)">{{ activeAccountNick }}</b>
                 </span>
                 <span v-if="conv.chatUsername && !isSavedMessagesChat" class="shrink-[3] truncate"
@@ -2784,51 +2776,7 @@ async function deleteOrLeaveActiveChat() {
 
         <!-- Chỉ để hai việc hay làm với khách, phần còn lại nằm trong nút ba chấm -->
         <div class="relative flex shrink-0 items-center gap-0.5">
-          <button
-            type="button"
-            class="relative h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full transition hidden lg:flex"
-            :class="
-              showCrmPanel
-                ? 'bg-(--chat-accent)/25 text-(--chat-tick)'
-                : hasCrmData
-                  ? 'text-(--chat-tick) hover:bg-slate-800'
-                  : 'text-slate-400 hover:bg-slate-800 hover:text-white'
-            "
-            title="Hồ sơ khách (CRM): nhãn, số điện thoại, địa chỉ, ghi chú"
-            aria-label="Hồ sơ khách"
-            :aria-expanded="showCrmPanel"
-            @click="showCrmPanel = !showCrmPanel"
-          >
-            <Tag class="h-4.5 w-4.5" />
-            <span
-              v-if="activeCrmTags.length > 0"
-              class="absolute -top-0.5 -right-0.5 min-w-4 rounded-full px-1 text-center text-[10px] leading-4 font-bold text-white"
-              :class="'bg-(--chat-accent)'"
-            >
-              {{ activeCrmTags.length }}
-            </span>
-          </button>
-          <button
-            type="button"
-            class="relative h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full transition flex"
-            :class="
-              activeConvDueCount > 0
-                ? 'text-rose-300 hover:bg-rose-500/15'
-                : 'text-slate-400 hover:bg-slate-800 hover:text-white'
-            "
-            title="Hẹn nhắc chăm khách"
-            aria-label="Hẹn nhắc"
-            @click="showReminderModal = true"
-          >
-            <AlarmClock class="h-4.5 w-4.5" :class="activeConvDueCount > 0 ? 'animate-pulse' : ''" />
-            <span
-              v-if="activeConvReminders.length > 0"
-              class="absolute -top-0.5 -right-0.5 min-w-4 rounded-full px-1 text-center text-[10px] leading-4 font-bold text-white"
-              :class="activeConvDueCount > 0 ? 'bg-rose-500' : 'bg-(--chat-accent)'"
-            >
-              {{ activeConvReminders.length }}
-            </span>
-          </button>
+          <CustomerButtons v-if="crmTarget" :target="crmTarget" phone="reminder" />
           <button
             type="button"
             class="relative h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full transition flex"
@@ -2870,10 +2818,10 @@ async function deleteOrLeaveActiveChat() {
               type="button"
               role="menuitem"
               class="flex w-full lg:hidden cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 text-left transition disabled:opacity-50 lg:py-2 text-slate-100 hover:bg-slate-800 active:bg-slate-800"
-              @click="headerMenuOpen = false; showCrmPanel = !showCrmPanel"
+              @click="headerMenuOpen = false; crmStore.panelOpen = true"
             >
               <Tag class="h-4 w-4 shrink-0 text-slate-400" />
-              <span>Hồ sơ khách (CRM)</span>
+              <span>Hồ sơ khách</span>
             </button>
             <button
               type="button"
@@ -3029,67 +2977,6 @@ async function deleteOrLeaveActiveChat() {
           Đánh dấu đã xem
         </button>
       </div>
-
-      <!-- At-a-glance CRM Summary Bar (when collapsed & customer has tags/address/phone/reminders) -->
-      <button
-        v-if="!showCrmPanel && hasCrmData"
-        type="button"
-        class="flex shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1 border-b border-slate-800 bg-slate-900/70 px-3.5 py-1.5 text-left text-[11px] transition hover:bg-slate-900 lg:px-5"
-        title="Bấm để sửa Nhãn CRM, SĐT, địa chỉ giao hàng & nhắc hẹn"
-        @click="showCrmPanel = true"
-      >
-        <span
-          v-for="tag in activeCrmTags"
-          :key="tag.id"
-          class="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold"
-          :style="{ backgroundColor: `${tag.color}24`, color: tag.color }"
-        >
-          {{ tag.label }}
-        </span>
-        <span
-          v-if="activeCrmCustomer?.phone"
-          class="inline-flex items-center gap-1 text-slate-300"
-        >
-          <Phone class="h-3 w-3 text-emerald-400" />
-          <span>{{ activeCrmCustomer.phone }}</span>
-        </span>
-        <span
-          v-if="activeCrmCustomer?.address"
-          class="inline-flex max-w-xs items-center gap-1 truncate text-slate-300"
-        >
-          <MapPin class="h-3 w-3 shrink-0 text-sky-400" />
-          <span class="truncate">{{ activeCrmCustomer.address }}</span>
-        </span>
-        <span
-          v-if="activeCrmCustomer?.note || conv.note"
-          class="inline-flex max-w-xs items-center gap-1 truncate text-amber-200/90"
-        >
-          <StickyNote class="h-3 w-3 shrink-0 text-amber-400" />
-          <span class="truncate">{{ activeCrmCustomer?.note || conv.note }}</span>
-        </span>
-        <span
-          v-if="activeConvReminders.length > 0"
-          class="ml-auto inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold"
-          :class="
-            activeConvDueCount > 0
-              ? 'bg-rose-500/20 text-rose-200 ring-1 ring-rose-500/40'
-              : 'bg-amber-500/15 text-amber-300'
-          "
-        >
-          <AlarmClock class="h-3 w-3" />
-          <span>
-            {{ formatDateTimeVN(activeConvReminders[0].dueAt) }} · {{ activeConvReminders[0].note }}
-          </span>
-        </span>
-      </button>
-
-      <!-- Expanded Mini CRM Panel (Tags + Phone + Fixed Delivery Address + Notes + Reminders) -->
-      <CustomerCrmPanel
-        v-if="showCrmPanel"
-        :conv="conv"
-        @close="showCrmPanel = false"
-        @open-reminder="showReminderModal = true"
-      />
 
       <!-- Messages Stream + Floating Scroll-to-Bottom Button -->
       <div class="relative min-h-0 flex-1 overflow-hidden">
@@ -4591,11 +4478,6 @@ async function deleteOrLeaveActiveChat() {
       </div>
     </div>
 
-    <!-- Follow-up Customer Care Reminder Modal -->
-    <ReminderModal
-      :open="showReminderModal"
-      :conv="conv"
-      @close="showReminderModal = false"
-    />
   </div>
+  <CustomerPanel v-if="crmTarget" :target="crmTarget" :lines="customerLines" />
 </template>

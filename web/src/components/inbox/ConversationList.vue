@@ -52,6 +52,7 @@ import { useLayoutStore } from '@/stores/layout';
 import { useTelegramPresenceStore } from '@/stores/telegramPresence';
 import { useToastStore } from '@/stores/toast';
 import type { ConversationDoc, CrmReminderDoc, MessageReaderItem, OutboxReadStatusItem } from '@/types';
+import { crmPlatformOf } from '@/utils/crmTarget';
 import { dispatchWorkerCommand } from '@/utils/commands';
 import { parseSingleTargetInput } from '@/utils/targetParser';
 import { timeAgo } from '@/utils/clock';
@@ -85,13 +86,13 @@ const showBroadcastModal = ref(false);
 
 const scopedDueReminders = computed<CrmReminderDoc[]>(() =>
   crmStore.dueReminders.filter(
-    (r) => props.selectedAccountId === 'all' || r.accountId === props.selectedAccountId
+    (r) => crmPlatformOf(r.convId) === 'telegram' && (props.selectedAccountId === 'all' || r.accountId === props.selectedAccountId)
   )
 );
 
 const scopedActiveRemindersCount = computed(() =>
   crmStore.activeReminders.filter(
-    (r) => props.selectedAccountId === 'all' || r.accountId === props.selectedAccountId
+    (r) => crmPlatformOf(r.convId) === 'telegram' && (props.selectedAccountId === 'all' || r.accountId === props.selectedAccountId)
   ).length
 );
 

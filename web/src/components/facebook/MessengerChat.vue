@@ -30,6 +30,8 @@ import ChatAutoBar from '@/components/common/ChatAutoBar.vue';
 import ChatBubble from '@/components/common/ChatBubble.vue';
 import ChatSkeleton from '@/components/common/ChatSkeleton.vue';
 import MentionPicker from '@/components/common/MentionPicker.vue';
+import CustomerButtons from '@/components/crm/CustomerButtons.vue';
+import CustomerPanel from '@/components/crm/CustomerPanel.vue';
 import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
 import PackModal from '@/components/telegram/PackModal.vue';
 import StickerPanel from '@/components/telegram/StickerPanel.vue';
@@ -44,6 +46,8 @@ import { useMentions } from '@/utils/chatMentions';
 import { isBigEmoji, placeInRuns, type BubbleView } from '@/utils/chatLook';
 import { jumpToMessage, useArrivals, useChatScroll } from '@/utils/chatMotion';
 import { useChatPlatform, type ChatPlatformId } from '@/utils/chatPlatform';
+import { crmConvId, type CrmTarget } from '@/utils/crmTarget';
+import type { CustomerLine } from '@/utils/customerText';
 import { renderFacebookText } from '@/utils/facebookText';
 import { clampToScreen } from '@/utils/menuPosition';
 import { messengerPreview, type MessengerMessage } from '@/utils/messengerApi';
@@ -84,6 +88,25 @@ const panelOpen = ref(false);
 const packView = ref<{ set: string; id?: string } | null>(null);
 
 const row = computed(() => messenger.activeRow);
+const crmTarget = computed<CrmTarget | null>(() =>
+  row.value
+    ? {
+        convId: crmConvId(props.platform, row.value.account, row.value.id),
+        accountId: row.value.account,
+        accountNick: row.value.accountName,
+        chatId: row.value.id,
+        chatTitle: row.value.name,
+        chatType: row.value.dm ? 'private' : 'group',
+      }
+    : null
+);
+const customerLines = computed<CustomerLine[]>(() =>
+  messenger.messages.map((m) => ({
+    text: m.kind === 'notice' || m.deleted ? '' : m.text,
+    mine: m.mine,
+    at: m.ts,
+  }))
+);
 const draft = computed({
   get: () => messenger.drafts[messenger.activeKey] || '',
   set: (v: string) => {
@@ -430,7 +453,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
         :faces="platform.faces(row)"
         :name="row.name"
       />
-      <div class="min-w-0 flex-1">
+      <div class="@container min-w-0 flex-1">
         <div class="flex items-center gap-1.5 lg:gap-2">
           <h3 class="truncate text-sm font-bold text-white lg:text-[15px]" :title="row.name">
             {{ row.name }}
@@ -444,12 +467,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
             activity || (row.dm ? 'Tin nhắn riêng' : 'Nhóm')
           }}</span>
           <span class="max-w-[60%] shrink-0 truncate">
-            <span>&nbsp;·&nbsp;</span><span :class="activity && 'hidden lg:inline'">nhắn bằng </span
+            <span>&nbsp;·&nbsp;</span><span :class="activity && 'hidden @xs:inline'">nhắn bằng </span
             ><b class="font-semibold text-(--chat-tick)">{{ row.accountName }}</b>
           </span>
         </p>
       </div>
+      <CustomerButtons v-if="crmTarget" :target="crmTarget" phone="profile" />
+      <!-- Zalo có mục này trong nút ba chấm rồi -->
       <button
+        v-if="!isZalo"
         type="button"
         class="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-800 hover:text-white"
         title='Báo "đã xem" cho người kia'
@@ -874,7 +900,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
     <MessageCircle class="h-10 w-10 text-slate-600" />
     <p class="text-sm text-slate-400">Chọn một cuộc trò chuyện để đọc và trả lời.</p>
     <p class="max-w-sm text-xs text-slate-500">
-      Mở xem ở đây người kia không thấy "đã xem". Muốn báo thì bấm hình con mắt.
+      Mở xem ở đây người kia không thấy "đã xem". Muốn báo thì bấm {{ isZalo ? 'nút ba chấm' : 'hình con mắt' }}.
     </p>
   </section>
+  <CustomerPanel v-if="crmTarget" :target="crmTarget" :lines="customerLines" />
 </template>

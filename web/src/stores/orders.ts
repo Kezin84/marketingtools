@@ -2,12 +2,22 @@ import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
 import { useAccountsStore } from '@/stores/accounts';
 import { dispatchWorkerCommand } from '@/utils/commands';
+import { crmConvId, type CrmPlatform } from '@/utils/crmTarget';
 
-export type OrderStatus = 'draft' | 'asking' | 'offered' | 'confirmed' | 'out' | 'cancelled';
-export type OrderAction = 'asked' | 'in_stock' | 'out' | 'confirm' | 'cancel' | 'reopen';
+export type OrderStatus =
+  | 'draft'
+  | 'asking'
+  | 'offered'
+  | 'confirmed'
+  | 'delivered'
+  | 'out'
+  | 'cancelled';
+export type OrderAction = 'asked' | 'in_stock' | 'out' | 'confirm' | 'deliver' | 'cancel' | 'reopen';
 
 export interface OrderDoc {
   id: string;
+  /** Đơn cũ không có, là Telegram */
+  platform?: CrmPlatform;
   accountId: string;
   accountNick: string;
   chatId: string;
@@ -53,10 +63,14 @@ export interface OrderConfig {
 export type OrderInput = Partial<
   Pick<
     OrderDoc,
-    | 'id' | 'accountId' | 'chatId' | 'customerName' | 'item' | 'quantity'
+    | 'id' | 'platform' | 'accountId' | 'chatId' | 'customerName' | 'item' | 'quantity'
     | 'address' | 'phone' | 'supplierId' | 'price' | 'note'
   >
 >;
+
+/** Mã hồ sơ của khách đặt đơn này */
+export const orderConvId = (o: OrderDoc): string =>
+  crmConvId(o.platform || 'telegram', o.accountId, o.chatId);
 
 const POLL_MS = 20_000;
 export const ORDER_OPEN: OrderStatus[] = ['draft', 'asking', 'offered'];

@@ -4,7 +4,9 @@ import { Ban, BellOff, CheckCheck, Pin, Users } from 'lucide-vue-next';
 import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
 import ActiveBadge from '@/components/common/ActiveBadge.vue';
 import ReadTicks from '@/components/common/ReadTicks.vue';
+import CustomerChips from '@/components/crm/CustomerChips.vue';
 import { useChatPlatform, type ChatPlatformId } from '@/utils/chatPlatform';
+import { crmConvId } from '@/utils/crmTarget';
 import { messengerPreview } from '@/utils/messengerApi';
 import type { PersonalChatRow } from '@/utils/personalChat';
 import { timeAgo } from '@/utils/clock';
@@ -146,13 +148,12 @@ onBeforeUnmount(cancelPress);
             {{ row.unread > 99 ? '99+' : row.unread }}
           </span>
         </span>
-        <span
-          v-if="!hideNick"
-          class="mt-1.5 flex items-center gap-1.5 text-[11px] text-slate-400"
-          :title="`Nick: ${nick}`"
-        >
-          <FacebookAvatar :src="platform.nickAvatar(row.account)" :name="nick" size="tiny" />
-          <span class="truncate">{{ nick }}</span>
+        <span class="mt-1.5 flex items-center gap-1.5 text-[11px] text-slate-400 empty:hidden">
+          <template v-if="!hideNick">
+            <FacebookAvatar :src="platform.nickAvatar(row.account)" :name="nick" size="tiny" />
+            <span class="truncate" :title="`Nick: ${nick}`">{{ nick }}</span>
+          </template>
+          <CustomerChips :conv-id="crmConvId(props.platform, row.account, row.id)" />
         </span>
       </span>
     </button>

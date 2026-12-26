@@ -284,6 +284,11 @@ body {
   }
 }
 
+/* Hồ sơ khách nổi trong khung này khi màn hình hẹp */
+.chat-pane {
+  position: relative;
+}
+
 /* Nhãn dán, icon động và GIF của Telegram */
 .tg-sticker,
 tg-cemoji {

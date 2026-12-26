@@ -13,12 +13,12 @@ import {
 import DateTimeInput24 from '@/components/common/DateTimeInput24.vue';
 import { useCrmStore } from '@/stores/crm';
 import { useToastStore } from '@/stores/toast';
-import type { ConversationDoc } from '@/types';
+import type { CrmTarget } from '@/utils/crmTarget';
 import { formatDateTimeVN, toLocalDateTimeInput } from '@/utils/time';
 
 const props = defineProps<{
   open: boolean;
-  conv: ConversationDoc | null;
+  target: CrmTarget | null;
 }>();
 
 const emit = defineEmits<{
@@ -40,7 +40,7 @@ const QUICK_NOTES = [
 ];
 
 const convReminders = computed(() =>
-  props.conv ? crmStore.getConvReminders(props.conv.id) : []
+  props.target ? crmStore.getConvReminders(props.target.convId) : []
 );
 
 function setPreset(kind: '30m' | '2h' | 'today17' | 'tomorrow9' | 'tomorrow14') {
@@ -76,7 +76,7 @@ watch(
 );
 
 async function handleCreate() {
-  if (!props.conv) return;
+  if (!props.target) return;
   const dueMs = new Date(dueInput.value).getTime();
   if (!Number.isFinite(dueMs) || dueMs <= Date.now() - 60_000) {
     toast.error('Hãy chọn thời điểm nhắc hẹn hợp lệ trong tương lai.');
@@ -85,16 +85,7 @@ async function handleCreate() {
 
   creating.value = true;
   try {
-    await crmStore.createReminder({
-      convId: props.conv.id,
-      accountId: props.conv.accountId,
-      chatId: props.conv.chatId,
-      chatTitle: props.conv.chatTitle,
-      chatUsername: props.conv.chatUsername ?? null,
-      chatType: props.conv.chatType,
-      note: note.value.trim() || `Chăm sóc lại ${props.conv.chatTitle}`,
-      dueAt: dueMs,
-    });
+    await crmStore.createReminder(props.target, dueMs, note.value);
     note.value = '';
     toast.success(`Đã đặt lịch nhắc lúc ${formatDateTimeVN(dueMs)}!`);
   } catch (err) {
@@ -126,7 +117,7 @@ async function handleSnooze(id: string, mins: number) {
 <template>
   <Teleport to="body">
     <div
-      v-if="open && conv"
+      v-if="open && target"
       class="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-0 backdrop-blur-xs sm:items-center sm:p-4"
       @click.self="emit('close')"
     >
@@ -141,7 +132,7 @@ async function handleSnooze(id: string, mins: number) {
             </div>
             <div class="min-w-0">
               <h3 class="truncate text-sm font-bold text-white">Nhắc hẹn chăm khách</h3>
-              <p class="truncate text-[11px] text-slate-400">{{ conv.chatTitle }}</p>
+              <p class="truncate text-[11px] text-slate-400">{{ target.chatTitle }}</p>
             </div>
           </div>
           <button
@@ -224,7 +215,7 @@ async function handleSnooze(id: string, mins: number) {
           <div class="flex items-start gap-2 rounded-xl border border-sky-500/20 bg-sky-500/5 p-2.5 text-[11px] text-sky-200/85">
             <Bot class="mt-0.5 h-4 w-4 shrink-0 text-sky-400" />
             <span>
-              Tới giờ hẹn, Worker tự nổ thông báo trong app <b>và bắn cảnh báo sang Bot Telegram</b> (kèm nhãn, SĐT & địa chỉ khách) kể cả khi bạn đóng trình duyệt.
+              Tới giờ, điện thoại hiện thông báo kể cả khi bạn không mở web. Nếu có cài Bot Telegram thì bot cũng nhắn cho bạn.
             </span>
           </div>
 

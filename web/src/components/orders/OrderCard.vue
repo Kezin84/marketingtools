@@ -3,8 +3,10 @@ import { computed, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { Bot, Check, Loader2, MessageCircle, RotateCcw, Send, Trash2, X } from 'lucide-vue-next';
 import { useConfirmStore } from '@/stores/confirm';
-import { useOrdersStore, type OrderAction, type OrderDoc } from '@/stores/orders';
+import { orderConvId, useOrdersStore, type OrderAction, type OrderDoc } from '@/stores/orders';
 import { useToastStore } from '@/stores/toast';
+import { CRM_PLATFORM_NAMES, crmChatRoute } from '@/utils/crmTarget';
+import { ORDER_STATUS } from '@/utils/orderStatus';
 import { formatRelativeTime } from '@/utils/time';
 
 const props = defineProps<{ order: OrderDoc; highlight?: boolean }>();
@@ -55,15 +57,9 @@ const status = computed(() => {
   const o = props.order;
   if (o.status === 'draft' && o.step) return { label: 'Bot đang hỏi khách', cls: 'bg-sky-500/15 text-sky-300' };
   if (o.status === 'asking' && o.remindedAt) return { label: 'NCC lâu chưa trả lời', cls: 'bg-rose-500/15 text-rose-300' };
-  return {
-    draft: { label: 'Chưa hỏi NCC', cls: 'bg-amber-500/15 text-amber-300' },
-    asking: { label: 'Chờ NCC trả lời', cls: 'bg-violet-500/15 text-violet-300' },
-    offered: { label: 'Chờ khách chốt', cls: 'bg-sky-500/15 text-sky-300' },
-    confirmed: { label: 'Đã chốt', cls: 'bg-emerald-500/15 text-emerald-300' },
-    out: { label: 'Hết hàng', cls: 'bg-slate-700 text-slate-300' },
-    cancelled: { label: 'Đã hủy', cls: 'bg-slate-700 text-slate-300' },
-  }[o.status];
+  return ORDER_STATUS[o.status];
 });
+const platformName = computed(() => CRM_PLATFORM_NAMES[props.order.platform || 'telegram']);
 
 const busy = ref(false);
 const reply = ref<{ action: 'in_stock' | 'out'; text: string } | null>(null);
@@ -143,7 +139,7 @@ async function remove(): Promise<void> {
 }
 
 const openChat = () =>
-  void router.push({ path: '/inbox', query: { conv: `${props.order.accountId}__${props.order.chatId}` } });
+  void router.push(crmChatRoute({ ...props.order, convId: orderConvId(props.order) }));
 
 const btn =
   'inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition disabled:opacity-50';
@@ -162,7 +158,7 @@ const input =
         <p class="truncate text-sm font-semibold text-white">{{ order.customerName }}</p>
         <p class="flex items-center gap-1 text-xs text-slate-400">
           <Bot v-if="order.source === 'bot'" class="h-3.5 w-3.5 shrink-0" aria-label="Bot tạo" />
-          <span class="truncate">qua {{ order.accountNick }}, {{ formatRelativeTime(order.updatedAt) }}</span>
+          <span class="truncate">{{ platformName }}, nick {{ order.accountNick }}, {{ formatRelativeTime(order.updatedAt) }}</span>
         </p>
       </div>
       <span class="shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold" :class="status.cls">{{ status.label }}</span>
@@ -180,7 +176,7 @@ const input =
 
     <form v-if="reply" class="space-y-2 rounded-xl bg-slate-950/70 p-3" @submit.prevent="sendReply">
       <label class="block space-y-1 text-xs text-slate-400">
-        Tin sẽ gửi khách trên Telegram
+        Tin sẽ gửi khách trên {{ platformName }}
         <textarea data-spin="one" v-model="reply.text" rows="5" :class="input" />
       </label>
       <p v-if="reply.action === 'in_stock' && !form.price" class="text-xs text-amber-300">Bạn chưa điền giá báo khách.</p>
@@ -238,6 +234,16 @@ const input =
         <button type="button" :class="ghost" @click="startReply('out')">Hết hàng</button>
       </div>
     </template>
+
+    <button
+      v-else-if="order.status === 'confirmed'"
+      type="button"
+      :disabled="busy"
+      :class="[btn, 'bg-emerald-600 text-white hover:bg-emerald-500']"
+      @click="act('deliver', 'Đã ghi là đã giao')"
+    >
+      <Check class="h-4 w-4" />Đã giao cho khách
+    </button>
 
     <footer class="flex flex-wrap items-center gap-x-1 border-t border-slate-800 pt-2 text-slate-300">
       <button type="button" :class="[btn, 'px-2.5 hover:bg-slate-800']" @click="openChat"><MessageCircle class="h-4 w-4" />Mở chat</button>

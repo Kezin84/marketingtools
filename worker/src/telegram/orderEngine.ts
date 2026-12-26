@@ -3,18 +3,28 @@ import path from 'node:path';
 import { env } from '../config/env';
 import { dispatchPushNotification } from '../db/firebase';
 import { localVault } from '../db/localStore';
+import { outreachChannel } from '../outreach/outreachChannels';
 import { sendTelegramPost } from './messageSender';
 import { findPhone, guessItem, nextStep, readAnswer, type OrderStep } from './orderText';
 
 /**
- * Đơn hàng của CTV: khách hỏi trên Telegram, mình hỏi nhà cung cấp (NCC) rồi báo lại khách.
- * Bot chỉ hỏi khách số lượng, địa chỉ, SĐT. Còn hàng hay không và giá bao nhiêu luôn do chủ nick bấm.
+ * Đơn hàng của CTV: khách hỏi trong tin nhắn, mình hỏi nhà cung cấp (NCC) rồi báo lại khách.
+ * Bot chỉ chạy ở Telegram, nền tảng khác thì chủ nick tự tạo đơn. Bot chỉ hỏi khách số lượng, địa chỉ, SĐT. Còn hàng hay không và giá bao nhiêu luôn do chủ nick bấm.
  */
 
-export type OrderStatus = 'draft' | 'asking' | 'offered' | 'confirmed' | 'out' | 'cancelled';
+export type OrderStatus =
+  | 'draft'
+  | 'asking'
+  | 'offered'
+  | 'confirmed'
+  | 'delivered'
+  | 'out'
+  | 'cancelled';
 
 export interface OrderDoc {
   id: string;
+  /** Đơn cũ không có, là Telegram */
+  platform?: string;
   accountId: string;
   accountNick: string;
   chatId: string;
@@ -187,12 +197,40 @@ function touch(order: OrderDoc, patch: Partial<OrderDoc>): OrderDoc {
   return order;
 }
 
+const platformOf = (o: Pick<OrderDoc, 'platform'>): string => o.platform || 'telegram';
+
+/** Tên nick đang có trong SUPER SONAI, rỗng = không còn nick này */
+function nickName(platform: string, accountId: string): string {
+  if (platform === 'telegram') return localVault.getById(accountId)?.nick || '';
+  return outreachChannel(platform).nicks().find((n) => n.id === accountId)?.name || '';
+}
+
+/** Mã hồ sơ CRM của khách đặt đơn này */
+export const orderCrmId = (o: OrderDoc): string =>
+  `${platformOf(o) === 'telegram' ? '' : `${o.platform}:`}${o.accountId}__${o.chatId}`;
+
+async function sayToCustomer(order: OrderDoc, message: string): Promise<void> {
+  const platform = platformOf(order);
+  if (platform === 'telegram') {
+    await sendTelegramPost(order.accountId, order.chatId, {
+      html: escapeHtml(message),
+      attachments: [],
+      linkPreview: false,
+    });
+    return;
+  }
+  // Trang nhắn theo mã khách, nằm sau dấu hai chấm cuối
+  const chat = platform === 'page' ? order.chatId.slice(order.chatId.lastIndexOf(':') + 1) : order.chatId;
+  await outreachChannel(platform).send(order.accountId, chat, message);
+}
+
 function addOrder(raw: Partial<OrderDoc> & Pick<OrderDoc, 'accountId' | 'chatId' | 'source'>): OrderDoc {
   const now = Date.now();
   const order: OrderDoc = {
     id: `don_${now}_${Math.random().toString(36).slice(2, 7)}`,
+    platform: platformOf(raw),
     accountId: raw.accountId,
-    accountNick: localVault.getById(raw.accountId)?.nick || raw.accountId,
+    accountNick: nickName(platformOf(raw), raw.accountId) || raw.accountId,
     chatId: raw.chatId,
     customerName: raw.customerName || 'bạn',
     item: raw.item || '',
@@ -230,11 +268,12 @@ export function upsertOrder(raw: Record<string, unknown>): { order: OrderDoc } {
     // Chủ nick đã nhảy vào sửa thì bot thôi hỏi khách
     return { order: touch(requireOrder(String(raw.id)), { ...patch, step: '' }) };
   }
+  const platform = text(raw.platform, 20) || 'telegram';
   const accountId = text(raw.accountId, 80);
-  const chatId = text(raw.chatId, 80);
+  const chatId = text(raw.chatId, 250);
   if (!accountId || !chatId) throw new Error('Thiếu nick hoặc khách của đơn này.');
-  if (!localVault.getById(accountId)) throw new Error('Nick Telegram này không còn trong SUPER SONAI.');
-  return { order: addOrder({ ...patch, accountId, chatId, source: 'manual' }) };
+  if (!nickName(platform, accountId)) throw new Error('Nick này không còn trong SUPER SONAI.');
+  return { order: addOrder({ ...patch, platform, accountId, chatId, source: 'manual' }) };
 }
 
 const NEXT_STATUS = {
@@ -242,6 +281,7 @@ const NEXT_STATUS = {
   in_stock: 'offered',
   out: 'out',
   confirm: 'confirmed',
+  deliver: 'delivered',
   cancel: 'cancelled',
   reopen: 'draft',
 } as const satisfies Record<string, OrderStatus>;
@@ -252,8 +292,9 @@ const ALLOWED_FROM: Record<OrderAction, OrderStatus[]> = {
   in_stock: ['draft', 'asking', 'offered', 'out'],
   out: ['draft', 'asking', 'offered'],
   confirm: ['offered'],
+  deliver: ['confirmed'],
   cancel: OPEN,
-  reopen: ['out', 'cancelled', 'confirmed'],
+  reopen: ['out', 'cancelled', 'confirmed', 'delivered'],
 };
 const sendingIds = new Set<string>();
 
@@ -277,12 +318,8 @@ export async function actOnOrder(
   if (message) {
     sendingIds.add(id);
     try {
-      onManualSend(order.accountId, order.chatId);
-      await sendTelegramPost(order.accountId, order.chatId, {
-        html: escapeHtml(message),
-        attachments: [],
-        linkPreview: false,
-      });
+      if (platformOf(order) === 'telegram') onManualSend(order.accountId, order.chatId);
+      await sayToCustomer(order, message);
     } finally {
       sendingIds.delete(id);
     }

@@ -1,9 +1,28 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { env } from '../config/env';
+import { dispatchPushNotification } from '../db/firebase';
 import { localVault } from '../db/localStore';
 import type { CrmCustomerDoc, CrmReminderDoc, CrmTagDef } from '../types';
 import { getMonitorBotConfig } from './keywordMonitorEngine';
+
+/**
+ * Bước của khách, mỗi khách chỉ ở một bước. Lưu chung với nhãn để phần lọc, gửi theo nhãn và chào
+ * khách dùng được như cũ.
+ */
+const STAGES = ['new', 'asking', 'closed', 'shipping', 'delivered'];
+
+/**
+ * Mã hồ sơ: Telegram là "nick__chat" như trước nay, nền tảng khác có thêm tên ở đầu, "zalo:nick__chat".
+ */
+export function splitCrmId(convId: string): { platform: string; accountId: string; chatId: string } {
+  const platform = /^([a-z]+):/.exec(convId)?.[1] || 'telegram';
+  const rest = platform === 'telegram' ? convId : convId.slice(platform.length + 1);
+  const at = rest.indexOf('__');
+  return at < 0
+    ? { platform, accountId: rest, chatId: '' }
+    : { platform, accountId: rest.slice(0, at), chatId: rest.slice(at + 2) };
+}
 
 export const DEFAULT_CRM_TAGS: CrmTagDef[] = [
   { id: 'new', label: 'Khách mới', color: '#38bdf8' },
@@ -11,6 +30,7 @@ export const DEFAULT_CRM_TAGS: CrmTagDef[] = [
   { id: 'closed', label: 'Đã chốt', color: '#10b981' },
   { id: 'vip', label: 'Khách VIP', color: '#a855f7' },
   { id: 'shipping', label: 'Chờ giao', color: '#f97316' },
+  { id: 'delivered', label: 'Đã giao', color: '#94a3b8' },
   { id: 'blacklist', label: 'Bom hàng', color: '#ef4444' },
 ];
 
@@ -53,7 +73,16 @@ function sanitizeTags(raw: unknown): CrmTagDef[] {
     seen.add(id);
     out.push({ id, label, color });
   }
-  return out.length > 0 ? out : DEFAULT_CRM_TAGS.map((t) => ({ ...t }));
+  if (out.length === 0) return DEFAULT_CRM_TAGS.map((t) => ({ ...t }));
+  // Các bước thì luôn phải có đủ, file cũ chưa có bước Đã giao
+  const missing = DEFAULT_CRM_TAGS.filter((t) => STAGES.includes(t.id) && !seen.has(t.id));
+  return [...out, ...missing.map((t) => ({ ...t }))];
+}
+
+/** Lỡ có nhiều bước thì giữ bước xa nhất, ví dụ chào lại khách đã chốt không kéo họ về Khách mới */
+function keepOneStage(tags: string[]): string[] {
+  const at = Math.max(...tags.map((id) => STAGES.indexOf(id)));
+  return at < 0 ? tags : [STAGES[at], ...tags.filter((id) => !STAGES.includes(id))];
 }
 
 export function loadCrmFromDisk(): void {
@@ -66,6 +95,9 @@ export function loadCrmFromDisk(): void {
         parsed.customers && typeof parsed.customers === 'object' ? parsed.customers : {},
       reminders: Array.isArray(parsed.reminders) ? parsed.reminders : [],
     };
+    for (const c of Object.values(crmData.customers)) {
+      c.tags = keepOneStage(Array.isArray(c.tags) ? c.tags : []);
+    }
     console.log(
       `[CRM] Đã nạp ${Object.keys(crmData.customers).length} hồ sơ khách và ${crmData.reminders.length} nhắc hẹn từ ổ cứng (0 lượt đọc Firestore).`
     );
@@ -156,7 +188,9 @@ export function upsertCrmCustomer(
   const existing = crmData.customers[convId];
   const validTagIds = new Set(crmData.tags.map((t) => t.id));
   const nextTags = Array.isArray(raw.tags)
-    ? Array.from(new Set(raw.tags.map((x) => String(x).trim()).filter((id) => validTagIds.has(id))))
+    ? keepOneStage(
+        Array.from(new Set(raw.tags.map((x) => String(x).trim()).filter((id) => validTagIds.has(id))))
+      )
     : existing?.tags || [];
   const nextPhone =
     typeof raw.phone === 'string' ? raw.phone.trim().slice(0, 60) : existing?.phone || '';
@@ -172,8 +206,7 @@ export function upsertCrmCustomer(
     return { customer: null, deleted: true };
   }
 
-  const [fallbackAcc, ...rest] = convId.split('__');
-  const fallbackChat = rest.join('__');
+  const { accountId: fallbackAcc, chatId: fallbackChat } = splitCrmId(convId);
 
   const doc: CrmCustomerDoc = {
     convId,
@@ -195,9 +228,23 @@ export function upsertCrmCustomer(
   return { customer: doc, deleted: false };
 }
 
+/** Đơn vừa chốt hay vừa giao thì khách sang đúng bước đó. Khách cũ mua tiếp cũng quay lại Đã chốt */
+export function setCrmStage(
+  who: Pick<CrmCustomerDoc, 'convId' | 'accountId' | 'chatId' | 'chatTitle'>,
+  stage: 'closed' | 'delivered'
+): void {
+  const existing = crmData.customers[who.convId];
+  upsertCrmCustomer({
+    ...(existing || { ...who, chatType: 'private' as const }),
+    tags: [stage, ...(existing?.tags || []).filter((id) => !STAGES.includes(id))],
+  });
+}
+
 export function createCrmReminder(raw: {
   convId: string;
   accountId: string;
+  /** Nick Telegram thì tự tra được, nền tảng khác phải gửi kèm */
+  accountNick?: string;
   chatId: string;
   chatTitle: string;
   chatUsername?: string | null;
@@ -219,7 +266,7 @@ export function createCrmReminder(raw: {
     id: `rem_${now}_${Math.random().toString(36).slice(2, 7)}`,
     convId,
     accountId,
-    accountNick: vaultAcc?.nick || accountId,
+    accountNick: vaultAcc?.nick || String(raw.accountNick || '').trim().slice(0, 80) || accountId,
     accountColor: vaultAcc?.color || '#0ea5e9',
     chatId,
     chatTitle: String(raw.chatTitle || chatId),
@@ -234,9 +281,9 @@ export function createCrmReminder(raw: {
   };
 
   crmData.reminders.unshift(reminder);
-  // Keep at most 400 reminders (trim oldest done ones first)
-  if (crmData.reminders.length > 400) {
-    crmData.reminders = crmData.reminders.slice(0, 400);
+  // Quá 400 thì bỏ bớt nhắc đã xong, nhắc còn chờ thì giữ
+  for (let i = crmData.reminders.length - 1; i >= 0 && crmData.reminders.length > 400; i--) {
+    if (crmData.reminders[i].status === 'done') crmData.reminders.splice(i, 1);
   }
   scheduleSaveToDisk();
   return { reminder };
@@ -300,6 +347,40 @@ function formatDueVN(ms: number): string {
   }
 }
 
+const PLATFORM_NAMES: Record<string, string> = {
+  telegram: 'Telegram',
+  messenger: 'Facebook',
+  page: 'Trang Facebook',
+  zalo: 'Zalo',
+  instagram: 'Instagram',
+  threads: 'Threads',
+  whatsapp: 'WhatsApp',
+};
+
+/** Đường dẫn mở đúng khung chat của khách trên web */
+export function crmChatUrl(convId: string): string {
+  const { platform, accountId, chatId } = splitCrmId(convId);
+  if (platform === 'telegram') return `/inbox?conv=${encodeURIComponent(convId)}`;
+  if (platform === 'page') {
+    // Chat của Trang là "cuộc trò chuyện:khách"
+    return `/facebook?conv=${encodeURIComponent(chatId.slice(0, chatId.lastIndexOf(':')))}`;
+  }
+  const base = platform === 'messenger' ? '/facebook' : `/${platform}/chat`;
+  return `${base}?acc=${encodeURIComponent(accountId)}&chat=${encodeURIComponent(chatId)}`;
+}
+
+function pushReminder(rem: CrmReminderDoc): void {
+  void dispatchPushNotification({
+    title: `Tới giờ nhắn lại ${rem.chatTitle}`,
+    body: rem.note,
+    fcmTag: `crm-${rem.id}`,
+    conversationId: rem.convId,
+    accountId: rem.accountId,
+    accountNick: rem.accountNick,
+    url: crmChatUrl(rem.convId),
+  });
+}
+
 async function sendReminderBotAlert(rem: CrmReminderDoc): Promise<void> {
   const botCfg = getMonitorBotConfig();
   if (!botCfg.botToken || !botCfg.botChatId) return;
@@ -313,9 +394,10 @@ async function sendReminderBotAlert(rem: CrmReminderDoc): Promise<void> {
     ? `${escapeHtml(rem.chatTitle)} (@${escapeHtml(rem.chatUsername)})`
     : escapeHtml(rem.chatTitle);
 
+  const platform = splitCrmId(rem.convId).platform;
   const lines = [
     `⏰ <b>NHẮC HẸN CHĂM KHÁCH</b> (${escapeHtml(formatDueVN(rem.dueAt))})`,
-    `👤 <b>Nick:</b> ${escapeHtml(rem.accountNick)}`,
+    `👤 <b>Nick:</b> ${escapeHtml(rem.accountNick)} (${PLATFORM_NAMES[platform] || platform})`,
     `💬 <b>Khách hàng:</b> ${peerLabel}`,
   ];
   if (tagLabels.length > 0) {
@@ -328,7 +410,7 @@ async function sendReminderBotAlert(rem: CrmReminderDoc): Promise<void> {
     lines.push(`📍 <b>Địa chỉ:</b> ${escapeHtml(customer.address)}`);
   }
   lines.push('', `📝 <b>Việc cần làm:</b> ${escapeHtml(rem.note)}`);
-  if (rem.chatUsername) {
+  if (rem.chatUsername && platform === 'telegram') {
     lines.push('', `🔗 <a href="https://t.me/${encodeURIComponent(rem.chatUsername.replace(/^@/, ''))}">Mở chat Telegram</a>`);
   }
 
@@ -368,6 +450,7 @@ function tickDueReminders(): void {
       rem.updatedAt = now;
       changed = true;
       void sendReminderBotAlert(rem);
+      pushReminder(rem);
     }
   }
   if (changed) scheduleSaveToDisk();

@@ -1,12 +1,8 @@
 import { defineStore } from 'pinia';
-import { computed, ref } from 'vue';
-import type {
-  ConversationDoc,
-  CrmCustomerDoc,
-  CrmReminderDoc,
-  CrmTagDef,
-} from '@/types';
+import { computed, ref, watch } from 'vue';
+import type { CrmCustomerDoc, CrmReminderDoc, CrmTagDef } from '@/types';
 import { dispatchWorkerCommand } from '@/utils/commands';
+import { CRM_STAGES, crmPlatformOf, isStage, stageOf, type CrmTarget } from '@/utils/crmTarget';
 import { playRingtone } from '@/utils/sound';
 
 export const DEFAULT_CRM_TAGS: CrmTagDef[] = [
@@ -16,7 +12,10 @@ export const DEFAULT_CRM_TAGS: CrmTagDef[] = [
   { id: 'vip', label: 'Khách VIP', color: '#a855f7' },
   { id: 'shipping', label: 'Chờ giao', color: '#f97316' },
   { id: 'blacklist', label: 'Bom hàng', color: '#ef4444' },
+  { id: 'delivered', label: 'Đã giao', color: '#94a3b8' },
 ];
+
+const PANEL_KEY = 'telehub_crm_panel';
 
 export const CRM_TAG_PALETTE = [
   '#38bdf8',
@@ -36,6 +35,11 @@ export const useCrmStore = defineStore('crm', () => {
   const customers = ref<Record<string, CrmCustomerDoc>>({});
   const reminders = ref<CrmReminderDoc[]>([]);
   const loading = ref(false);
+  /** Cột hồ sơ khách cạnh khung chat, mở rồi thì chuyển khách vẫn mở */
+  const panelOpen = ref(localStorage.getItem(PANEL_KEY) === '1');
+  watch(panelOpen, (on) => localStorage.setItem(PANEL_KEY, on ? '1' : '0'));
+  /** Lần tải bắt đầu trước khi mình vừa sửa thì kết quả đã cũ, bỏ đi */
+  let revision = 0;
 
   let started = false;
   let refreshing = false;
@@ -50,9 +54,7 @@ export const useCrmStore = defineStore('crm', () => {
   });
 
   const dueReminders = computed<CrmReminderDoc[]>(() =>
-    reminders.value
-      .filter((r) => r.status === 'due')
-      .sort((a, b) => a.dueAt - b.dueAt)
+    reminders.value.filter((r) => r.status === 'due').sort((a, b) => a.dueAt - b.dueAt)
   );
 
   const activeReminders = computed<CrmReminderDoc[]>(() =>
@@ -71,7 +73,11 @@ export const useCrmStore = defineStore('crm', () => {
     const cust = customers.value[convId];
     if (!cust || !cust.tags?.length) return [];
     const map = tagMap.value;
-    return cust.tags.map((id) => map[id]).filter((t): t is CrmTagDef => Boolean(t));
+    const stage = stageOf(cust.tags);
+    return [
+      ...(stage ? [stage] : []),
+      ...cust.tags.filter((id) => !isStage(id)).map((id) => map[id]),
+    ].filter((t): t is CrmTagDef => Boolean(t));
   }
 
   function getConvReminders(convId: string): CrmReminderDoc[] {
@@ -88,9 +94,11 @@ export const useCrmStore = defineStore('crm', () => {
     return n;
   }
 
+  /** Chỉ đếm khách Telegram, vì chỉ hộp thư Telegram lọc theo nhãn */
   function countCustomersByTag(tagId: string, accountId?: string): number {
     let n = 0;
     for (const c of Object.values(customers.value)) {
+      if (crmPlatformOf(c.convId) !== 'telegram') continue;
       if (accountId && accountId !== 'all' && c.accountId !== accountId) continue;
       if (c.tags.includes(tagId)) n++;
     }
@@ -132,6 +140,7 @@ export const useCrmStore = defineStore('crm', () => {
     if (refreshing) return;
     refreshing = true;
     if (showSpinner) loading.value = true;
+    const started = revision;
     try {
       const res = await dispatchWorkerCommand<{
         tags?: CrmTagDef[];
@@ -139,6 +148,7 @@ export const useCrmStore = defineStore('crm', () => {
         reminders?: CrmReminderDoc[];
       }>('get_crm_state', {}, undefined, 8_000);
 
+      if (started !== revision) return;
       if (Array.isArray(res.tags) && res.tags.length > 0) {
         tags.value = res.tags;
       }
@@ -174,6 +184,7 @@ export const useCrmStore = defineStore('crm', () => {
       customer: CrmCustomerDoc | null;
       deleted?: boolean;
     }>('upsert_crm_customer', { customer: payload }, undefined, 10_000);
+    revision++;
 
     const next = { ...customers.value };
     if (res.customer) {
@@ -185,31 +196,36 @@ export const useCrmStore = defineStore('crm', () => {
     return res.customer;
   }
 
-  async function toggleCustomerTag(
-    conv: Pick<
-      ConversationDoc,
-      'id' | 'accountId' | 'chatId' | 'chatTitle' | 'chatUsername' | 'chatType'
-    >,
-    tagId: string
+  /** Chỉ gửi ô vừa sửa, các ô khác worker giữ nguyên */
+  async function patchCustomer(
+    who: CrmTarget,
+    patch: Partial<Pick<CrmCustomerDoc, 'tags' | 'phone' | 'address' | 'note'>>
   ): Promise<void> {
-    const existing = customers.value[conv.id];
-    const currentTags = existing?.tags || [];
-    const nextTags = currentTags.includes(tagId)
-      ? currentTags.filter((id) => id !== tagId)
-      : [...currentTags, tagId];
-
     await upsertCustomer({
-      convId: conv.id,
-      accountId: conv.accountId,
-      chatId: conv.chatId,
-      chatTitle: conv.chatTitle,
-      chatUsername: conv.chatUsername ?? null,
-      chatType: conv.chatType,
-      tags: nextTags,
-      phone: existing?.phone || '',
-      address: existing?.address || '',
-      note: existing?.note || '',
+      convId: who.convId,
+      accountId: who.accountId,
+      chatId: who.chatId,
+      chatTitle: who.chatTitle,
+      chatUsername: who.chatUsername ?? null,
+      chatType: who.chatType,
+      ...patch,
     });
+  }
+
+  async function toggleLabel(who: CrmTarget, tagId: string): Promise<void> {
+    const now = customers.value[who.convId]?.tags || [];
+    await patchCustomer(who, {
+      tags: now.includes(tagId) ? now.filter((id) => id !== tagId) : [...now, tagId],
+    });
+  }
+
+  /** Mỗi khách một bước, rỗng = bỏ khỏi các bước */
+  async function setStage(who: CrmTarget, stageId: string): Promise<void> {
+    const def = CRM_STAGES.find((s) => s.id === stageId);
+    // Worker cũ chưa có bước Đã giao
+    if (def && !tagMap.value[stageId]) await saveTags([...tags.value, def]);
+    const labels = (customers.value[who.convId]?.tags || []).filter((id) => !isStage(id));
+    await patchCustomer(who, { tags: stageId ? [stageId, ...labels] : labels });
   }
 
   async function saveTags(nextTags: CrmTagDef[]): Promise<CrmTagDef[]> {
@@ -219,28 +235,31 @@ export const useCrmStore = defineStore('crm', () => {
       undefined,
       10_000
     );
+    revision++;
     if (Array.isArray(res.tags)) {
       tags.value = res.tags;
     }
     return tags.value;
   }
 
-  async function createReminder(payload: {
-    convId: string;
-    accountId: string;
-    chatId: string;
-    chatTitle: string;
-    chatUsername?: string | null;
-    chatType?: 'private' | 'group' | 'supergroup' | 'channel';
-    note: string;
-    dueAt: number;
-  }): Promise<CrmReminderDoc> {
+  async function createReminder(who: CrmTarget, dueAt: number, note = ''): Promise<CrmReminderDoc> {
     const res = await dispatchWorkerCommand<{ reminder: CrmReminderDoc }>(
       'create_crm_reminder',
-      payload,
-      payload.accountId,
+      {
+        convId: who.convId,
+        accountId: who.accountId,
+        accountNick: who.accountNick,
+        chatId: who.chatId,
+        chatTitle: who.chatTitle,
+        chatUsername: who.chatUsername ?? null,
+        chatType: who.chatType,
+        note: note.trim() || `Nhắn lại ${who.chatTitle}`,
+        dueAt,
+      },
+      who.accountId,
       10_000
     );
+    revision++;
     if (res.reminder) {
       reminders.value = [res.reminder, ...reminders.value];
       if (res.reminder.status === 'due') {
@@ -260,6 +279,7 @@ export const useCrmStore = defineStore('crm', () => {
       undefined,
       10_000
     );
+    revision++;
     if (res.reminder) {
       reminders.value = reminders.value.map((r) => (r.id === id ? res.reminder! : r));
       if (res.reminder.status !== 'due') {
@@ -281,6 +301,7 @@ export const useCrmStore = defineStore('crm', () => {
 
   async function deleteReminder(id: string): Promise<void> {
     const prev = reminders.value;
+    revision++;
     reminders.value = reminders.value.filter((r) => r.id !== id);
     try {
       await dispatchWorkerCommand('delete_crm_reminder', { id }, undefined, 10_000);
@@ -308,7 +329,10 @@ export const useCrmStore = defineStore('crm', () => {
     stop,
     refreshState,
     upsertCustomer,
-    toggleCustomerTag,
+    panelOpen,
+    patchCustomer,
+    toggleLabel,
+    setStage,
     saveTags,
     createReminder,
     updateReminder,

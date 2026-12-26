@@ -17,6 +17,12 @@ export const aiSettingsPath = (path: string): string => {
   return `${at === 'telegram' ? '' : `/${at}`}/ai-settings`;
 };
 
+/** Trang Khách hàng và Đơn hàng cũng dùng chung như vậy */
+export const sharedPath = (path: string, page: 'customers' | 'orders'): string => {
+  const at = platformOf(path);
+  return `${at === 'telegram' ? '' : `/${at}`}/${page}`;
+};
+
 /** Trang Phản hồi AI của một nền tảng */
 export const aiReplyPath = (tab: PlatformTab): string =>
   tab === 'telegram' ? '/ai-reply' : `/${tab}/ai`;

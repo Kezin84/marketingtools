@@ -27,6 +27,8 @@ import AppleEmoji from '@/components/common/AppleEmoji.vue';
 import ChatAutoBar from '@/components/common/ChatAutoBar.vue';
 import ChatBubble from '@/components/common/ChatBubble.vue';
 import ChatSkeleton from '@/components/common/ChatSkeleton.vue';
+import CustomerButtons from '@/components/crm/CustomerButtons.vue';
+import CustomerPanel from '@/components/crm/CustomerPanel.vue';
 import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
 import FacebookConversationMenu from '@/components/facebook/FacebookConversationMenu.vue';
 import StickerPanel from '@/components/telegram/StickerPanel.vue';
@@ -42,6 +44,8 @@ import type { QuickReplyDoc } from '@/types';
 import { isBigEmoji, placeInRuns, type BubbleView } from '@/utils/chatLook';
 import { jumpToMessage, useArrivals, useChatScroll } from '@/utils/chatMotion';
 import { MORE_REACTIONS, QUICK_REACTIONS } from '@/utils/composerEmojis';
+import { crmConvId, type CrmTarget } from '@/utils/crmTarget';
+import type { CustomerLine } from '@/utils/customerText';
 import { facebookInboxUrl, type FacebookMessage } from '@/utils/facebookApi';
 import { renderFacebookText } from '@/utils/facebookText';
 import { clampToScreen } from '@/utils/menuPosition';
@@ -75,6 +79,23 @@ const moreReactions = ref(false);
 const convMenu = ref<InstanceType<typeof FacebookConversationMenu> | null>(null);
 const lightboxUrl = ref('');
 
+const crmTarget = computed<CrmTarget | null>(() => {
+  const c = fb.activeConversation;
+  if (!c) return null;
+  // Nhắn khách của Trang cần cả mã cuộc trò chuyện lẫn mã khách
+  const chatId = `${c.id}:${c.customerId}`;
+  return {
+    convId: crmConvId('page', c.pageId, chatId),
+    accountId: c.pageId,
+    accountNick: c.pageName,
+    chatId,
+    chatTitle: c.customerName,
+    chatType: 'private',
+  };
+});
+const customerLines = computed<CustomerLine[]>(() =>
+  fb.messages.map((m) => ({ text: m.text || '', mine: !m.fromCustomer, at: m.createdAt }))
+);
 const draft = computed({
   get: () => (fb.activeId ? fb.drafts[fb.activeId] || '' : ''),
   set: (v: string) => {
@@ -382,6 +403,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
       >
         <CheckCheck class="h-4.5 w-4.5" />
       </button>
+      <CustomerButtons v-if="crmTarget" :target="crmTarget" phone="profile" />
       <button
         type="button"
         class="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-800 hover:text-white"
@@ -796,4 +818,5 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
     <p class="text-sm text-slate-400">Chọn một cuộc trò chuyện để đọc và trả lời.</p>
     <p class="max-w-sm text-xs text-slate-500">Mở xem ở đây không gửi "đã xem" cho khách.</p>
   </section>
+  <CustomerPanel v-if="crmTarget" :target="crmTarget" :lines="customerLines" />
 </template>

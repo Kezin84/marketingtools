@@ -13,6 +13,7 @@ import {
   deleteCrmReminder,
   getCrmStateSnapshot,
   saveCrmTags,
+  setCrmStage,
   updateCrmReminder,
   upsertCrmCustomer,
 } from '../telegram/crmEngine';
@@ -65,6 +66,7 @@ import {
   actOnOrder,
   deleteOrder,
   getOrdersSnapshot,
+  orderCrmId,
   saveOrderConfig,
   upsertOrder,
   type OrderAction,
@@ -741,6 +743,7 @@ async function dispatchCommand(cmd: CommandDoc): Promise<Record<string, unknown>
         ...createCrmReminder({
           convId: String(payload.convId || ''),
           accountId: String(payload.accountId || accountId || ''),
+          accountNick: String(payload.accountNick || ''),
           chatId: String(payload.chatId || ''),
           chatTitle: String(payload.chatTitle || ''),
           chatUsername: (payload.chatUsername as string | null | undefined) ?? null,
@@ -1131,6 +1134,18 @@ async function dispatchCommand(cmd: CommandDoc): Promise<Record<string, unknown>
         },
         notifyManualOutgoingDm
       );
+      const { order } = res;
+      if (order.status === 'confirmed' || order.status === 'delivered') {
+        setCrmStage(
+          {
+            convId: orderCrmId(order),
+            accountId: order.accountId,
+            chatId: order.chatId,
+            chatTitle: order.customerName,
+          },
+          order.status === 'confirmed' ? 'closed' : 'delivered'
+        );
+      }
       return { ok: true, ...res };
     }
 

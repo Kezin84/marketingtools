@@ -7,6 +7,7 @@ import {
   CalendarClock,
   Check,
   ClipboardList,
+  Contact,
   Flag,
   Heart,
   Inbox,
@@ -35,6 +36,7 @@ import TelegramAvatar from '@/components/common/TelegramAvatar.vue';
 import PlatformTabs from '@/components/layout/PlatformTabs.vue';
 import { useAccountsStore } from '@/stores/accounts';
 import { useBulkDmStore } from '@/stores/bulkDm';
+import { useCrmStore } from '@/stores/crm';
 import { useFacebookStore } from '@/stores/facebook';
 import { useFacebookBumpStore } from '@/stores/facebookBump';
 import { useFacebookCommentsStore } from '@/stores/facebookComments';
@@ -51,12 +53,14 @@ import { useStoriesStore } from '@/stores/stories';
 import { useAiReplyStore } from '@/stores/aiReply';
 import { useSocialStore } from '@/stores/social';
 import { useZaloChatStore } from '@/stores/zaloChat';
-import { isFacebookPath, isZaloPath, socialOf } from '@/utils/platform';
+import { isFacebookPath, isZaloPath, sharedPath, socialOf } from '@/utils/platform';
+import { SOCIALS } from '@/utils/socialApi';
 
 const route = useRoute();
 const router = useRouter();
 const accountsStore = useAccountsStore();
 const bulkDmStore = useBulkDmStore();
+const crmStore = useCrmStore();
 const facebookStore = useFacebookStore();
 const facebookBump = useFacebookBumpStore();
 const facebookComments = useFacebookCommentsStore();
@@ -99,35 +103,83 @@ const facebookNavItems = computed(() => [
 
 const zaloNavItems = computed(() => [
   { to: '/zalo/chat', label: 'Tin nhắn', icon: Inbox, badge: zaloChat.unreadCount },
+  { to: '/zalo/customers', label: 'Khách', icon: Contact, badge: crmStore.dueCount },
   { to: '/zalo/posts', label: 'Đăng', icon: PenSquare, badge: 0 },
-  { to: '/zalo/friends', label: 'Kết bạn', icon: UserPlus, badge: 0 },
   { to: '/zalo/groups', label: 'Nhóm', icon: ScanSearch, badge: 0 },
-  { to: '/zalo/outreach', label: 'Chào', icon: Send, badge: 0 },
   { to: '/zalo/auto-reply', label: 'Tự rep', icon: MessageSquareHeart, badge: 0 },
-  { to: '/zalo/ai', label: 'AI', icon: Bot, badge: aiReply.draftCount('zalo') },
-  { to: '/zalo', label: 'Nick', icon: UserRound, badge: 0 },
 ]);
 
 /** Instagram, Threads, WhatsApp có cùng bộ trang */
-const onWhatsApp = computed(() => socialOf(route.path) === 'whatsapp');
+const social = computed(() => socialOf(route.path));
 const socialNavItems = computed(() => {
-  const id = socialOf(route.path);
+  const id = social.value;
   if (!id) return [];
   return [
     { to: `/${id}/chat`, label: 'Tin nhắn', icon: Inbox, badge: useSocialStore(id).unreadCount },
+    { to: `/${id}/customers`, label: 'Khách', icon: Contact, badge: crmStore.dueCount },
     { to: `/${id}/outreach`, label: 'Chào', icon: Send, badge: 0 },
     { to: `/${id}/auto-reply`, label: 'Tự rep', icon: MessageSquareHeart, badge: 0 },
     { to: `/${id}/ai`, label: 'AI', icon: Bot, badge: aiReply.draftCount(id) },
-    { to: `/${id}`, label: 'Nick', icon: UserRound, badge: 0 },
   ];
 });
-const cookieNav = computed(() =>
-  onZalo.value
-    ? { items: zaloNavItems.value, grid: 'grid-cols-8', on: 'text-cyan-300' }
-    : socialNavItems.value.length
-      ? { items: socialNavItems.value, grid: 'grid-cols-5', on: onWhatsApp.value ? 'text-green-300' : 'text-pink-300' }
-      : null
-);
+/** Thanh dưới của các nền tảng ngoài Telegram: 5 mục hay dùng, còn lại nằm trong Thêm */
+const tabNav = computed(() => {
+  if (onFacebook.value) return { items: facebookNavItems.value, on: 'text-blue-300' };
+  if (onZalo.value) return { items: zaloNavItems.value, on: 'text-cyan-300' };
+  if (!social.value) return null;
+  return {
+    items: socialNavItems.value,
+    on: social.value === 'whatsapp' ? 'text-green-300' : 'text-pink-300',
+  };
+});
+
+/** Mục giống nhau ở mọi nền tảng */
+const sharedMoreItems = computed(() => ({
+  customers: {
+    to: sharedPath(route.path, 'customers'),
+    label: 'Khách hàng',
+    desc: 'Khách đang ở bước nào, hôm nay cần nhắn ai',
+    icon: Contact,
+    badge: crmStore.dueCount || null,
+    badgeColor: 'bg-red-500 text-white',
+    statusDot: '',
+  },
+  orders: {
+    to: sharedPath(route.path, 'orders'),
+    label: 'Đơn hàng',
+    desc: 'Hỏi NCC rồi báo lại khách',
+    icon: ClipboardList,
+    badge: ordersStore.todoCount || null,
+    badgeColor: 'bg-red-500 text-white',
+    statusDot: '',
+  },
+}));
+const more = (to: string, label: string, desc: string, icon: typeof Inbox, badge = 0) => ({
+  to,
+  label,
+  desc,
+  icon,
+  badge: badge || null,
+  badgeColor: 'bg-red-500 text-white',
+  statusDot: '',
+});
+const zaloMoreItems = computed(() => [
+  sharedMoreItems.value.orders,
+  more('/zalo/outreach', 'Chào khách', 'Nhắn lời chào cho cả danh sách', Send),
+  more('/zalo/friends', 'Kết bạn', 'Kết bạn theo số điện thoại', UserPlus),
+  more('/zalo/ai', 'Phản hồi AI', 'AI soạn hoặc tự trả lời khách', Bot, aiReply.draftCount('zalo')),
+  more('/zalo/ai-settings', 'Cài đặt AI', 'Model, khóa API và số token còn lại', SlidersHorizontal),
+  more('/zalo', 'Nick Zalo', 'Thêm nick, đăng nhập lại, proxy', UserRound),
+]);
+const socialMoreItems = computed(() => {
+  const id = social.value;
+  if (!id) return [];
+  return [
+    sharedMoreItems.value.orders,
+    more(`/${id}/ai-settings`, 'Cài đặt AI', 'Model, khóa API và số token còn lại', SlidersHorizontal),
+    more(`/${id}`, `Nick ${SOCIALS[id].name}`, 'Thêm nick, đăng nhập lại, proxy', UserRound),
+  ];
+});
 
 type SwitcherContext = 'inbox' | 'outreach' | 'composer' | 'scheduler' | 'other';
 
@@ -223,6 +275,7 @@ const primaryNavItems = computed(() => [
     icon: Inbox,
     badge: inboxStore.totalUnread > 0 ? inboxStore.totalUnread : null,
     badgeColor: 'bg-red-500 text-white',
+    statusDot: '',
   },
   {
     to: '/outreach',
@@ -230,6 +283,7 @@ const primaryNavItems = computed(() => [
     icon: Send,
     badge: bulkDmStore.runningCount > 0 ? bulkDmStore.runningCount : null,
     badgeColor: 'bg-emerald-500 text-slate-950',
+    statusDot: '',
   },
   {
     to: '/stories',
@@ -237,6 +291,7 @@ const primaryNavItems = computed(() => [
     icon: Sparkles,
     badge: storiesStore.runningCount > 0 ? storiesStore.runningCount : null,
     badgeColor: 'bg-emerald-500 text-slate-950',
+    statusDot: '',
   },
   {
     to: '/playbooks',
@@ -251,6 +306,8 @@ const primaryNavItems = computed(() => [
 ]);
 
 const facebookMoreItems = computed(() => [
+  sharedMoreItems.value.customers,
+  sharedMoreItems.value.orders,
   {
     to: '/facebook/outreach',
     label: 'Chào khách',
@@ -317,14 +374,8 @@ const facebookMoreItems = computed(() => [
 ]);
 
 const moreNavItems = computed(() => [
-  {
-    to: '/orders',
-    label: 'Đơn hàng',
-    desc: 'Hỏi NCC rồi báo lại khách',
-    icon: ClipboardList,
-    badge: ordersStore.todoCount || null,
-    badgeColor: 'bg-red-500 text-white',
-  },
+  sharedMoreItems.value.customers,
+  sharedMoreItems.value.orders,
   {
     to: '/auto-reply',
     label: 'Tự động trả lời',
@@ -335,6 +386,7 @@ const moreNavItems = computed(() => [
     icon: MessageSquareHeart,
     badge: null,
     badgeColor: '',
+    statusDot: '',
   },
   {
     to: '/ai-reply',
@@ -361,6 +413,7 @@ const moreNavItems = computed(() => [
     icon: Heart,
     badge: seedingStore.runningCount > 0 ? seedingStore.runningCount : null,
     badgeColor: 'bg-emerald-500 text-slate-950',
+    statusDot: '',
   },
   {
     to: '/monitor',
@@ -369,6 +422,7 @@ const moreNavItems = computed(() => [
     icon: Radar,
     badge: monitorStore.unreadCount > 0 ? monitorStore.unreadCount : null,
     badgeColor: 'bg-red-500 text-white',
+    statusDot: '',
   },
   {
     to: '/composer',
@@ -377,6 +431,7 @@ const moreNavItems = computed(() => [
     icon: PenSquare,
     badge: null,
     badgeColor: '',
+    statusDot: '',
   },
   {
     to: '/scheduler',
@@ -385,6 +440,7 @@ const moreNavItems = computed(() => [
     icon: CalendarClock,
     badge: null,
     badgeColor: '',
+    statusDot: '',
   },
   {
     to: '/accounts',
@@ -406,6 +462,7 @@ const moreNavItems = computed(() => [
     icon: Settings,
     badge: null,
     badgeColor: '',
+    statusDot: '',
   },
 ]);
 
@@ -419,20 +476,22 @@ const guideItem = {
   statusDot: '',
 };
 const sheetItems = computed(() => [
-  ...(onFacebook.value ? facebookMoreItems.value : moreNavItems.value),
+  ...(onFacebook.value
+    ? facebookMoreItems.value
+    : onZalo.value
+      ? zaloMoreItems.value
+      : social.value
+        ? socialMoreItems.value
+        : moreNavItems.value),
   guideItem,
 ]);
-const isMoreRouteActive = computed(() =>
-  sheetItems.value.some((item) => route.path.startsWith(item.to))
-);
+/** Trang nick của Zalo, Instagram... là đường dẫn gốc nên phải khớp hẳn */
+const isAt = (to: string): boolean =>
+  to === '/zalo' || to === `/${social.value}` ? route.path === to : route.path.startsWith(to);
+const isMoreRouteActive = computed(() => sheetItems.value.some((item) => isAt(item.to)));
 
-const moreBadgeTotal = computed(
-  () =>
-    monitorStore.unreadCount +
-    seedingStore.runningCount +
-    ordersStore.todoCount +
-    aiReply.draftCount(onFacebook.value ? 'facebook' : 'telegram') +
-    (onFacebook.value ? facebookBump.dueCount : 0)
+const moreBadgeTotal = computed(() =>
+  sheetItems.value.reduce((sum, item) => sum + (item.badge || 0), 0)
 );
 
 function navigateFromMore(to: string) {
@@ -507,13 +566,13 @@ function getRowBadge(accountId: string): { value: number; colorClass: string } |
     <div class="px-2 pt-1.5">
       <PlatformTabs />
     </div>
-    <div v-if="cookieNav" class="grid h-15 items-center px-1" :class="cookieNav.grid">
+    <div v-if="tabNav" class="grid h-15 grid-cols-6 items-center px-1">
       <RouterLink
-        v-for="item in cookieNav.items"
+        v-for="item in tabNav.items"
         :key="item.to"
         :to="item.to"
         class="flex h-full min-w-0 flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-medium transition-colors"
-        :class="route.path === item.to ? cookieNav.on : 'text-slate-400 active:bg-slate-800/60'"
+        :class="route.path === item.to ? tabNav.on : 'text-slate-400 active:bg-slate-800/60'"
       >
         <span class="relative">
           <component :is="item.icon" class="h-4.5 w-4.5" />
@@ -526,34 +585,19 @@ function getRowBadge(accountId: string): { value: number; colorClass: string } |
         </span>
         <span class="truncate">{{ item.label }}</span>
       </RouterLink>
-    </div>
-    <div v-else-if="onFacebook" class="grid h-15 grid-cols-6 items-center px-1">
-      <RouterLink
-        v-for="item in facebookNavItems"
-        :key="item.to"
-        :to="item.to"
-        class="flex h-full min-w-0 flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-medium transition-colors"
-        :class="route.path === item.to ? 'text-blue-300' : 'text-slate-400 active:bg-slate-800/60'"
-      >
-        <span class="relative">
-          <component :is="item.icon" class="h-4.5 w-4.5" />
-          <span
-            v-if="item.badge"
-            class="absolute -top-1.5 left-3 rounded-full px-1 text-[9px] leading-4 font-bold ring-2 ring-slate-900"
-            :class="item.badgeClass || 'bg-red-500 text-white'"
-          >
-            {{ item.badge > 99 ? '99+' : item.badge }}
-          </span>
-        </span>
-        <span class="truncate">{{ item.label }}</span>
-      </RouterLink>
       <button
         type="button"
         class="flex h-full min-w-0 flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-medium transition-colors"
-        :class="isMoreRouteActive ? 'text-blue-300' : 'text-slate-400 active:bg-slate-800/60'"
+        :class="isMoreRouteActive ? tabNav.on : 'text-slate-400 active:bg-slate-800/60'"
         @click="moreSheetOpen = true"
       >
-        <LayoutGrid class="h-4.5 w-4.5" />
+        <span class="relative">
+          <LayoutGrid class="h-4.5 w-4.5" />
+          <span
+            v-if="moreBadgeTotal > 0"
+            class="absolute -top-0.5 -right-1 h-2 w-2 rounded-full bg-red-500 ring-2 ring-slate-900"
+          />
+        </span>
         <span class="truncate">Thêm</span>
       </button>
     </div>
@@ -694,7 +738,7 @@ function getRowBadge(accountId: string): { value: number; colorClass: string } |
         <div class="flex shrink-0 items-center justify-between gap-2 border-b border-slate-800 px-4 pb-3">
           <div>
             <h3 class="text-sm font-bold text-white">Công cụ khác</h3>
-            <p v-if="!onFacebook" class="mt-0.5 text-[11px] text-slate-400">
+            <p v-if="!tabNav" class="mt-0.5 text-[11px] text-slate-400">
               Worker {{ accountsStore.isWorkerOnline ? 'Online' : 'Offline' }} ·
               {{ accountsStore.onlineAccounts.length }}/{{ accountsStore.accounts.length }} nick online
             </p>
@@ -714,7 +758,7 @@ function getRowBadge(accountId: string): { value: number; colorClass: string } |
             type="button"
             class="relative flex items-start gap-2.5 rounded-2xl border p-3 text-left transition active:scale-[0.98]"
             :class="
-              route.path.startsWith(item.to)
+              isAt(item.to)
                 ? 'border-sky-500/40 bg-sky-500/15 text-sky-200'
                 : 'border-slate-800 bg-slate-950/70 text-slate-200 active:bg-slate-800/80'
             "
@@ -723,7 +767,7 @@ function getRowBadge(accountId: string): { value: number; colorClass: string } |
             <span
               class="relative mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl"
               :class="
-                route.path.startsWith(item.to)
+                isAt(item.to)
                   ? 'bg-sky-500/20 text-sky-300'
                   : 'bg-slate-800 text-slate-300'
               "

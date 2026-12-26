@@ -62,11 +62,6 @@ const router = createRouter({
       component: () => import('@/views/PlaybooksView.vue'),
     },
     {
-      path: '/orders',
-      name: 'orders',
-      component: () => import('@/views/OrdersView.vue'),
-    },
-    {
       path: '/accounts',
       name: 'accounts',
       component: () => import('@/views/AccountsView.vue'),
@@ -150,6 +145,10 @@ const router = createRouter({
       path,
       component: () => import('@/views/AiSettingsView.vue'),
     })),
+    ...['', '/facebook', '/zalo', ...SOCIAL_IDS.map((id) => `/${id}`)].flatMap((base) => [
+      { path: `${base}/customers`, component: () => import('@/views/CustomersView.vue') },
+      { path: `${base}/orders`, component: () => import('@/views/OrdersView.vue') },
+    ]),
     ...(['facebook', 'zalo', ...SOCIAL_IDS] as const).map((group) => ({
       path: `/${group}/outreach`,
       name: `${group}-outreach`,
