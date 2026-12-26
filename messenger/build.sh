@@ -2,7 +2,8 @@
 # Biên dịch phần tin nhắn cá nhân cho điện thoại (Termux, arm64). Cần Go 1.27 trở lên.
 # Dùng: ./build.sh <thư-mục-dist-của-worker>   → tạo dist/bin/fbmsg
 # Phần kết nối là thư viện mautrix-meta và mautrix-whatsapp (giấy phép AGPL-3.0), mautrix-meta có sửa theo
-# forwarded.patch để biết tin nào là tin chuyển tiếp.
+# forwarded.patch để biết tin nào là tin chuyển tiếp, và web-facebook.patch để giữ cookie khi Facebook chuyển
+# www.facebook.com sang web.facebook.com.
 set -e
 out="${1:?Thiếu thư mục dist}/bin"
 mkdir -p "$out"
@@ -15,6 +16,7 @@ go mod download go.mau.fi/mautrix-meta
 cp -r "$(go list -m -f '{{.Dir}}' go.mau.fi/mautrix-meta)" .build/meta
 chmod -R u+w .build/meta
 patch -s -d .build/meta -p1 < forwarded.patch
+patch -s -d .build/meta -p1 < web-facebook.patch
 cp go.mod .build/build.mod
 cp go.sum .build/build.sum
 go mod edit -replace go.mau.fi/mautrix-meta=./.build/meta .build/build.mod

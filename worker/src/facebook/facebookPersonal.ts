@@ -1058,6 +1058,7 @@ export async function loginPersonalAccount(
     lastCheckedAt: now,
     cookieUpdatedAt:
       cookieRes?.cookieChanged || parsedCookie ? now : existing?.cookieUpdatedAt || 0,
+    inboxEnabled: existing?.inboxEnabled,
     pageRoles: existing?.pageRoles,
   };
 

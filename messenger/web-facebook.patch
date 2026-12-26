@@ -1,0 +1,29 @@
+--- a/pkg/messagix/httpclient/http.go
++++ b/pkg/messagix/httpclient/http.go
+@@ -527,9 +527,26 @@
+ 	if req.URL.Path == "/login.php" {
+ 		return fmt.Errorf("%w to %s", ErrTokenInvalidatedRedirect, req.URL.String())
+ 	}
++	keepFacebookCookies(req, via)
+ 	return nil
+ }
+ 
++// TeleHub: in some countries www.facebook.com redirects to web.facebook.com. Go drops the cookie header
++// because that is not a subdomain of www.facebook.com, which makes a valid session look logged out.
++func keepFacebookCookies(req *http.Request, via []*http.Request) {
++	if len(via) == 0 || req.Header.Get("cookie") != "" {
++		return
++	}
++	for _, r := range append([]*http.Request{req}, via...) {
++		if r.URL.Scheme != "https" || !strings.HasSuffix(r.URL.Hostname(), ".facebook.com") {
++			return
++		}
++	}
++	if cookie := via[0].Header.Get("cookie"); cookie != "" {
++		req.Header.Set("cookie", cookie)
++	}
++}
++
+ func (c *HTTPClient) MakeRequest(
+ 	ctx context.Context,
+ 	url string,
