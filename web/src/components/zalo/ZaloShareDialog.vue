@@ -57,7 +57,7 @@ async function submit(): Promise<void> {
       repeat: { kind: 'none' },
       ...(isText.value ? {} : { from: { id: props.account, chat: props.chat, message: props.message.id } }),
     });
-    toast.success(`Đang chia sẻ vào ${n} nhóm, xem tiến độ ở Soạn & Đăng bài`);
+    toast.success(`Đang chia sẻ vào ${n} nhóm, xem tiến độ ở Đăng bài`);
     emit('close');
   } catch (err) {
     error.value =

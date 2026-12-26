@@ -9,7 +9,7 @@ defineProps<{ seen: boolean; title?: string }>();
   <span
     role="img"
     class="shrink-0"
-    :class="seen ? 'text-sky-400' : 'text-slate-500'"
+    :class="seen ? 'text-(--hi,var(--color-sky-400))' : 'text-(--dim,var(--color-slate-500))'"
     :title="title || (seen ? 'Đã xem' : 'Đã gửi')"
     :aria-label="title || (seen ? 'Đã xem' : 'Đã gửi')"
   >

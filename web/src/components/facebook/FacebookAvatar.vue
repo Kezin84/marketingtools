@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import { plainName } from '@/utils/plainName';
 
 const props = withDefaults(
   defineProps<{
     src?: string;
     name: string;
-    size?: 'tiny' | 'badge' | 'sm' | 'md';
+    /** rail: cỡ do cột nick đặt bằng --av */
+    size?: 'tiny' | 'badge' | 'sm' | 'md' | 'lg' | 'rail';
     /** Nhóm: ảnh vài thành viên, ghép lại khi nhóm chưa có ảnh */
     faces?: string[];
   }>(),
@@ -30,7 +32,7 @@ const pair = computed(() => {
 });
 
 const initials = computed(() => {
-  const words = (props.name || '?').trim().split(/\s+/).filter(Boolean);
+  const words = plainName(props.name || '?').trim().split(/\s+/).filter(Boolean);
   const letters = words.length > 1 ? [words[0], words[1]].map((w) => Array.from(w)[0]) : Array.from(words[0] || '?').slice(0, 2);
   return letters.join('').toUpperCase();
 });
@@ -43,7 +45,7 @@ const color = computed(() => {
 
 const sizeClass = computed(
   () =>
-    ({ tiny: 'h-[15px] w-[15px] text-[7px]', badge: 'h-[18px] w-[18px] text-[8px]', sm: 'h-8 w-8 text-xs', md: 'h-10 w-10 text-sm' })[
+    ({ tiny: 'h-[15px] w-[15px] text-[7px]', badge: 'h-[18px] w-[18px] text-[8px]', sm: 'h-8 w-8 text-xs', md: 'h-10 w-10 text-sm', lg: 'h-12 w-12 text-[17px]', rail: 'h-(--av) w-(--av) text-sm' })[
       props.size
     ]
 );
@@ -59,7 +61,7 @@ const sizeClass = computed(
       loading="lazy"
       referrerpolicy="no-referrer"
       class="absolute h-[68%] w-[68%] rounded-full bg-slate-700 object-cover"
-      :class="i ? 'bottom-0 left-0 ring-2 ring-[#17212b]' : 'top-0 right-0'"
+      :class="i ? 'bottom-0 left-0 ring-2 ring-(--row-bg,#17212b)' : 'top-0 right-0'"
       @error="lostFaces.push(face)"
     />
   </span>

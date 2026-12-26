@@ -991,7 +991,7 @@ async function handleSignOut() {
                   v-for="rule in [
                     {
                       label: 'Tin nhắn riêng (DM bên ngoài)',
-                      desc: 'Báo ngay khi khách hoặc đối tác nhắn riêng ngoài Hộp thư chính.',
+                      desc: 'Báo ngay khi khách hoặc đối tác nhắn riêng ngoài danh sách chính.',
                       checked: notifyDm,
                       disabled: false,
                       toggle: () => (notifyDm = !notifyDm),
@@ -1522,7 +1522,7 @@ async function handleSignOut() {
                   <div>
                     <p class="font-medium text-slate-100">Hiển thị cột Tài khoản (11 nick)</p>
                     <p class="mt-0.5 text-[11px] text-slate-400">
-                      Bật/tắt cột tài khoản bên trái trong Hộp thư, Soạn bài và Lịch hẹn.
+                      Bật/tắt cột nick bên trái trong mục Tin nhắn, Soạn bài và Lịch hẹn.
                     </p>
                   </div>
                   <button

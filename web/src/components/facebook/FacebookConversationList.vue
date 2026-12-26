@@ -3,15 +3,15 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import {
   AlertTriangle,
   Archive,
+  ArrowLeft,
   Ban,
   BellOff,
   CheckCheck,
-  Flag,
   Loader2,
   MoreHorizontal,
+  Layers,
   Pin,
   RefreshCw,
-  Search,
   SlidersHorizontal,
   UserCog,
 } from 'lucide-vue-next';
@@ -19,28 +19,33 @@ import CustomerChips from '@/components/crm/CustomerChips.vue';
 import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
 import FacebookConversationMenu from '@/components/facebook/FacebookConversationMenu.vue';
 import MessengerChatRow from '@/components/facebook/MessengerChatRow.vue';
+import ListChips from '@/components/inbox/ListChips.vue';
+import ListHead from '@/components/inbox/ListHead.vue';
+import TagStrip from '@/components/inbox/TagStrip.vue';
+import { useCrmFilter } from '@/utils/crmFilter';
 import { crmConvId } from '@/utils/crmTarget';
 import { useFacebookInbox } from '@/utils/facebookInbox';
 import { useConfirmStore } from '@/stores/confirm';
 import { useFacebookStore } from '@/stores/facebook';
-import { useLayoutStore } from '@/stores/layout';
 import { useMessengerStore, type MessengerRow } from '@/stores/messenger';
 import { useToastStore } from '@/stores/toast';
 import { facebookPagePicture, type FacebookConversation } from '@/utils/facebookApi';
-import { messengerPreview } from '@/utils/messengerApi';
+import { foldText, type ListChip } from '@/utils/listChips';
+import { messengerPreview, PHASE_LABEL } from '@/utils/messengerApi';
+import type { MoreItem } from '@/utils/moreMenu';
+import { phaseNickState } from '@/utils/nickState';
 import { timeAgo } from '@/utils/clock';
 import { useHoverIntent } from '@/utils/hoverIntent';
 import { plainName } from '@/utils/plainName';
 import { formatDateTimeVN } from '@/utils/time';
 
-defineEmits<{ manage: [] }>();
+const emit = defineEmits<{ manage: [] }>();
 
 const fb = useFacebookStore();
 const messenger = useMessengerStore();
 /** Sắp bấm vào thì tải sẵn tin */
 const hover = useHoverIntent<FacebookConversation>((c) => void fb.warm(c));
-const { scope, showPages, showNicks } = useFacebookInbox();
-const layoutStore = useLayoutStore();
+const { showPages, showNicks } = useFacebookInbox();
 const confirm = useConfirmStore();
 const toast = useToastStore();
 const search = ref('');
@@ -65,15 +70,20 @@ const period = ref<'any' | 'today' | '7' | '30' | 'older'>('any');
 const sort = ref<'newest' | 'oldest'>('newest');
 const moreOpen = ref(false);
 const extraOn = computed(() => period.value !== 'any' || sort.value !== 'newest');
-const filtering = computed(() => tab.value !== 'all' || period.value !== 'any');
+const filtering = computed(
+  () => tab.value !== 'all' || period.value !== 'any' || crmFilter.on.value
+);
+const convId = (c: FacebookConversation): string =>
+  crmConvId('page', c.pageId, `${c.id}:${c.customerId}`);
+const nickConvId = (r: MessengerRow): string => crmConvId('messenger', r.account, r.id);
+const crmFilter = useCrmFilter(() => [
+  ...folderRows.value.map(convId),
+  ...nickRows.value.map(nickConvId),
+]);
+const crmTag = crmFilter.tag;
+const selectCls =
+  'h-9 min-w-0 cursor-pointer rounded-full border-0 bg-[#0e1621] px-3 text-[13px] text-slate-100 outline-none focus:ring-1 focus:ring-(--chat-accent)';
 const menu = ref<InstanceType<typeof FacebookConversationMenu> | null>(null);
-
-const normalize = (s: string) =>
-  s
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/đ/gi, 'd')
-    .toLowerCase();
 
 // Ghim, lưu trữ, chặn chỉ có ở tin nhắn Trang, nên xem riêng nick cá nhân thì ẩn các mục đó
 const tabs = computed(() => (showPages.value ? TABS : TABS.filter((t) => !t.pageOnly)));
@@ -119,7 +129,7 @@ const unseenCount = computed(
 const markingAll = ref(false);
 
 async function markAllRead(): Promise<void> {
-  const place = { main: 'Bên ngoài', archived: 'Lưu trữ', all: 'Bên ngoài và Lưu trữ' }[folder.value];
+  const place = { main: 'bên ngoài', archived: 'Lưu trữ', all: 'bên ngoài và Lưu trữ' }[folder.value];
   const ok = await confirm.ask({
     title: `Đánh dấu đã xem ${unseenCount.value} cuộc trò chuyện?`,
     message: showPages.value
@@ -181,6 +191,7 @@ function matchPeriod(at: number): boolean {
 }
 
 function clearFilters(): void {
+  crmFilter.clear();
   tab.value = 'all';
   period.value = 'any';
   sort.value = 'newest';
@@ -196,24 +207,87 @@ interface ListRow {
 }
 
 const visible = computed(() => {
-  const q = normalize(search.value.trim());
+  const q = foldText(search.value.trim());
   // Đang tìm ở ngoài thì tìm cả trong mục lưu trữ
   const source = q && folder.value === 'main' ? inPage.value : folderRows.value;
   const rows: ListRow[] = [];
   for (const c of source) {
-    if (!matchTab(c) || !matchPeriod(c.updatedAt)) continue;
-    if (q && !normalize(`${c.customerName} ${c.lastText}`).includes(q)) continue;
+    if (!matchTab(c) || !matchPeriod(c.updatedAt) || !crmFilter.matches(convId(c))) continue;
+    if (q && !foldText(`${c.customerName} ${c.lastText} ${crmFilter.text(convId(c))}`).includes(q)) continue;
     rows.push({ key: c.id, at: c.updatedAt, pinned: Boolean(fb.flagsFor(c).pinned), c });
   }
   for (const r of nickRows.value) {
-    if (!matchNickTab(r) || !matchPeriod(r.last.ts)) continue;
-    if (q && !normalize(`${r.name} ${messengerPreview(r.last)}`).includes(q)) continue;
+    if (!matchNickTab(r) || !matchPeriod(r.last.ts) || !crmFilter.matches(nickConvId(r))) continue;
+    if (q && !foldText(`${r.name} ${messengerPreview(r.last)} ${crmFilter.text(nickConvId(r))}`).includes(q)) continue;
     rows.push({ key: `${r.account}|${r.id}`, at: r.last.ts, pinned: false, r });
   }
   return sort.value === 'oldest'
     ? rows.sort((a, b) => a.at - b.at)
     : rows.sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.at - a.at);
 });
+
+const head = computed(() => {
+  const n = waitingInFolder.value;
+  const sub = n ? `${n} cuộc chưa trả lời` : 'Đã trả lời hết';
+  if (folder.value === 'archived') return { title: 'Lưu trữ', sub };
+  if (messenger.selectedAccount !== 'all') {
+    const phase = messenger.states[messenger.selectedAccount]?.phase;
+    return {
+      title: messenger.nickName(messenger.selectedAccount),
+      sub: phase && phaseNickState(phase).off ? PHASE_LABEL[phase] : sub,
+    };
+  }
+  const page = fb.enabledPages.find((p) => p.id === fb.selectedPageId);
+  return { title: page?.name || 'Tin nhắn', sub: page && fb.pageErrors[page.id] ? 'Đang lỗi' : sub };
+});
+const chips = computed<ListChip[]>(() => [
+  ...tabs.value.map((t) => ({
+    id: t.id,
+    label: t.label,
+    title: t.title,
+    on: tab.value === t.id,
+    count: t.id === 'waiting' ? waitingInFolder.value : 0,
+  })),
+  ...crmFilter.chips.value,
+]);
+function pickChip(id: string): void {
+  if (!crmFilter.pick(id)) tab.value = id as Tab;
+}
+const headMenu = computed<MoreItem[]>(() => [
+  {
+    label: 'Đã xem hết',
+    icon: CheckCheck,
+    title: 'Đánh dấu đã xem mọi cuộc trò chuyện trong mục này',
+    disabled: markingAll.value || unseenCount.value === 0,
+    run: markAllRead,
+  },
+  ...(showPages.value
+    ? [
+        {
+          label: 'Mục lưu trữ',
+          icon: Archive,
+          on: folder.value === 'archived',
+          run: () => {
+            folder.value = folder.value === 'archived' ? 'main' : 'archived';
+          },
+        },
+        {
+          label: 'Hiện chung cả lưu trữ',
+          icon: Layers,
+          on: folder.value === 'all',
+          run: () => {
+            folder.value = folder.value === 'all' ? 'main' : 'all';
+          },
+        },
+      ]
+    : []),
+  {
+    label: 'Bật, tắt nick cá nhân',
+    icon: UserCog,
+    title: 'Bật, tắt nick cá nhân và nhập mã PIN',
+    run: () => emit('manage'),
+  },
+]);
 
 const LONG_PRESS_MS = 420;
 let pressTimer: number | null = null;
@@ -280,187 +354,70 @@ const errorRows = computed(() =>
 </script>
 
 <template>
-  <section class="flex h-full min-h-0 w-full flex-col bg-slate-900/60">
-    <header class="shrink-0 space-y-2.5 border-b border-slate-800/80 p-3">
-      <div class="flex items-center justify-between gap-2">
-        <div class="flex min-w-0 items-center gap-1.5">
-          <button
-            v-if="layoutStore.accountRailHidden"
-            type="button"
-            class="hidden h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-slate-700/80 bg-slate-900 text-slate-300 transition hover:border-sky-500/40 hover:bg-sky-500/15 hover:text-sky-300 lg:inline-flex"
-            title="Mở lại cột Trang và nick"
-            aria-label="Mở lại cột Trang và nick"
-            @click="layoutStore.accountRailHidden = false"
-          >
-            <Flag class="h-3.5 w-3.5" />
-          </button>
-          <h2 class="truncate text-sm font-bold text-white">Hộp thư Facebook</h2>
-        </div>
+  <section class="flex h-full min-h-0 w-full min-w-0 flex-col border-r border-black/30 bg-[#17212b]">
+    <ListHead v-model:search="search" :title="head.title" :sub="head.sub" :menu="headMenu" rail>
+      <template v-if="folder === 'archived'" #lead>
         <button
           type="button"
-          :disabled="markingAll || unseenCount === 0"
-          class="ml-auto flex h-8 shrink-0 items-center gap-1 rounded-lg border border-slate-700/80 px-2 text-[11px] font-medium text-slate-300 transition hover:border-emerald-500/40 hover:bg-emerald-500/10 hover:text-emerald-300 disabled:pointer-events-none disabled:opacity-40"
-          title="Đánh dấu đã xem mọi cuộc trò chuyện trong mục này"
-          @click="markAllRead"
+          class="icon-btn mr-1 -ml-2.5"
+          title="Quay lại danh sách"
+          aria-label="Quay lại danh sách"
+          @click="folder = 'main'"
         >
-          <Loader2 v-if="markingAll" class="h-3.5 w-3.5 animate-spin" />
-          <CheckCheck v-else class="h-3.5 w-3.5" />
-          Đã xem hết
+          <ArrowLeft class="h-5 w-5" />
         </button>
-        <button
-          type="button"
-          class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-800 hover:text-white"
-          title="Bật, tắt nick cá nhân và nhập mã PIN"
-          aria-label="Bật, tắt nick cá nhân và nhập mã PIN"
-          @click="$emit('manage')"
-        >
-          <UserCog class="h-4 w-4" />
-        </button>
+      </template>
+      <template #actions>
         <button
           v-if="showPages"
           type="button"
-          class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-800 hover:text-white"
+          class="icon-btn"
           title="Tải lại danh sách"
           aria-label="Tải lại danh sách"
           @click="fb.refreshList()"
         >
-          <RefreshCw class="h-4 w-4" :class="fb.listLoading ? 'animate-spin' : ''" />
+          <RefreshCw class="h-4.5 w-4.5" :class="fb.listLoading ? 'animate-spin' : ''" />
         </button>
-      </div>
-      <select
-        v-model="scope"
-        aria-label="Chọn Trang hoặc nick"
-        class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-[13px] text-slate-100 outline-none focus:border-blue-500"
-        :class="layoutStore.accountRailHidden ? '' : 'lg:hidden'"
-      >
-        <option value="all">Tất cả Trang và nick</option>
-        <optgroup v-if="fb.enabledPages.length" label="Trang">
-          <option v-for="p in fb.enabledPages" :key="p.id" :value="`page:${p.id}`">
-            {{ p.name }}
-          </option>
-        </optgroup>
-        <optgroup v-if="messenger.enabledIds.length" label="Nick cá nhân">
-          <option v-for="id in messenger.enabledIds" :key="id" :value="`nick:${id}`">
-            {{ messenger.nickName(id) }}
-          </option>
-        </optgroup>
-      </select>
-      <div class="flex items-center gap-2">
-        <label
-          class="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 focus-within:border-blue-500"
-        >
-          <Search class="h-4 w-4 shrink-0 text-slate-500" />
-          <input
-            v-model="search"
-            type="search"
-            placeholder="Tìm tên, nội dung..."
-            class="w-full min-w-0 bg-transparent text-[13px] text-slate-100 outline-none placeholder:text-slate-500"
-          />
-        </label>
         <button
           type="button"
-          class="relative flex w-9 shrink-0 items-center justify-center self-stretch rounded-xl border transition"
-          :class="
-            moreOpen || extraOn
-              ? 'border-sky-500/50 bg-sky-500/15 text-sky-200'
-              : 'border-slate-700 text-slate-300 hover:bg-slate-800'
-          "
+          class="icon-btn"
+          :class="moreOpen || extraOn ? 'is-on' : ''"
           title="Lọc theo thời gian, sắp xếp"
           aria-label="Lọc theo thời gian, sắp xếp"
           :aria-expanded="moreOpen"
           @click="moreOpen = !moreOpen"
         >
-          <SlidersHorizontal class="h-4 w-4" />
-          <span v-if="extraOn" class="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-sky-400" />
+          <SlidersHorizontal class="h-4.5 w-4.5" />
         </button>
-      </div>
-      <div v-if="moreOpen" class="grid grid-cols-2 gap-2">
-        <select
-          v-model="period"
-          aria-label="Thời gian"
-          class="min-w-0 rounded-xl border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-100 outline-none focus:border-blue-500"
-        >
+      </template>
+      <div v-if="moreOpen" class="grid grid-cols-2 gap-2 px-3 pb-2.5">
+        <select v-model="period" aria-label="Thời gian" :class="selectCls">
           <option value="any">Mọi thời gian</option>
           <option value="today">Hôm nay</option>
           <option value="7">7 ngày qua</option>
           <option value="30">30 ngày qua</option>
           <option value="older">Cũ hơn 30 ngày</option>
         </select>
-        <select
-          v-model="sort"
-          aria-label="Sắp xếp"
-          class="min-w-0 rounded-xl border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-100 outline-none focus:border-blue-500"
-        >
+        <select v-model="sort" aria-label="Sắp xếp" :class="selectCls">
           <option value="newest">Mới nhất trước</option>
           <option value="oldest">Cũ nhất trước</option>
         </select>
       </div>
+      <ListChips :chips="chips" @pick="pickChip" />
+      <TagStrip v-if="crmFilter.tagsOpen.value" v-model="crmTag" />
+    </ListHead>
 
-      <div
-        v-if="showPages"
-        class="grid grid-cols-3 gap-1 rounded-xl bg-slate-950/80 p-1 text-[11px] font-semibold"
-      >
-        <button
-          v-for="f in [
-            { id: 'main', label: 'Bên ngoài' },
-            { id: 'archived', label: 'Lưu trữ' },
-            { id: 'all', label: 'Tất cả' },
-          ]"
-          :key="f.id"
-          type="button"
-          class="flex items-center justify-center gap-1 rounded-lg py-1 transition"
-          :class="
-            folder === f.id
-              ? 'bg-slate-800 text-white shadow'
-              : 'text-slate-400 hover:text-slate-200'
-          "
-          :aria-pressed="folder === f.id"
-          @click="folder = f.id as Folder"
-        >
-          <Archive v-if="f.id === 'archived'" class="h-3 w-3" />
-          {{ f.label }}
-          <span
-            v-if="f.id === 'archived' && archived.length"
-            class="rounded-full px-1.5 text-[10px]"
-            :class="archivedWaiting ? 'bg-sky-500 text-white' : 'bg-slate-700 text-slate-200'"
-            :title="archivedWaiting ? `${archivedWaiting} khách trong đây đang chờ trả lời` : ''"
-          >
-            {{ archived.length }}
-          </span>
-        </button>
-      </div>
-
-      <div class="flex flex-wrap gap-1 text-[11px] font-medium">
-        <button
-          v-for="t in tabs"
-          :key="t.id"
-          type="button"
-          class="shrink-0 rounded-lg px-2.5 py-1 transition"
-          :class="
-            tab === t.id
-              ? 'bg-sky-500 text-white'
-              : 'bg-slate-800/70 text-slate-400 hover:text-slate-200'
-          "
-          :title="t.title"
-          :aria-pressed="tab === t.id"
-          @click="tab = t.id"
-        >
-          {{ t.label }}{{ t.id === 'waiting' && waitingInFolder ? ` ${waitingInFolder}` : '' }}
-        </button>
-      </div>
-    </header>
-
-    <div class="min-h-0 flex-1 overflow-y-auto">
+    <div class="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
       <p
         v-if="fb.workerOutdated"
-        class="m-2 rounded-xl border border-sky-500/30 bg-sky-500/10 p-2.5 text-xs text-sky-200"
+        class="mb-2 rounded-xl bg-sky-500/12 p-2.5 text-xs text-sky-200"
       >
         Worker trên điện thoại đang chạy bản cũ nên chưa có số tin, thông báo và tin đến ngay. Cài bản
         mới là có.
       </p>
       <p
         v-else-if="slowSeconds"
-        class="m-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs text-amber-200"
+        class="mb-2 rounded-xl bg-amber-500/12 p-2.5 text-xs text-amber-200"
       >
         Sắp hết lượt gọi Facebook cho phép nên tin mới có thể hiện chậm khoảng
         {{ Math.ceil(slowSeconds / 60) }} phút.
@@ -468,7 +425,7 @@ const errorRows = computed(() =>
       <RouterLink
         v-if="pagesTrouble"
         to="/facebook/pages"
-        class="m-2 flex gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs text-amber-200"
+        class="mb-2 flex gap-2 rounded-xl bg-amber-500/12 p-2.5 text-xs text-amber-200"
       >
         <AlertTriangle class="h-4 w-4 shrink-0" />
         <span class="min-w-0 break-words"><b>Trang:</b> {{ pagesTrouble }}</span>
@@ -477,7 +434,7 @@ const errorRows = computed(() =>
         v-for="t in nickTroubles"
         :key="t.id"
         type="button"
-        class="m-2 flex w-[calc(100%-1rem)] gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-2.5 text-left text-xs text-amber-200"
+        class="mb-2 flex w-full cursor-pointer gap-2 rounded-xl bg-amber-500/12 p-2.5 text-left text-xs text-amber-200"
         @click="$emit('manage')"
       >
         <AlertTriangle class="h-4 w-4 shrink-0" />
@@ -488,13 +445,38 @@ const errorRows = computed(() =>
       <div
         v-for="row in errorRows"
         :key="row.id"
-        class="m-2 flex gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs text-amber-200"
+        class="mb-2 flex gap-2 rounded-xl bg-amber-500/12 p-2.5 text-xs text-amber-200"
       >
         <AlertTriangle class="h-4 w-4 shrink-0" />
         <p class="min-w-0 break-words">
           <b>{{ row.name }}:</b> {{ row.error }}
         </p>
       </div>
+
+      <button
+        v-if="archived.length && folder === 'main' && !search && tab === 'all' && !crmFilter.on.value"
+        type="button"
+        class="side-row flex w-full items-center gap-3 px-2.5 py-[9px]"
+        @click="folder = 'archived'"
+      >
+        <span
+          class="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[#3a4a5a] text-white"
+        >
+          <Archive class="h-5 w-5" />
+        </span>
+        <span class="min-w-0 flex-1">
+          <span class="block text-[14.5px] font-semibold">Lưu trữ</span>
+          <span class="mt-0.5 block truncate text-[13.5px] text-(--dim)"
+            >{{ archived.length }} cuộc trò chuyện</span
+          >
+        </span>
+        <span
+          v-if="archivedWaiting"
+          class="count is-mute"
+          :title="`${archivedWaiting} khách trong đây đang chờ trả lời`"
+          >{{ archivedWaiting }}</span
+        >
+      </button>
 
       <template v-for="{ key, c, r } in visible" :key="key">
         <MessengerChatRow
@@ -506,8 +488,9 @@ const errorRows = computed(() =>
         />
         <div
           v-else-if="c"
-          class="group relative flex items-center border-b border-slate-800/60 transition select-none"
-          :class="fb.activeId === c.id ? 'bg-sky-500/12' : 'hover:bg-slate-800/40'"
+          data-chat="page"
+          class="side-row group relative flex items-center select-none"
+          :class="fb.activeId === c.id ? 'is-on' : ''"
           style="-webkit-touch-callout: none"
           @contextmenu.prevent="menu?.open(c, $event.clientX, $event.clientY)"
           @pointerenter="hover.enter($event, c)"
@@ -519,14 +502,14 @@ const errorRows = computed(() =>
         >
           <button
             type="button"
-            class="flex min-w-0 flex-1 cursor-pointer items-start gap-3 py-3 pl-3.5 text-left lg:pr-3.5"
+            class="flex min-w-0 flex-1 cursor-pointer items-center gap-3 px-2.5 py-[9px] text-left"
             @click="onRowClick(c)"
           >
-            <FacebookAvatar :src="fb.avatars[c.customerId]" :name="c.customerName" />
+            <FacebookAvatar :src="fb.avatars[c.customerId]" :name="c.customerName" size="lg" />
             <span class="min-w-0 flex-1">
               <span class="flex items-center justify-between gap-1.5">
                 <span class="flex min-w-0 items-center gap-1">
-                  <span class="truncate text-[13px] font-semibold text-white">{{ c.customerName }}</span>
+                  <span class="truncate text-[14.5px] font-semibold">{{ c.customerName }}</span>
                   <Ban
                     v-if="fb.flagsFor(c).blocked"
                     class="h-3 w-3 shrink-0 text-rose-400"
@@ -534,61 +517,63 @@ const errorRows = computed(() =>
                   />
                   <BellOff
                     v-if="fb.isMuted(c)"
-                    class="h-3 w-3 shrink-0 text-slate-400"
+                    class="h-3 w-3 shrink-0 text-(--dim)"
                     aria-label="Đang tắt thông báo"
                   />
                   <Pin
                     v-if="fb.flagsFor(c).pinned"
-                    class="h-3 w-3 shrink-0 text-sky-400"
+                    class="h-3 w-3 shrink-0 text-(--hi)"
                     aria-label="Đã ghim"
                   />
                 </span>
                 <span
-                  class="shrink-0 text-[10px] text-slate-400 transition lg:group-has-[:focus-visible]:opacity-0 lg:group-hover:opacity-0"
+                  class="mr-6 shrink-0 text-xs text-(--dim) transition lg:mr-0 lg:group-has-[:focus-visible]:opacity-0 lg:group-hover:opacity-0"
                   :title="formatDateTimeVN(c.updatedAt)"
                   >{{ timeAgo(c.updatedAt) }}</span
                 >
               </span>
-              <span class="mt-1 flex items-center justify-between gap-2">
+              <span class="mt-0.5 flex min-h-[22px] items-center justify-between gap-2">
                 <span
-                  class="min-w-0 truncate text-xs"
-                  :class="c.lastFromCustomer ? 'text-slate-200' : 'text-slate-400'"
+                  class="min-w-0 flex-1 truncate text-[13.5px]"
+                  :class="c.lastFromCustomer ? 'text-[#dbe4ec]' : 'text-(--dim)'"
                 >
-                  <span v-if="!c.lastFromCustomer" class="text-sky-400">Bạn: </span>{{ c.lastText }}
+                  <span v-if="!c.lastFromCustomer" class="text-(--hi)">Bạn: </span>{{ c.lastText }}
                 </span>
+                <CustomerChips v-if="fb.selectedPageId !== 'all'" :conv-id="convId(c)" />
                 <span
                   v-if="fb.flagsFor(c).spam"
-                  class="shrink-0 rounded-full bg-slate-700 px-1.5 py-0.5 text-[10px] font-bold text-slate-200"
+                  class="side-chip shrink-0 rounded-full bg-slate-700 px-2 py-0.5 text-[11px] leading-4 font-semibold text-slate-200"
                 >
                   Spam
                 </span>
                 <span
                   v-else-if="fb.needsReply(c)"
-                  class="flex shrink-0 items-center justify-center rounded-full text-[10px] font-bold text-white"
+                  class="count"
                   :class="[
-                    fb.waitingLabel(c) ? 'h-[18px] min-w-[18px] px-1.5' : 'h-2.5 w-2.5',
-                    fb.isMuted(c) || fb.flagsFor(c).archived ? 'bg-slate-600' : 'bg-red-500',
+                    fb.waitingLabel(c) ? '' : 'is-dot',
+                    fb.isMuted(c) || fb.flagsFor(c).archived ? 'is-mute' : '',
                   ]"
                   title="Số tin khách chờ trả lời"
                 >
                   {{ fb.waitingLabel(c) }}
                 </span>
               </span>
-              <span class="mt-1.5 flex items-center gap-1.5 text-[11px] text-slate-400 empty:hidden">
-                <template v-if="fb.selectedPageId === 'all'">
-                  <FacebookAvatar :src="facebookPagePicture(c.pageId)" :name="c.pageName" size="tiny" />
-                  <span class="truncate" :title="`Trang: ${plainName(c.pageName)}`">
-                    {{ plainName(c.pageName) }}
-                  </span>
-                </template>
-                <CustomerChips :conv-id="crmConvId('page', c.pageId, `${c.id}:${c.customerId}`)" />
+              <span
+                v-if="fb.selectedPageId === 'all'"
+                class="mt-0.5 flex items-center gap-1.5 text-xs text-(--dim)"
+              >
+                <FacebookAvatar :src="facebookPagePicture(c.pageId)" :name="c.pageName" size="tiny" />
+                <span class="truncate" :title="`Trang: ${plainName(c.pageName)}`">
+                  {{ plainName(c.pageName) }}
+                </span>
+                <CustomerChips :conv-id="convId(c)" />
               </span>
             </span>
           </button>
           <button
             v-if="fb.needsReply(c)"
             type="button"
-            class="flex h-9 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-emerald-300 transition hover:bg-slate-700 lg:absolute lg:top-2 lg:right-9 lg:h-6 lg:w-7 lg:bg-slate-800 lg:opacity-0 lg:group-has-[:focus-visible]:opacity-100 lg:group-hover:opacity-100"
+            class="absolute top-2 right-9 hidden h-6 w-7 cursor-pointer items-center justify-center rounded-lg bg-(--row-bg) text-(--hi) opacity-0 transition hover:brightness-125 lg:flex lg:group-has-[:focus-visible]:opacity-100 lg:group-hover:opacity-100"
             title="Đánh dấu đã xem, khách không biết"
             :aria-label="`Đánh dấu đã xem ${c.customerName}`"
             @click="fb.markRead(c)"
@@ -597,7 +582,7 @@ const errorRows = computed(() =>
           </button>
           <button
             type="button"
-            class="mr-1 flex h-9 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-700 hover:text-white lg:absolute lg:top-2 lg:right-1.5 lg:mr-0 lg:h-6 lg:w-7 lg:opacity-0 lg:group-has-[:focus-visible]:opacity-100 lg:group-hover:opacity-100"
+            class="absolute top-0.5 right-0.5 flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-(--dim) transition hover:text-white lg:top-2 lg:right-1.5 lg:h-6 lg:w-7 lg:bg-(--row-bg) lg:opacity-0 lg:group-has-[:focus-visible]:opacity-100 lg:group-hover:opacity-100"
             title="Tuỳ chọn (hoặc chuột phải)"
             :aria-label="`Tuỳ chọn cho ${c.customerName}`"
             @click="openFromDots($event, c)"

@@ -23,7 +23,7 @@ export interface GuideStep {
 }
 
 /** Bản gói điện thoại mới nhất lúc viết */
-export const GUIDE_PACKAGE = '65';
+export const GUIDE_PACKAGE = '66';
 
 const text = (t: string): GuideBlock => ({ kind: 'text', text: t });
 const title = (t: string): GuideBlock => ({ kind: 'title', text: t });
@@ -85,7 +85,7 @@ export const SETUP_STEPS: GuideStep[] = [
       ),
       title('Tạo chỉ mục cho Firestore'),
       text(
-        'Dự án mới phải làm một lần, thiếu thì Hộp thư Telegram báo lỗi. Thay MA_DU_AN bằng Project ID.'
+        'Dự án mới phải làm một lần, thiếu thì mục Tin nhắn Telegram báo lỗi. Thay MA_DU_AN bằng Project ID.'
       ),
       code(
         PC,
@@ -250,7 +250,7 @@ export const SETUP_STEPS: GuideStep[] = [
           [
             '**Telegram**',
             'Lấy api_id và api_hash ở [my.telegram.org](https://my.telegram.org/). Bấm Thêm tài khoản, điền số điện thoại, bấm Đăng nhập OTP. Xong bấm Đồng bộ nhóm.',
-            '[Tài khoản](/accounts)',
+            '[Nick Telegram](/accounts)',
           ],
           [
             '**Trang Facebook**',
@@ -298,7 +298,7 @@ export const SETUP_STEPS: GuideStep[] = [
         'Vào [Tự động trả lời](/auto-reply) để đặt lời chào khách mới và menu chọn nhanh. Phần này không tốn token.'
       ),
       text(
-        'Facebook, Zalo, Instagram, Threads và WhatsApp có trang riêng, chọn nền tảng ở đầu menu.'
+        'Facebook, Zalo, Instagram, Threads và WhatsApp có trang riêng, chọn nền tảng ở sáu ô đầu cột nick (điện thoại thì bấm nút Nick ở thanh dưới).'
       ),
     ],
   },
@@ -317,27 +317,27 @@ export const DAILY_STEPS: GuideStep[] = [
         rows: [
           [
             '**Trả lời khách**',
-            '[Hộp thư](/inbox)',
-            '[Hộp thư](/facebook), [Bình luận](/facebook/comments)',
+            '[Tin nhắn](/inbox)',
+            '[Tin nhắn](/facebook), [Bình luận](/facebook/comments)',
             '[Tin nhắn](/zalo/chat)',
           ],
           [
             '**Đăng bài**',
-            '[Soạn & Đăng bài](/composer)',
+            '[Đăng bài](/composer)',
             '[Đăng bài](/facebook/posts)',
-            '[Soạn & Đăng bài](/zalo/posts)',
+            '[Đăng bài](/zalo/posts)',
           ],
           [
             '**Đưa bài vào nhóm**',
-            '[Soạn & Đăng bài](/composer)',
+            '[Đăng bài](/composer)',
             '[Share vào nhóm](/facebook/groups)',
-            '[Soạn & Đăng bài](/zalo/posts)',
+            '[Đăng bài](/zalo/posts)',
           ],
           ['**Làm bài cũ nổi lên**', '', '[Up bài](/facebook/bump)', ''],
-          ['**Đăng story**', '[Đăng Story](/stories)', '[Story & Reel](/facebook/stories)', ''],
+          ['**Đăng story**', '[Story](/stories)', '[Story](/facebook/stories)', ''],
           [
             '**Chào khách mới**',
-            '[Chào khách DM](/outreach)',
+            '[Chào khách](/outreach)',
             '[Chào khách](/facebook/outreach)',
             '[Chào khách](/zalo/outreach)',
           ],

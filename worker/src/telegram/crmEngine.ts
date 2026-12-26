@@ -378,6 +378,7 @@ function pushReminder(rem: CrmReminderDoc): void {
     accountId: rem.accountId,
     accountNick: rem.accountNick,
     url: crmChatUrl(rem.convId),
+    look: { platform: 'app' },
   });
 }
 

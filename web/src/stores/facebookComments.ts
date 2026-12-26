@@ -335,7 +335,7 @@ export const useFacebookCommentsStore = defineStore('facebookComments', () => {
       if (privateTo) {
         await facebookApi.privateReply(post.pageId, privateTo.id, text);
         patchComment(privateTo.id, (c) => ({ ...c, canPrivateReply: false }));
-        toast.success('Đã nhắn riêng, xem tiếp trong Hộp thư');
+        toast.success('Đã nhắn riêng, xem tiếp trong mục Tin nhắn');
       } else {
         const [file] = photo ? await uploadMediaFiles([photo]) : [];
         const targetId = id === NEW_COMMENT ? post.id : id;

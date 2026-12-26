@@ -7,15 +7,16 @@ import {
   Loader2,
   Lock,
   MessageCircle,
-  PanelLeftOpen,
   RotateCcw,
-  Search,
   SquarePen,
   UserPlus,
+  UserRound,
 } from 'lucide-vue-next';
-import AccountPicture from '@/components/facebook/FacebookAvatar.vue';
 import ChatPane from '@/components/facebook/MessengerChat.vue';
 import ChatRow from '@/components/facebook/MessengerChatRow.vue';
+import ListChips from '@/components/inbox/ListChips.vue';
+import ListHead from '@/components/inbox/ListHead.vue';
+import TagStrip from '@/components/inbox/TagStrip.vue';
 import NickRail from '@/components/layout/NickRail.vue';
 import PaneResizer from '@/components/layout/PaneResizer.vue';
 import ZaloChatMenu from '@/components/zalo/ZaloChatMenu.vue';
@@ -24,12 +25,16 @@ import ZaloHiddenGate from '@/components/zalo/ZaloHiddenGate.vue';
 import { useConfirmStore } from '@/stores/confirm';
 import { LAYOUT_DEFAULTS, useLayoutStore } from '@/stores/layout';
 import { useToastStore } from '@/stores/toast';
-import { useZaloStore } from '@/stores/zalo';
 import { useZaloChatStore } from '@/stores/zaloChat';
-import { messengerPreview } from '@/utils/messengerApi';
+import { useChatNicks } from '@/utils/chatNicks';
+import { useCrmFilter } from '@/utils/crmFilter';
+import { crmConvId } from '@/utils/crmTarget';
+import { foldText, type ListChip } from '@/utils/listChips';
+import { messengerPreview, PHASE_LABEL } from '@/utils/messengerApi';
+import type { MoreItem } from '@/utils/moreMenu';
+import { phaseNickState } from '@/utils/nickState';
 import type { PersonalChatRow } from '@/utils/personalChat';
 
-const zalo = useZaloStore();
 const chat = useZaloChatStore();
 const layoutStore = useLayoutStore();
 const confirm = useConfirmStore();
@@ -50,15 +55,7 @@ const picking = ref(false);
 const markingAll = ref(false);
 const menu = ref<InstanceType<typeof ZaloChatMenu> | null>(null);
 
-const nicks = computed(() =>
-  chat.enabledIds.map((id) => ({
-    id,
-    name: chat.nickName(id),
-    avatarUrl: zalo.accounts.find((a) => a.id === id)?.avatarUrl || '',
-    unread: chat.unreadByAccount[id] || 0,
-    phase: chat.states[id].phase,
-  }))
-);
+const nicks = useChatNicks('zalo');
 const readyNicks = computed(() => nicks.value.filter((n) => n.phase === 'connected'));
 /** Nick chọn sẵn khi mở hộp thoại nhắn tin */
 const startNick = computed(
@@ -68,13 +65,6 @@ const startNick = computed(
 const connecting = computed(() =>
   nicks.value.some((n) => n.phase === 'starting' || n.phase === 'connecting')
 );
-
-const normalize = (s: string): string =>
-  s
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/đ/gi, 'd')
-    .toLowerCase();
 
 const ofNick = computed(() =>
   chat.rows.filter((r) => chat.selectedAccount === 'all' || r.account === chat.selectedAccount)
@@ -111,19 +101,57 @@ function lockIfIdle(): void {
 const unread = computed(() => inNick.value.filter((r) => r.unread > 0));
 /** Số trên tab Chưa đọc, không tính trò chuyện ẩn */
 const unreadTab = computed(() => ofNick.value.filter((r) => !r.hidden && r.unread > 0).length);
+const convId = (r: PersonalChatRow): string => crmConvId('zalo', r.account, r.id);
+const crmFilter = useCrmFilter(() => inNick.value.map(convId));
+const crmTag = crmFilter.tag;
 const visible = computed(() => {
-  const q = normalize(search.value.trim());
+  const q = foldText(search.value.trim());
   return inNick.value.filter((r) => {
     if (tab.value === 'unread' && r.unread === 0) return false;
     if (tab.value === 'dm' && !r.dm) return false;
     if (tab.value === 'group' && r.dm) return false;
-    return !q || normalize(`${r.name} ${messengerPreview(r.last)}`).includes(q);
+    if (!crmFilter.matches(convId(r))) return false;
+    return (
+      !q ||
+      foldText(`${r.name} ${messengerPreview(r.last)} ${crmFilter.text(convId(r))}`).includes(q)
+    );
   });
 });
 
 function openMenu(row: PersonalChatRow, x: number, y: number): void {
   menu.value?.open(row, x, y);
 }
+
+const picked = computed(() => nicks.value.find((n) => n.id === chat.selectedAccount));
+const headSub = computed(() => {
+  if (picked.value && phaseNickState(picked.value.phase).off)
+    return PHASE_LABEL[picked.value.phase];
+  const n = unreadTab.value;
+  return n ? `${n} cuộc chưa đọc` : 'Đã đọc hết';
+});
+const chips = computed<ListChip[]>(() => [
+  ...TABS.map((t) => ({
+    id: t.id,
+    label: t.label,
+    on: tab.value === t.id,
+    count: t.id === 'unread' ? unreadTab.value : 0,
+    icon: t.id === 'hidden' ? Lock : undefined,
+  })),
+  ...crmFilter.chips.value,
+]);
+function pickChip(id: string): void {
+  if (!crmFilter.pick(id)) tab.value = id as typeof tab.value;
+}
+const headMenu = computed<MoreItem[]>(() => [
+  {
+    label: 'Đã xem hết',
+    icon: CheckCheck,
+    disabled: markingAll.value || unread.value.length === 0,
+    run: markAllRead,
+  },
+  { label: 'Kết bạn bằng số điện thoại', icon: UserPlus, to: '/zalo/friends' },
+  { label: 'Quản lý nick Zalo', icon: UserRound, to: '/zalo' },
+]);
 
 async function markAllRead(): Promise<void> {
   const rows = unread.value;
@@ -213,7 +241,7 @@ const primaryBtn =
 
   <div v-else class="flex h-full w-full overflow-hidden">
     <NickRail
-      v-if="nicks.length > 1"
+      v-if="nicks.length"
       v-model="chat.selectedAccount"
       service="Zalo"
       :nicks="nicks"
@@ -224,136 +252,37 @@ const primaryBtn =
       class="min-h-0 w-full shrink-0 lg:flex"
       :class="chat.active ? 'hidden' : 'flex'"
     >
-      <section class="flex h-full min-h-0 w-full min-w-0 flex-col bg-slate-900/60">
-        <header class="shrink-0 space-y-2.5 border-b border-slate-800/80 p-3">
-          <div class="flex items-center gap-2">
-            <button
-              v-if="layoutStore.accountRailHidden && nicks.length > 1"
-              type="button"
-              class="hidden h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-slate-700/80 bg-slate-900 text-slate-300 transition hover:border-sky-500/40 hover:bg-sky-500/15 hover:text-sky-300 lg:inline-flex"
-              title="Mở lại cột nick"
-              aria-label="Mở lại cột nick"
-              @click="layoutStore.accountRailHidden = false"
-            >
-              <PanelLeftOpen class="h-3.5 w-3.5" />
-            </button>
-            <h1 class="min-w-0 flex-1 truncate text-sm font-bold text-white">Tin nhắn Zalo</h1>
-            <button
-              type="button"
-              :disabled="markingAll || unread.length === 0"
-              class="flex h-8 shrink-0 items-center gap-1 rounded-lg border border-slate-700/80 px-2 text-[11px] font-medium text-slate-300 transition hover:border-emerald-500/40 hover:bg-emerald-500/10 hover:text-emerald-300 disabled:pointer-events-none disabled:opacity-40"
-              @click="markAllRead"
-            >
-              <Loader2 v-if="markingAll" class="h-3.5 w-3.5 animate-spin" />
-              <CheckCheck v-else class="h-3.5 w-3.5" />
-              Đã xem hết
-            </button>
-            <RouterLink
-              to="/zalo/friends"
-              class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-700/80 text-slate-300 transition hover:border-sky-500/40 hover:bg-sky-500/10 hover:text-sky-300"
-              title="Kết bạn bằng số điện thoại"
-              aria-label="Kết bạn bằng số điện thoại"
-            >
-              <UserPlus class="h-4 w-4" />
-            </RouterLink>
+      <section
+        class="flex h-full min-h-0 w-full min-w-0 flex-col border-r border-black/30 bg-[#17212b]"
+      >
+        <ListHead
+          v-model:search="search"
+          :title="picked ? picked.name : 'Tin nhắn'"
+          :sub="headSub"
+          :menu="headMenu"
+          :rail="nicks.length > 0"
+        >
+          <template #actions>
             <button
               type="button"
               :disabled="readyNicks.length === 0"
-              class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-white transition hover:bg-blue-500 disabled:opacity-40"
+              class="icon-btn"
               title="Nhắn bạn bè hoặc nhóm khác"
               aria-label="Nhắn bạn bè hoặc nhóm khác"
               @click="picking = true"
             >
-              <SquarePen class="h-4 w-4" />
+              <SquarePen class="h-4.5 w-4.5" />
             </button>
-          </div>
+          </template>
+          <ListChips :chips="chips" @pick="pickChip" />
+          <TagStrip v-if="crmFilter.tagsOpen.value" v-model="crmTag" />
+        </ListHead>
 
-          <div
-            v-if="nicks.length > 1"
-            role="group"
-            aria-label="Chọn nick"
-            class="flex gap-1.5 overflow-x-auto pb-1 lg:max-h-[72px] lg:flex-wrap"
-            :class="layoutStore.accountRailHidden ? '' : 'lg:hidden'"
-          >
-            <button
-              type="button"
-              :aria-pressed="chat.selectedAccount === 'all'"
-              class="shrink-0 cursor-pointer rounded-full border px-3 py-1 text-xs font-semibold transition"
-              :class="
-                chat.selectedAccount === 'all'
-                  ? 'border-sky-500/60 bg-sky-500/15 text-sky-200'
-                  : 'border-slate-700 text-slate-300 hover:bg-slate-800'
-              "
-              @click="chat.selectedAccount = 'all'"
-            >
-              Mọi nick
-            </button>
-            <button
-              v-for="n in nicks"
-              :key="n.id"
-              type="button"
-              :aria-pressed="chat.selectedAccount === n.id"
-              :title="n.name"
-              class="flex max-w-44 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border py-1 pr-2.5 pl-1 text-xs font-semibold transition"
-              :class="
-                chat.selectedAccount === n.id
-                  ? 'border-sky-500/60 bg-sky-500/15 text-sky-200'
-                  : 'border-slate-700 text-slate-300 hover:bg-slate-800'
-              "
-              @click="chat.selectedAccount = n.id"
-            >
-              <AccountPicture :src="n.avatarUrl" :name="n.name" size="badge" />
-              <span class="truncate">{{ n.name }}</span>
-              <span
-                v-if="n.unread"
-                class="rounded-full bg-red-500 px-1.5 text-[10px] leading-4 font-bold text-white"
-                >{{ n.unread > 99 ? '99+' : n.unread }}</span
-              >
-            </button>
-          </div>
-
-          <label
-            class="flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 focus-within:border-blue-500"
-          >
-            <Search class="h-4 w-4 shrink-0 text-slate-500" />
-            <input
-              v-model="search"
-              type="search"
-              placeholder="Tìm tên, nội dung..."
-              class="w-full min-w-0 bg-transparent text-base text-slate-100 outline-none placeholder:text-slate-500 lg:text-[13px]"
-            />
-          </label>
-
-          <div class="flex gap-1 rounded-xl bg-slate-950/80 p-1 text-[11px] font-semibold">
-            <button
-              v-for="t in TABS"
-              :key="t.id"
-              type="button"
-              :aria-pressed="tab === t.id"
-              class="flex min-w-0 flex-auto items-center justify-center gap-1 rounded-lg px-1 py-1.5 whitespace-nowrap transition"
-              :class="
-                tab === t.id
-                  ? 'bg-slate-800 text-white shadow'
-                  : 'text-slate-400 hover:text-slate-200'
-              "
-              @click="tab = t.id"
-            >
-              <Lock v-if="t.id === 'hidden'" class="h-3 w-3 shrink-0" />
-              {{ t.label }}
-              <span
-                v-if="t.id === 'unread' && unreadTab"
-                class="rounded-full bg-red-500 px-1.5 text-[10px] text-white"
-                >{{ unreadTab > 99 ? '99+' : unreadTab }}</span
-              >
-            </button>
-          </div>
-        </header>
-
-        <div class="min-h-0 flex-1 overflow-y-auto">
+        <div class="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
           <div
             v-for="t in chat.troubles"
             :key="t.id"
-            class="m-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-100"
+            class="mb-2 rounded-xl bg-amber-500/12 p-3 text-xs text-amber-100"
           >
             <p class="flex items-start gap-2">
               <AlertTriangle class="mt-0.5 h-3.5 w-3.5 shrink-0" />
@@ -426,7 +355,7 @@ const primaryBtn =
       :min="240"
       :max="560"
       :default-width="LAYOUT_DEFAULTS.inboxListWidth"
-      tooltip="Kéo đổi rộng danh sách hội thoại · Nhấn đúp để mặc định"
+      tooltip="Kéo đổi rộng danh sách tin nhắn · Nhấn đúp để mặc định"
     />
     <div class="chat-pane min-h-0 min-w-0 flex-1 lg:flex" :class="chat.active ? 'flex' : 'hidden'">
       <ChatPane

@@ -34,6 +34,7 @@ const messenger = platform.store;
 /** Sắp bấm vào thì tải sẵn tin */
 const hover = useHoverIntent<PersonalChatRow>((row) => void messenger.warm(row));
 const hasMenu = props.platform === 'zalo';
+const convId = computed(() => crmConvId(props.platform, props.row.account, props.row.id));
 const nick = computed(() => plainName(props.row.accountName));
 /** Tin cuối là của mình trong chat riêng thì mới có dấu đã gửi, đã xem */
 const sent = computed(() => props.row.dm && props.row.last.mine && props.row.last.kind !== 'notice');
@@ -81,9 +82,10 @@ onBeforeUnmount(cancelPress);
 
 <template>
   <div
-    class="group relative flex items-center border-b border-slate-800/60 transition"
+    :data-chat="props.platform"
+    class="side-row group relative flex items-center"
     :class="[
-      messenger.activeKey === `${row.account}|${row.id}` ? 'bg-sky-500/12' : 'hover:bg-slate-800/40',
+      messenger.activeKey === `${row.account}|${row.id}` ? 'is-on' : '',
       hasMenu ? 'select-none [-webkit-touch-callout:none]' : '',
     ]"
     @contextmenu="onContextMenu"
@@ -96,7 +98,7 @@ onBeforeUnmount(cancelPress);
   >
     <button
       type="button"
-      class="flex min-w-0 flex-1 cursor-pointer items-start gap-3 px-3.5 py-3 text-left"
+      class="flex min-w-0 flex-1 cursor-pointer items-center gap-3 px-2.5 py-[9px] text-left"
       @click="messenger.select({ account: row.account, chat: row.id })"
     >
       <span class="relative shrink-0">
@@ -104,63 +106,64 @@ onBeforeUnmount(cancelPress);
           :src="platform.mediaUrl(row.account, row.avatar)"
           :faces="platform.faces(row)"
           :name="row.name"
+          size="lg"
         />
         <ActiveBadge :online="online" :at="messenger.lastActive(row)" />
       </span>
       <span class="min-w-0 flex-1">
         <span class="flex items-center justify-between gap-1.5">
           <span class="flex min-w-0 items-center gap-1">
-            <Users v-if="!row.dm" class="h-3 w-3 shrink-0 text-slate-400" aria-label="Nhóm" />
-            <span class="truncate text-[13px] font-semibold text-white">{{ row.name }}</span>
+            <Users v-if="!row.dm" class="h-3.5 w-3.5 shrink-0 text-(--dim)" aria-label="Nhóm" />
+            <span class="truncate text-[14.5px] font-semibold">{{ row.name }}</span>
             <BellOff
               v-if="row.muted"
-              class="h-3 w-3 shrink-0 text-slate-400"
+              class="h-3 w-3 shrink-0 text-(--dim)"
               :aria-label="`Đang tắt thông báo trên ${platform.service}`"
             />
-            <Pin v-if="row.pinned" class="h-3 w-3 shrink-0 text-sky-400" aria-label="Đã ghim" />
+            <Pin v-if="row.pinned" class="h-3 w-3 shrink-0 text-(--hi)" aria-label="Đã ghim" />
             <Ban v-if="row.blocked" class="h-3 w-3 shrink-0 text-rose-400" aria-label="Đã chặn" />
           </span>
           <span
-            class="flex shrink-0 items-center gap-1 text-[10px] text-slate-400"
+            class="flex shrink-0 items-center gap-1 text-xs text-(--dim)"
             :class="row.unread ? 'transition lg:group-has-[:focus-visible]:opacity-0 lg:group-hover:opacity-0' : ''"
           >
             <ReadTicks v-if="sent" :seen="row.otherReadTs >= row.last.ts" />
             <span :title="formatDateTimeVN(row.last.ts)">{{ timeAgo(row.last.ts) }}</span>
           </span>
         </span>
-        <span class="mt-1 flex items-center justify-between gap-2">
-          <span v-if="typing" class="min-w-0 truncate text-xs text-emerald-400">Đang nhập...</span>
+        <span class="mt-0.5 flex min-h-[22px] items-center justify-between gap-2">
+          <span v-if="typing" class="min-w-0 truncate text-[13.5px] text-emerald-400">Đang nhập...</span>
           <span
             v-else
-            class="min-w-0 truncate text-xs"
-            :class="row.unread ? 'font-semibold text-slate-100' : 'text-slate-400'"
+            class="min-w-0 flex-1 truncate text-[13.5px]"
+            :class="row.unread ? 'text-[#dbe4ec]' : 'text-(--dim)'"
           >
-            <span v-if="row.last.mine" class="text-sky-400">Bạn: </span
+            <span v-if="row.last.mine" class="text-(--hi)">Bạn: </span
             ><span v-else-if="!row.dm && row.last.senderName">{{ row.last.senderName }}: </span
             >{{ messengerPreview(row.last) }}
           </span>
+          <!-- Đang xem một nick thì khỏi cần dòng tên nick, bước của khách lên đây -->
+          <CustomerChips v-if="hideNick" :conv-id="convId" />
           <span
             v-if="row.unread"
-            class="flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full px-1.5 text-[10px] font-bold text-white"
-            :class="row.muted ? 'bg-slate-600' : 'bg-red-500'"
+            class="count"
+            :class="row.muted ? 'is-mute' : ''"
             title="Số tin chưa đọc"
           >
             {{ row.unread > 99 ? '99+' : row.unread }}
           </span>
         </span>
-        <span class="mt-1.5 flex items-center gap-1.5 text-[11px] text-slate-400 empty:hidden">
-          <template v-if="!hideNick">
-            <FacebookAvatar :src="platform.nickAvatar(row.account)" :name="nick" size="tiny" />
-            <span class="truncate" :title="`Nick: ${nick}`">{{ nick }}</span>
-          </template>
-          <CustomerChips :conv-id="crmConvId(props.platform, row.account, row.id)" />
+        <span v-if="!hideNick" class="mt-0.5 flex items-center gap-1.5 text-xs text-(--dim)">
+          <FacebookAvatar :src="platform.nickAvatar(row.account)" :name="nick" size="tiny" />
+          <span class="truncate" :title="`Nick: ${nick}`">{{ nick }}</span>
+          <CustomerChips :conv-id="convId" />
         </span>
       </span>
     </button>
     <button
       v-if="row.unread"
       type="button"
-      class="mr-1 flex h-9 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-emerald-300 transition hover:bg-slate-700 lg:absolute lg:top-2 lg:right-1.5 lg:mr-0 lg:h-6 lg:w-7 lg:bg-slate-800 lg:opacity-0 lg:group-has-[:focus-visible]:opacity-100 lg:group-hover:opacity-100"
+      class="mr-1 flex h-9 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-(--hi) transition hover:brightness-125 lg:absolute lg:top-2 lg:right-2 lg:mr-0 lg:h-6 lg:w-7 lg:bg-(--row-bg) lg:opacity-0 lg:group-has-[:focus-visible]:opacity-100 lg:group-hover:opacity-100"
       title="Đánh dấu đã xem, người nhắn không biết"
       :aria-label="`Đánh dấu đã xem ${row.name}`"
       @click="messenger.clearUnread(row)"

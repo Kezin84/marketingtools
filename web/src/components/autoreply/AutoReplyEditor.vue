@@ -1261,7 +1261,7 @@ onBeforeRouteLeave(async () => {
                   Danh sách ngoại lệ — không bao giờ tự rep (cách nhau bằng dấu phẩy)
                 </label>
                 <p class="mb-2 text-[11px] text-slate-400">
-                  {{ isPlain ? `Nhập tên người thân, đối tác, đúng như tên hiện trong ${isFacebook ? 'Hộp thư' : 'Tin nhắn'}.` : 'Nhập @username hoặc User ID của sếp, người thân, đối tác thân thiết để tránh máy tự động chào.' }}
+                  {{ isPlain ? 'Nhập tên người thân, đối tác, đúng như tên hiện trong mục Tin nhắn.' : 'Nhập @username hoặc User ID của sếp, người thân, đối tác thân thiết để tránh máy tự động chào.' }}
                 </p>
                 <input
                   v-model="excludedTargetsInput"

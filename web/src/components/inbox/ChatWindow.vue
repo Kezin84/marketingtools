@@ -2347,7 +2347,7 @@ async function toggleArchive() {
       { chatId: c.chatId, archived: next },
       c.accountId
     );
-    toast.success(next ? 'Đã đưa vào Archive trên Telegram.' : 'Đã đưa ra ngoài Hộp thư chính.');
+    toast.success(next ? 'Đã đưa vào Archive trên Telegram.' : 'Đã đưa ra ngoài danh sách chính.');
   } catch (err) {
     inboxStore.patchLocalConversation(c.id, { archived: Boolean(c.archived), folderId: c.archived ? 1 : 0 });
     toast.error((err as Error).message);
@@ -2610,18 +2610,18 @@ async function deleteOrLeaveActiveChat() {
 </script>
 
 <template>
-  <div class="flex h-full w-full min-w-0 flex-1 flex-col overflow-hidden bg-slate-950">
+  <div class="flex h-full w-full min-w-0 flex-1 flex-col overflow-hidden bg-[#0e1621]">
     <!-- Empty State -->
     <div
       v-if="!conv"
       class="flex flex-1 flex-col items-center justify-center p-8 text-center text-slate-500"
     >
-      <div class="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-slate-900 ring-1 ring-slate-800">
-        <Send class="h-7 w-7 text-sky-400" />
+      <div class="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-[#17212b]">
+        <Send class="h-7 w-7 text-(--chat-tick)" />
       </div>
-      <h3 class="text-base font-semibold text-slate-200">Chọn một hội thoại để xem & trả lời</h3>
-      <p class="mt-1.5 max-w-sm text-xs leading-relaxed">
-        Toàn bộ chat bên ngoài, thư mục <b>Archived Chats</b>, ảnh đại diện & ảnh nhóm thật của cả 11 nick Telegram đều đồng bộ trực tiếp tại đây.
+      <h3 class="text-base font-semibold text-slate-200">Chọn một cuộc trò chuyện để đọc và trả lời</h3>
+      <p class="mt-1.5 max-w-sm text-[13px] leading-relaxed text-[#93a3b4]">
+        Tin của mọi nick Telegram, cả trong Archive, đều nằm ở danh sách bên trái.
       </p>
       <div
         v-if="!layoutStore.inboxListOpen || layoutStore.accountRailHidden"
@@ -2634,7 +2634,7 @@ async function deleteOrLeaveActiveChat() {
           @click="layoutStore.accountRailHidden = false"
         >
           <Users class="h-4 w-4 text-sky-400" />
-          <span>Mở cột tài khoản</span>
+          <span>Mở cột nick</span>
         </button>
         <button
           v-if="!layoutStore.inboxListOpen"
@@ -2643,7 +2643,7 @@ async function deleteOrLeaveActiveChat() {
           @click="layoutStore.inboxListOpen = true"
         >
           <PanelLeftOpen class="h-4 w-4" />
-          <span>Mở danh sách hội thoại</span>
+          <span>Mở danh sách tin nhắn</span>
         </button>
       </div>
     </div>
@@ -2702,7 +2702,7 @@ async function deleteOrLeaveActiveChat() {
               v-if="layoutStore.accountRailHidden"
               type="button"
               class="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-700/80 bg-slate-900 text-slate-300 transition hover:border-sky-500/40 hover:bg-sky-500/15 hover:text-sky-300"
-              title="Mở lại cột tài khoản"
+              title="Mở lại cột nick"
               @click="layoutStore.accountRailHidden = false"
             >
               <Users class="h-4 w-4" />
@@ -2710,7 +2710,7 @@ async function deleteOrLeaveActiveChat() {
             <button
               type="button"
               class="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-700/80 bg-slate-900 text-slate-300 transition hover:border-sky-500/40 hover:bg-sky-500/15 hover:text-sky-300"
-              title="Mở lại danh sách hội thoại"
+              title="Mở lại danh sách tin nhắn"
               @click="layoutStore.inboxListOpen = true"
             >
               <PanelLeftOpen class="h-4 w-4" />
@@ -2733,7 +2733,7 @@ async function deleteOrLeaveActiveChat() {
           <button
             type="button"
             class="flex min-w-0 flex-1 items-center gap-2 text-left transition hover:opacity-90 lg:gap-3"
-            title="Xem hồ sơ / thông tin hội thoại"
+            title="Xem hồ sơ / thông tin cuộc trò chuyện"
             @click="openEntityProfile(conv.chatId)"
           >
             <TelegramAvatar

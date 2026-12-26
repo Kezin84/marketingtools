@@ -222,7 +222,7 @@ const number =
     <div class="mx-auto max-w-7xl space-y-5">
       <header>
         <h1 class="flex items-center gap-2.5 text-lg font-bold text-white">
-          <PlatformIcon name="zalo" class="h-6 w-6 shrink-0" /> Soạn & Đăng bài Zalo
+          <PlatformIcon name="zalo" class="h-6 w-6 shrink-0" /> Đăng bài Zalo
         </h1>
         <p class="mt-1 text-slate-400">Gửi một bài vào nhiều nhóm, gửi ngay, hẹn giờ hoặc lặp lại.</p>
       </header>

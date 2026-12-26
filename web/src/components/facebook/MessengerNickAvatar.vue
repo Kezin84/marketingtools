@@ -6,7 +6,7 @@ import { useFacebookPersonalStore } from '@/stores/facebookPersonal';
 import { useMessengerStore } from '@/stores/messenger';
 import { facebookPersonalAvatarUrl } from '@/utils/facebookApi';
 
-const props = defineProps<{ id: string; size?: 'badge' | 'sm' | 'md' }>();
+const props = defineProps<{ id: string; size?: 'badge' | 'sm' | 'md' | 'rail' }>();
 
 const personal = useFacebookPersonalStore();
 const messenger = useMessengerStore();

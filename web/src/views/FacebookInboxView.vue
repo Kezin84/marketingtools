@@ -9,6 +9,7 @@ import FacebookPageRail from '@/components/facebook/FacebookPageRail.vue';
 import MessengerAccounts from '@/components/facebook/MessengerAccounts.vue';
 import MessengerChat from '@/components/facebook/MessengerChat.vue';
 import PaneResizer from '@/components/layout/PaneResizer.vue';
+import RailResizer from '@/components/layout/RailResizer.vue';
 import { useFacebookStore } from '@/stores/facebook';
 import { LAYOUT_DEFAULTS, useLayoutStore } from '@/stores/layout';
 import { useMessengerStore } from '@/stores/messenger';
@@ -38,6 +39,17 @@ const railNicks = computed<RailNick[]>(() =>
     };
   })
 );
+
+const railMenu = [
+  {
+    label: 'Bật hoặc tắt nick cá nhân',
+    icon: UserCog,
+    title: 'Bật, tắt nick cá nhân và nhập mã PIN',
+    run: () => {
+      managing.value = true;
+    },
+  },
+];
 
 const chatOpen = computed(() => Boolean(fb.activeId || messenger.active));
 
@@ -116,7 +128,7 @@ onBeforeUnmount(() => {
       </button>
     </template>
     <div class="flex h-full w-full overflow-hidden">
-      <!-- Cột Trang, dùng chung độ rộng với cột tài khoản bên Telegram -->
+      <!-- Cột Trang, dùng chung độ rộng với cột nick bên Telegram -->
       <FacebookPageRail
         v-if="!layoutStore.accountRailHidden"
         class="hidden lg:flex"
@@ -127,35 +139,10 @@ onBeforeUnmount(() => {
         count-title="Cuộc trò chuyện chưa trả lời hoặc chưa đọc"
         :errors="fb.pageErrors"
         :nicks="railNicks"
+        :menu="railMenu"
         @select="scope = $event"
-      >
-        <template #default="{ compact }">
-          <button
-            type="button"
-            class="flex w-full items-center gap-2 rounded-xl py-2 text-xs font-semibold text-violet-300 transition hover:bg-slate-800/50"
-            :class="compact ? 'justify-center px-1.5' : 'px-3'"
-            title="Bật, tắt nick cá nhân và nhập mã PIN"
-            @click="managing = true"
-          >
-            <UserCog class="h-4 w-4 shrink-0" />
-            <span v-if="!compact">Bật hoặc tắt nick cá nhân</span>
-          </button>
-        </template>
-      </FacebookPageRail>
-      <PaneResizer
-        v-if="!layoutStore.accountRailHidden"
-        v-model="layoutStore.accountRailWidth"
-        :min="172"
-        :max="340"
-        :default-width="LAYOUT_DEFAULTS.accountRailWidth"
-        :collapsed="layoutStore.accountRailCompact"
-        :collapsed-width="72"
-        :collapse-threshold="125"
-        :expand-threshold="140"
-        tooltip="Kéo đổi rộng cột này · Kéo sát trái để thu gọn · Nhấn đúp để mặc định"
-        @collapse="layoutStore.accountRailCompact = true"
-        @expand="layoutStore.accountRailCompact = false"
       />
+      <RailResizer v-if="!layoutStore.accountRailHidden" />
       <div
         :style="layoutStore.isDesktop ? { width: `${layoutStore.inboxListWidth}px` } : undefined"
         class="min-h-0 w-full shrink-0 lg:flex"
@@ -168,7 +155,7 @@ onBeforeUnmount(() => {
         :min="240"
         :max="560"
         :default-width="LAYOUT_DEFAULTS.inboxListWidth"
-        tooltip="Kéo đổi rộng danh sách hội thoại · Nhấn đúp để mặc định"
+        tooltip="Kéo đổi rộng danh sách tin nhắn · Nhấn đúp để mặc định"
       />
       <div class="chat-pane min-h-0 min-w-0 flex-1 lg:flex" :class="chatOpen ? 'flex' : 'hidden'">
         <MessengerChat

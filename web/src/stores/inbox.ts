@@ -814,6 +814,7 @@ export const useInboxStore = defineStore('inbox', () => {
           body: formatted.body,
           tag: extFmt.groupByChat ? c.id : `${c.id}_${Date.now()}`,
           conversationId: c.id,
+          platform: 'telegram',
           onClickFallback: () => selectConversation(c.id),
         });
       }
@@ -927,6 +928,7 @@ export const useInboxStore = defineStore('inbox', () => {
       title: extPreview.title,
       body: extPreview.body,
       tag: 'telehub-test-notif',
+      platform: 'telegram',
     });
     if (!ok) {
       return 'Đã hiện popup nổi trong app! (Không thể đẩy thêm thông báo hệ điều hành trên trình duyệt này.)';
@@ -1124,6 +1126,7 @@ export const useInboxStore = defineStore('inbox', () => {
 
   return {
     conversations,
+    unreadConversations,
     conversationsByAccount,
     activeConversationId,
     activeConversation,

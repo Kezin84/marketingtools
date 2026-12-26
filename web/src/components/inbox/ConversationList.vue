@@ -18,6 +18,8 @@ import {
   Eye,
   EyeOff,
   Info,
+  SquarePen,
+  Layers,
   Loader2,
   LogOut,
   Mail,
@@ -27,20 +29,21 @@ import {
   PanelLeftClose,
   Pin,
   PinOff,
-  Plus,
-  Search,
   Tag,
   Trash2,
   User,
   UserPlus,
-  Users,
   X,
 } from 'lucide-vue-next';
 import ActiveBadge from '@/components/common/ActiveBadge.vue';
 import AccountSelectDropdown from '@/components/common/AccountSelectDropdown.vue';
+import CustomerChips from '@/components/crm/CustomerChips.vue';
 import ChatTypeIcon from '@/components/common/ChatTypeIcon.vue';
 import ReadTicks from '@/components/common/ReadTicks.vue';
 import TelegramAvatar from '@/components/common/TelegramAvatar.vue';
+import ListChips from '@/components/inbox/ListChips.vue';
+import ListHead from '@/components/inbox/ListHead.vue';
+import TagStrip from '@/components/inbox/TagStrip.vue';
 import TagBroadcastModal from '@/components/inbox/TagBroadcastModal.vue';
 import TelegramProfileModal from '@/components/inbox/TelegramProfileModal.vue';
 import { fetchBatchOutboxReadStatus } from '@/config/firebase';
@@ -56,6 +59,9 @@ import { crmPlatformOf } from '@/utils/crmTarget';
 import { dispatchWorkerCommand } from '@/utils/commands';
 import { parseSingleTargetInput } from '@/utils/targetParser';
 import { timeAgo } from '@/utils/clock';
+import type { ListChip } from '@/utils/listChips';
+import type { MoreItem } from '@/utils/moreMenu';
+import { telegramNickState } from '@/utils/nickState';
 import { plainName } from '@/utils/plainName';
 import { formatDateTimeVN } from '@/utils/time';
 
@@ -82,6 +88,17 @@ const folderView = ref<'main' | 'archived' | 'all'>('main');
 const activeTab = ref<'all' | 'unread' | 'dm' | 'mention_reply' | 'group'>('all');
 const activeTagFilter = ref<string>('all'); // 'all' | '__reminders__' | tagId
 const showTagFilterBar = ref(false);
+/** Mã nhãn đang lọc, rỗng = không lọc theo nhãn */
+const tagFilter = computed({
+  get: () =>
+    activeTagFilter.value === 'all' || activeTagFilter.value === '__reminders__'
+      ? ''
+      : activeTagFilter.value,
+  set: (id: string) => {
+    activeTagFilter.value = id || 'all';
+  },
+});
+const reminderOn = computed(() => activeTagFilter.value === '__reminders__');
 const showBroadcastModal = ref(false);
 
 const scopedDueReminders = computed<CrmReminderDoc[]>(() =>
@@ -131,9 +148,99 @@ function toggleReminderFilter() {
   }
 }
 
-function toggleTagFilterPill(tagId: string) {
-  activeTagFilter.value = activeTagFilter.value === tagId ? 'all' : tagId;
+const TABS = [
+  { id: 'all', label: 'Tất cả' },
+  { id: 'unread', label: 'Chưa đọc' },
+  { id: 'dm', label: 'Riêng' },
+  { id: 'group', label: 'Nhóm' },
+  { id: 'mention_reply', label: 'Reply/Tag', title: 'Tin trả lời hoặc nhắc tới mình trong nhóm' },
+] as const;
+const unreadHere = computed(() =>
+  props.selectedAccountId === 'all'
+    ? inboxStore.totalUnread
+    : inboxStore.unreadByAccount[props.selectedAccountId] || 0
+);
+const chips = computed<ListChip[]>(() => [
+  ...TABS.map((t) => ({ ...t, on: activeTab.value === t.id })),
+  {
+    id: 'tag',
+    label: 'Nhãn',
+    icon: Tag,
+    on: showTagFilterBar.value || Boolean(tagFilter.value),
+    title: 'Lọc theo bước và nhãn của khách',
+  },
+  {
+    id: 'due',
+    label: 'Có hẹn',
+    icon: AlarmClock,
+    on: reminderOn.value,
+    count: scopedActiveRemindersCount.value,
+    title: 'Khách đang có hẹn nhắc',
+  },
+]);
+function pickChip(id: string) {
+  if (id === 'due') toggleReminderFilter();
+  else if (id === 'tag') {
+    // Đang lọc mà bấm lại thì bỏ lọc và đóng
+    showTagFilterBar.value = !(showTagFilterBar.value || tagFilter.value);
+    if (!showTagFilterBar.value) tagFilter.value = '';
+  } else activeTab.value = id as typeof activeTab.value;
 }
+
+const head = computed(() => {
+  const n = unreadHere.value;
+  const sub = n ? `${n} tin chưa đọc` : 'Đã đọc hết';
+  if (folderView.value === 'archived') {
+    return { title: 'Archive', sub: `${archivedSummary.value.count} cuộc trò chuyện` };
+  }
+  const acc = activeAccountMeta.value;
+  return acc ? { title: acc.nick, sub: telegramNickState(acc).sub } : { title: 'Tin nhắn', sub };
+});
+const headMenu = computed<MoreItem[]>(() => [
+  {
+    label: 'Đã xem hết',
+    icon: CheckCheck,
+    title: 'Đánh dấu đã xem mọi tin chưa đọc trong mục này',
+    disabled: markingAllRead.value,
+    run: markAllVisibleRead,
+  },
+  {
+    label: 'Gửi tin khách cũ',
+    icon: Megaphone,
+    title: 'Gửi tin cho khách cũ theo nhãn',
+    run: () => {
+      showBroadcastModal.value = true;
+    },
+  },
+  {
+    label: 'Mục Archive',
+    icon: Archive,
+    on: folderView.value === 'archived',
+    run: () => {
+      folderView.value = folderView.value === 'archived' ? 'main' : 'archived';
+    },
+  },
+  {
+    label: 'Hiện chung cả Archive',
+    icon: Layers,
+    on: folderView.value === 'all',
+    run: () => {
+      folderView.value = folderView.value === 'all' ? 'main' : 'all';
+    },
+  },
+  ...(layoutStore.isDesktop
+    ? [
+        {
+          label: 'Ẩn danh sách tin nhắn',
+          icon: PanelLeftClose,
+          title: 'Mở rộng khung chat',
+          run: () => {
+            layoutStore.inboxListOpen = false;
+          },
+        },
+      ]
+    : []),
+]);
 
 // On-demand open any dialog from synced dialogs (or direct @username / t.me link)
 const showOpenDialogModal = ref(false);
@@ -411,7 +518,7 @@ async function handleConvMenuAction(
       toast.success(
         nextArchived
           ? `Đã đưa "${conv.chatTitle}" vào Archive.`
-          : `Đã đưa "${conv.chatTitle}" ra ngoài Hộp thư chính.`
+          : `Đã đưa "${conv.chatTitle}" ra khỏi Archive.`
       );
     } catch (err) {
       inboxStore.patchLocalConversation(conv.id, {
@@ -855,8 +962,6 @@ const hasFooter = (conv: ConversationDoc): boolean =>
   props.selectedAccountId === 'all' ||
   Boolean(conv.archived && folderView.value !== 'archived') ||
   conv.category === 'mention_reply' ||
-  crmStore.getCustomerTags(conv.id).length > 0 ||
-  crmStore.getConvReminders(conv.id).length > 0 ||
   groupReaders(conv).length > 0;
 
 const pickerDialogs = computed(() => {
@@ -919,7 +1024,7 @@ function toggleStealthRead() {
 }
 
 async function markAllVisibleRead() {
-  const accName = activeAccountMeta.value ? activeAccountMeta.value.nick : 'tất cả 11 nick';
+  const accName = activeAccountMeta.value ? activeAccountMeta.value.nick : 'tất cả nick';
   const folderName =
     folderView.value === 'main'
       ? 'mục Bên ngoài'
@@ -947,7 +1052,7 @@ async function markAllVisibleRead() {
       },
       props.selectedAccountId === 'all' ? undefined : props.selectedAccountId
     );
-    toast.success(`Đã đánh dấu đã xem ${res.cleared ?? 0} hội thoại!`);
+    toast.success(`Đã đánh dấu đã xem ${res.cleared ?? 0} cuộc trò chuyện!`);
   } catch (err) {
     toast.error((err as Error).message);
   } finally {
@@ -999,7 +1104,7 @@ async function openDirectTargetInInbox() {
       inboxStore.selectConversation(res.conversationId);
     }
     showOpenDialogModal.value = false;
-    toast.success(`Đã mở hội thoại với ${directTargetMatch.value.normalizedTarget}.`);
+    toast.success(`Đã mở cuộc trò chuyện với ${directTargetMatch.value.normalizedTarget}.`);
   } catch (err) {
     toast.error((err as Error).message);
   } finally {
@@ -1009,101 +1114,29 @@ async function openDirectTargetInInbox() {
 </script>
 
 <template>
-  <div class="flex h-full w-full min-w-0 shrink-0 flex-col overflow-hidden bg-slate-900/70 lg:border-r lg:border-slate-800">
-    <!-- Top Header + Search -->
-    <div class="space-y-2.5 border-b border-slate-800 bg-slate-900 px-3.5 py-3">
-      <div class="flex items-center justify-between gap-1.5">
-        <div class="flex min-w-0 items-center gap-1.5">
-          <button
-            v-if="layoutStore.accountRailHidden"
-            type="button"
-            class="hidden h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-slate-700/80 bg-slate-900 text-slate-300 transition hover:border-sky-500/40 hover:bg-sky-500/15 hover:text-sky-300 lg:inline-flex"
-            title="Mở lại cột tài khoản"
-            @click="layoutStore.accountRailHidden = false"
-          >
-            <Users class="h-3.5 w-3.5" />
-          </button>
-          <button
-            v-if="folderView === 'archived'"
-            type="button"
-            class="rounded-lg p-1 text-slate-300 hover:bg-slate-800 hover:text-white"
-            title="Quay lại Hộp thư chính"
-            @click="folderView = 'main'"
-          >
-            <ArrowLeft class="h-4 w-4" />
-          </button>
-          <h2 class="truncate text-sm font-bold text-white">
-            {{
-              folderView === 'archived'
-                ? 'Archived Chats'
-                : activeAccountMeta
-                  ? activeAccountMeta.nick
-                  : 'Tất cả 11 nick'
-            }}
-          </h2>
-        </div>
-
-        <div class="flex shrink-0 items-center gap-1">
-          <button
-            type="button"
-            class="flex h-7 w-7 items-center justify-center rounded-lg border border-purple-500/35 bg-purple-500/12 text-purple-300 transition hover:bg-purple-500/25 hover:text-purple-200"
-            title="Remarketing / Gửi tin khách cũ theo Nhãn CRM"
-            @click="showBroadcastModal = true"
-          >
-            <Megaphone class="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            :disabled="markingAllRead"
-            class="flex items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-900 px-2 py-1 text-[11px] font-medium text-slate-300 transition hover:border-emerald-500/40 hover:bg-emerald-500/10 hover:text-emerald-300 disabled:opacity-50"
-            title="Đánh dấu đã xem tất cả tin nhắn chưa đọc trong mục này"
-            @click="markAllVisibleRead"
-          >
-            <Loader2 v-if="markingAllRead" class="h-3.5 w-3.5 animate-spin text-sky-400" />
-            <CheckCheck v-else class="h-3.5 w-3.5" />
-            <span class="hidden sm:inline">Đã xem hết</span>
-          </button>
-          <button
-            type="button"
-            class="flex items-center gap-1 rounded-lg bg-sky-500/15 px-2 py-1 text-[11px] font-medium text-sky-300 ring-1 ring-sky-500/30 hover:bg-sky-500/25"
-            title="Tìm mở nhóm/chat từ danh sách đã đồng bộ"
-            @click="openDialogPicker"
-          >
-            <Plus class="h-3.5 w-3.5" />
-            <span>Tìm chat</span>
-          </button>
-          <button
-            type="button"
-            class="hidden h-7 w-7 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-800 hover:text-white lg:inline-flex"
-            title="Đóng cột danh sách hội thoại để mở rộng khung chat"
-            @click="layoutStore.inboxListOpen = false"
-          >
-            <PanelLeftClose class="h-4 w-4" />
-          </button>
-        </div>
-      </div>
-
-      <div class="flex gap-1.5">
-        <div class="relative min-w-0 flex-1">
-          <Search class="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
-          <input
-            v-model="search"
-            type="text"
-            placeholder="Tìm khách hàng, nhóm (cả Main & Archive)..."
-            class="w-full rounded-xl border border-slate-800 bg-slate-950/90 py-2 pr-3 pl-8 text-xs text-slate-100 placeholder-slate-500 outline-none focus:border-sky-500"
-          />
-        </div>
+  <div
+    class="flex h-full w-full min-w-0 shrink-0 flex-col overflow-hidden border-r border-black/30 bg-[#17212b]"
+  >
+    <ListHead v-model:search="search" :title="head.title" :sub="head.sub" :menu="headMenu" rail>
+      <template v-if="folderView === 'archived'" #lead>
+        <button
+          type="button"
+          class="icon-btn mr-1 -ml-2.5"
+          title="Quay lại danh sách"
+          aria-label="Quay lại danh sách"
+          @click="folderView = 'main'"
+        >
+          <ArrowLeft class="h-5 w-5" />
+        </button>
+      </template>
+      <template #actions>
         <button
           type="button"
           role="switch"
           aria-label="Xem ẩn"
           :aria-checked="inboxStore.stealthRead"
-          class="flex w-9 shrink-0 items-center justify-center rounded-xl border transition"
-          :class="
-            inboxStore.stealthRead
-              ? 'border-amber-400 bg-amber-500/25 text-amber-200'
-              : 'border-slate-700/80 bg-slate-900 text-slate-300 hover:bg-slate-800 hover:text-white'
-          "
+          class="icon-btn"
+          :class="inboxStore.stealthRead ? 'is-on' : ''"
           :title="
             inboxStore.stealthRead
               ? 'Đang xem ẩn: mở tin không báo đã xem. Bấm để tắt.'
@@ -1111,207 +1144,55 @@ async function openDirectTargetInInbox() {
           "
           @click="toggleStealthRead"
         >
-          <EyeOff v-if="inboxStore.stealthRead" class="h-4 w-4" />
-          <Eye v-else class="h-4 w-4" />
-        </button>
-      </div>
-
-      <!-- Folder Switcher: Main | Archive | All -->
-      <div class="grid grid-cols-3 gap-1 rounded-xl bg-slate-950/80 p-1 text-[11px] font-semibold">
-        <button
-          type="button"
-          class="rounded-lg py-1 transition"
-          :class="
-            folderView === 'main'
-              ? 'bg-slate-800 text-white shadow'
-              : 'text-slate-400 hover:text-slate-200'
-          "
-          @click="folderView = 'main'"
-        >
-          Bên ngoài
+          <EyeOff v-if="inboxStore.stealthRead" class="h-4.5 w-4.5" />
+          <Eye v-else class="h-4.5 w-4.5" />
         </button>
         <button
           type="button"
-          class="flex items-center justify-center gap-1 rounded-lg py-1 transition"
-          :class="
-            folderView === 'archived'
-              ? 'bg-slate-800 text-white shadow'
-              : 'text-slate-400 hover:text-slate-200'
-          "
-          @click="folderView = 'archived'"
+          class="icon-btn"
+          title="Tìm chat hoặc nhắn người mới"
+          aria-label="Tìm chat"
+          @click="openDialogPicker"
         >
-          <Archive class="h-3 w-3" />
-          <span>Archive</span>
-          <span
-            v-if="archivedSummary.count > 0"
-            class="rounded-full bg-slate-700 px-1.5 text-[10px] text-slate-200"
-          >
-            {{ archivedSummary.count }}
-          </span>
+          <SquarePen class="h-4.5 w-4.5" />
         </button>
-        <button
-          type="button"
-          class="rounded-lg py-1 transition"
-          :class="
-            folderView === 'all'
-              ? 'bg-slate-800 text-white shadow'
-              : 'text-slate-400 hover:text-slate-200'
-          "
-          @click="folderView = 'all'"
-        >
-          Tất cả
-        </button>
-      </div>
-
-      <!-- Category Tabs + CRM Tag & Reminder Filter Triggers -->
-      <div class="no-scrollbar flex gap-1 overflow-x-auto pb-0.5 text-[11px] font-medium">
-        <button
-          v-for="t in [
-            { id: 'all', label: 'Tất cả' },
-            { id: 'unread', label: 'Chưa đọc' },
-            { id: 'dm', label: 'DM' },
-            { id: 'mention_reply', label: 'Reply/Tag' },
-            { id: 'group', label: 'Nhóm' },
-          ]"
-          :key="t.id"
-          type="button"
-          class="shrink-0 rounded-lg px-2.5 py-1 transition"
-          :class="
-            activeTab === t.id
-              ? 'bg-sky-500 text-white'
-              : 'bg-slate-800/70 text-slate-400 hover:text-slate-200'
-          "
-          @click="activeTab = t.id as typeof activeTab"
-        >
-          {{ t.label }}
-        </button>
-
-        <button
-          type="button"
-          class="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 transition"
-          :class="
-            showTagFilterBar || (activeTagFilter !== 'all' && activeTagFilter !== '__reminders__')
-              ? 'bg-purple-500/25 text-purple-200 ring-1 ring-purple-500/40'
-              : 'bg-slate-800/70 text-slate-400 hover:text-slate-200'
-          "
-          title="Lọc hội thoại theo Nhãn CRM"
-          @click="showTagFilterBar = !showTagFilterBar"
-        >
-          <Tag class="h-3 w-3" />
-          <span>Nhãn</span>
-        </button>
-
-        <button
-          type="button"
-          class="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 transition"
-          :class="
-            activeTagFilter === '__reminders__'
-              ? 'bg-amber-500 text-slate-950 font-semibold'
-              : scopedDueReminders.length > 0
-                ? 'bg-rose-500/20 text-rose-200 ring-1 ring-rose-500/40'
-                : 'bg-slate-800/70 text-slate-400 hover:text-slate-200'
-          "
-          title="Lọc các khách đang có lịch hẹn chăm sóc"
-          @click="toggleReminderFilter"
-        >
-          <AlarmClock class="h-3 w-3" />
-          <span>Hẹn</span>
-          <span
-            v-if="scopedActiveRemindersCount > 0"
-            class="rounded-full px-1 text-[9.5px] font-bold"
-            :class="
-              activeTagFilter === '__reminders__'
-                ? 'bg-slate-950/20 text-slate-950'
-                : scopedDueReminders.length > 0
-                  ? 'bg-rose-500 text-white'
-                  : 'bg-slate-700 text-slate-200'
-            "
-          >
-            {{ scopedActiveRemindersCount }}
-          </span>
-        </button>
-      </div>
-
-      <!-- CRM Color Tag Filter Strip -->
-      <div
-        v-if="showTagFilterBar || (activeTagFilter !== 'all' && activeTagFilter !== '__reminders__')"
-        class="no-scrollbar flex items-center gap-1 overflow-x-auto pt-0.5 text-[10.5px]"
-      >
-        <button
-          type="button"
-          class="shrink-0 rounded-full px-2 py-0.5 font-semibold transition"
-          :class="
-            activeTagFilter === 'all'
-              ? 'bg-slate-700 text-white'
-              : 'bg-slate-900 text-slate-400 hover:text-slate-200'
-          "
-          @click="activeTagFilter = 'all'"
-        >
-          Mọi nhãn
-        </button>
-        <button
-          v-for="tag in crmStore.tags"
-          :key="tag.id"
-          type="button"
-          class="inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 font-semibold transition"
-          :style="
-            activeTagFilter === tag.id
-              ? {
-                  backgroundColor: `${tag.color}30`,
-                  color: tag.color,
-                  boxShadow: `inset 0 0 0 1px ${tag.color}`,
-                }
-              : undefined
-          "
-          :class="
-            activeTagFilter === tag.id
-              ? ''
-              : 'bg-slate-950/90 text-slate-300 ring-1 ring-slate-800 hover:bg-slate-800'
-          "
-          @click="toggleTagFilterPill(tag.id)"
-        >
-          <span class="h-1.5 w-1.5 rounded-full" :style="{ backgroundColor: tag.color }" />
-          <span>{{ tag.label }}</span>
-          <span
-            v-if="crmStore.countCustomersByTag(tag.id, selectedAccountId) > 0"
-            class="opacity-70"
-          >
-            {{ crmStore.countCustomersByTag(tag.id, selectedAccountId) }}
-          </span>
-        </button>
-      </div>
-    </div>
+      </template>
+      <ListChips :chips="chips" @pick="pickChip" />
+      <TagStrip
+        v-if="showTagFilterBar || tagFilter"
+        v-model="tagFilter"
+        :count="(id) => crmStore.countCustomersByTag(id, selectedAccountId)"
+      />
+    </ListHead>
 
     <!-- Due Follow-Up Reminders Banner -->
     <div
       v-if="scopedDueReminders.length > 0"
-      class="shrink-0 space-y-1 border-b border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[11px]"
+      class="mx-2 mb-2 shrink-0 space-y-1 rounded-xl bg-amber-500/10 p-2 text-xs"
     >
-      <div class="flex items-center justify-between font-bold text-rose-200">
-        <span class="flex items-center gap-1.5">
-          <AlarmClock class="h-3.5 w-3.5 animate-pulse text-rose-400" />
-          <span>{{ scopedDueReminders.length }} nhắc hẹn chăm khách ĐẾN GIỜ</span>
-        </span>
-      </div>
+      <p class="flex items-center gap-1.5 px-1 font-bold text-amber-200">
+        <AlarmClock class="h-3.5 w-3.5 text-amber-300" />
+        {{ scopedDueReminders.length }} khách tới giờ hẹn
+      </p>
       <div
         v-for="rem in scopedDueReminders.slice(0, 3)"
         :key="rem.id"
-        class="flex items-center justify-between gap-2 rounded-xl bg-slate-950/75 px-2.5 py-1.5 ring-1 ring-rose-500/25"
+        class="flex items-center justify-between gap-2 rounded-lg bg-[#0e1621]/70 px-2.5 py-1.5"
       >
         <button
           type="button"
-          class="min-w-0 flex-1 text-left"
+          class="min-w-0 flex-1 cursor-pointer text-left"
           @click="openReminderConversation(rem)"
         >
           <p class="truncate font-semibold text-white">
             {{ rem.chatTitle }}
             <span class="font-normal text-slate-400">· {{ formatDateTimeVN(rem.dueAt) }}</span>
           </p>
-          <p class="truncate text-[10.5px] text-rose-200/85">{{ rem.note }}</p>
+          <p class="truncate text-amber-100/80">{{ rem.note }}</p>
         </button>
         <button
           type="button"
-          class="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-emerald-500/20 text-emerald-300 transition hover:bg-emerald-500 hover:text-slate-950"
+          class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-emerald-500/20 text-emerald-300 transition hover:bg-emerald-500 hover:text-slate-950"
           title="Đánh dấu đã chăm xong"
           @click="crmStore.markReminderDone(rem.id)"
         >
@@ -1323,66 +1204,63 @@ async function openDirectTargetInInbox() {
     <!-- Conversation List -->
     <div
       ref="convListScrollRef"
-      class="flex-1 overflow-y-auto"
+      class="min-h-0 flex-1 overflow-y-auto px-2 pb-2"
       @scroll.passive="handleConvListScroll"
     >
       <!-- Archive Mute Quick Toggle Bar when inside Archived Chats -->
       <div
         v-if="folderView === 'archived'"
-        class="flex items-center justify-between gap-2 border-b border-slate-800 bg-slate-950/80 px-3.5 py-2 text-[11px]"
+        class="mb-1 flex items-center justify-between gap-2 rounded-xl bg-[#0e1621] py-1.5 pr-1.5 pl-3 text-xs"
       >
-        <span class="text-slate-400">Thông báo mục Archive:</span>
+        <span class="text-[#93a3b4]">Thông báo mục Archive</span>
         <button
           type="button"
-          class="flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold transition"
-          :class="
-            inboxStore.notifSettings.muteArchive
-              ? 'bg-rose-500/15 text-rose-300 ring-1 ring-rose-500/30 hover:bg-rose-500/25'
-              : 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30 hover:bg-emerald-500/25'
-          "
+          class="chip"
+          :class="inboxStore.notifSettings.muteArchive ? '' : 'is-on'"
+          :aria-pressed="!inboxStore.notifSettings.muteArchive"
           @click="toggleArchiveNotifications"
         >
           <BellOff v-if="inboxStore.notifSettings.muteArchive" class="h-3 w-3" />
           <Bell v-else class="h-3 w-3" />
-          <span>{{ inboxStore.notifSettings.muteArchive ? 'Đang tắt TB Archive' : 'Đang bật TB Archive' }}</span>
+          <span>{{ inboxStore.notifSettings.muteArchive ? 'Đang tắt' : 'Đang bật' }}</span>
         </button>
       </div>
 
       <!-- Real Telegram-style Archived Chats row at top of Main list -->
       <button
-        v-if="folderView === 'main' && !search && archivedSummary.count > 0"
+        v-if="folderView === 'main' && !search && activeTab === 'all' && !tagFilter && !reminderOn && archivedSummary.count > 0"
         type="button"
-        class="flex w-full items-center gap-3 border-b border-slate-800 bg-slate-900/95 px-3.5 py-2.5 text-left transition hover:bg-slate-800/70"
+        class="side-row flex w-full items-center gap-3 px-2.5 py-[9px]"
         @click="folderView = 'archived'"
       >
-        <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-slate-700 text-slate-200">
+        <span
+          class="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[#3a4a5a] text-white"
+        >
           <Archive class="h-5 w-5" />
-        </div>
-        <div class="min-w-0 flex-1">
-          <div class="flex items-center justify-between gap-2">
-            <span class="flex items-center gap-1.5 text-xs font-bold text-slate-100">
-              <span>Archived Chats</span>
-              <BellOff
-                v-if="inboxStore.notifSettings.muteArchive"
-                class="h-3 w-3 text-slate-400"
-                title="Đã tắt thông báo mục Archive"
-              />
-            </span>
-          </div>
-          <p class="mt-0.5 truncate text-[11px] text-slate-400">
+        </span>
+        <span class="min-w-0 flex-1">
+          <span class="flex items-center gap-1.5 text-[14.5px] font-semibold">
+            Archive
+            <BellOff
+              v-if="inboxStore.notifSettings.muteArchive"
+              class="h-3 w-3 text-(--dim)"
+              aria-label="Đã tắt thông báo mục Archive"
+            />
+          </span>
+          <span class="mt-0.5 block truncate text-[13.5px] text-(--dim)">
             {{ archivedSummary.count }} cuộc trò chuyện · {{ archivedSummary.previewNames }}
-          </p>
-        </div>
+          </span>
+        </span>
       </button>
 
       <div
         v-if="filteredConversations.length === 0"
-        class="px-5 py-12 text-center text-xs text-slate-500"
+        class="px-5 py-12 text-center text-[13px] text-[#93a3b4]"
       >
         <MessageCircle class="mx-auto mb-2 h-8 w-8 opacity-40" />
-        <p class="font-medium text-slate-400">Chưa có hội thoại nào ở mục này</p>
-        <p class="mt-1 leading-relaxed">
-          Hãy vào mục <b>Tài khoản</b> đăng nhập OTP và bấm <b>Đồng bộ nhóm</b> — toàn bộ chat bên ngoài, Archive và ảnh đại diện thật từ Telegram sẽ tự hiện đầy đủ tại đây.
+        <p class="font-medium text-slate-300">Chưa có cuộc trò chuyện nào ở mục này</p>
+        <p v-if="accountScopedConvs.length === 0" class="mt-1 leading-relaxed">
+          Vào mục <b>Nick Telegram</b> đăng nhập rồi bấm <b>Đồng bộ nhóm</b>, tin nhắn sẽ hiện ở đây.
         </p>
       </div>
 
@@ -1391,18 +1269,16 @@ async function openDirectTargetInInbox() {
         :key="conv.id"
         role="button"
         tabindex="0"
-        class="group relative flex w-full cursor-pointer items-start gap-3 px-3.5 py-3 text-left transition select-none"
+        class="side-row group relative flex w-full items-center gap-3 px-2.5 py-[9px] select-none"
         :class="[
           convIdx === lastPinnedIndex && lastPinnedIndex < displayedConversations.length - 1
-            ? 'border-b-2 border-slate-700/85'
-            : 'border-b border-slate-800/60',
+            ? 'mb-2.5 after:absolute after:inset-x-2.5 after:-bottom-[5.5px] after:h-px after:bg-white/10'
+            : '',
           inboxStore.activeConversationId === conv.id
-            ? 'bg-sky-500/12'
+            ? 'is-on'
             : activeMenuConv?.id === conv.id
-              ? 'bg-slate-800/60'
-              : conv.pinned
-                ? 'bg-slate-800/20 hover:bg-slate-800/45'
-                : 'hover:bg-slate-800/40',
+              ? 'is-held'
+              : '',
         ]"
         @click="handleConvRowClick(conv)"
         @keydown.enter.prevent="handleConvRowClick(conv)"
@@ -1422,7 +1298,7 @@ async function openDirectTargetInInbox() {
             :has-photo="conv.hasPhoto !== false"
             :name="conv.chatTitle"
             :fallback-color="conv.accountColor"
-            size="md"
+            size="lg"
           />
           <ActiveBadge :online="presence.of(conv.id)?.on" :at="presence.lastActive(conv.id)" />
         </div>
@@ -1430,20 +1306,23 @@ async function openDirectTargetInInbox() {
         <!-- Meta -->
         <div class="min-w-0 flex-1">
           <div class="flex items-center justify-between gap-1.5">
-            <p class="flex min-w-0 items-center gap-1.5 truncate text-[13px] font-semibold text-white">
-              <Pin v-if="conv.pinned" class="h-3 w-3 shrink-0 text-sky-400" />
-              <ChatTypeIcon v-if="conv.chatType !== 'private'" :type="conv.chatType" :is-forum="isConvForum(conv)" />
+            <p class="flex min-w-0 items-center gap-1.5 truncate text-[14.5px] font-semibold">
+              <Pin v-if="conv.pinned" class="h-3 w-3 shrink-0 text-(--hi)" />
+              <ChatTypeIcon
+                v-if="conv.chatType !== 'private'"
+                class="!text-(--dim)"
+                :type="conv.chatType" :is-forum="isConvForum(conv)" />
               <span class="truncate">{{ conv.chatTitle }}</span>
               <BellOff
                 v-if="conv.muted"
-                class="h-3 w-3 shrink-0 text-slate-500"
+                class="h-3 w-3 shrink-0 text-(--dim)"
                 title="Đã tắt thông báo"
               />
             </p>
             <div class="flex shrink-0 items-center gap-1">
               <Loader2 v-if="busyMenuConvId === conv.id" class="h-3.5 w-3.5 animate-spin text-sky-400" />
               <span
-                class="flex items-center gap-1 text-[10px] whitespace-nowrap text-slate-400 transition lg:group-hover:opacity-0"
+                class="flex items-center gap-1 text-xs whitespace-nowrap text-(--dim) transition lg:group-hover:opacity-0"
                 :class="activeMenuConv?.id === conv.id ? 'lg:opacity-0' : ''"
               >
                 <ReadTicks
@@ -1455,9 +1334,9 @@ async function openDirectTargetInInbox() {
               </span>
               <button
                 type="button"
-                class="flex h-6 w-6 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-700/80 hover:text-white active:bg-slate-700 lg:absolute lg:top-2 lg:right-2.5 lg:opacity-0 lg:group-hover:opacity-100"
-                :class="activeMenuConv?.id === conv.id ? '!opacity-100 bg-slate-700/80 text-white' : ''"
-                title="Tuỳ chọn hội thoại (hoặc chuột phải / chuột giữa)"
+                class="flex h-6 w-6 items-center cursor-pointer justify-center rounded-lg text-(--dim) transition hover:bg-white/10 hover:text-white lg:absolute lg:top-2 lg:right-2.5 lg:opacity-0 lg:group-hover:opacity-100"
+                :class="activeMenuConv?.id === conv.id ? '!opacity-100 bg-white/10 text-white' : ''"
+                title="Tuỳ chọn cuộc trò chuyện (hoặc chuột phải / chuột giữa)"
                 @click="openConvMenuFromDot($event, conv)"
               >
                 <MoreHorizontal class="h-3.5 w-3.5" />
@@ -1465,49 +1344,41 @@ async function openDirectTargetInInbox() {
             </div>
           </div>
 
-          <div class="mt-1 flex items-center justify-between gap-2">
-            <p v-if="presence.of(conv.id)?.typing" class="truncate text-xs text-emerald-400">
+          <div class="mt-0.5 flex min-h-[22px] items-center justify-between gap-2">
+            <p v-if="presence.of(conv.id)?.typing" class="min-w-0 flex-1 truncate text-[13.5px] text-emerald-400">
               Đang nhập...
             </p>
             <p
               v-else
-              class="truncate text-xs"
-              :class="
-                inboxStore.shouldCountUnread(conv) && conv.unreadCount > 0
-                  ? 'font-semibold text-slate-100'
-                  : 'text-slate-400'
-              "
+              class="min-w-0 flex-1 truncate text-[13.5px]"
+              :class="conv.unreadCount > 0 ? 'text-[#dbe4ec]' : 'text-(--dim)'"
             >
-              <span v-if="conv.lastMessageOut" class="text-sky-400">Bạn: </span>
-              <span v-else-if="conv.chatType !== 'private' && conv.lastMessageSender" class="text-slate-300">
+              <span v-if="conv.lastMessageOut" class="text-(--hi)">Bạn: </span>
+              <span v-else-if="conv.chatType !== 'private' && conv.lastMessageSender" class="text-(--hi)">
                 {{ conv.lastMessageSender }}:
               </span>
               {{ conv.lastMessageText || '...' }}
             </p>
-            <div
-              v-if="inboxStore.shouldCountUnread(conv)"
-              class="flex shrink-0 items-center gap-1"
+            <!-- Đang xem một nick thì khỏi cần dòng tên nick, bước của khách lên đây -->
+            <CustomerChips v-if="selectedAccountId !== 'all'" :conv-id="conv.id" />
+            <span
+              v-if="conv.unreadMentionsCount && inboxStore.shouldCountUnread(conv)"
+              class="count"
+              title="Có tin nhắc tới bạn"
+              >@</span
             >
-              <span
-                v-if="conv.unreadMentionsCount && conv.unreadMentionsCount > 0"
-                class="flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[10px] font-bold text-slate-950"
-                title="Có tin nhắn @mention bạn"
-              >
-                @
-              </span>
-              <span
-                v-if="conv.unreadCount > 0"
-                class="rounded-full bg-red-500 px-1.5 py-0.5 text-[10px] font-bold text-white"
-              >
-                {{ conv.unreadCount }}
-              </span>
-            </div>
+            <span
+              v-if="conv.unreadCount > 0"
+              class="count"
+              :class="inboxStore.shouldCountUnread(conv) ? '' : 'is-mute'"
+              >{{ conv.unreadCount > 999 ? '999+' : conv.unreadCount }}</span
+            >
           </div>
 
-          <div v-if="hasFooter(conv)" class="mt-1.5 flex flex-wrap items-center gap-1.5">
+          <div v-if="hasFooter(conv)" class="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-(--dim)">
             <span
               v-if="selectedAccountId === 'all'"
-              class="flex max-w-40 min-w-0 items-center gap-1.5 text-[11px] text-slate-400"
+              class="flex max-w-40 min-w-0 items-center gap-1.5"
               :title="`Nick: ${nickOf(conv)}`"
             >
               <TelegramAvatar
@@ -1523,42 +1394,41 @@ async function openDirectTargetInInbox() {
             </span>
             <span
               v-if="conv.archived && folderView !== 'archived'"
-              class="inline-flex items-center gap-0.5 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300"
+              class="inline-flex items-center gap-1"
             >
               <Archive class="h-2.5 w-2.5" />
               Archive
             </span>
             <span
               v-if="conv.category === 'mention_reply'"
-              class="inline-flex items-center gap-0.5 rounded bg-amber-500/15 px-1 py-0.5 text-[10px] text-amber-300"
+              class="inline-flex items-center gap-0.5"
             >
               <AtSign class="h-2.5 w-2.5" />
               Reply/Tag
             </span>
-            <span
-              v-for="tag in crmStore.getCustomerTags(conv.id).slice(0, 3)"
-              :key="tag.id"
-              class="inline-flex items-center rounded-full px-1.5 py-0.5 text-[9.5px] font-semibold"
-              :style="{
-                backgroundColor: `${tag.color}24`,
-                color: tag.color,
-              }"
-            >
-              {{ tag.label }}
-            </span>
-            <span
-              v-if="crmStore.getConvReminders(conv.id).length > 0"
-              class="inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[9.5px] font-semibold"
-              :class="
-                crmStore.getConvDueCount(conv.id) > 0
-                  ? 'bg-rose-500/20 text-rose-300 ring-1 ring-rose-500/35'
-                  : 'bg-amber-500/15 text-amber-300'
-              "
-              :title="crmStore.getConvReminders(conv.id)[0]?.note"
-            >
-              <AlarmClock class="h-2.5 w-2.5" />
-              <span>{{ crmStore.getConvDueCount(conv.id) > 0 ? 'Đến hẹn' : 'Có hẹn' }}</span>
-            </span>
+            <template v-if="selectedAccountId === 'all'">
+              <span
+                v-for="tag in crmStore.getCustomerTags(conv.id).slice(0, 3)"
+                :key="tag.id"
+                class="side-chip rounded-full px-2 py-0.5 text-[11px] leading-4 font-semibold"
+                :style="{ backgroundColor: `${tag.color}24`, color: tag.color }"
+              >
+                {{ tag.label }}
+              </span>
+              <span
+                v-if="crmStore.getConvReminders(conv.id).length > 0"
+                class="side-chip flex items-center gap-1 rounded-full text-[11px] leading-4 font-semibold"
+                :class="
+                  crmStore.getConvDueCount(conv.id) > 0
+                    ? 'bg-rose-500/20 px-1.5 py-0.5 text-rose-300'
+                    : 'text-amber-300'
+                "
+                :title="crmStore.getConvReminders(conv.id)[0]?.note"
+              >
+                <AlarmClock class="h-3 w-3" />
+                {{ crmStore.getConvDueCount(conv.id) > 0 ? 'Đến hẹn' : 'Có hẹn' }}
+              </span>
+            </template>
             <span
               v-if="groupReaders(conv).length > 0"
               class="ml-auto flex shrink-0 items-center -space-x-1"
@@ -1573,11 +1443,11 @@ async function openDirectTargetInInbox() {
                 :name="reader.name"
                 fallback-color="#334155"
                 size="xxs"
-                class="ring-1 ring-slate-900"
+                class="ring-1 ring-(--row-bg)"
               />
               <span
                 v-if="groupReaders(conv).length > 4"
-                class="pl-1.5 text-[9px] font-semibold text-slate-400"
+                class="pl-1.5 text-[11px] font-semibold"
               >
                 +{{ groupReaders(conv).length - 4 }}
               </span>
@@ -1593,10 +1463,10 @@ async function openDirectTargetInInbox() {
       >
         <button
           type="button"
-          class="rounded-full border border-slate-800 bg-slate-900/90 px-3.5 py-1.5 text-[11px] font-medium text-slate-300 transition hover:border-slate-700 hover:text-white"
+          class="chip"
           @click="loadMoreConversations"
         >
-          Xem thêm hội thoại ({{ displayedConversations.length }}/{{ filteredConversations.length }})
+          Xem thêm ({{ displayedConversations.length }}/{{ filteredConversations.length }})
         </button>
       </div>
     </div>
@@ -1678,7 +1548,7 @@ async function openDirectTargetInInbox() {
             >
               <PinOff v-if="activeMenuConv.pinned" class="h-4 w-4 text-sky-400" />
               <Pin v-else class="h-4 w-4 text-slate-300" />
-              <span>{{ activeMenuConv.pinned ? 'Bỏ ghim hội thoại' : 'Ghim lên đầu' }}</span>
+              <span>{{ activeMenuConv.pinned ? 'Bỏ ghim cuộc trò chuyện' : 'Ghim lên đầu' }}</span>
             </button>
 
             <!-- Mute / Unmute with Quick Duration Pills -->
@@ -1889,7 +1759,7 @@ async function openDirectTargetInInbox() {
             >
               <PinOff v-if="activeMenuConv.pinned" class="h-4 w-4 text-sky-400" />
               <Pin v-else class="h-4 w-4 text-slate-300" />
-              <span>{{ activeMenuConv.pinned ? 'Bỏ ghim hội thoại' : 'Ghim lên đầu' }}</span>
+              <span>{{ activeMenuConv.pinned ? 'Bỏ ghim cuộc trò chuyện' : 'Ghim lên đầu' }}</span>
             </button>
 
             <button
@@ -2059,7 +1929,7 @@ async function openDirectTargetInInbox() {
             <span class="flex min-w-0 items-center gap-2">
               <UserPlus class="h-4 w-4 shrink-0 text-emerald-400" />
               <span class="truncate">
-                Mở hội thoại trực tiếp với <b class="font-mono text-white">{{ directTargetMatch.normalizedTarget }}</b>
+                Mở cuộc trò chuyện trực tiếp với <b class="font-mono text-white">{{ directTargetMatch.normalizedTarget }}</b>
               </span>
             </span>
             <Loader2 v-if="openingDirectTarget" class="h-4 w-4 shrink-0 animate-spin text-emerald-300" />

@@ -359,7 +359,8 @@ export function formatNotificationContent(
           ? combinedAccountBadge
           : '',
       senderPrefix: '',
-      hideAvatar: false,
+      // Thông báo ngoài app: mẫu không nhắc tên khách thì cũng không để lộ ảnh
+      hideAvatar: mode === 'external' && !/\{(sender|chat|chat_short)\}/i.test(rawTitleTpl),
     };
   }
 
@@ -409,6 +410,7 @@ export function formatNotificationContent(
         ? effectiveEmoji
         : '';
   const prefixHead = `${accPrefix}${archiveTag}`.trim();
+  const nick = showAccount ? combinedAccountBadge : '';
 
   if (!showSender) {
     return {
@@ -422,10 +424,10 @@ export function formatNotificationContent(
   }
 
   if (ctx.isPrivate) {
-    const name = ctx.senderName || ctx.chatTitle || 'Tin nhắn mới';
+    const name = `${ctx.senderName || ctx.chatTitle || 'Tin nhắn mới'}${archiveTag}`;
     return {
       muted,
-      title: prefixHead ? `${prefixHead} ${name}` : name,
+      title: nick ? `${name} · ${nick}` : name,
       body,
       accountLabel: '',
       senderPrefix: '',
@@ -433,8 +435,7 @@ export function formatNotificationContent(
     };
   }
 
-  // External group: pin [Account] first before Group Title, put "Sender: message" in body (native Telegram iOS style)
-  const groupTitle = ctx.chatTitle || 'Nhóm Telegram';
+  const groupTitle = `${ctx.chatTitle || 'Nhóm Telegram'}${archiveTag}`;
   const groupBody =
     showMsg && ctx.senderName && !sameGroupSender
       ? `${ctx.senderName}: ${body}`
@@ -442,7 +443,7 @@ export function formatNotificationContent(
 
   return {
     muted,
-    title: prefixHead ? `${prefixHead} ${groupTitle}` : groupTitle,
+    title: nick ? `${groupTitle} · ${nick}` : groupTitle,
     body: groupBody,
     accountLabel: '',
     senderPrefix: '',

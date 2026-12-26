@@ -48,6 +48,7 @@ import TargetDialogList from '@/components/composer/TargetDialogList.vue';
 import TelegramEditor from '@/components/composer/TelegramEditor.vue';
 import TelegramPreview from '@/components/composer/TelegramPreview.vue';
 import PaneResizer from '@/components/layout/PaneResizer.vue';
+import RailResizer from '@/components/layout/RailResizer.vue';
 import { useAccountsStore } from '@/stores/accounts';
 import { useConfirmStore } from '@/stores/confirm';
 import { LAYOUT_DEFAULTS, useLayoutStore } from '@/stores/layout';
@@ -1888,20 +1889,7 @@ function loadTemplate(tpl: PostTemplateDoc, appendAsNewPost = false) {
       @select="handleSelectAccount"
       @clear-targets="clearAllTargets"
     />
-    <PaneResizer
-      v-if="!layoutStore.accountRailHidden"
-      v-model="layoutStore.accountRailWidth"
-      :min="172"
-      :max="340"
-      :default-width="LAYOUT_DEFAULTS.accountRailWidth"
-      :collapsed="layoutStore.accountRailCompact"
-      :collapsed-width="72"
-      :collapse-threshold="125"
-      :expand-threshold="140"
-      tooltip="Kéo đổi rộng cột tài khoản · Kéo sát trái để thu gọn avatar · Nhấn đúp để mặc định"
-      @collapse="layoutStore.accountRailCompact = true"
-      @expand="layoutStore.accountRailCompact = false"
-    />
+    <RailResizer v-if="!layoutStore.accountRailHidden" />
 
     <!-- Pane 2: Multi-Select Group / Channel / Forum Picker (Collapsible + Resizable on PC) -->
     <div
@@ -1970,7 +1958,7 @@ function loadTemplate(tpl: PostTemplateDoc, appendAsNewPost = false) {
               v-if="layoutStore.accountRailHidden"
               type="button"
               class="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-700/80 bg-slate-900 text-slate-300 transition hover:border-sky-500/40 hover:bg-sky-500/15 hover:text-sky-300"
-              title="Mở lại cột tài khoản"
+              title="Mở lại cột nick"
               @click="layoutStore.accountRailHidden = false"
             >
               <Users class="h-4 w-4" />
@@ -1995,7 +1983,7 @@ function loadTemplate(tpl: PostTemplateDoc, appendAsNewPost = false) {
           />
           <div class="min-w-0">
             <div class="flex flex-wrap items-center gap-2">
-              <h1 class="truncate text-sm font-bold text-white">Soạn & Đăng bài</h1>
+              <h1 class="truncate text-sm font-bold text-white">Đăng bài</h1>
 
               <button
                 type="button"

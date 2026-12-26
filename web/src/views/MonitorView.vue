@@ -1208,7 +1208,7 @@ function renderHighlightedText(text: string, matchedKeywords: string[]): string 
                 </span>
               </div>
               <p class="mt-0.5 truncate text-[11px] text-slate-400">
-                Bấm vào bất kỳ tin nhắn nào để nhảy thẳng tới đúng vị trí tin đó trong Hộp thư.
+                Bấm vào bất kỳ tin nhắn nào để nhảy thẳng tới đúng vị trí tin đó trong mục Tin nhắn.
               </p>
             </div>
           </div>

@@ -5,6 +5,7 @@ import AccountTopicRail from '@/components/inbox/AccountTopicRail.vue';
 import ChatWindow from '@/components/inbox/ChatWindow.vue';
 import ConversationList from '@/components/inbox/ConversationList.vue';
 import PaneResizer from '@/components/layout/PaneResizer.vue';
+import RailResizer from '@/components/layout/RailResizer.vue';
 import { useInboxStore } from '@/stores/inbox';
 import { LAYOUT_DEFAULTS, useLayoutStore } from '@/stores/layout';
 import { useMobileAccountStore } from '@/stores/mobileAccount';
@@ -69,20 +70,7 @@ watch(
       :selected-account-id="selectedAccountId"
       @select="handleSelectAccount"
     />
-    <PaneResizer
-      v-if="!layoutStore.accountRailHidden"
-      v-model="layoutStore.accountRailWidth"
-      :min="172"
-      :max="340"
-      :default-width="LAYOUT_DEFAULTS.accountRailWidth"
-      :collapsed="layoutStore.accountRailCompact"
-      :collapsed-width="72"
-      :collapse-threshold="125"
-      :expand-threshold="140"
-      tooltip="Kéo đổi rộng cột tài khoản · Kéo sát trái để thu gọn avatar · Nhấn đúp để mặc định"
-      @collapse="layoutStore.accountRailCompact = true"
-      @expand="layoutStore.accountRailCompact = false"
-    />
+    <RailResizer v-if="!layoutStore.accountRailHidden" />
 
     <!-- Pane 2: Conversation List (Collapsible + Resizable on PC, Fullscreen on Mobile) -->
     <div
@@ -106,7 +94,7 @@ watch(
       :max="560"
       :default-width="LAYOUT_DEFAULTS.inboxListWidth"
       :collapse-threshold="160"
-      tooltip="Kéo đổi rộng danh sách hội thoại · Kéo sát trái để ẩn · Nhấn đúp để mặc định"
+      tooltip="Kéo đổi rộng danh sách tin nhắn · Kéo sát trái để ẩn · Nhấn đúp để mặc định"
       @collapse="layoutStore.inboxListOpen = false"
     />
 

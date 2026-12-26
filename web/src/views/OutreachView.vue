@@ -33,6 +33,7 @@ import TelegramAvatar from '@/components/common/TelegramAvatar.vue';
 import TelegramEditor from '@/components/composer/TelegramEditor.vue';
 import TelegramPreview from '@/components/composer/TelegramPreview.vue';
 import PaneResizer from '@/components/layout/PaneResizer.vue';
+import RailResizer from '@/components/layout/RailResizer.vue';
 import OutreachAccountRail from '@/components/outreach/OutreachAccountRail.vue';
 import OutreachResultsPanel from '@/components/outreach/OutreachResultsPanel.vue';
 import { useAccountsStore } from '@/stores/accounts';
@@ -542,20 +543,7 @@ async function handleStartCampaign() {
       :selected-account-id="selectedAccountId || '__multi__'"
       @select="handleSelectAccount"
     />
-    <PaneResizer
-      v-if="!layoutStore.accountRailHidden"
-      v-model="layoutStore.accountRailWidth"
-      :min="172"
-      :max="340"
-      :default-width="LAYOUT_DEFAULTS.accountRailWidth"
-      :collapsed="layoutStore.accountRailCompact"
-      :collapsed-width="72"
-      :collapse-threshold="125"
-      :expand-threshold="140"
-      tooltip="Kéo đổi rộng cột tài khoản · Kéo sát trái để thu gọn avatar · Nhấn đúp để mặc định"
-      @collapse="layoutStore.accountRailCompact = true"
-      @expand="layoutStore.accountRailCompact = false"
-    />
+    <RailResizer v-if="!layoutStore.accountRailHidden" />
 
     <!-- Pane 2: Center Outreach Workspace (Upload List + Full Telegram Composer + Anti-spam & CRM) -->
     <section
@@ -570,7 +558,7 @@ async function handleStartCampaign() {
               v-if="layoutStore.accountRailHidden"
               type="button"
               class="hidden h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-950 text-slate-300 transition hover:border-sky-500/40 hover:bg-sky-500/15 hover:text-sky-300 lg:inline-flex"
-              title="Mở lại cột tài khoản"
+              title="Mở lại cột nick"
               @click="layoutStore.accountRailHidden = false"
             >
               <Users class="h-4 w-4" />
@@ -597,8 +585,8 @@ async function handleStartCampaign() {
                 <h2 class="truncate text-sm font-bold text-white">
                   {{
                     isMultiMode
-                      ? 'Chào khách DM · Chia đa nick'
-                      : `Chào khách DM · ${activeAccount?.nick || 'Chọn tài khoản'}`
+                      ? 'Chào khách · Chia đa nick'
+                      : `Chào khách · ${activeAccount?.nick || 'Chọn tài khoản'}`
                   }}
                 </h2>
                 <span
@@ -940,7 +928,7 @@ async function handleStartCampaign() {
                 type="checkbox"
                 class="h-3.5 w-3.5 accent-sky-500"
               />
-              <span>Bỏ qua khách đã có trong Hộp thư</span>
+              <span>Bỏ qua khách đã có trong mục Tin nhắn</span>
             </label>
             <label class="flex cursor-pointer items-center gap-1.5">
               <input

@@ -15,14 +15,14 @@ const title = computed(() =>
   <span
     v-if="online"
     role="img"
-    class="absolute -right-px -bottom-px h-3.5 w-3.5 rounded-full border-2 border-slate-900 bg-emerald-500"
+    class="absolute -right-px -bottom-px h-3.5 w-3.5 rounded-full border-2 border-(--row-bg,#17212b) bg-emerald-500"
     :title="title"
     :aria-label="title"
   />
   <span
     v-else-if="ago"
     role="img"
-    class="absolute -right-1.5 -bottom-1 rounded-full border-2 border-slate-900 bg-green-900 px-1 text-[9.5px] leading-[13px] font-bold whitespace-nowrap text-green-300"
+    class="absolute -right-1.5 -bottom-1 rounded-full border-2 border-(--row-bg,#17212b) bg-green-900 px-1 text-[9.5px] leading-[13px] font-bold whitespace-nowrap text-green-300"
     :title="title"
     :aria-label="title"
     >{{ ago }}</span

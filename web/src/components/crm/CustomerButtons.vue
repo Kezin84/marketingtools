@@ -59,7 +59,7 @@ const quiet = 'text-slate-400 hover:bg-slate-800 hover:text-white';
     @click="reminding = true"
   >
     <AlarmClock class="h-4.5 w-4.5" :class="due ? 'animate-pulse' : ''" />
-    <span v-if="reminders.length" :class="[badge, due ? 'bg-rose-500' : 'bg-(--chat-accent)']">{{
+    <span v-if="reminders.length" :class="[badge, due ? 'bg-[#dc2f2f]' : 'bg-(--chat-accent)']">{{
       reminders.length
     }}</span>
   </button>

@@ -13,10 +13,10 @@ const reminder = computed(() => crm.getConvReminders(props.convId)[0]);
 </script>
 
 <template>
-  <span v-if="stage || reminder" class="ml-auto flex shrink-0 items-center gap-1">
+  <span v-if="stage || reminder" class="side-chips ml-auto flex shrink-0 items-center gap-1">
     <span
       v-if="reminder"
-      class="flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-semibold"
+      class="side-chip flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[11px] leading-4 font-semibold"
       :class="reminder.status === 'due' ? 'bg-rose-500/20 text-rose-300' : 'text-amber-300'"
       :title="`${formatDateTimeVN(reminder.dueAt)}: ${reminder.note}`"
     >
@@ -25,7 +25,7 @@ const reminder = computed(() => crm.getConvReminders(props.convId)[0]);
     </span>
     <span
       v-if="stage"
-      class="rounded-full px-2 py-0.5 text-[10px] font-semibold"
+      class="side-chip rounded-full px-2 py-0.5 text-[11px] leading-4 font-semibold"
       :style="{ backgroundColor: `${stage.color}24`, color: stage.color }"
     >
       {{ stage.label }}

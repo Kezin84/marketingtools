@@ -4,10 +4,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { env } from '../config/env';
-import { dispatchPushNotification, getNotificationSettings } from '../db/firebase';
+import { getNotificationSettings } from '../db/firebase';
 import type { PersonalProxyConfig } from '../facebook/facebookHttp';
 import { resolveUpload, type UploadedFile } from '../facebook/facebookService';
-import { formatExternalPushNotification } from '../utils/notificationFormat';
+import { pushChat, type ChatPush } from '../utils/chatPush';
 
 /**
  * Tin nhắn của nick Messenger, Instagram, WhatsApp và Threads. Trừ Threads, phần nói chuyện
@@ -430,45 +430,26 @@ export function createNickInbox(opt: NickInboxOptions) {
 
   function push(
     account: InboxNick,
-    n: {
-      dm: boolean;
-      name: string;
-      title: string;
-      text: string;
-      tag: string;
-      url: string;
-    }
+    n: Pick<ChatPush, 'dm' | 'text' | 'tag' | 'url' | 'ref' | 'system'> & { title: string }
   ): void {
-    const settings = getNotificationSettings();
     // Giống Telegram: tin nhóm thường không kêu điện thoại, chỉ hiện số chưa đọc trên web
-    if (!n.dm || !settings.notifyDm) return;
+    if (!n.dm || !getNotificationSettings().notifyDm) return;
+    const { title, ...rest } = n;
     const nick = label(account);
-    const fmt = formatExternalPushNotification(settings.displayFormat, {
-      accountId: account.id,
-      isPrivate: n.dm,
-      isArchived: false,
-      accountNick: nick,
-      senderName: n.name,
-      chatTitle: n.title,
-      messageText: n.text,
+    pushChat({
+      ...rest,
+      platform: opt.platform,
+      account: account.id,
+      nick,
+      sender: title,
+      chatTitle: title,
+      botTitle: `[${nick}] ${title}`,
     });
-    void dispatchPushNotification({
-      title: `[${nick}] ${n.title}`,
-      body: n.text,
-      fcmTitle: fmt.title,
-      fcmBody: fmt.body,
-      fcmEnabled: fmt.enabled && !fmt.muted,
-      fcmTag: fmt.groupByChat ? n.tag : `${n.tag}_${Date.now()}`,
-      conversationId: '',
-      accountId: account.id,
-      accountNick: nick,
-      url: n.url,
-    }).catch((err) => console.warn(`[${opt.name}] Lỗi gửi thông báo:`, (err as Error).message));
   }
 
   function onIncoming(
     id: string,
-    ev: { chat: string; chatName: string; dm: boolean; message: InboxMessage }
+    ev: { chat: string; chatName: string; dm: boolean; message: InboxMediaMessage }
   ): void {
     const account = opt.get(id);
     if (!account) return;
@@ -496,11 +477,11 @@ export function createNickInbox(opt: NickInboxOptions) {
     wake();
     push(account, {
       dm: ev.dm,
-      name,
       title: chatName,
       text,
       tag: `${opt.alertTag}_${id}_${ev.chat}`,
       url: `${opt.path}?acc=${encodeURIComponent(id)}&chat=${encodeURIComponent(ev.chat)}`,
+      ref: { c: ev.chat, ...(m.kind === 'image' && m.media ? { m: m.media } : {}) },
     });
   }
 
@@ -591,7 +572,7 @@ export function createNickInbox(opt: NickInboxOptions) {
     if (!account?.inboxEnabled) return;
     push(account, {
       dm: true,
-      name: 'SUPER SONAI',
+      system: true,
       title: `Mất kết nối tin nhắn ${service}`,
       text: error,
       tag: `${opt.alertTag}_state_${id}`,

@@ -313,7 +313,7 @@ async function unmute(m: (typeof muted.value)[number]): Promise<void> {
       Chưa có nick nào ở đây.
     </p>
     <p v-if="group === 'facebook' && !account" class="text-xs text-slate-500">
-      Nick Facebook cá nhân phải bật tin nhắn trong Hộp thư Facebook trước thì mới hiện ở đây.
+      Nick Facebook cá nhân phải bật tin nhắn trong mục Tin nhắn Facebook trước thì mới hiện ở đây.
     </p>
 
     <section v-if="muted.length">

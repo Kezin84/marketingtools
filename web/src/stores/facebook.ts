@@ -154,12 +154,14 @@ export const useFacebookStore = defineStore('facebook', () => {
   /** Trang đang gần hết hạn mức gọi Facebook nên tin mới hiện chậm: id → số giây */
   const slowPages = ref<Record<string, number>>({});
 
-  const waitingCount = computed(() => allConversations.value.filter(isWaiting).length);
+  /** Khách đang tắt thông báo thì không tính vào số đỏ, giống các nền tảng khác */
+  const isLoud = (c: FacebookConversation): boolean => isWaiting(c) && !isMuted(c);
+  const waitingCount = computed(() => allConversations.value.filter(isLoud).length);
   const waitingByPage = computed<Record<string, number>>(() =>
     Object.fromEntries(
       enabledPages.value.map((p) => [
         p.id,
-        (byPage.value[p.id] || []).filter(isWaiting).length,
+        (byPage.value[p.id] || []).filter(isLoud).length,
       ])
     )
   );

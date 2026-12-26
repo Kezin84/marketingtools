@@ -395,7 +395,7 @@ async function handleSend() {
               type="checkbox"
               class="h-3.5 w-3.5 accent-sky-500"
             />
-            <span>Gửi xong tự mở luôn khung chat này trong Hộp thư</span>
+            <span>Gửi xong tự mở luôn khung chat này trong mục Tin nhắn</span>
           </label>
         </div>
 

@@ -427,6 +427,9 @@ export function hideMessage(pageId: string, messageId: string): void {
   dropListCache(pageId);
 }
 
+/** Tin không có chữ, trong danh sách thì Facebook không cho biết là loại gì */
+export const NO_TEXT = '[Ảnh, nhãn dán, tệp hoặc bài chia sẻ]';
+
 function toConversation(
   c: RawConversation,
   page: FacebookPage,
@@ -450,7 +453,7 @@ function toConversation(
       ? ''
       : isHidden(last.id)
         ? '[Tin đã xóa khỏi SUPER SONAI]'
-        : last.message || '[Ảnh, nhãn dán, tệp hoặc bài chia sẻ]',
+        : last.message || NO_TEXT,
     lastFromCustomer: Boolean(last && isCustomer(last)),
     updatedAt: Date.parse(c.updated_time) || 0,
     unanswered: unanswered.map(timeOf),

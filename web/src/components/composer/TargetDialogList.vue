@@ -377,7 +377,7 @@ async function syncCurrentAccountDialogs() {
             v-if="!embedded && layoutStore.accountRailHidden"
             type="button"
             class="hidden h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-slate-700/80 bg-slate-900 text-slate-300 transition hover:border-sky-500/40 hover:bg-sky-500/15 hover:text-sky-300 lg:inline-flex"
-            title="Mở lại cột tài khoản"
+            title="Mở lại cột nick"
             @click="layoutStore.accountRailHidden = false"
           >
             <Users class="h-3.5 w-3.5" />

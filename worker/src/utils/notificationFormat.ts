@@ -24,6 +24,15 @@ export interface FormattedExternalPush {
   title: string;
   body: string;
   groupByChat: boolean;
+  /** Tên khách hoặc nhóm và tên nick, điện thoại tự ghép. Rỗng = dùng nguyên title */
+  head: string;
+  nick: string;
+  /** Được hiện ảnh khách */
+  showPerson: boolean;
+  /** Được hiện ảnh trong tin nhắn */
+  showMessage: boolean;
+  /** Người dùng muốn giấu: không để lộ khách và nền tảng */
+  masked: boolean;
 }
 
 const VALID_PRESETS: NotificationFormatPreset[] = ['full', 'hide_content', 'private', 'custom'];
@@ -167,6 +176,8 @@ export function normalizeNotificationDisplaySettings(
   };
 }
 
+const HIDDEN = { head: '', nick: '', showPerson: false, showMessage: false, masked: true };
+
 export function formatExternalPushNotification(
   displaySettings: Partial<NotificationDisplaySettings> | undefined,
   ctx: NotificationFormatContext
@@ -248,17 +259,24 @@ export function formatExternalPushNotification(
       title,
       body: maskedBody,
       groupByChat: profile.groupByChat,
+      ...HIDDEN,
     };
   }
 
   if (profile.preset === 'custom') {
     const rawTitleTpl = ctx.isPrivate ? profile.dmTitleTemplate : profile.groupTitleTemplate;
+    const showPerson = /\{(sender|chat|chat_short)\}/i.test(rawTitleTpl);
     return {
       enabled: profile.enabled && !muted,
       muted,
       title: fillTemplate(rawTitleTpl) || ctx.chatTitle || maskedTitle,
       body: fillTemplate(profile.bodyTemplate) || clippedMsg,
       groupByChat: profile.groupByChat,
+      head: '',
+      nick: '',
+      showPerson,
+      showMessage: showPerson && /\{message\}/i.test(profile.bodyTemplate),
+      masked: !showPerson,
     };
   }
 
@@ -281,22 +299,27 @@ export function formatExternalPushNotification(
       title: prefixHead ? `${prefixHead} ${maskedTitle}` : maskedTitle,
       body,
       groupByChat: profile.groupByChat,
+      ...HIDDEN,
     };
   }
 
+  const nick = showAccount ? [effectiveEmoji, effectiveAccountNick].filter(Boolean).join(' ') : '';
+  const look = { nick, showPerson: true, showMessage: showMsg, masked: false };
+
   if (ctx.isPrivate) {
-    const name = ctx.senderName || ctx.chatTitle || 'Tin nhắn mới';
+    const head = `${ctx.senderName || ctx.chatTitle || 'Tin nhắn mới'}${archiveTag}`;
     return {
       enabled: profile.enabled && !muted,
       muted,
-      title: prefixHead ? `${prefixHead} ${name}` : name,
+      title: nick ? `${head} · ${nick}` : head,
       body,
       groupByChat: profile.groupByChat,
+      ...look,
+      head,
     };
   }
 
-  // External group: pin [Account] first before Group Title, put "Sender: message" in body (native Telegram iOS style)
-  const groupTitle = ctx.chatTitle || 'Nhóm Telegram';
+  const head = `${ctx.chatTitle || 'Nhóm Telegram'}${archiveTag}`;
   const groupBody =
     showMsg && ctx.senderName && !sameGroupSender
       ? `${ctx.senderName}: ${body}`
@@ -305,8 +328,10 @@ export function formatExternalPushNotification(
   return {
     enabled: profile.enabled && !muted,
     muted,
-    title: prefixHead ? `${prefixHead} ${groupTitle}` : groupTitle,
+    title: nick ? `${head} · ${nick}` : head,
     body: groupBody,
     groupByChat: profile.groupByChat,
+    ...look,
+    head,
   };
 }

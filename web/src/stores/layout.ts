@@ -33,7 +33,7 @@ export const LAYOUT_DEFAULTS: PersistedLayout = {
   navWidth: 224,
   accountRailCompact: false,
   accountRailHidden: false,
-  accountRailWidth: 224,
+  accountRailWidth: 240,
   inboxListOpen: true,
   inboxListWidth: 336,
   composerListOpen: true,
@@ -51,6 +51,9 @@ export const LAYOUT_DEFAULTS: PersistedLayout = {
   outreachRightOpen: true,
   outreachRightWidth: 420,
 };
+
+/** Độ rộng cột nick khi thu hẹp: ảnh và tên ngắn */
+export const RAIL_NARROW = 88;
 
 function clamp(val: unknown, min: number, max: number, fallback: number): number {
   const n = typeof val === 'number' && Number.isFinite(val) ? val : fallback;
@@ -154,6 +157,11 @@ export const useLayoutStore = defineStore('layout', () => {
 
   const outreachRightOpen = ref(initial.outreachRightOpen);
   const outreachRightWidth = ref(initial.outreachRightWidth);
+
+  /** Số cột nick đang có trên trang, bằng 0 thì ô chọn nền tảng lên đầu trang */
+  const railCount = ref(0);
+  /** Bảng tin mới của mọi nền tảng, mở bằng cái chuông */
+  const boardOpen = ref(false);
 
   // Active drag state (disables CSS width transition while dragging for 60fps smoothness)
   const isResizing = ref(false);
@@ -287,6 +295,8 @@ export const useLayoutStore = defineStore('layout', () => {
     monitorRightWidth,
     outreachRightOpen,
     outreachRightWidth,
+    railCount,
+    boardOpen,
     isResizing,
     isDesktop,
     isXl,

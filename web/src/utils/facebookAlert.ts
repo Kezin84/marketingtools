@@ -5,6 +5,7 @@ import {
   getEffectiveExternalFormat,
   normalizeNotificationDisplaySettings,
 } from '@/utils/notificationFormat';
+import { platformOf } from '@/utils/platform';
 import { showSystemNotification } from '@/utils/pwa';
 import { playRingtone } from '@/utils/sound';
 
@@ -81,6 +82,7 @@ export function announceFacebook(
         body: text.body,
         tag: a.id,
         url: a.url,
+        platform: platformOf(a.url),
         onClickFallback: () => open(a.url),
       });
     }

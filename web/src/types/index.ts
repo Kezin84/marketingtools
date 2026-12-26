@@ -372,7 +372,7 @@ export interface PostingScriptAccountData {
 }
 
 /**
- * Saved Posting Script (Kịch bản đăng bài) inside Soạn & Đăng bài:
+ * Saved Posting Script (Kịch bản đăng bài) inside Đăng bài:
  * stores target groups + schedule settings + post content / multi-post script for 1 nick or multiple nicks.
  */
 export interface PostingScriptDoc {

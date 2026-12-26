@@ -70,7 +70,7 @@ let accepted = false;
 async function confirmEnable(key: string): Promise<boolean> {
   if (!key.startsWith('nick:')) return true;
   if (!inboxOn(key)) {
-    toast.error('Nick này chưa bật tin nhắn. Vào Hộp thư bật cho nick trước đã.');
+    toast.error('Nick này chưa bật tin nhắn. Vào mục Tin nhắn bật cho nick trước đã.');
     return false;
   }
   accepted ||= await confirmModal.ask({
@@ -91,9 +91,9 @@ function noticeOf(key: string): string {
     return 'Nếu Trang này đang bật tin tự động trong Meta Business Suite thì tắt bên đó đi, không thì khách nhận hai tin.';
   }
   if (!key.startsWith('nick:')) return '';
-  if (!inboxOn(key)) return 'Nick này chưa bật tin nhắn nên chưa tự trả lời được. Bật trong Hộp thư.';
+  if (!inboxOn(key)) return 'Nick này chưa bật tin nhắn nên chưa tự trả lời được. Bật trong mục Tin nhắn.';
   if (messenger.states[idOf(key)]?.history === false) {
-    return 'Nick chưa nhập mã PIN nên máy không biết ai là bạn cũ, và sẽ không gửi tin chào. Menu và câu hỏi hàng vẫn chạy. Nhập PIN trong Hộp thư.';
+    return 'Nick chưa nhập mã PIN nên máy không biết ai là bạn cũ, và sẽ không gửi tin chào. Menu và câu hỏi hàng vẫn chạy. Nhập PIN trong mục Tin nhắn.';
   }
   return '';
 }
@@ -165,7 +165,7 @@ onMounted(() => {
             <TriangleAlert class="mt-0.5 h-4 w-4 shrink-0" />
             <span>
               {{ noticeOf(scope) }}
-              <RouterLink v-if="scope.startsWith('nick:')" to="/facebook" class="font-semibold underline">Mở Hộp thư</RouterLink>
+              <RouterLink v-if="scope.startsWith('nick:')" to="/facebook" class="font-semibold underline">Mở mục Tin nhắn</RouterLink>
             </span>
           </p>
         </template>

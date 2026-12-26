@@ -42,6 +42,7 @@ import { createChatStickerRouter } from '../stickers/chatStickerRoutes';
 import { createStickerRouter } from '../telegram/stickerRoutes';
 import { downloadStoryMediaBuffer } from '../telegram/storyEngine';
 import type { MediaAttachment } from '../types';
+import { createPushRouter, type PushImage } from './pushMedia';
 
 const storage = multer.diskStorage({
   destination: (_req, _file, cb) => cb(null, env.uploadsDir),
@@ -241,6 +242,54 @@ export function invalidateTelegramMediaCache(
   }
 }
 
+/** Ảnh đại diện của khách, nhóm hoặc chính nick ("me"). Có ảnh nhớ 24 giờ, không có ảnh nhớ 12 giờ */
+async function loadAvatar(
+  accountId: string,
+  entityId: string,
+  refresh = false
+): Promise<Buffer | null> {
+  const cacheKey = `avatar_${path.basename(accountId)}_${entityId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+  const jpgPath = path.join(env.cacheDir, `${cacheKey}.jpg`);
+  const nonePath = path.join(env.cacheDir, `${cacheKey}.none`);
+  const fresh = (file: string, hours: number): boolean =>
+    fs.existsSync(file) && Date.now() - fs.statSync(file).mtimeMs < hours * 60 * 60 * 1000;
+  if (!refresh) {
+    if (fresh(jpgPath, 24)) return fs.promises.readFile(jpgPath);
+    if (fresh(nonePath, 12)) return null;
+  }
+  const running = inflightAvatars.get(cacheKey);
+  if (running) return running;
+  const job = (async () => {
+    const client = accountManager.requireOnlineClient(accountId);
+    const target =
+      entityId === 'me' ? 'me' : await accountManager.resolveInputPeer(client, entityId);
+    const result = await client.downloadProfilePhoto(target, { isBig: false });
+    if (result && Buffer.isBuffer(result) && result.length > 0) {
+      fs.writeFileSync(jpgPath, result);
+      if (fs.existsSync(nonePath)) fs.unlinkSync(nonePath);
+      return result;
+    }
+    fs.writeFileSync(nonePath, '1');
+    return null;
+  })().finally(() => {
+    inflightAvatars.delete(cacheKey);
+  });
+  inflightAvatars.set(cacheKey, job);
+  return job;
+}
+
+/** Ảnh trong một tin Telegram, chỉ ảnh chứ không phải video hay tệp */
+async function loadPhoto(
+  accountId: string,
+  chatId: string,
+  msgId: number
+): Promise<PushImage | null> {
+  const found = await loadMessageMedia(accountId, chatId, msgId, false, false);
+  if (found?.mimeType !== 'image/jpeg') return null;
+  const buffer = found.path ? await fs.promises.readFile(found.path) : found.buffer;
+  return buffer ? { buffer, mime: found.mimeType } : null;
+}
+
 export function invalidateAvatarCache(accountId: string, entityId: string): void {
   const safeAcc = path.basename(String(accountId || ''));
   const safeEntity = String(entityId || '').trim().replace(/[^a-zA-Z0-9_-]/g, '');
@@ -299,6 +348,8 @@ export function startMediaServer(): void {
 
   // Facebook Pages: đăng nhập, danh sách Trang, đọc & trả lời tin nhắn
   app.use('/api/facebook', requireFirebaseAuth, createFacebookRouter());
+  // Ảnh và nút "Đã xem" của thông báo điện thoại: vé ký sẵn thay cho phiên đăng nhập
+  app.use('/api/push', createPushRouter({ face: loadAvatar, photo: loadPhoto }));
 
   // Nick Instagram và Threads: đăng nhập bằng cookie, đọc và trả lời tin nhắn
   app.use('/api/instagram', requireFirebaseAuth, createCookieNickRouter(instagramNicks));
@@ -640,56 +691,7 @@ export function startMediaServer(): void {
           return;
         }
 
-        const safeEntity = entityId.replace(/[^a-zA-Z0-9_-]/g, '');
-        const cacheKey = `avatar_${accountId}_${safeEntity}`;
-        const jpgPath = path.join(env.cacheDir, `${cacheKey}.jpg`);
-        const nonePath = path.join(env.cacheDir, `${cacheKey}.none`);
-        const forceRefresh = req.query.refresh === '1';
-
-        if (!forceRefresh) {
-          // Serve cached JPEG (24h TTL)
-          if (fs.existsSync(jpgPath)) {
-            const stat = fs.statSync(jpgPath);
-            if (Date.now() - stat.mtimeMs < 24 * 60 * 60 * 1000) {
-              res.setHeader('Content-Type', 'image/jpeg');
-              res.setHeader('Cache-Control', 'private, max-age=86400');
-              fs.createReadStream(jpgPath).pipe(res);
-              return;
-            }
-          }
-          // Respect negative cache for users/groups without avatar (12h TTL)
-          if (fs.existsSync(nonePath)) {
-            const stat = fs.statSync(nonePath);
-            if (Date.now() - stat.mtimeMs < 12 * 60 * 60 * 1000) {
-              res.status(404).end();
-              return;
-            }
-          }
-        }
-
-        let job = inflightAvatars.get(cacheKey);
-        if (!job) {
-          job = (async () => {
-            const client = accountManager.requireOnlineClient(accountId);
-            const target =
-              entityId === 'me'
-                ? 'me'
-                : await accountManager.resolveInputPeer(client, entityId);
-            const result = await client.downloadProfilePhoto(target, { isBig: false });
-            if (result && Buffer.isBuffer(result) && result.length > 0) {
-              fs.writeFileSync(jpgPath, result);
-              if (fs.existsSync(nonePath)) fs.unlinkSync(nonePath);
-              return result;
-            }
-            fs.writeFileSync(nonePath, '1');
-            return null;
-          })().finally(() => {
-            inflightAvatars.delete(cacheKey);
-          });
-          inflightAvatars.set(cacheKey, job);
-        }
-
-        const buf = await job;
+        const buf = await loadAvatar(accountId, entityId, req.query.refresh === '1');
         if (!buf) {
           res.status(404).end();
           return;

@@ -4,6 +4,7 @@ import { Bookmark } from 'lucide-vue-next';
 import { buildTelegramAvatarUrl } from '@/config/firebase';
 import { useAccountsStore } from '@/stores/accounts';
 import { useAuthStore } from '@/stores/auth';
+import { plainName } from '@/utils/plainName';
 
 const props = withDefaults(
   defineProps<{
@@ -12,7 +13,8 @@ const props = withDefaults(
     hasPhoto?: boolean;
     name: string;
     fallbackColor?: string;
-    size?: 'xxs' | 'xs' | 'sm' | 'md' | 'lg';
+    /** rail: cỡ do cột nick đặt bằng --av */
+    size?: 'xxs' | 'xs' | 'sm' | 'md' | 'lg' | 'rail';
     rounded?: 'full' | 'xl';
   }>(),
   {
@@ -60,12 +62,13 @@ const imgSrc = computed(() => {
 });
 
 const initials = computed(() => {
-  const clean = (props.name || '?').trim();
+  // Tên có biểu tượng hay chữ kiểu thì một chữ dài hơn một ký tự, cắt thẳng sẽ ra dấu �
+  const clean = plainName(props.name || '?').trim();
   const words = clean.split(/\s+/).filter(Boolean);
   if (words.length >= 2) {
-    return `${words[0][0]}${words[1][0]}`.toUpperCase();
+    return `${Array.from(words[0])[0]}${Array.from(words[1])[0]}`.toUpperCase();
   }
-  return clean.slice(0, 2).toUpperCase();
+  return Array.from(clean).slice(0, 2).join('').toUpperCase();
 });
 
 const sizeClass = computed(() => {
@@ -77,7 +80,9 @@ const sizeClass = computed(() => {
     case 'sm':
       return 'h-8 w-8 text-xs';
     case 'lg':
-      return 'h-12 w-12 text-base';
+      return 'h-12 w-12 text-[17px]';
+    case 'rail':
+      return 'h-(--av) w-(--av) text-sm';
     default:
       return 'h-10 w-10 text-sm';
   }

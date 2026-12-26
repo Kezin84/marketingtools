@@ -6,6 +6,8 @@ import AppSidebar from '@/components/layout/AppSidebar.vue';
 import ConfirmModal from '@/components/layout/ConfirmModal.vue';
 import MessagePopupBanner from '@/components/layout/MessagePopupBanner.vue';
 import MobileBottomNav from '@/components/layout/MobileBottomNav.vue';
+import NewsBoard from '@/components/layout/NewsBoard.vue';
+import PlatformBar from '@/components/layout/PlatformBar.vue';
 import ToastContainer from '@/components/layout/ToastContainer.vue';
 import { useAccountsStore } from '@/stores/accounts';
 import { useAiReplyStore } from '@/stores/aiReply';
@@ -17,6 +19,7 @@ import { useFacebookCommentsStore } from '@/stores/facebookComments';
 import { useFacebookPersonalStore } from '@/stores/facebookPersonal';
 import { useMessengerStore } from '@/stores/messenger';
 import { useInboxStore } from '@/stores/inbox';
+import { useLayoutStore } from '@/stores/layout';
 import { useMonitorStore } from '@/stores/monitor';
 import { useOrdersStore } from '@/stores/orders';
 import { usePlaybooksStore } from '@/stores/playbooks';
@@ -27,6 +30,9 @@ import { useStoriesStore } from '@/stores/stories';
 import { useSocialStore } from '@/stores/social';
 import { useZaloStore } from '@/stores/zalo';
 import { useZaloChatStore } from '@/stores/zaloChat';
+import { currentPlatform } from '@/utils/platform';
+import { useOpenChatNotifications } from '@/utils/openChatNotifications';
+import { usePlatformTabs } from '@/utils/platformTabs';
 import { SOCIAL_IDS } from '@/utils/socialApi';
 import { initPwaListeners, syncAppBadge } from '@/utils/pwa';
 import { initAudioUnlock } from '@/utils/sound';
@@ -43,6 +49,7 @@ const facebookComments = useFacebookCommentsStore();
 const facebookPersonal = useFacebookPersonalStore();
 const messengerStore = useMessengerStore();
 const inboxStore = useInboxStore();
+const layoutStore = useLayoutStore();
 const monitorStore = useMonitorStore();
 const ordersStore = useOrdersStore();
 const playbooksStore = usePlaybooksStore();
@@ -52,7 +59,23 @@ const seedingStore = useSeedingStore();
 const storiesStore = useStoriesStore();
 const zaloStore = useZaloStore();
 const zaloChat = useZaloChatStore();
+const { totalUnread } = usePlatformTabs();
+useOpenChatNotifications();
 const socialStores = SOCIAL_IDS.map((id) => ({ id, store: useSocialStore(id) }));
+
+// Màu theo nền tảng đang xem cho menu, cột nick, danh sách và các bảng nổi
+watch(
+  () => currentPlatform(route.path),
+  (at) => {
+    document.documentElement.dataset.chat = at === 'facebook' ? 'page' : at;
+  },
+  { immediate: true }
+);
+
+// Bấm mục nào trong menu cũng đóng bảng tin mới, kể cả mục đang mở
+router.afterEach(() => {
+  layoutStore.boardOpen = false;
+});
 
 // On mobile (< lg), hide bottom tab bar when inside an active chat conversation
 const hideMobileNav = computed(
@@ -109,9 +132,9 @@ watch(
   { immediate: true }
 );
 
-// Update browser tab title & PWA Home Screen icon unread badge
+// Số chưa đọc của mọi nền tảng trên tên trang và trên icon app ngoài màn hình chính
 watch(
-  () => inboxStore.totalUnread,
+  totalUnread,
   (count) => {
     document.title =
       count > 0
@@ -129,8 +152,10 @@ onMounted(() => {
   // Handle Service Worker notification click deep-linking
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.addEventListener('message', (ev) => {
-      if (ev.data?.type === 'OPEN_URL' && /^\/(facebook(\/(comments|messages|posts|stories))?|(zalo|instagram|threads|whatsapp)\/chat)\?/.test(String(ev.data.url))) {
-        void router.push(ev.data.url);
+      if (ev.data?.type === 'OPEN_URL') {
+        // Chỉ mở đường dẫn trong chính app
+        const url = String(ev.data.url);
+        if (/^\/(?![/\\])/.test(url)) void router.push(url);
         return;
       }
       if (ev.data?.type === 'OPEN_CONVERSATION' && ev.data.conversationId) {
@@ -158,17 +183,19 @@ onMounted(() => {
          and the flex spacer ensures every view header starts cleanly below the notch/status bar. -->
     <div
       aria-hidden="true"
-      class="pointer-events-none fixed inset-x-0 top-0 z-50 bg-[#0f172a] lg:hidden"
+      class="pointer-events-none fixed inset-x-0 top-0 z-50 bg-[#17212b] lg:hidden"
       style="height: env(safe-area-inset-top)"
     />
     <div
       aria-hidden="true"
-      class="w-full shrink-0 bg-[#0f172a] lg:hidden"
+      class="w-full shrink-0 bg-[#17212b] lg:hidden"
       style="height: env(safe-area-inset-top)"
     />
     <AppSidebar />
-    <main class="min-h-0 min-w-0 flex-1 overflow-hidden">
-      <RouterView />
+    <main class="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      <PlatformBar v-if="!layoutStore.railCount" />
+      <div class="min-h-0 flex-1"><RouterView /></div>
+      <NewsBoard v-if="layoutStore.boardOpen" />
     </main>
     <MobileBottomNav v-if="!hideMobileNav" />
     <ConfirmModal />

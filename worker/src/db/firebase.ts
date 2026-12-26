@@ -225,6 +225,8 @@ export async function dispatchPushNotification(params: {
   accountNick: string;
   /** Trang mở ra khi bấm thông báo, bỏ trống = hội thoại Telegram */
   url?: string;
+  /** Logo nền tảng, ảnh khách, nút bấm. Trang web tự vẽ, xem firebase-messaging-sw.js */
+  look?: Partial<Record<'platform' | 'head' | 'nick' | 'ticket' | 'face' | 'photo', string>>;
 }): Promise<void> {
   const db = getDb();
 
@@ -253,6 +255,7 @@ export async function dispatchPushNotification(params: {
             accountId: params.accountId,
             accountNick: params.accountNick,
             ...(params.url ? { url: params.url } : {}),
+            ...params.look,
             sentAt: String(Date.now()),
           },
           webpush: {

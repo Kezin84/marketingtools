@@ -33,6 +33,7 @@ import ChatTypeIcon from '@/components/common/ChatTypeIcon.vue';
 import TelegramAvatar from '@/components/common/TelegramAvatar.vue';
 import TelegramMediaGrid, { type MediaGridItem } from '@/components/common/TelegramMediaGrid.vue';
 import PaneResizer from '@/components/layout/PaneResizer.vue';
+import RailResizer from '@/components/layout/RailResizer.vue';
 import SchedulerAccountRail from '@/components/scheduler/SchedulerAccountRail.vue';
 import { buildUploadedMediaUrl } from '@/config/firebase';
 import { useAccountsStore } from '@/stores/accounts';
@@ -753,20 +754,7 @@ function formatModeLabel(c: ScheduledCampaignDoc): string {
       @select="handleSelectAccount"
       @select-all-recurring="handleSelectAllRecurring"
     />
-    <PaneResizer
-      v-if="!layoutStore.accountRailHidden"
-      v-model="layoutStore.accountRailWidth"
-      :min="172"
-      :max="340"
-      :default-width="LAYOUT_DEFAULTS.accountRailWidth"
-      :collapsed="layoutStore.accountRailCompact"
-      :collapsed-width="72"
-      :collapse-threshold="125"
-      :expand-threshold="140"
-      tooltip="Kéo đổi rộng cột tài khoản · Kéo sát trái để thu gọn avatar · Nhấn đúp để mặc định"
-      @collapse="layoutStore.accountRailCompact = true"
-      @expand="layoutStore.accountRailCompact = false"
-    />
+    <RailResizer v-if="!layoutStore.accountRailHidden" />
 
     <!-- Pane 2: Group List (Native) OR Campaigns List (Recurring) (Collapsible + Resizable on PC) -->
     <div
@@ -786,7 +774,7 @@ function formatModeLabel(c: ScheduledCampaignDoc): string {
               v-if="layoutStore.accountRailHidden"
               type="button"
               class="hidden h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-slate-700/80 bg-slate-900 text-slate-300 transition hover:border-sky-500/40 hover:bg-sky-500/15 hover:text-sky-300 lg:inline-flex"
-              title="Mở lại cột tài khoản"
+              title="Mở lại cột nick"
               @click="layoutStore.accountRailHidden = false"
             >
               <Users class="h-3.5 w-3.5" />
@@ -1120,7 +1108,7 @@ function formatModeLabel(c: ScheduledCampaignDoc): string {
           <Repeat class="mx-auto mb-2 h-8 w-8 opacity-40" />
           <p class="font-medium text-slate-400">Chưa có lịch định kỳ nào</p>
           <p class="mt-1">
-            Vào <b>Soạn & Đăng bài</b> → chọn chế độ <b>Lịch lặp / Đa nhóm</b> để tạo lịch mới.
+            Vào <b>Đăng bài</b> → chọn chế độ <b>Lịch lặp / Đa nhóm</b> để tạo lịch mới.
           </p>
         </div>
 
@@ -1207,7 +1195,7 @@ function formatModeLabel(c: ScheduledCampaignDoc): string {
                 v-if="layoutStore.accountRailHidden"
                 type="button"
                 class="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-700/80 bg-slate-900 text-slate-300 transition hover:border-sky-500/40 hover:bg-sky-500/15 hover:text-sky-300"
-                title="Mở lại cột tài khoản"
+                title="Mở lại cột nick"
                 @click="layoutStore.accountRailHidden = false"
               >
                 <Users class="h-4 w-4" />
@@ -1454,7 +1442,7 @@ function formatModeLabel(c: ScheduledCampaignDoc): string {
           </div>
           <h3 class="text-base font-semibold text-slate-200">Chọn một lịch lặp để xem chi tiết & log chạy</h3>
           <p class="mt-1.5 max-w-sm text-xs leading-relaxed">
-            Hoặc tạo mới lịch lặp hàng ngày / theo tuần / đa nhóm có giãn cách tự nhiên ở mục <b>Soạn & Đăng bài</b>.
+            Hoặc tạo mới lịch lặp hàng ngày / theo tuần / đa nhóm có giãn cách tự nhiên ở mục <b>Đăng bài</b>.
           </p>
           <div class="mt-4 flex flex-wrap items-center justify-center gap-2">
             <button
@@ -1491,7 +1479,7 @@ function formatModeLabel(c: ScheduledCampaignDoc): string {
                   v-if="layoutStore.accountRailHidden"
                   type="button"
                   class="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-700/80 bg-slate-900 text-slate-300 transition hover:border-sky-500/40 hover:bg-sky-500/15 hover:text-sky-300"
-                  title="Mở lại cột tài khoản"
+                  title="Mở lại cột nick"
                   @click="layoutStore.accountRailHidden = false"
                 >
                   <Users class="h-4 w-4" />

@@ -368,6 +368,207 @@ tg-cemoji.is-shown > :not(.tg-sticker-layer) {
   --chat-tick: #8fe3c5;
   --chat-accent: #1b9e52;
 }
+/* Cột nick, danh sách tin nhắn và menu trái: cùng nền, cùng màu với khung chat */
+@layer components {
+  .side-row {
+    --dim: #93a3b4;
+    --hi: var(--chat-tick);
+    --row-bg: #17212b;
+    color: #e8edf3;
+    background-color: var(--row-bg);
+    border-radius: 12px;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 0.15s;
+  }
+  @media (hover: hover) {
+    .side-row:not(.is-on):hover {
+      --row-bg: #1f2c3a;
+    }
+  }
+  .side-row.is-ground {
+    --row-bg: #0e1621;
+  }
+  .side-row.is-ground.is-on {
+    --row-bg: var(--chat-own);
+  }
+  .side-row.is-held {
+    --row-bg: #1f2c3a;
+  }
+  .side-row.is-on {
+    --dim: rgb(255 255 255 / 0.82);
+    --hi: #fff;
+    --row-bg: var(--chat-own);
+    color: #fff;
+  }
+  .side-row:focus-visible,
+  .icon-btn:focus-visible,
+  .chip:focus-visible {
+    outline: 2px solid var(--chat-tick);
+    outline-offset: -2px;
+  }
+  /* Nhãn màu trên dòng đang chọn đổi sang trắng cho đọc được */
+  .side-row.is-on .side-chip {
+    background-color: rgb(255 255 255 / 0.16) !important;
+    color: #fff !important;
+  }
+  /* Số chưa đọc: nền đỏ chữ trắng ở mọi nền tảng. Xám là đã tắt thông báo hoặc chỉ để biết */
+  .count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    min-width: 21px;
+    height: 21px;
+    padding: 0 6px;
+    border-radius: 11px;
+    background-color: #dc2f2f;
+    color: #fff;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+  }
+  .count.is-mute {
+    background-color: #41505f;
+  }
+  .count.is-dot {
+    min-width: 10px;
+    height: 10px;
+    padding: 0;
+  }
+  .count.is-corner {
+    box-sizing: content-box;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 3px;
+    border: 2px solid var(--row-bg);
+    font-size: 11px;
+  }
+  /* Ô đổi nền tảng: rộng thì icon cạnh số, hẹp thì số xuống dưới */
+  .ptab {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    min-width: 0;
+    height: 46px;
+    border-radius: 11px;
+    --row-bg: #212c37;
+    background-color: var(--row-bg);
+    color: #e8edf3;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 14px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    transition: background-color 0.15s;
+  }
+  .ptab > svg {
+    width: 22px;
+    height: 22px;
+  }
+  @container (min-width: 200px) {
+    .ptab {
+      flex-direction: row;
+      gap: 4px;
+      height: 40px;
+      font-size: 13px;
+    }
+    .ptab > svg {
+      width: 20px;
+      height: 20px;
+    }
+  }
+  @media (hover: hover) {
+    .ptab:hover {
+      --row-bg: #2a3744;
+    }
+  }
+  .ptab.is-on {
+    --row-bg: var(--chat-own);
+    color: #fff;
+  }
+  .ptab:focus-visible {
+    outline: 2px solid var(--chat-tick);
+    outline-offset: 1px;
+  }
+  .icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: 36px;
+    height: 36px;
+    border-radius: 9999px;
+    color: #a5b3c2;
+    cursor: pointer;
+    transition:
+      background-color 0.15s,
+      color 0.15s;
+  }
+  .icon-btn:hover {
+    background-color: rgb(255 255 255 / 0.07);
+    color: #fff;
+  }
+  .icon-btn.is-on {
+    background-color: color-mix(in srgb, var(--chat-accent) 30%, transparent);
+    color: var(--chat-tick);
+  }
+  .icon-btn:disabled {
+    opacity: 0.4;
+    pointer-events: none;
+  }
+  /* Hình tròn của dòng "Tất cả nick" */
+  .rail-all {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--av);
+    height: var(--av);
+    border-radius: 9999px;
+    background-color: var(--chat-accent);
+    color: #fff;
+  }
+  .side-row.is-on .rail-all {
+    background-color: rgb(255 255 255 / 0.2);
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex: none;
+    height: 30px;
+    padding: 0 12px;
+    border-radius: 15px;
+    background-color: rgb(255 255 255 / 0.06);
+    color: #b7c4d1;
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+      background-color 0.15s,
+      color 0.15s;
+  }
+  .chip:hover {
+    background-color: rgb(255 255 255 / 0.1);
+    color: #fff;
+  }
+  .chip.is-on {
+    background-color: var(--chat-accent);
+    color: #fff;
+  }
+  @media (max-width: 1023px) {
+    .chip {
+      height: 36px;
+      border-radius: 18px;
+      font-size: 14px;
+    }
+  }
+}
 .tg-chat-bg {
   background-color: #0e1621;
   background-image: url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 width=%27260%27 height=%27260%27 fill=%27none%27 stroke=%27%239fc4e8%27 stroke-width=%272%27 opacity=%27.1%27%3E%3Ccircle cx=%2730%27 cy=%2730%27 r=%2711%27/%3E%3Cpath d=%27M120 14l8 17 18 2-13 12 4 18-17-9-16 9 3-18-13-12 18-2z%27/%3E%3Cpath d=%27M170 70q14-18 28 0t28 0 28 0%27/%3E%3Crect x=%2746%27 y=%27106%27 width=%2724%27 height=%2718%27 rx=%272%27/%3E%3Cpath d=%27M46 108l12 9 12-9M214 118l11 11-11 11-11-11zM16 176q14-18 28 0t28 0%27/%3E%3Ccircle cx=%27150%27 cy=%27150%27 r=%2711%27/%3E%3Cpath d=%27M96 206l11 11-11 11-11-11z%27/%3E%3Crect x=%27176%27 y=%27206%27 width=%2724%27 height=%2718%27 rx=%272%27/%3E%3Cpath d=%27M176 208l12 9 12-9%27/%3E%3C/svg%3E");

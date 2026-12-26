@@ -1,4 +1,4 @@
-import { reactive } from 'vue';
+import { reactive, ref } from 'vue';
 import { SOCIAL_IDS, type SocialId } from '@/utils/socialApi';
 
 export const isFacebookPath = (path: string): boolean => path.startsWith('/facebook');
@@ -11,17 +11,26 @@ export type PlatformTab = 'telegram' | 'facebook' | 'zalo' | SocialId;
 export const platformOf = (path: string): PlatformTab =>
   isFacebookPath(path) ? 'facebook' : isZaloPath(path) ? 'zalo' : socialOf(path) || 'telegram';
 
+/** Trang chung cho cả app, mở ra thì menu vẫn đứng ở nền tảng đang xem */
+const NEUTRAL = ['/login', '/guide', '/settings'];
+const PLATFORM_KEY = 'telehub_last_platform';
+const saved = sessionStorage.getItem(PLATFORM_KEY) as PlatformTab | null;
+const lastPlatform = ref<PlatformTab>(
+  saved && ['telegram', 'facebook', 'zalo', ...SOCIAL_IDS].includes(saved) ? saved : 'telegram'
+);
+/** Nền tảng menu đang đứng */
+export const currentPlatform = (path: string): PlatformTab =>
+  NEUTRAL.includes(path) ? lastPlatform.value : platformOf(path);
+/** Phần đầu đường dẫn, Telegram không có */
+export const platformBase = (at: PlatformTab): string => (at === 'telegram' ? '' : `/${at}`);
+
 /** Trang Cài đặt AI dùng chung, mỗi nền tảng một đường dẫn để menu vẫn đứng ở chỗ đang xem */
-export const aiSettingsPath = (path: string): string => {
-  const at = platformOf(path);
-  return `${at === 'telegram' ? '' : `/${at}`}/ai-settings`;
-};
+export const aiSettingsPath = (path: string): string =>
+  `${platformBase(currentPlatform(path))}/ai-settings`;
 
 /** Trang Khách hàng và Đơn hàng cũng dùng chung như vậy */
-export const sharedPath = (path: string, page: 'customers' | 'orders'): string => {
-  const at = platformOf(path);
-  return `${at === 'telegram' ? '' : `/${at}`}/${page}`;
-};
+export const sharedPath = (path: string, page: 'customers' | 'orders'): string =>
+  `${platformBase(currentPlatform(path))}/${page}`;
 
 /** Trang Phản hồi AI của một nền tảng */
 export const aiReplyPath = (tab: PlatformTab): string =>
@@ -38,6 +47,8 @@ export const lastPlatformPath = reactive<Record<PlatformTab, string>>({
 });
 
 export function rememberPlatformPath(path: string): void {
-  // Trang Hướng dẫn mở được từ mọi nền tảng nên không tính là chỗ đang xem
-  if (path !== '/login' && path !== '/guide') lastPlatformPath[platformOf(path)] = path;
+  if (NEUTRAL.includes(path)) return;
+  lastPlatform.value = platformOf(path);
+  sessionStorage.setItem(PLATFORM_KEY, lastPlatform.value);
+  lastPlatformPath[lastPlatform.value] = path;
 }

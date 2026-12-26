@@ -12,10 +12,10 @@ import {
   type Style,
 } from 'zca-js';
 import { aiIncoming, aiOutgoing, forgetAiChat, registerAiChannel } from '../ai/aiReply';
-import { dispatchPushNotification, getNotificationSettings } from '../db/firebase';
+import { getNotificationSettings } from '../db/firebase';
 import { resolveUpload, type UploadedFile } from '../facebook/facebookService';
 import type { InboxMember, InboxMention } from '../inbox/nickInbox';
-import { formatExternalPushNotification } from '../utils/notificationFormat';
+import { pushChat, type ChatPush } from '../utils/chatPush';
 import {
   keepZaloSession,
   listZaloAccounts,
@@ -260,33 +260,28 @@ const label = (a?: ZaloAccountView): string => a?.note || a?.name || 'Zalo';
 
 function push(
   account: ZaloAccountView,
-  n: { title: string; name: string; text: string; tag: string; url: string }
-) {
-  const settings = getNotificationSettings();
-  if (!settings.notifyDm) return;
+  n: Pick<ChatPush, 'text' | 'tag' | 'url' | 'ref' | 'system'> & { title: string }
+): void {
+  if (!getNotificationSettings().notifyDm) return;
+  const { title, ...rest } = n;
   const nick = label(account);
-  const fmt = formatExternalPushNotification(settings.displayFormat, {
-    accountId: account.id,
-    isPrivate: true,
-    isArchived: false,
-    accountNick: nick,
-    senderName: n.name,
-    chatTitle: n.title,
-    messageText: n.text,
+  pushChat({
+    ...rest,
+    platform: 'zalo',
+    account: account.id,
+    nick,
+    dm: true,
+    sender: title,
+    chatTitle: title,
+    botTitle: `[${nick}] ${title}`,
   });
-  void dispatchPushNotification({
-    title: `[${nick}] ${n.title}`,
-    body: n.text,
-    fcmTitle: fmt.title,
-    fcmBody: fmt.body,
-    fcmEnabled: fmt.enabled && !fmt.muted,
-    fcmTag: fmt.groupByChat ? n.tag : `${n.tag}_${Date.now()}`,
-    conversationId: '',
-    accountId: account.id,
-    accountNick: nick,
-    url: n.url,
-  }).catch((err) => console.warn('[zalo] Lỗi gửi thông báo:', (err as Error).message));
 }
+
+/** Ảnh khách và ảnh khách vừa gửi, cho thông báo trên điện thoại */
+export const zaloFace = (id: string, chat: string): string =>
+  threadsOf(id).get(chat)?.avatar || contacts.get(id)?.list.get(chat)?.avatar || '';
+export const zaloPhoto = (id: string, chat: string, message: string): string =>
+  threadsOf(id).get(chat)?.messages.find((m) => m.id === message && !m.deleted)?.media || '';
 
 function lost(id: string, error: string, quietly = false): void {
   const was = states.get(id)?.phase;
@@ -295,7 +290,7 @@ function lost(id: string, error: string, quietly = false): void {
   if (!account || quietly || was === 'logged_out') return;
   push(account, {
     title: 'Mất kết nối tin nhắn Zalo',
-    name: 'SUPER SONAI',
+    system: true,
     text: error,
     tag: `zalo_state_${id}`,
     url: `/zalo/chat?acc=${encodeURIComponent(id)}`,
@@ -598,10 +593,10 @@ function onMessage(live: Live, msg: Message): void {
   if (!dm) return;
   push(account, {
     title: name,
-    name,
     text,
     tag: `zalo_${live.id}_${thread.id}`,
     url: `/zalo/chat?acc=${encodeURIComponent(live.id)}&chat=${thread.id}`,
+    ref: { c: thread.id, ...(message.kind === 'image' && message.media ? { m: message.id } : {}) },
   });
 }
 

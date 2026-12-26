@@ -410,7 +410,7 @@ async function handleStartBroadcast() {
               v-if="matchingCustomers.length === 0"
               class="py-5 text-center text-[11px] text-slate-500"
             >
-              Chưa có khách nào của nick này khớp nhãn & bộ lọc đang chọn. Hãy gắn nhãn cho khách ngay trong khung chat Hộp thư!
+              Chưa có khách nào của nick này khớp nhãn & bộ lọc đang chọn. Hãy gắn nhãn cho khách ngay trong mục Tin nhắn!
             </div>
 
             <div v-else class="max-h-40 space-y-1 overflow-y-auto pr-0.5">

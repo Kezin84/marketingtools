@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { env } from '../config/env';
-import { dispatchPushNotification, getNotificationSettings } from '../db/firebase';
-import { formatExternalPushNotification } from '../utils/notificationFormat';
+import { getNotificationSettings } from '../db/firebase';
+import { pushChat, type ChatPush } from '../utils/chatPush';
 import {
   dropCommentCache,
   keepCommentCache,
@@ -15,6 +15,7 @@ import {
   flagsOf,
   keepListCache,
   listConversations,
+  NO_TEXT,
   peekConversations,
   setFlagsListener,
   type FacebookConversation,
@@ -128,30 +129,22 @@ function notify(n: {
   text: string;
   tag: string;
   url: string;
+  ref?: ChatPush['ref'];
 }): void {
-  const settings = getNotificationSettings();
-  if (!settings.notifyDm) return;
-  const push = formatExternalPushNotification(settings.displayFormat, {
-    accountId: n.pageId,
-    isPrivate: true,
-    isArchived: false,
-    accountNick: n.pageName,
-    senderName: n.name,
+  if (!getNotificationSettings().notifyDm) return;
+  pushChat({
+    platform: 'page',
+    account: n.pageId,
+    nick: n.pageName,
+    dm: true,
+    sender: n.name,
     chatTitle: n.name,
-    messageText: n.text,
-  });
-  void dispatchPushNotification({
-    title: `[${n.pageName}] ${n.name}`,
-    body: n.text,
-    fcmTitle: push.title,
-    fcmBody: push.body,
-    fcmEnabled: push.enabled && !push.muted,
-    fcmTag: push.groupByChat ? n.tag : `${n.tag}_${Date.now()}`,
-    conversationId: '',
-    accountId: n.pageId,
-    accountNick: n.pageName,
+    text: n.text,
+    botTitle: `[${n.pageName}] ${n.name}`,
+    tag: n.tag,
     url: n.url,
-  }).catch((err) => console.warn('[Facebook] Lỗi gửi thông báo:', (err as Error).message));
+    ref: n.ref,
+  });
 }
 
 interface Incoming {
@@ -191,6 +184,12 @@ async function loadChats(pageId: string): Promise<Incoming[]> {
         text: c.lastText,
         tag: `fb_${c.id}`,
         url: `/facebook?conv=${encodeURIComponent(c.id)}`,
+        ref: {
+          c: c.id,
+          u: c.customerId,
+          t: c.updatedAt,
+          ...(c.lastText === NO_TEXT ? { m: '1' } : {}),
+        },
       });
     },
   }));

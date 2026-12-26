@@ -915,7 +915,7 @@ async function openRecipientInInbox(r: BulkDmRecipientItem) {
                   @click="openRecipientInInbox(r)"
                 >
                   <MessageCircle class="h-3 w-3" />
-                  <span>Mở trong Hộp thư</span>
+                  <span>Mở trong mục Tin nhắn</span>
                   <ArrowUpRight class="h-3 w-3" />
                 </button>
               </div>

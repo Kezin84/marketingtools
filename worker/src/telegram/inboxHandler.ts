@@ -8,7 +8,6 @@ import {
   type NewMessageEvent,
 } from 'teleproto/events';
 import {
-  dispatchPushNotification,
   getDb,
   getNotificationSettings,
   isFirestoreQuotaExceeded,
@@ -33,7 +32,7 @@ import { mediaField, type MessageMediaInfo } from './messageMedia';
 import { extractMessageReactions } from './messageSender';
 import { attachPresenceListener, clearTyping } from './presence';
 import { invalidateReadReceiptsCache } from './readReceipts';
-import { formatExternalPushNotification } from '../utils/notificationFormat';
+import { pushChat } from '../utils/chatPush';
 
 const attachedClients = new WeakSet<TelegramClient>();
 /** Tracks conversations recently opened on Web UI so live replies appear even in unwatchlisted groups */
@@ -582,26 +581,20 @@ async function handleIncomingMessage(
       const prefix = isPrivate
         ? `[${accountNick}]${archiveTag} ${senderName}`
         : `[${accountNick}]${archiveTag} ${senderName} @ ${chatTitle}`;
-      const extPush = formatExternalPushNotification(settings.displayFormat, {
-        accountId,
-        isPrivate,
-        isArchived,
-        accountNick,
-        senderName,
+      pushChat({
+        platform: 'telegram',
+        account: accountId,
+        nick: accountNick,
+        dm: isPrivate,
+        archived: isArchived,
+        sender: senderName,
         chatTitle,
-        messageText: snippet,
+        text: snippet,
+        botTitle: prefix,
+        tag: convId,
+        url: `/inbox?conv=${encodeURIComponent(convId)}`,
+        ref: { c: chatId, ...(mediaKind === 'photo' ? { m: String(msg.id) } : {}) },
       });
-      void dispatchPushNotification({
-        title: prefix,
-        body: snippet,
-        fcmTitle: extPush.title,
-        fcmBody: extPush.body,
-        fcmEnabled: extPush.enabled && !extPush.muted,
-        fcmTag: extPush.groupByChat ? convId : `${convId}_${Date.now()}`,
-        conversationId: convId,
-        accountId,
-        accountNick,
-      }).catch((err) => console.warn('[Push] Lỗi gửi thông báo:', (err as Error).message));
     }
   }
 
@@ -1183,10 +1176,15 @@ export async function markAllConversationsRead(params: {
   return { cleared: targets.length };
 }
 
-export async function markConversationRead(accountId: string, chatId: string): Promise<void> {
+/** sync = báo cả Telegram, người nhắn sẽ thấy "đã xem" */
+export async function markConversationRead(
+  accountId: string,
+  chatId: string,
+  sync = true
+): Promise<void> {
   takePendingGroupUnread(`${accountId}__${chatId}`);
   const client = accountManager.getClient(accountId);
-  if (client && client.connected) {
+  if (sync && client && client.connected) {
     try {
       const peer = await accountManager.resolveInputPeer(client, chatId);
       await client.markAsRead(peer);

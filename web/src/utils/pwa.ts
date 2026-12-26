@@ -1,4 +1,5 @@
 import { computed, ref } from 'vue';
+import type { PlatformTab } from '@/utils/platform';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -127,15 +128,18 @@ export async function showSystemNotification(params: {
   conversationId?: string;
   /** Trang mở ra khi bấm, bỏ trống = hội thoại Telegram */
   url?: string;
+  /** Logo hiện kèm, bỏ trống = logo SUPER SONAI */
+  platform?: PlatformTab;
   onClickFallback?: () => void;
 }): Promise<boolean> {
   if (typeof window === 'undefined' || !('Notification' in window)) return false;
   if (Notification.permission !== 'granted') return false;
 
+  const icon = params.platform ? `/push/${params.platform}.png` : '/icon-192.png?v=3';
   const options: NotificationOptions & { vibrate?: number[]; renotify?: boolean } = {
     body: params.body,
-    icon: '/icon-192.png?v=3',
-    badge: '/icon-192.png?v=3',
+    icon,
+    badge: `/push/${params.platform || 'app'}-bar.png`,
     tag: params.tag || params.conversationId || 'telehub-msg',
     renotify: true,
     silent: false,
@@ -171,7 +175,7 @@ export async function showSystemNotification(params: {
   try {
     const n = new Notification(params.title, {
       body: params.body,
-      icon: '/icon-192.png?v=3',
+      icon,
       tag: options.tag,
     });
     if (params.onClickFallback) {
@@ -183,6 +187,20 @@ export async function showSystemNotification(params: {
     return true;
   } catch {
     return false;
+  }
+}
+
+/** Đã mở cuộc trò chuyện trong app thì gỡ thông báo của nó khỏi điện thoại */
+export async function closeChatNotifications(tag: string): Promise<void> {
+  try {
+    const reg = await registerAppServiceWorker();
+    for (const n of (await reg?.getNotifications?.()) || []) {
+      // Tắt "gộp theo cuộc trò chuyện" thì mỗi tin một mã, có thêm giờ ở cuối
+      if (n.tag === tag || (n.tag.startsWith(tag) && /^_\d{13}$/.test(n.tag.slice(tag.length))))
+        n.close();
+    }
+  } catch {
+    // Trình duyệt không cho đọc danh sách thông báo thì thôi
   }
 }
 

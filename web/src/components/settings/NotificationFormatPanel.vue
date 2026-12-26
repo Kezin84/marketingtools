@@ -450,7 +450,7 @@ async function handleSave() {
       </button>
     </div>
 
-    <!-- Live Native iOS Phone Preview -->
+    <!-- Xem thử thông báo -->
     <div class="space-y-2.5 rounded-2xl border border-slate-800/90 bg-gradient-to-b from-slate-950 to-slate-900/90 p-3.5">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex flex-wrap items-center gap-1.5">
@@ -495,7 +495,7 @@ async function handleSave() {
         </button>
       </div>
 
-      <!-- Simulated iOS Notification Card -->
+      <!-- Khung thông báo mẫu -->
       <div
         class="mx-auto max-w-[380px] rounded-[22px] border border-white/[0.12] bg-[#1c1c1e]/92 px-3.5 pt-2.5 pb-1.5 shadow-xl ring-1 ring-inset ring-white/[0.06]"
         :class="
@@ -509,7 +509,7 @@ async function handleSave() {
         <div class="flex items-center gap-3">
           <div class="relative shrink-0">
             <img
-              v-if="activeTab === 'external' || !draft.inApp.showAvatar || previewResult.hideAvatar"
+              v-if="previewResult.hideAvatar || (activeTab === 'inApp' && !draft.inApp.showAvatar)"
               src="/icon-192.png?v=3"
               alt="SUPER SONAI"
               class="h-10 w-10 rounded-[11px] bg-white object-cover shadow-sm"
@@ -523,12 +523,10 @@ async function handleSave() {
             </div>
             <img
               v-if="
-                activeTab === 'inApp' &&
-                draft.inApp.showAvatar &&
-                draft.inApp.showAccountBadge &&
-                !previewResult.hideAvatar
+                !previewResult.hideAvatar &&
+                (activeTab === 'external' || (draft.inApp.showAvatar && draft.inApp.showAccountBadge))
               "
-              src="/icon-192.png?v=3"
+              :src="activeTab === 'external' ? '/push/telegram.png' : '/icon-192.png?v=3'"
               alt=""
               class="absolute -right-0.5 -bottom-0.5 h-[17px] w-[17px] rounded-full bg-white object-cover ring-2 ring-[#1c1c1e]"
             />
@@ -563,6 +561,10 @@ async function handleSave() {
         />
       </div>
 
+      <p v-if="activeTab === 'external'" class="text-center text-xs text-slate-400">
+        Mỗi nền tảng một logo. iPhone chỉ cho đổi chữ nên hiện logo SUPER SONAI, tên nền tảng ghi ở
+        dòng đầu.
+      </p>
       <p v-if="previewResult.muted" class="text-center text-[11px] text-amber-300">
         Nick này đang được tắt thông báo riêng ở mục Phân biệt từng nick bên dưới.
       </p>

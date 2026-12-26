@@ -460,7 +460,7 @@ async function toggleDialogMute(accountId: string, chatId: string, nextMuted: bo
               Danh sách nhóm/kênh của {{ accountsStore.getAccountById(expandedDialogsAccId)?.nick }}
             </h3>
             <p class="text-xs text-slate-400">
-              Bật chuông <b>Theo dõi Inbox</b> cho những nhóm quan trọng bạn muốn mọi tin nhắn đổ trực tiếp vào Hộp thư (mặc định chỉ DM & Reply/Tag mới đổ để tiết kiệm Firestore).
+              Bật chuông <b>Theo dõi Inbox</b> cho những nhóm quan trọng bạn muốn mọi tin nhắn đổ trực tiếp vào mục Tin nhắn (mặc định chỉ DM & Reply/Tag mới đổ để tiết kiệm Firestore).
             </p>
           </div>
           <div class="flex flex-wrap items-center gap-2">
