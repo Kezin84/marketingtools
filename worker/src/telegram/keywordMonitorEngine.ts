@@ -5,6 +5,7 @@ import { env } from '../config/env';
 import {
   getDb,
   isQuotaError,
+  keepWatching,
   markFirestoreQuotaExceeded,
 } from '../db/firebase';
 import { localVault } from '../db/localStore';
@@ -213,23 +214,17 @@ export function applyKeywordMonitorSettings(
 
 export function watchKeywordMonitorSettings(): () => void {
   const db = getDb();
-  return db
-    .collection('settings')
-    .doc('keyword_monitor')
-    .onSnapshot(
-      (snap) => {
+  return keepWatching('[KeywordMonitor]', (onError) =>
+    db
+      .collection('settings')
+      .doc('keyword_monitor')
+      .onSnapshot((snap) => {
         if (snap.exists) {
-          currentSettings = normalizeSettings(
-            snap.data() as Partial<KeywordMonitorSettingsDoc>
-          );
+          currentSettings = normalizeSettings(snap.data() as Partial<KeywordMonitorSettingsDoc>);
           saveSettingsToDisk();
         }
-      },
-      (err) => {
-        if (isQuotaError(err)) markFirestoreQuotaExceeded();
-        else console.warn('[KeywordMonitor] Lỗi lắng nghe settings/keyword_monitor:', err.message);
-      }
-    );
+      }, onError)
+  );
 }
 
 export function getKeywordMonitorStateSnapshot(): {

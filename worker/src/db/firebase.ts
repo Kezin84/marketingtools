@@ -107,6 +107,43 @@ export function isFirestoreQuotaExceeded(): boolean {
   return Date.now() < firestoreQuotaExceededUntil;
 }
 
+export const watchTiming = { first: 5_000, max: 5 * 60_000 };
+
+/**
+ * Theo dõi Firestore suốt đời worker. Mất mạng đủ lâu thì Firestore báo lỗi rồi đóng hẳn đường theo dõi,
+ * nên phải tự mở lại, nếu không worker dùng mãi dữ liệu cũ tới khi khởi động lại.
+ */
+export function keepWatching(
+  label: string,
+  open: (onError: (err: Error) => void) => () => void
+): () => void {
+  let stopped = false;
+  let wait = watchTiming.first;
+  let timer: NodeJS.Timeout | null = null;
+  let close: () => void = () => undefined;
+
+  const start = (): void => {
+    timer = null;
+    const openedAt = Date.now();
+    close = open((err) => {
+      if (stopped || timer) return;
+      if (isQuotaError(err)) markFirestoreQuotaExceeded();
+      // Đường vừa đứt đã chạy ổn một lúc thì coi như sự cố mới, chờ ngắn lại
+      if (Date.now() - openedAt > watchTiming.max) wait = watchTiming.first;
+      console.warn(`${label} Mất theo dõi Firestore, mở lại sau ${wait / 1000} giây:`, err.message);
+      timer = setTimeout(start, wait);
+      wait = Math.min(wait * 2, watchTiming.max);
+    });
+  };
+  start();
+
+  return () => {
+    stopped = true;
+    if (timer) clearTimeout(timer);
+    close();
+  };
+}
+
 const fcmTokensFile = path.join(env.dataDir, 'fcm-tokens.json');
 
 export function watchFcmTokens(): () => void {
@@ -119,8 +156,8 @@ export function watchFcmTokens(): () => void {
     // No cache yet
   }
   let lastLoggedCount = -1;
-  return db.collection('fcm_tokens').onSnapshot(
-    (snap) => {
+  return keepWatching('[FCM]', (onError) =>
+    db.collection('fcm_tokens').onSnapshot((snap) => {
       clearFirestoreQuotaExceeded();
       cachedFcmTokens = snap.docs
         .map((d) => ({ id: d.id, token: String(d.data().token || '') }))
@@ -134,14 +171,7 @@ export function watchFcmTokens(): () => void {
         lastLoggedCount = cachedFcmTokens.length;
         console.log(`[FCM] Đang theo dõi ${cachedFcmTokens.length} thiết bị nhận Web Push nền.`);
       }
-    },
-    (err) => {
-      if (isQuotaError(err)) {
-        markFirestoreQuotaExceeded();
-      } else {
-        console.warn('[FCM] Failed to watch fcm_tokens:', err.message);
-      }
-    }
+    }, onError)
   );
 }
 
@@ -151,11 +181,11 @@ export function getNotificationSettings(): NotificationSettings {
 
 export function watchNotificationSettings(): () => void {
   const db = getDb();
-  return db
-    .collection('settings')
-    .doc('notifications')
-    .onSnapshot(
-      (snap) => {
+  return keepWatching('[Settings]', (onError) =>
+    db
+      .collection('settings')
+      .doc('notifications')
+      .onSnapshot((snap) => {
         if (!snap.exists) return;
         const data = snap.data() || {};
         cachedNotifSettings = {
@@ -170,20 +200,15 @@ export function watchNotificationSettings(): () => void {
           keywords: Array.isArray(data.keywords)
             ? data.keywords.map((k: unknown) => String(k).trim().toLowerCase()).filter(Boolean)
             : [],
-          alertBotEnabled: Boolean(data.alertBotEnabled ?? (env.alertBotToken && env.alertBotChatId)),
+          alertBotEnabled: Boolean(
+            data.alertBotEnabled ?? (env.alertBotToken && env.alertBotChatId)
+          ),
           alertBotToken: String(data.alertBotToken || env.alertBotToken || '').trim(),
           alertBotChatId: String(data.alertBotChatId || env.alertBotChatId || '').trim(),
           displayFormat: normalizeNotificationDisplaySettings(data.displayFormat),
         };
-      },
-      (err) => {
-        if (isQuotaError(err)) {
-          markFirestoreQuotaExceeded();
-        } else {
-          console.warn('[Settings] Failed to watch notifications doc:', err.message);
-        }
-      }
-    );
+      }, onError)
+  );
 }
 
 let lastNoTokenWarnAt = 0;

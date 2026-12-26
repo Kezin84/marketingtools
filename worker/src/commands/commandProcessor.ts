@@ -1,5 +1,5 @@
 import { Api, utils } from 'teleproto';
-import { getDb, isQuotaError, markFirestoreQuotaExceeded } from '../db/firebase';
+import { getDb, isQuotaError, keepWatching, markFirestoreQuotaExceeded } from '../db/firebase';
 import { localVault } from '../db/localStore';
 import { executeCampaignById } from '../scheduler/recurringEngine';
 import { accountManager } from '../telegram/accountManager';
@@ -123,15 +123,18 @@ import { expandSpin } from '../utils/spintax';
 
 const activeCommandIds = new Set<string>();
 
+/** Web chỉ chờ kết quả vài phút rồi báo lỗi. Lệnh cũ hơn mức này mà chạy lại thì khách có thể nhận tin trùng. */
+const STALE_COMMAND_MS = 10 * 60_000;
+
 export function startCommandListener(): () => void {
   const db = getDb();
   console.log('[Commands] Đang lắng nghe lệnh từ Web UI qua Firestore...');
 
-  return db
-    .collection('commands')
-    .where('status', '==', 'pending')
-    .onSnapshot(
-      (snap) => {
+  return keepWatching('[Commands]', (onError) =>
+    db
+      .collection('commands')
+      .where('status', '==', 'pending')
+      .onSnapshot((snap) => {
         for (const change of snap.docChanges()) {
           if (change.type !== 'added') continue;
           const id = change.doc.id;
@@ -140,13 +143,26 @@ export function startCommandListener(): () => void {
             id,
             ...(change.doc.data() as Omit<CommandDoc, 'id'>),
           };
+          if (Date.now() - (cmd.createdAt || 0) > STALE_COMMAND_MS) {
+            void expireCommand(id);
+            continue;
+          }
           void processCommand(cmd);
         }
-      },
-      (err) => {
-        console.error('[Commands] Lỗi Firestore listener:', err.message);
-      }
+      }, onError)
+  );
+}
+
+async function expireCommand(id: string): Promise<void> {
+  try {
+    await getDb().collection('commands').doc(id).set(
+      { status: 'error', error: 'Lệnh quá cũ nên worker không chạy nữa.', updatedAt: Date.now() },
+      { merge: true }
     );
+    console.warn(`[Commands] Bỏ qua lệnh cũ ${id}.`);
+  } catch (err) {
+    if (isQuotaError(err)) markFirestoreQuotaExceeded();
+  }
 }
 
 async function processCommand(cmd: CommandDoc): Promise<void> {

@@ -11,7 +11,7 @@ import {
 import { registerChatSwitch } from '../autoReply/chatSwitch';
 import { aiIncoming, aiOutgoing, aiWants, registerAiChannel } from '../ai/aiReply';
 import { env } from '../config/env';
-import { getDb, isQuotaError, markFirestoreQuotaExceeded } from '../db/firebase';
+import { getDb, isQuotaError, keepWatching, markFirestoreQuotaExceeded } from '../db/firebase';
 import { localVault } from '../db/localStore';
 import type { AutoReplyRuleConfig, AutoReplySettingsDoc } from '../types';
 import { accountManager } from './accountManager';
@@ -143,18 +143,14 @@ registerAiChannel('telegram', {
 
 export function watchAutoReplySettings(): () => void {
   const db = getDb();
-  return db
-    .collection('settings')
-    .doc('auto_reply')
-    .onSnapshot(
-      (snap) => {
+  return keepWatching('[AutoReply]', (onError) =>
+    db
+      .collection('settings')
+      .doc('auto_reply')
+      .onSnapshot((snap) => {
         if (snap.exists) applyAutoReplySettings(snap.data() as Partial<AutoReplySettingsDoc>);
-      },
-      (err) => {
-        if (isQuotaError(err)) markFirestoreQuotaExceeded();
-        else console.warn('[AutoReply] Lỗi lắng nghe settings/auto_reply:', err.message);
-      }
-    );
+      }, onError)
+  );
 }
 
 /** `msgId` có khi Telegram báo lại một tin gửi đi: có thể là tin do chính máy vừa tự gửi. */

@@ -1,4 +1,4 @@
-import { getDb } from '../db/firebase';
+import { getDb, keepWatching } from '../db/firebase';
 import type { ScheduledCampaignDoc } from '../types';
 import { accountManager, delay } from '../telegram/accountManager';
 import { sendTelegramPost, type TelegramSendError } from '../telegram/messageSender';
@@ -11,14 +11,16 @@ let unsubCampaigns: (() => void) | null = null;
 
 export function startRecurringScheduler(): void {
   if (tickTimer) return;
-  console.log('[Scheduler] Khởi động bộ lập lịch định kỳ (dùng onSnapshot RAM — 0 lượt đọc poll)...');
+  console.log(
+    '[Scheduler] Khởi động bộ lập lịch định kỳ (dùng onSnapshot RAM — 0 lượt đọc poll)...'
+  );
 
   const db = getDb();
-  unsubCampaigns = db
-    .collection('scheduled_campaigns')
-    .where('enabled', '==', true)
-    .onSnapshot(
-      (snap) => {
+  unsubCampaigns = keepWatching('[Scheduler]', (onError) =>
+    db
+      .collection('scheduled_campaigns')
+      .where('enabled', '==', true)
+      .onSnapshot((snap) => {
         cachedEnabledCampaigns.clear();
         for (const doc of snap.docs) {
           cachedEnabledCampaigns.set(doc.id, {
@@ -26,11 +28,8 @@ export function startRecurringScheduler(): void {
             ...(doc.data() as Omit<ScheduledCampaignDoc, 'id'>),
           });
         }
-      },
-      (err) => {
-        console.warn('[Scheduler] Lỗi lắng nghe lịch định kỳ:', err.message);
-      }
-    );
+      }, onError)
+  );
 
   tickTimer = setInterval(() => {
     void checkDueCampaignsInMemory();
