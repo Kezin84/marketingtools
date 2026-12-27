@@ -1,0 +1,36 @@
+--- a/pkg/msgconv/from-meta.go
++++ b/pkg/msgconv/from-meta.go
+@@ -769,7 +769,9 @@
+ }
+ 
+ func xmaCallLogToMatrix(att *table.WrappedXMA) *bridgev2.ConvertedMessagePart {
+-	return CallLogToMatrix(att.TitleText, strings.Contains(att.CTA.Type_, "video"), strings.Contains(att.CTA.Type_, "_missed_"))
++	part := CallLogToMatrix(att.TitleText, strings.Contains(att.CTA.Type_, "video"), strings.Contains(att.CTA.Type_, "_missed_"))
++	part.Extra["telehub.call"].(map[string]any)["note"] = att.SubtitleText
++	return part
+ }
+ 
+ func CallLogToMatrix(body string, video, missed bool) *bridgev2.ConvertedMessagePart {
+@@ -796,6 +798,8 @@
+ 				CallType: callType,
+ 			},
+ 		},
++		// TeleHub: the title alone does not always tell a missed call apart.
++		Extra: map[string]any{"telehub.call": map[string]any{"missed": missed}},
+ 	}
+ }
+ 
+--- a/pkg/msgconv/igconv/from-instagram.go
++++ b/pkg/msgconv/igconv/from-instagram.go
+@@ -256,7 +256,10 @@
+ 
+ func (mc *MessageConverter) mutateWrappedAdminText(ctx context.Context, part *bridgev2.ConvertedMessagePart, msg *slidetypes.Message, content *slidetypes.MessageContentAdminText) {
+ 	switch msg.ContentType {
+-	case "IG_VIDEO_CALL_XMAT", "GROUP_POLL_XMAT":
++	case "IG_VIDEO_CALL_XMAT":
++		// TeleHub: lets the inbox tell a call from other notices.
++		part.Extra = map[string]any{"telehub.call": map[string]any{}}
++	case "GROUP_POLL_XMAT":
+ 		// TODO include call metadata if possible
+ 	default:
+ 		part.DontBridge = true

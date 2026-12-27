@@ -185,6 +185,7 @@ export function createNickAutoReply(opt: NickAutoReplyOptions) {
   }
 
   function onMessage(id: string, chat: string, m: InboxMessage): void {
+    if (m.call) return; // Khách gọi thì chủ nick tự gọi lại, không để máy trả lời thay
     const ours = opt.isOurs(senderUid(m.sender));
     if (!ours) aiIncoming(platform, id, chat, { name: m.senderName || 'Khách', at: m.ts });
     const enabled = engine.isEnabled(id);

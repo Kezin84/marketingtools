@@ -23,6 +23,7 @@ import {
   newTempId,
 } from '@/utils/outgoing';
 import { timeAgoAt } from '@/utils/clock';
+import { createReadQueue, pageVisible } from '@/utils/readQueue';
 import {
   loadSticker,
   stickerApi,
@@ -298,22 +299,37 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
   }
   watch([viewing, activeKey, () => enabledIds.value.length], () => void loadPresence());
 
+  const reads = createReadQueue();
+  const isWatching = (account: string, chat: string): boolean =>
+    viewing.value && pageVisible.value && activeKey.value === keyOf(account, chat);
+  function sendRead(account: string, c: MessengerChat): void {
+    reads.add(keyOf(account, c.id), `${c.last.id}:${c.unread}`, () =>
+      api.read(account, c.id, false)
+    );
+  }
+
   async function loadChats(account: string): Promise<void> {
-    const list = await api.chats(account);
+    // Tin tới đúng cuộc trò chuyện đang xem thì là đã xem, số chưa đọc không được nhảy lên
+    const list = (await api.chats(account)).map((c) => {
+      if (!(c.unread > 0) || !isWatching(account, c.id)) return c;
+      sendRead(account, c);
+      return { ...c, unread: 0 };
+    });
     if (states.value[account]) chats.value = { ...chats.value, [account]: list };
   }
 
-  async function loadMessages(silent = false): Promise<void> {
+  /** Trả về false nếu chưa tải được */
+  async function loadMessages(silent = false): Promise<boolean> {
     const target = active.value;
-    if (!target) return;
+    if (!target) return true;
     const key = activeKey.value;
     if (!silent) messagesLoading.value = true;
     try {
       // Vừa mở mà đang tải sẵn dở thì chờ luôn lượt đó, trừ khi giữa chừng đã có tin mới
       const ready = silent || stale.has(key) ? undefined : await warming.get(key);
-      if (activeKey.value !== key) return;
+      if (activeKey.value !== key) return true;
       const page = ready || (await api.messages(target.account, target.chat));
-      if (activeKey.value !== key) return;
+      if (activeKey.value !== key) return true;
       const first = page[0];
       const ids = new Set(page.map((m) => m.id));
       // Giữ phần tin cũ đã kéo thêm phía trên
@@ -329,10 +345,11 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
       messagesError.value = '';
     } catch (err) {
       if (activeKey.value === key) messagesError.value = (err as Error).message;
+      return activeKey.value !== key;
     } finally {
       if (activeKey.value === key) messagesLoading.value = false;
     }
-    void markRead();
+    return true;
   }
 
   // ---- Tải sẵn tin, chỉ đọc nên không ảnh hưởng số chưa đọc và "Đã xem" ----
@@ -417,6 +434,7 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
     if (target && activeKey.value === keyOf(target.account, target.chat)) return;
     remember();
     pending.release();
+    if (target) reads.forget(keyOf(target.account, target.chat));
     active.value = target;
     const row = activeRow.value;
     const saved = row && !row.hidden ? cache.get(activeKey.value) : undefined;
@@ -470,11 +488,25 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
   }
 
   /** Mở xem chỉ xóa số chưa đọc trên SUPER SONAI, người kia không thấy "Đã xem". */
-  async function markRead(): Promise<void> {
-    const row = activeRow.value;
-    if (!row || row.unread === 0 || !viewing.value || document.hidden) return;
-    await api.read(row.account, row.id, false).catch(() => {});
+  function markRead(row: PersonalChatRow): void {
+    sendRead(row.account, row);
+    chats.value = {
+      ...chats.value,
+      [row.account]: (chats.value[row.account] || []).map((c) =>
+        c.id === row.id ? { ...c, unread: 0 } : c
+      ),
+    };
   }
+  // Vừa mở, hoặc vừa quay lại tab mà còn số chưa đọc
+  watch(
+    () => {
+      const row = activeRow.value;
+      return row && row.unread > 0 && isWatching(row.account, row.id) ? row : null;
+    },
+    (row) => {
+      if (row) markRead(row);
+    }
+  );
 
   /** Bấm nút đã xem ở danh sách: cũng chỉ xóa số trên SUPER SONAI */
   async function clearUnread(row: PersonalChatRow, quiet = false): Promise<boolean> {
@@ -789,6 +821,46 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
     wakeUp?.();
   }
 
+  /** Nick và cuộc trò chuyện đang mở có tin mới mà chưa tải được. Worker chỉ báo một lần nên phải tự nhớ. */
+  const missedAccounts = new Set<string>();
+  let missedOpen = '';
+  let missedTimer = 0;
+
+  async function refreshChats(account: string): Promise<void> {
+    try {
+      await loadChats(account);
+      missedAccounts.delete(account);
+    } catch {
+      missedAccounts.add(account);
+      retryMissedLater();
+    }
+  }
+  async function refreshOpen(): Promise<void> {
+    const key = activeKey.value;
+    if (await loadMessages(true)) {
+      if (missedOpen === key) missedOpen = '';
+      return;
+    }
+    missedOpen = key;
+    retryMissedLater();
+  }
+  function retryMissedLater(): void {
+    window.clearTimeout(missedTimer);
+    missedTimer = window.setTimeout(() => {
+      // Nick đang khởi động lại thì chưa đọc được, chờ nối xong mới thử
+      const ready = (id: string) => states.value[id]?.phase === 'connected';
+      for (const id of missedAccounts) {
+        if (!states.value[id]) missedAccounts.delete(id);
+        else if (ready(id)) void refreshChats(id);
+        else retryMissedLater();
+      }
+      const open = active.value;
+      if (!open || missedOpen !== activeKey.value) missedOpen = '';
+      else if (ready(open.account)) void refreshOpen();
+      else retryMissedLater();
+    }, RETRY_MS);
+  }
+
   async function listen(): Promise<void> {
     const run = ++listenRun;
     let boot = '';
@@ -816,8 +888,7 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
 
         const touched = new Set(res.changes.map((c) => c.account).filter(on));
         for (const id of enabledIds.value) if (!chats.value[id]) touched.add(id);
-        // Nick đang khởi động lại thì chưa đọc được, lát nữa đổi trạng thái sẽ tải lại
-        await Promise.all([...touched].map((id) => loadChats(id).catch(() => {})));
+        await Promise.all([...touched].map(refreshChats));
         if (run !== listenRun) return;
         noteChanges(res.changes);
         if (touched.size > 0) warmLater(boot ? WARM_QUIET_MS : WARM_SOON_MS);
@@ -830,7 +901,7 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
               (c) => c.account === open.account && (!c.chat || c.chat === open.chat)
             ))
         ) {
-          await loadMessages(true);
+          await refreshOpen();
         }
         announce(res.recent);
         boot = res.boot;
@@ -855,13 +926,11 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
   function onVisible(): void {
     if (document.hidden) return;
     nudge();
-    void markRead();
     warmLater(WARM_QUIET_MS);
   }
 
   function setViewing(on: boolean): void {
     viewing.value = on;
-    if (on) void markRead();
   }
 
   function start(): void {
@@ -886,6 +955,10 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
     staged.value = {};
     selectedAccount.value = 'all';
     select(null);
+    reads.clear();
+    window.clearTimeout(missedTimer);
+    missedAccounts.clear();
+    missedOpen = '';
     warmRun++;
     window.clearTimeout(warmTimer);
     warming.clear();

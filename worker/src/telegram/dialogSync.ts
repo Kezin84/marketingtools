@@ -13,6 +13,7 @@ import {
 import { localVault } from '../db/localStore';
 import type { DialogDoc, ForumTopicInfo } from '../types';
 import { accountManager, delay } from './accountManager';
+import { isChatMessage, textOf } from './callMessage';
 import { buildSnippet, entitiesToTelegramHtml, SAVED_MESSAGES_TITLE } from './formatHelper';
 
 export interface CachedDialogMeta {
@@ -26,6 +27,8 @@ export interface CachedDialogMeta {
   readOutboxMaxId?: number;
   lastMessageId?: number;
   lastMessageOut?: boolean;
+  /** Đã đối chiếu với Telegram tới tin này, xem catchUp.ts */
+  syncedTo?: number;
 }
 
 const dialogMetaCache = new Map<string, CachedDialogMeta>();
@@ -246,10 +249,10 @@ export async function syncAccountDialogs(
     const unreadMentionsCount = archived || muted ? 0 : dialog.unreadMentionsCount || 0;
 
     // Extract latest message snippet & timestamp directly from Telegram Dialog object
-    const lastMsg = dialog.message instanceof Api.Message ? dialog.message : undefined;
+    const lastMsg = isChatMessage(dialog.message) ? dialog.message : undefined;
     const lastMediaKind = detectMediaKind(lastMsg?.media);
     const lastMessageText = lastMsg
-      ? buildSnippet(lastMsg.message || '', lastMediaKind)
+      ? buildSnippet(textOf(lastMsg), lastMediaKind)
       : '';
     const lastMessageAt = lastMsg?.date
       ? lastMsg.date * 1000

@@ -61,6 +61,7 @@ import TelegramAvatar from '@/components/common/TelegramAvatar.vue';
 import TelegramMediaGrid, { type MediaGridItem } from '@/components/common/TelegramMediaGrid.vue';
 import ChatRichInput from '@/components/inbox/ChatRichInput.vue';
 import ForwardMessageModal from '@/components/inbox/ForwardMessageModal.vue';
+import CallBubble from '@/components/common/CallBubble.vue';
 import FileBubble from '@/components/telegram/FileBubble.vue';
 import MessageMeta from '@/components/telegram/MessageMeta.vue';
 import PackModal from '@/components/telegram/PackModal.vue';
@@ -144,7 +145,12 @@ const hasMoreOlder = ref(true);
 let olderLoadCooldownUntil = 0;
 let preservingScrollForOlder = false;
 const togglingMeta = ref(false);
-const autoFetchedChats = new Set<string>();
+/** Lần cuối tải tin mới nhất từ Telegram của từng cuộc trò chuyện */
+const autoFetchedChats = new Map<string, number>();
+/** Lâu hơn mức này thì mở lại sẽ tải lại, phòng khi có tin bị lỡ lúc worker mất mạng */
+const REFETCH_AFTER_MS = 10 * 60_000;
+/** Tin cuối đã thử tải bù, mỗi tin chỉ thử một lần */
+const askedForLast = new Set<string>();
 
 // Live read-receipts & "Ai đã xem" state for Main (Bên ngoài) chats
 const liveReadStatus = ref<OutboxReadStatusItem | null>(null);
@@ -444,7 +450,7 @@ const displayEntries = computed<DisplayChatEntry[]>(() => {
       : [];
     const isPending = msgs.some((x) => x.pending);
     const isFailed = msgs.some((x) => x.failed);
-    const renderedHtml = hasBubbleText(primaryMsg)
+    const renderedHtml = !primaryMsg.call && hasBubbleText(primaryMsg)
       ? renderTelegramHtmlSafe(primaryMsg.html || primaryMsg.text)
       : '';
     const useFloatingTimestamp =
@@ -1350,32 +1356,53 @@ watch(
       void refreshChatReadReceipts(false);
     }
 
-    // Auto-mark read when opening an unread conversation (trừ khi đang xem ẩn)
+    // Mở bằng "Xem ẩn" thì giữ số chưa đọc, còn lại inboxStore tự báo đã xem
     if (conv.value.unreadCount > 0 && inboxStore.isOpenedHidden(newId)) {
       inboxStore.keptUnread[newId] = conv.value.unreadCount;
     } else {
       inboxStore.dropKeptUnread(newId);
     }
-    if (conv.value.unreadCount > 0 && !inboxStore.keptUnread[newId]) {
-      dispatchWorkerCommand(
-        'mark_read',
-        { chatId: conv.value.chatId },
-        conv.value.accountId
-      ).catch(() => undefined);
-    }
 
     // If jumping straight to a specific message (e.g. from Keyword Monitor), fetch around that msgId directly!
     if (inboxStore.pendingJumpMsgId) {
-      autoFetchedChats.add(newId);
+      autoFetchedChats.set(newId, Date.now());
       void jumpToMessage(conv.value.accountId, conv.value.chatId, inboxStore.pendingJumpMsgId);
-    } else if (!autoFetchedChats.has(newId)) {
+    } else if (Date.now() - (autoFetchedChats.get(newId) || 0) > REFETCH_AFTER_MS) {
       // Lazy-load only latest 25 messages from Telegram on first click; older messages load on scroll up
-      autoFetchedChats.add(newId);
+      autoFetchedChats.set(newId, Date.now());
       void silentLoadHistory(conv.value.accountId, conv.value.chatId);
     }
   },
   { immediate: true }
 );
+
+watch(
+  () => inboxStore.historyCuts,
+  () => (hasMoreOlder.value = true)
+);
+
+// Danh sách báo có tin mới hơn mà khung chat chưa có thì tải bù từ Telegram
+let lastCheckTimer = 0;
+watch(
+  () => [conv.value?.id, conv.value?.lastMessageId] as const,
+  ([id, lastId]) => {
+    window.clearTimeout(lastCheckTimer);
+    if (!id || !lastId) return;
+    lastCheckTimer = window.setTimeout(() => {
+      const c = conv.value;
+      const key = `${id}:${lastId}`;
+      if (!c || c.id !== id || loadingHistory.value || askedForLast.has(key)) return;
+      if (inboxStore.messages.some((m) => m.telegramMsgId >= lastId)) return;
+      askedForLast.add(key);
+      void silentLoadHistory(c.accountId, c.chatId);
+    }, 1500);
+  },
+  { immediate: true }
+);
+onBeforeUnmount(() => window.clearTimeout(lastCheckTimer));
+
+onMounted(() => (inboxStore.chatShown = true));
+onBeforeUnmount(() => (inboxStore.chatShown = false));
 
 const isViewingHidden = computed(() => Boolean(conv.value && inboxStore.keptUnread[conv.value.id]));
 
@@ -1565,6 +1592,7 @@ async function jumpToMessage(accountId: string, chatId: string, targetMsgId: num
 async function silentLoadHistory(accountId: string, chatId: string) {
   loadingHistory.value = true;
   const targetConvId = `${accountId}__${chatId}`;
+  const before = new Set(inboxStore.messages.map((m) => m.telegramMsgId));
   try {
     const res = await dispatchWorkerCommand<{
       count?: number;
@@ -1578,7 +1606,12 @@ async function silentLoadHistory(accountId: string, chatId: string) {
     }
     inboxStore.restoreKeptUnread(targetConvId);
     if (res.messages && res.messages.length > 0) {
-      inboxStore.mergeLocalMessages(res.conversationId || targetConvId, res.messages);
+      inboxStore.mergeLatestPage(
+        res.conversationId || targetConvId,
+        res.messages,
+        before,
+        res.hasMore !== false
+      );
     }
     if (conv.value?.id === targetConvId && res.hasMore === false) {
       hasMoreOlder.value = false;
@@ -1636,7 +1669,7 @@ async function loadOlderMessages() {
       const prevScrollTop = el ? el.scrollTop : 0;
 
       preservingScrollForOlder = true;
-      inboxStore.mergeLocalMessages(targetConvId, incoming);
+      inboxStore.mergeOlderPage(targetConvId, incoming);
       await nextTick();
 
       if (el) {
@@ -2285,6 +2318,7 @@ async function sendReply() {
 async function refreshHistory() {
   if (!conv.value) return;
   const targetConvId = conv.value.id;
+  const before = new Set(inboxStore.messages.map((m) => m.telegramMsgId));
   loadingHistory.value = true;
   try {
     const res = await dispatchWorkerCommand<{
@@ -2299,7 +2333,12 @@ async function refreshHistory() {
     );
     inboxStore.restoreKeptUnread(targetConvId);
     if (res.messages && res.messages.length > 0) {
-      inboxStore.mergeLocalMessages(res.conversationId || conv.value.id, res.messages);
+      inboxStore.mergeLatestPage(
+        res.conversationId || targetConvId,
+        res.messages,
+        before,
+        res.hasMore !== false
+      );
     }
     if (res.hasMore === false) {
       hasMoreOlder.value = false;
@@ -2423,6 +2462,8 @@ async function markReadNow() {
 async function markUnreadNow() {
   if (!conv.value) return;
   const c = conv.value;
+  // Đang mở thì số chưa đọc bị xóa ngay, nên phải đóng trước
+  inboxStore.selectConversation(null);
   inboxStore.patchLocalConversation(c.id, { unreadCount: 1 });
   try {
     await dispatchWorkerCommand(
@@ -3294,6 +3335,13 @@ async function deleteOrLeaveActiveChat() {
                     :class="entry.renderedHtml ? 'mb-1' : ''"
                   />
                 </template>
+
+                <CallBubble
+                  v-else-if="entry.primaryMsg.call"
+                  :call="entry.primaryMsg.call"
+                  :mine="entry.primaryMsg.isOutgoing"
+                  :spaced="entry.reactions.length === 0"
+                />
 
                 <!-- Chữ và cảm xúc -->
                 <div

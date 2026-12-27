@@ -1,5 +1,6 @@
 import type { AttachmentSource, Message } from 'zca-js';
 import { ThreadType } from 'zca-js';
+import { callText, isHeard, makeCall, type CallInfo } from '../utils/callInfo';
 
 /** Đổi tin của Zalo sang dạng khung chat trên web dùng, giống tin Messenger cá nhân. */
 export type ZaloKind = 'text' | 'image' | 'video' | 'audio' | 'file' | 'sticker' | 'notice';
@@ -31,6 +32,7 @@ export interface ZaloMessage {
   deleted?: boolean;
   forwarded?: boolean;
   reactions?: ZaloReaction[];
+  call?: CallInfo;
   /** Nhãn dán chỉ có mã, phải hỏi Zalo mới ra ảnh */
   stickerId?: number;
   /** Phần Zalo đòi khi trả lời, thu hồi, báo đã xem. Chưa có = tin vừa gửi, chờ Zalo báo lại */
@@ -77,6 +79,30 @@ function readParams(raw: unknown): Record<string, unknown> {
     return {};
   }
 }
+
+/**
+ * Cuộc gọi tới như một tin giới thiệu, phân biệt bằng "action" (Zalo viết sai chính tả từ này).
+ * Zalo không công bố dạng tin này nên chỉ nhận đúng các tên đã biết.
+ */
+export function callOfZalo(content: unknown): CallInfo | null {
+  if (!content || typeof content !== 'object') return null;
+  const c = content as Record<string, unknown>;
+  const kind = /^recommend?ed\.(misscall|calltime|groupcall)$/i.exec(str(c.action))?.[1]?.toLowerCase();
+  if (!kind) return null;
+  const p = readParams(c.params);
+  return makeCall({
+    video: Number(p.calltype) === 1,
+    group: kind === 'groupcall',
+    seconds: p.duration,
+    result: kind === 'misscall' ? 'missed' : undefined,
+  });
+}
+
+const callFields = (call: CallInfo, mine: boolean) => ({
+  kind: isHeard(call, mine) ? ('notice' as const) : ('text' as const),
+  text: callText(call, mine),
+  call,
+});
 
 function readContent(msgType: string, content: Message['data']['content']): Partial<ZaloMessage> {
   if (typeof content === 'string') return { kind: 'text', text: content };
@@ -153,7 +179,10 @@ export function parseChatId(chat: string): { threadId: string; type: ThreadType 
 
 export function fromZalo(msg: Message): ZaloMessage {
   const d = msg.data;
-  const parsed = readContent(d.msgType, d.content);
+  const call = callOfZalo(d.content);
+  const parsed: Partial<ZaloMessage> = call
+    ? callFields(call, msg.isSelf)
+    : readContent(d.msgType, d.content);
   return {
     ...compact(parsed),
     id: String(d.msgId),
@@ -178,6 +207,14 @@ export function fromZalo(msg: Message): ZaloMessage {
       ts: d.ts,
     },
   };
+}
+
+/** Cuộc gọi lưu từ bản cũ chỉ có một dòng chữ, đọc lại từ phần gốc của tin */
+export function restoreCall(m: ZaloMessage): void {
+  if (m.call || m.deleted) return;
+  const call = callOfZalo(m.raw?.content);
+  if (!call) return;
+  Object.assign(m, callFields(call, m.mine));
 }
 
 const KIND_LABEL: Partial<Record<ZaloKind, string>> = {

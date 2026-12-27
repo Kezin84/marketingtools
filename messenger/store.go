@@ -40,10 +40,11 @@ CREATE TABLE IF NOT EXISTS files (uri TEXT PRIMARY KEY, path TEXT NOT NULL, mime
 type extra struct {
 	Sticker *sticker `json:"sticker,omitempty"`
 	GIF     bool     `json:"gif,omitempty"`
+	Call    *call    `json:"call,omitempty"`
 }
 
 func (e extra) text() string {
-	if e.Sticker == nil && !e.GIF {
+	if e.Sticker == nil && !e.GIF && e.Call == nil {
 		return ""
 	}
 	data, _ := json.Marshal(e)
@@ -180,6 +181,8 @@ func scanMessage(row interface{ Scan(...any) error }) (*message, error) {
 		m.Body, m.Media, m.FileName = "", "", ""
 	} else if more != "" {
 		_ = json.Unmarshal([]byte(more), &m.extra)
+	} else if c := oldCall(m.Body); c != nil {
+		m.Call, m.Body = c, c.text(m.Mine)
 	}
 	return &m, nil
 }

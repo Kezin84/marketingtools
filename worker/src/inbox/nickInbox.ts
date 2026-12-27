@@ -7,6 +7,7 @@ import { env } from '../config/env';
 import { getNotificationSettings } from '../db/firebase';
 import type { PersonalProxyConfig } from '../facebook/facebookHttp';
 import { resolveUpload, type UploadedFile } from '../facebook/facebookService';
+import type { CallInfo } from '../utils/callInfo';
 import { pushChat, type ChatPush } from '../utils/chatPush';
 
 /**
@@ -160,6 +161,7 @@ export interface InboxMessage {
   /** failed = máy chủ không nhận */
   status?: string;
   error?: string;
+  call?: CallInfo;
 }
 
 /** Nhãn dán của nền tảng: bộ và mã, có đủ thì bên kia thấy đúng là nhãn dán */

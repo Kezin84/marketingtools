@@ -86,7 +86,8 @@ function openChat(): void {
 async function toggleWaiting(): Promise<void> {
   const c = conv.value!;
   if (!waiting.value) {
-    await change({ doneAt: 0, marked: !c.lastFromCustomer }, 'Đã đánh dấu chưa rep');
+    close();
+    if (await fb.markWaiting(c)) toast.success('Đã đánh dấu chưa rep');
   } else if (await fb.markRead(take())) {
     toast.success('Đã đánh dấu đã xem');
   }

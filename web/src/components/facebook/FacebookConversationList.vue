@@ -547,6 +547,11 @@ const errorRows = computed(() =>
                   Spam
                 </span>
                 <span
+                  v-else-if="fb.needsReply(c) && !fb.isUnseen(c)"
+                  class="count is-dot is-mute"
+                  title="Đã xem, chưa trả lời"
+                />
+                <span
                   v-else-if="fb.needsReply(c)"
                   class="count"
                   :class="[

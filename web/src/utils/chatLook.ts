@@ -1,4 +1,4 @@
-import type { MessageDoc } from '@/types';
+import type { CallInfo, MessageDoc } from '@/types';
 
 /** Cách nhìn của các khung chat: gộp tin, chia ngày, màu tên, giờ. */
 
@@ -76,6 +76,7 @@ export interface BubbleView {
     gif?: boolean;
   }>;
   voice: string;
+  call?: CallInfo;
   files: Array<{ url: string; name?: string; size?: number }>;
   /** Đã khử HTML của người gửi */
   html: string;
@@ -104,6 +105,16 @@ export function durationText(seconds = 0): string {
   const h = Math.floor(s / 3600);
   const tail = `${String(Math.floor((s % 3600) / 60)).padStart(h ? 2 : 1, '0')}:${String(s % 60).padStart(2, '0')}`;
   return h ? `${h}:${tail}` : tail;
+}
+
+/** Thời gian nói chuyện viết bằng chữ, ví dụ "2 phút 5 giây" */
+export function talkTime(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  return [h && `${h} giờ`, m && `${m} phút`, !h && (s % 60 || !m) && `${s % 60} giây`]
+    .filter(Boolean)
+    .join(' ');
 }
 
 const EMOJI_ONLY =

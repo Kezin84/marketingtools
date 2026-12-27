@@ -20,7 +20,8 @@ import {
   parseTelegramHtml,
   validateTelegramLength,
 } from './formatHelper';
-import { forwardedFrom, recordOutgoingMessagesToFirestore } from './inboxHandler';
+import { recordOutgoingMessagesToFirestore } from './inboxHandler';
+import { forwardedFrom } from './messageDoc';
 import { describeMedia, mediaField, type MessageMediaInfo } from './messageMedia';
 
 export interface SendPostResult {

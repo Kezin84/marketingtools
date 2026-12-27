@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { Forward, MoreHorizontal } from 'lucide-vue-next';
+import CallBubble from '@/components/common/CallBubble.vue';
 import AppleEmoji from '@/components/common/AppleEmoji.vue';
 import FileBubble from '@/components/telegram/FileBubble.vue';
 import MessageMeta from '@/components/telegram/MessageMeta.vue';
@@ -244,6 +245,7 @@ const meta = computed(() => ({
           />
         </div>
 
+        <CallBubble v-if="view.call" :call="view.call" :mine="view.mine" :spaced="!view.reactions.length" />
         <VoiceBubble v-if="view.voice" :src="view.voice" class="py-0.5" />
         <FileBubble
           v-for="(f, i) in view.files"

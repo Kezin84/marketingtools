@@ -10,6 +10,7 @@ import (
 
 	"github.com/rs/zerolog"
 	"go.mau.fi/util/jsontime"
+	waBinary "go.mau.fi/whatsmeow/binary"
 	"go.mau.fi/whatsmeow/proto/waAdv"
 	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waE2E"
@@ -229,6 +230,31 @@ func TestWhatsApp(t *testing.T) {
 	must(err != nil, "nhãn dán động không rõ bộ thì không gửi được")
 	_, _, err = soft("image/png", sticker{})
 	must(err != nil, "WhatsApp chỉ nhận webp")
+
+	ringing := func(id string, group types.JID, video bool) types.BasicCallMeta {
+		meta := types.BasicCallMeta{From: lanLID, Timestamp: time.Now(), CallCreator: lanLID, CallCreatorAlt: lanPN, CallID: id, GroupJID: group}
+		offer := &waBinary.Node{Tag: "offer"}
+		if video {
+			offer.Content = []waBinary.Node{{Tag: "audio"}, {Tag: "video"}}
+		}
+		dispatch(&events.CallOffer{BasicCallMeta: meta, Data: offer})
+		return meta
+	}
+	before = len(pushes)
+	rang := ringing("C1", types.EmptyJID, true)
+	must(last().Call != nil && last().Call.Video && last().Call.Ring && last().Body == "📹 Cuộc gọi video đến" && !last().Mine, "khách đang gọi video", last(), last().Call)
+	must(len(pushes) == before+1 && pushes[before].Body == "📹 Cuộc gọi video đến", "báo có cuộc gọi", len(pushes)-before)
+	count = len(mustList(t, db, c.ID))
+	rang.Timestamp = time.Now()
+	dispatch(&events.CallTerminate{BasicCallMeta: rang, Reason: "timeout"})
+	must(*last().Call == (call{Video: true, Result: callMissed}) && len(mustList(t, db, c.ID)) == count && len(pushes) == before+1, "không ai nghe thì thành cuộc gọi nhỡ, không thêm dòng", last(), last().Call)
+	unread := chatOne().Unread
+	ringing("C2", types.EmptyJID, false)
+	must(chatOne().Unread == unread+1, "đang gọi thì tính chưa đọc", chatOne().Unread, unread)
+	say("C3", false, &waE2E.Message{CallLogMesssage: &waE2E.CallLogMessage{CallOutcome: waE2E.CallLogMessage_CONNECTED.Enum(), DurationSecs: proto.Int64(65)}})
+	must(*last().Call == (call{Result: callAnswered, Seconds: 65}) && len(mustList(t, db, c.ID)) == count+1 && chatOne().Unread == unread, "đã nghe thì có thời gian nói chuyện, không tính chưa đọc", last(), last().Call)
+	say("C4", true, &waE2E.Message{CallLogMesssage: &waE2E.CallLogMessage{IsVideo: proto.Bool(true), CallOutcome: waE2E.CallLogMessage_MISSED.Enum()}})
+	must(last().Mine && last().Body == "📹 Cuộc gọi video đi, không trả lời", "chủ nick gọi mà khách không nghe", last(), last().Call)
 
 	meta := login.Metadata.(*waid.UserLoginMetadata)
 	meta.LoggedInAt = jsontime.U(time.Now().Add(-time.Hour))

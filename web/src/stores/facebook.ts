@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia';
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { buildUploadedMediaUrl, uploadMediaFiles } from '@/config/firebase';
 import { useAuthStore } from '@/stores/auth';
@@ -10,6 +10,7 @@ import type { MediaAttachment } from '@/types';
 import {
   FACEBOOK_EXTRAS_VERSION,
   FACEBOOK_POSTS_VERSION,
+  FACEBOOK_SEEN_VERSION,
   FACEBOOK_WORKER_VERSION,
   facebookApi,
   WorkerOutdatedError,
@@ -21,6 +22,7 @@ import {
   type FacebookStatus,
 } from '@/utils/facebookApi';
 import { announceFacebook } from '@/utils/facebookAlert';
+import { createReadQueue, pageVisible } from '@/utils/readQueue';
 import { createChatCache, createOutbox, createPendingBook, newTempId } from '@/utils/outgoing';
 import {
   loadSticker,
@@ -132,9 +134,16 @@ export const useFacebookStore = defineStore('facebook', () => {
     if (f.blocked || f.spam) return false;
     return Boolean(f.marked) || (c.lastFromCustomer && c.updatedAt > (f.doneAt || 0));
   }
+  /** Vừa mở xem ở máy này. Worker bản cũ chưa nhớ được nên giữ thêm ở đây. */
+  const seenHere = ref<Record<string, number>>({});
+  const seenAtOf = (c: FacebookConversation): number =>
+    Math.max(flagsFor(c).seenAt || 0, seenHere.value[c.id] || 0);
+  /** Có tin mới mà chưa mở xem. Xem rồi mà chưa trả lời thì vẫn nằm ở mục Chưa rep. */
+  const isUnseen = (c: FacebookConversation): boolean =>
+    needsReply(c) && c.updatedAt > seenAtOf(c);
   /** Số tin khách chờ trả lời, rỗng = không rõ số (tự đánh dấu, hoặc worker bản cũ) */
   function waitingLabel(c: FacebookConversation): string {
-    const doneAt = flagsFor(c).doneAt || 0;
+    const doneAt = Math.max(flagsFor(c).doneAt || 0, seenAtOf(c));
     const n = (c.unanswered || []).filter((at) => at > doneAt).length;
     return n && c.unansweredMore && n === c.unanswered?.length ? `${n}+` : n ? String(n) : '';
   }
@@ -150,12 +159,14 @@ export const useFacebookStore = defineStore('facebook', () => {
   /** Worker chưa có phần đăng bài và bình luận */
   /** Bản worker cũ bỏ qua vị trí, cảm xúc, ảnh bình luận của nick nên phải chặn từ web */
   const extrasOutdated = computed(() => (status.value?.version || 0) < FACEBOOK_EXTRAS_VERSION);
+  const workerForgetsSeen = computed(() => (status.value?.version || 0) < FACEBOOK_SEEN_VERSION);
   const postsOutdated = computed(() => (status.value?.version || 0) < FACEBOOK_POSTS_VERSION);
   /** Trang đang gần hết hạn mức gọi Facebook nên tin mới hiện chậm: id → số giây */
   const slowPages = ref<Record<string, number>>({});
 
   /** Khách đang tắt thông báo thì không tính vào số đỏ, giống các nền tảng khác */
-  const isLoud = (c: FacebookConversation): boolean => isWaiting(c) && !isMuted(c);
+  const isLoud = (c: FacebookConversation): boolean =>
+    isWaiting(c) && isUnseen(c) && !isMuted(c);
   const waitingCount = computed(() => allConversations.value.filter(isLoud).length);
   const waitingByPage = computed<Record<string, number>>(() =>
     Object.fromEntries(
@@ -314,6 +325,32 @@ export const useFacebookStore = defineStore('facebook', () => {
   /** Xóa số chờ trên SUPER SONAI, khách không thấy "đã xem". Khách nhắn thêm thì số hiện lại. */
   const markRead = (conv: FacebookConversation, quiet = false): Promise<boolean> =>
     setFlags(conv, { doneAt: conv.updatedAt, marked: false }, quiet);
+
+  const reads = createReadQueue();
+  // Khách đang mở trên màn hình thì xóa số đỏ, khách không thấy "đã xem"
+  watch(
+    () => {
+      const c = activeConversation.value;
+      return c && viewing.value && pageVisible.value && isUnseen(c) ? c : null;
+    },
+    (c) => {
+      if (!c) return;
+      const seenAt = c.updatedAt;
+      seenHere.value = { ...seenHere.value, [c.id]: seenAt };
+      if (workerForgetsSeen.value) return;
+      reads.add(c.id, String(seenAt), async () =>
+        putFlags(c.id, await facebookApi.setFlags(c.pageId, c.id, { seenAt }))
+      );
+    }
+  );
+
+  /** Tự đánh dấu chưa rep. Đang mở thì số bị xóa ngay, nên phải đóng trước. */
+  function markWaiting(conv: FacebookConversation): Promise<boolean> {
+    if (activeId.value === conv.id) select(null);
+    const { [conv.id]: _seen, ...rest } = seenHere.value;
+    seenHere.value = rest;
+    return setFlags(conv, { doneAt: 0, seenAt: 0, marked: !conv.lastFromCustomer });
+  }
 
   async function moderate(conv: FacebookConversation, kind: FacebookModeration): Promise<boolean> {
     try {
@@ -481,6 +518,7 @@ export const useFacebookStore = defineStore('facebook', () => {
       warmedAt.set(leaving, activeConversation.value?.updatedAt || 0);
     }
     pending.release();
+    if (id) reads.forget(id);
     activeId.value = id;
     messages.value = id ? [...(cache.get(id) || []), ...pending.of(id)] : [];
     messagesError.value = '';
@@ -850,6 +888,8 @@ export const useFacebookStore = defineStore('facebook', () => {
     waitingCount,
     flagsFor,
     needsReply,
+    isUnseen,
+    markWaiting,
     isWaiting,
     waitingLabel,
     workerOutdated,

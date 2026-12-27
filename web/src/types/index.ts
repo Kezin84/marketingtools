@@ -131,6 +131,15 @@ export interface MessageMedia {
   set?: string;
 }
 
+/** Cuộc gọi thoại hoặc video, có thì khung chat vẽ thẻ cuộc gọi thay cho dòng chữ */
+export interface CallInfo {
+  video: boolean;
+  group?: boolean;
+  /** Không có = nền tảng không cho biết cuộc gọi kết thúc ra sao */
+  result?: 'answered' | 'missed' | 'declined';
+  seconds?: number;
+}
+
 export interface MessageDoc {
   id: string;
   telegramMsgId: number;
@@ -146,6 +155,7 @@ export interface MessageDoc {
   mediaKind?: string | null;
   hasMedia?: boolean;
   media?: MessageMedia;
+  call?: CallInfo;
   groupedId?: string | null;
   replyToMsgId?: number | null;
   replyPreview?: string | null;

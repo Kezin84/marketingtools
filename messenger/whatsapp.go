@@ -320,8 +320,6 @@ var whatsappPhrases = []struct{ en, vi string }{
 	{"You received a view once message", "Khách gửi ảnh hoặc video xem một lần, chỉ mở được trên điện thoại."},
 	{"You sent a view once message", "Bạn đã gửi ảnh hoặc video xem một lần từ máy khác."},
 	{"You received a one-time passcode", "Mã xác nhận, chỉ xem được trên điện thoại."},
-	{"Incoming video call", "Cuộc gọi video đến. Mở WhatsApp trên điện thoại để nghe."},
-	{"Incoming", "Cuộc gọi đến. Mở WhatsApp trên điện thoại để nghe."},
 	{"Started sharing live location", "Đang chia sẻ vị trí trực tiếp, xem trên điện thoại."},
 	{"Unknown message type", "Loại tin này chỉ xem được trên điện thoại."},
 	{"Unsupported business message", "Loại tin này chỉ xem được trên điện thoại."},

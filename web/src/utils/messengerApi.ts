@@ -1,4 +1,5 @@
 import { getWorkerBaseUrl } from '@/config/firebase';
+import type { CallInfo } from '@/types';
 import type { ChatMember, MentionMark } from '@/utils/chatMentions';
 import { callWorker, qs, type UploadedFile } from '@/utils/facebookApi';
 import type { PersonalPresence, RemoveScope } from '@/utils/personalChat';
@@ -39,6 +40,7 @@ export interface MessengerMessage {
   gif?: boolean;
   /** Nhãn dán của nền tảng, pack rỗng = không rõ thuộc bộ nào */
   sticker?: { id: string; pack: string; emoji?: string };
+  call?: CallInfo;
   replyTo?: string;
   /** Nội dung tin được trả lời, có khi tin đó không nằm trong danh sách */
   replyText?: string;

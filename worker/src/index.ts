@@ -69,6 +69,7 @@ import {
 import {
   getAccountLastSyncedAtLocal,
   loadDialogMetaCacheFromDisk,
+  saveDialogMetaCacheToDisk,
   syncAccountDialogs,
 } from './telegram/dialogSync';
 import {
@@ -76,7 +77,14 @@ import {
   startOrderReminders,
   stopOrderReminders,
 } from './telegram/orderEngine';
+import {
+  catchUpTelegram,
+  catchUpTiming,
+  startTelegramCatchUp,
+  stopTelegramCatchUp,
+} from './telegram/catchUp';
 import { attachInboxListener, fixSavedMessagesTitle } from './telegram/inboxHandler';
+import { startWakeWatch, stopWakeWatch } from './utils/wakeWatch';
 
 async function main(): Promise<void> {
   console.log('======================================================');
@@ -131,10 +139,12 @@ async function main(): Promise<void> {
 
   // 3. Start local/Cloudflare Tunnel Media Proxy & Health Server FIRST (never blocked by Firestore quota!)
   startMediaServer();
+  startWakeWatch();
 
   // 4. Attach realtime Inbox listener & auto-sync only if local cache has never synced this account
   accountManager.onClientConnected((accountId, client) => {
     attachInboxListener(accountId, client);
+    setTimeout(() => void catchUpTelegram(accountId), catchUpTiming.afterConnect);
     fixSavedMessagesTitle(accountId).catch((err) => {
       if (isQuotaError(err)) markFirestoreQuotaExceeded();
       else console.warn(`[Inbox][${accountId}] Lỗi sửa tên Saved Messages:`, (err as Error).message);
@@ -201,6 +211,7 @@ async function main(): Promise<void> {
   await accountManager.connectSavedAccountsStaggered();
   accountManager.startPeriodicProfileSync();
   accountManager.startConnectionWatchdog();
+  startTelegramCatchUp();
   void updateHeartbeat(true);
   startRecurringScheduler();
   startCrmReminderScheduler();
@@ -212,6 +223,9 @@ async function main(): Promise<void> {
   const shutdown = async (signal: string) => {
     console.log(`\n[Worker] Nhận tín hiệu ${signal}, đang ngắt kết nối an toàn...`);
     clearInterval(heartbeatTimer);
+    stopWakeWatch();
+    stopTelegramCatchUp();
+    saveDialogMetaCacheToDisk();
     stopRecurringScheduler();
     stopAutoReplyEngine();
     stopCrmReminderScheduler();

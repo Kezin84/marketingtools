@@ -1,0 +1,96 @@
+--- a/pkg/connector/handlewhatsapp.go
++++ b/pkg/connector/handlewhatsapp.go
+@@ -29,6 +29,7 @@
+ 	"go.mau.fi/util/ptr"
+ 	"go.mau.fi/whatsmeow"
+ 	"go.mau.fi/whatsmeow/appstate"
++	waBinary "go.mau.fi/whatsmeow/binary"
+ 	"go.mau.fi/whatsmeow/proto/waCommon"
+ 	"go.mau.fi/whatsmeow/proto/waE2E"
+ 	"go.mau.fi/whatsmeow/types"
+@@ -111,10 +112,15 @@
+ 		success = wa.handleWAUndecryptableMessage(ctx, evt)
+ 
+ 	case *events.CallOffer:
+-		success = wa.handleWACallStart(ctx, evt.GroupJID, evt.CallCreator, evt.CallCreatorAlt, evt.CallID, "", evt.Timestamp)
++		success = wa.handleWACallStart(ctx, evt.GroupJID, evt.CallCreator, evt.CallCreatorAlt, evt.CallID, callKind(evt.Data, "", ""), evt.Timestamp)
+ 	case *events.CallOfferNotice:
+-		success = wa.handleWACallStart(ctx, evt.GroupJID, evt.CallCreator, evt.CallCreatorAlt, evt.CallID, evt.Type, evt.Timestamp)
+-	case *events.CallTerminate, *events.CallRelayLatency, *events.CallAccept, *events.UnknownCallEvent:
++		success = wa.handleWACallStart(ctx, evt.GroupJID, evt.CallCreator, evt.CallCreatorAlt, evt.CallID, callKind(evt.Data, evt.Type, evt.Media), evt.Timestamp)
++	case *events.CallTerminate:
++		// TeleHub: tells the inbox how the ringing call above ended.
++		if evt.Reason != "" {
++			success = wa.handleWACallStart(ctx, evt.GroupJID, evt.CallCreator, evt.CallCreatorAlt, evt.CallID+"-end", "ended "+evt.Reason, evt.Timestamp)
++		}
++	case *events.CallRelayLatency, *events.CallAccept, *events.UnknownCallEvent:
+ 		// ignore
+ 	case *events.IdentityChange:
+ 		wa.handleWAIdentityChange(ctx, evt)
+@@ -657,6 +663,19 @@
+ 	})
+ }
+ 
++// TeleHub: the call type is empty for one-to-one calls, video ones only differ by a child node.
++func callKind(offer *waBinary.Node, callType, media string) string {
++	if offer != nil && media == "" {
++		if _, ok := offer.GetOptionalChildByTag("video"); ok {
++			media = "video"
++		}
++	}
++	if media == "video" {
++		return strings.TrimSpace(callType + " video")
++	}
++	return callType
++}
++
+ const callEventMaxAge = 15 * time.Minute
+ 
+ func (wa *WhatsAppClient) handleWACallStart(ctx context.Context, group, sender, senderAlt types.JID, id, callType string, ts time.Time) bool {
+--- a/pkg/msgconv/from-whatsapp.go
++++ b/pkg/msgconv/from-whatsapp.go
+@@ -143,6 +143,35 @@
+ 	}
+ }
+ 
++// TeleHub: shows finished calls instead of an unknown message notice.
++func convertCallLog(log *waE2E.CallLogMessage) *bridgev2.ConvertedMessagePart {
++	callType := event.BeeperActionMessageCallTypeVoice
++	if log.GetIsVideo() {
++		callType = event.BeeperActionMessageCallTypeVideo
++	}
++	extra := map[string]any{"seconds": log.GetDurationSecs(), "group": len(log.GetParticipants()) > 2}
++	switch log.GetCallOutcome() {
++	case waE2E.CallLogMessage_MISSED, waE2E.CallLogMessage_FAILED, waE2E.CallLogMessage_SILENCED_BY_DND, waE2E.CallLogMessage_SILENCED_UNKNOWN_CALLER:
++		extra["missed"] = true
++	case waE2E.CallLogMessage_REJECTED:
++		extra["declined"] = true
++	case waE2E.CallLogMessage_CONNECTED, waE2E.CallLogMessage_ACCEPTED_ELSEWHERE:
++		extra["answered"] = log.CallOutcome != nil
++	}
++	return &bridgev2.ConvertedMessagePart{
++		Type: event.EventMessage,
++		Content: &event.MessageEventContent{
++			MsgType: event.MsgText,
++			Body:    "Call",
++			BeeperActionMessage: &event.BeeperActionMessage{
++				Type:     event.BeeperActionMessageCall,
++				CallType: callType,
++			},
++		},
++		Extra: map[string]any{"telehub.call": extra},
++	}
++}
++
+ func (mc *MessageConverter) ToMatrix(
+ 	ctx context.Context,
+ 	portal *bridgev2.Portal,
+@@ -259,6 +288,8 @@
+ 		part, contextInfo = mc.convertMessageHistoryNotice(ctx, info, waMsg.MessageHistoryNotice)
+ 	case waMsg.ProtocolMessage != nil && waMsg.ProtocolMessage.GetType() == waE2E.ProtocolMessage_EPHEMERAL_SETTING:
+ 		part, contextInfo = mc.convertEphemeralSettingMessage(ctx, waMsg.ProtocolMessage, info.Timestamp, isBackfill)
++	case waMsg.CallLogMesssage != nil:
++		part = convertCallLog(waMsg.CallLogMesssage)
+ 	case waMsg.EncCommentMessage != nil:
+ 		part = &bridgev2.ConvertedMessagePart{
+ 			Type: event.EventMessage,

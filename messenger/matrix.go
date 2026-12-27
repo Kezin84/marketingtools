@@ -343,6 +343,17 @@ func (h *hub) save(room id.RoomID, evtID id.EventID, sender id.UserID, t event.T
 		if mark, _ := content.Raw[forwardedKey].(bool); mark {
 			m.Forwarded = true
 		}
+		if call := callOf(c, content.Raw); call != nil {
+			m.setCall(call)
+			if !call.Ring {
+				if done, err := h.db.endCall(m); done || err != nil {
+					return err
+				}
+			}
+			if isCallEnd(c) {
+				return nil // không rõ là cuộc nào thì bỏ qua
+			}
+		}
 		return h.db.putMessage(m)
 	default:
 		// Bình chọn và các loại tin lạ: vẫn hiện phần chữ nếu có

@@ -110,7 +110,7 @@ function readFlagPatch(body: Record<string, unknown> | undefined): FlagPatch {
     const v = body?.[key];
     if (typeof v === 'boolean') patch[key] = v;
   }
-  for (const key of ['mutedUntil', 'doneAt'] as const) {
+  for (const key of ['mutedUntil', 'doneAt', 'seenAt'] as const) {
     const v = body?.[key];
     if (typeof v === 'number' && Number.isFinite(v) && v >= -1) patch[key] = Math.floor(v);
   }

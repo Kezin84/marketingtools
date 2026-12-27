@@ -395,6 +395,7 @@ function noticeNickReplies(id: string, chat: string, list: InboxMessage[]): void
 }
 
 function onNickMessage(id: string, chat: string, m: InboxMessage): void {
+  if (m.call) return; // Khách gọi thì chủ nick tự gọi lại, không để máy trả lời thay
   const accountId = `nick:${id}`;
   if (!isOurs(uidOf(m.sender))) {
     aiIncoming('messenger', id, chat, { name: m.senderName || 'Khách', at: m.ts });

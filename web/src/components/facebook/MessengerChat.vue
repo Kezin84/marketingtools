@@ -141,7 +141,7 @@ const entries = computed(() => {
   const places = placeInRuns(
     list.map((m) => ({
       at: m.ts,
-      from: m.kind === 'notice' ? `notice ${m.id}` : m.mine ? 'me' : `other ${m.senderName}`,
+      from: m.kind === 'notice' && !m.call ? `notice ${m.id}` : m.mine ? 'me' : `other ${m.senderName}`,
     }))
   );
   return list.map((m, i) => {
@@ -156,12 +156,13 @@ const entries = computed(() => {
     const url = m.deleted ? '' : mediaUrl(m);
     const kind = url ? m.kind : 'text';
     const mime = messenger.mimeOf(m);
-    const html = m.text && !m.deleted ? renderFacebookText(m.text) : '';
+    const call = m.deleted ? undefined : m.call;
+    const html = m.text && !m.deleted && !call ? renderFacebookText(m.text) : '';
     const view: BubbleView = {
       ...places[i],
       id: m.id,
       mine: m.mine,
-      notice: m.kind === 'notice' ? m.text || 'Thông báo' : '',
+      notice: m.kind === 'notice' && !call ? m.text || 'Thông báo' : '',
       name:
         !m.mine && !row.value?.dm && places[i].first ? m.senderName || platform.stranger : '',
       forwarded: Boolean(m.forwarded) && !m.deleted,
@@ -189,13 +190,14 @@ const entries = computed(() => {
             ]
           : [],
       voice: kind === 'audio' ? url : '',
+      call,
       files: url && (kind === 'file' || kind === 'text') ? [{ url, name: m.fileName, size: m.size }] : [],
       html,
       bigEmoji:
         !url && !m.replyTo && !m.forwarded && !m.reactions?.length && Boolean(html) && isBigEmoji(m.text),
       note: m.deleted
         ? 'Tin nhắn đã thu hồi'
-        : html || url
+        : html || url || call
           ? ''
           : `[Nội dung chỉ xem được trên ${platform.name}]`,
       reactions: [...reactions.values()].map((x) => ({

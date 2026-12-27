@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { env } from '../config/env';
 import { decryptJson, encryptJson, type EncryptedBlob } from '../crypto/vault';
-import type { ZaloMessage } from './zaloMessage';
+import { restoreCall, type ZaloMessage } from './zaloMessage';
 
 /**
  * Tin nhắn Zalo lưu trên điện thoại, mã hóa, mỗi cuộc trò chuyện một tệp.
@@ -63,6 +63,7 @@ export function threadsOf(account: string): Map<string, ZaloThread> {
     try {
       const blob = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8')) as EncryptedBlob;
       const thread = decryptJson<ZaloThread>(blob);
+      thread.messages.forEach(restoreCall);
       threads.set(thread.id, thread);
     } catch (err) {
       console.warn(`[zalo] Không đọc được tệp tin nhắn ${name}:`, (err as Error).message);
@@ -164,4 +165,4 @@ export function clearThread(thread: ZaloThread): void {
 export const isMuted = (t: ZaloThread): boolean => t.mutedUntil === -1 || (t.mutedUntil || 0) > Date.now();
 
 export const unreadOf = (t: ZaloThread): number =>
-  t.messages.reduce((n, m) => n + (!m.mine && !m.deleted && m.ts > t.readTs ? 1 : 0), 0);
+  t.messages.reduce((n, m) => n + (!m.mine && !m.deleted && m.kind !== 'notice' && m.ts > t.readTs ? 1 : 0), 0);

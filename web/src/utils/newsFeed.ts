@@ -83,7 +83,7 @@ export function useNewsFeed(tab: () => NewsTab) {
         (c) =>
           !fb.isMuted(c) &&
           (tab() === 'unread'
-            ? fb.isWaiting(c)
+            ? fb.isWaiting(c) && fb.isUnseen(c)
             : c.lastFromCustomer && !fb.flagsFor(c).archived && !fb.flagsFor(c).spam)
       )
       .map((c) => ({
@@ -97,7 +97,7 @@ export function useNewsFeed(tab: () => NewsTab) {
         sender: '',
         group: false,
         at: c.updatedAt,
-        count: fb.needsReply(c) ? fb.waitingLabel(c) || '•' : '',
+        count: fb.isUnseen(c) ? fb.waitingLabel(c) || '•' : '',
         src: fb.avatars[c.customerId],
       }));
 
@@ -173,7 +173,7 @@ export function useNewsFeed(tab: () => NewsTab) {
   async function clearAll(): Promise<number> {
     const jobs: Array<() => Promise<unknown>> = [
       ...fb.allConversations
-        .filter((c) => fb.isWaiting(c) && !fb.isMuted(c))
+        .filter((c) => fb.isWaiting(c) && fb.isUnseen(c) && !fb.isMuted(c))
         .map((c) => () => fb.markRead(c, true)),
       ...Object.values(chats).flatMap(({ store }) =>
         store.rows

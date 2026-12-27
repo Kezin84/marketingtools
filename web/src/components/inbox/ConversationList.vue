@@ -452,6 +452,10 @@ async function handleConvMenuAction(
     inboxStore.dropKeptUnread(conv.id);
     const markAsUnread = conv.unreadCount === 0;
     busyMenuConvId.value = conv.id;
+    // Đang mở thì số chưa đọc bị xóa ngay, nên phải đóng trước
+    if (markAsUnread && inboxStore.activeConversationId === conv.id) {
+      inboxStore.selectConversation(null);
+    }
     inboxStore.patchLocalConversation(conv.id, { unreadCount: markAsUnread ? 1 : 0 });
     try {
       if (markAsUnread) {

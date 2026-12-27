@@ -15,7 +15,9 @@ import { aiIncoming, aiOutgoing, forgetAiChat, registerAiChannel } from '../ai/a
 import { getNotificationSettings } from '../db/firebase';
 import { resolveUpload, type UploadedFile } from '../facebook/facebookService';
 import type { InboxMember, InboxMention } from '../inbox/nickInbox';
+import { isHeard } from '../utils/callInfo';
 import { pushChat, type ChatPush } from '../utils/chatPush';
+import { onWake } from '../utils/wakeWatch';
 import {
   keepZaloSession,
   listZaloAccounts,
@@ -80,11 +82,20 @@ export const zaloChatTiming = {
   regain: [10 * 60_000, 30 * 60_000, 60 * 60_000],
   hold: 25_000,
   settle: 300,
+  /** Đang nối vẫn hỏi lại tin gần đây, phòng khi Zalo không báo một tin nào đó */
+  recheckNews: 10 * 60_000,
+  /** Xin từng trang tin bị lỡ */
+  page: 10_000,
+  pageGap: 700,
   /** Chờ Zalo báo lại tin vừa gửi để có đường dẫn ảnh, tệp */
   echo: 5_000,
   send: 80_000,
 };
 const PAGE = 40;
+/** Lỡ nhiều tin thì xin tối đa chừng này trang mỗi loại */
+const MAX_MISSED_PAGES = 20;
+/** Lùi mốc lỡ tin một chút cho chắc */
+const MISSED_MARGIN_MS = 60_000;
 const MAX_FILE_MB = 25;
 const MAX_RECENT = 100;
 const GROUP_BATCH = 50;
@@ -131,6 +142,17 @@ interface Live {
   quick: number;
   /** Tin mới nhất đã có trước khi nối, tin sau mốc này là tin bị lỡ */
   lastTs: number;
+  /** Lần cuối còn nghe thấy Zalo. Mạng có thể đã chết từ lâu trước lúc báo rớt */
+  heardAt: number;
+  news: NodeJS.Timeout | null;
+  /** Đang xin tin bị lỡ của tin nhắn riêng và của nhóm */
+  asking: Map<ThreadType, { again: boolean }>;
+  /** Có trang tin cũ vừa về */
+  onPage: Map<ThreadType, (list: Message[]) => void>;
+  /** Loại tin nào còn đoạn bị lỡ chưa lấy bù xong, tính từ lúc nào */
+  gaps: Map<ThreadType, number>;
+  /** Nhóm đã hỏi lại trang mới nhất gần đây */
+  freshGroups: Set<string>;
   /** Đã hỏi tên và ảnh của các cuộc trò chuyện này rồi */
   asked: Set<string>;
   /** Vị trí kéo tin cũ của từng nhóm */
@@ -564,7 +586,8 @@ function onMessage(live: Live, msg: Message): void {
     return;
   }
   const account = accountOf(live.id);
-  if (dm && canAutoReplyZalo(thread)) {
+  // Khách gọi thì chủ nick tự gọi lại, không để máy trả lời thay
+  if (dm && !message.call && canAutoReplyZalo(thread)) {
     if (message.kind !== 'notice') autoReply?.incoming(live.id, thread, message);
     aiIncoming('zalo', live.id, thread.id, {
       name: thread.name || message.senderName || 'Khách Zalo',
@@ -573,7 +596,7 @@ function onMessage(live: Live, msg: Message): void {
   }
   const name = message.senderName || 'Người dùng Zalo';
   const text = previewOf(message);
-  if (isMuted(thread) || thread.hidden) return;
+  if (isMuted(thread) || thread.hidden || isHeard(message.call, message.mine)) return;
   if (!account || Date.now() - message.ts > PUSH_MAX_AGE_MS) return;
   recent.push({
     type: 'message',
@@ -634,12 +657,16 @@ function listen(live: Live): void {
     startKeepAlive(live);
     void loadContacts(live).catch(quiet('Chưa đọc được danh bạ'));
     void loadFlags(live).catch(quiet('Chưa đọc được ghim, ẩn, tắt thông báo'));
-    listener.requestOldMessages(ThreadType.User);
-    listener.requestOldMessages(ThreadType.Group);
+    askMissedAll(live);
+    if (live.news) clearInterval(live.news);
+    live.news = setInterval(() => askMissedAll(live), zaloChatTiming.recheckNews);
   });
   listener.on('message', (m) => current() && onMessage(live, m));
-  listener.on('old_messages', (list) => {
-    if (current()) for (const m of list) store(live, m, false);
+  listener.on('old_messages', (list, type) => {
+    if (!current()) return;
+    const added = list.filter((m) => store(live, m, false)).length;
+    if (added > 0) console.log(`[zalo] Lấy bù ${added} tin của ${label(accountOf(live.id))}`);
+    live.onPage.get(type)?.(list);
   });
   listener.on('undo', (u) => {
     if (!current()) return;
@@ -706,11 +733,15 @@ function listen(live: Live): void {
         lasted ? `giữ được ${Math.round(lasted / 1000)} giây` : 'Zalo chưa nhận nick'
       }`
     );
-    if (live.connectedAt) live.lastTs = Date.now();
+    if (live.connectedAt) {
+      live.lastTs = live.heardAt;
+      markGap(live);
+    }
     if (live.heartbeat) clearInterval(live.heartbeat);
     if (live.keepAlive) clearInterval(live.keepAlive);
+    if (live.news) clearInterval(live.news);
     if (live.timer) clearTimeout(live.timer);
-    live.heartbeat = live.keepAlive = live.timer = null;
+    live.heartbeat = live.keepAlive = live.news = live.timer = null;
     live.connectedAt = 0;
     if (stable) {
       live.quick = 0;
@@ -776,7 +807,11 @@ function startHeartbeat(live: Live): void {
   if (live.heartbeat) clearInterval(live.heartbeat);
   if (!ws) return;
   let silent = 0;
-  const beat = () => (silent = 0);
+  const beat = () => {
+    silent = 0;
+    live.heardAt = Date.now();
+  };
+  beat();
   ws.on('pong', beat);
   ws.on('message', beat);
   live.heartbeat = setInterval(() => {
@@ -797,14 +832,124 @@ function startKeepAlive(live: Live): void {
   }, zaloChatTiming.keepAlive);
 }
 
+// ---- Lấy bù tin bị lỡ ----
+
+/** Xin một trang tin gần đây. null = Zalo không trả lời */
+function askPage(live: Live, type: ThreadType, lastId: string | null): Promise<Message[] | null> {
+  return new Promise((resolve) => {
+    const finish = (list: Message[] | null) => {
+      clearTimeout(timer);
+      if (live.onPage.get(type) === finish) live.onPage.delete(type);
+      resolve(list);
+    };
+    const timer = setTimeout(() => finish(null), zaloChatTiming.page);
+    live.onPage.set(type, finish);
+    live.api.listener.requestOldMessages(type, lastId);
+  });
+}
+
+const tsOf = (m: Message): number => Number(m.data.ts) || 0;
+
+/**
+ * Mỗi lần Zalo chỉ trả một trang tin gần đây, lỡ nhiều hơn thì phải xin tiếp tới khi chạm mốc còn nghe được.
+ * Zalo không công bố mốc gửi kèm là để xin tin trước hay sau nó: thử xin tin cũ hơn trước,
+ * không ra gì thì đưa mốc là tin cuối cùng đã có.
+ */
+async function askMissed(live: Live, type: ThreadType): Promise<void> {
+  const connection = live.connectedAt;
+  const alive = () => lives.get(live.id) === live && live.connectedAt === connection && connection > 0;
+  const first = await askPage(live, type, null);
+  if (!first) return;
+  const from = live.gaps.get(type) || 0;
+  if (from && first.length > 0) await fillGap(live, type, from, first, alive);
+  // Rớt giữa chừng thì giữ mốc, nối lại sẽ lấy tiếp
+  if (alive()) live.gaps.delete(type);
+}
+
+async function fillGap(
+  live: Live,
+  type: ThreadType,
+  from: number,
+  first: Message[],
+  alive: () => boolean
+): Promise<void> {
+  const seen = new Set(first.map((m) => String(m.data.msgId)));
+  const oldestOf = (list: Message[]) => list.reduce((a, b) => (tsOf(b) < tsOf(a) ? b : a));
+  let oldest = oldestOf(first);
+  let pages = 1;
+  const next = async (lastId: string): Promise<Message[]> => {
+    pages++;
+    await new Promise((r) => setTimeout(r, zaloChatTiming.pageGap));
+    if (!alive()) return [];
+    const list = (await askPage(live, type, lastId)) || [];
+    const fresh = list.filter((m) => !seen.has(String(m.data.msgId)));
+    for (const m of fresh) seen.add(String(m.data.msgId));
+    return fresh;
+  };
+  while (alive() && tsOf(oldest) > from && pages < MAX_MISSED_PAGES) {
+    const older = (await next(String(oldest.data.msgId))).filter((m) => tsOf(m) < tsOf(oldest));
+    if (older.length === 0) break;
+    oldest = oldestOf(older);
+  }
+  if (tsOf(oldest) <= from) return;
+  const prefix = type === ThreadType.Group ? 'g' : 'u';
+  let anchor = '';
+  let anchorTs = 0;
+  for (const t of threadsOf(live.id).values()) {
+    if (!t.id.startsWith(prefix)) continue;
+    const m = [...t.messages].reverse().find((x) => x.raw && x.ts <= from);
+    if (m && m.ts > anchorTs) [anchor, anchorTs] = [m.id, m.ts];
+  }
+  while (alive() && anchor && pages < MAX_MISSED_PAGES) {
+    const newer = (await next(anchor)).filter((m) => tsOf(m) > anchorTs);
+    if (newer.length === 0) break;
+    const last = newer.reduce((a, b) => (tsOf(b) > tsOf(a) ? b : a));
+    [anchor, anchorTs] = [String(last.data.msgId), tsOf(last)];
+    if (anchorTs >= tsOf(oldest)) return;
+  }
+}
+
+/** Ghi nhớ từ lúc nào thì không còn nghe được Zalo */
+function markGap(live: Live): void {
+  if (!live.lastTs) return;
+  for (const type of [ThreadType.User, ThreadType.Group]) {
+    if (!live.gaps.has(type)) live.gaps.set(type, live.lastTs - MISSED_MARGIN_MS);
+  }
+}
+
+function askMissedAll(live: Live): void {
+  live.freshGroups.clear();
+  for (const type of [ThreadType.User, ThreadType.Group]) {
+    const busy = live.asking.get(type);
+    if (busy) {
+      busy.again = true;
+      continue;
+    }
+    const job = { again: false };
+    live.asking.set(type, job);
+    void askMissed(live, type)
+      .catch(quiet('Chưa xin được tin bị lỡ'))
+      .finally(() => {
+        live.asking.delete(type);
+        if (job.again && lives.get(live.id) === live && live.connectedAt) askMissedAll(live);
+      });
+  }
+}
+
+/** Điện thoại vừa ngủ dậy: kết nối cũ thường đã chết, bỏ để nối lại ngay thay vì chờ vài phút mới biết */
+function onPhoneWake(): void {
+  for (const live of lives.values()) if (live.connectedAt) socketOf(live)?.terminate();
+}
+
 // ---- Bật, tắt kết nối ----
 
 function clearLiveTimers(live: Live): void {
   if (live.heartbeat) clearInterval(live.heartbeat);
   if (live.keepAlive) clearInterval(live.keepAlive);
+  if (live.news) clearInterval(live.news);
   if (live.timer) clearTimeout(live.timer);
   if (live.grace) clearTimeout(live.grace);
-  live.heartbeat = live.keepAlive = live.timer = live.grace = null;
+  live.heartbeat = live.keepAlive = live.news = live.timer = live.grace = null;
 }
 
 function drop(live: Live): void {
@@ -838,6 +983,12 @@ function attach(id: string, api: API): void {
     connectedAt: 0,
     quick: 0,
     lastTs,
+    heardAt: lastTs,
+    news: null,
+    asking: new Map(),
+    onPage: new Map(),
+    gaps: new Map(),
+    freshGroups: new Set(),
     asked: new Set(),
     cloud: new Map(),
     flagsAt: 0,
@@ -846,6 +997,7 @@ function attach(id: string, api: API): void {
     lastSeen: new Map(),
     faces: new Map(),
   };
+  markGap(live);
   lives.set(id, live);
   signedOut.delete(id);
   setState(id, 'connecting');
@@ -954,7 +1106,11 @@ registerAiChannel('zalo', {
   url: (id, chat) => `/zalo/chat?acc=${encodeURIComponent(id)}&chat=${encodeURIComponent(chat)}`,
 });
 
+let watchingWake = false;
+
 export function startZaloChats(): void {
+  if (!watchingWake) onWake(onPhoneWake);
+  watchingWake = true;
   setZaloChatHooks({
     onLogin: (id, api) => {
       kicks.delete(id);
@@ -1112,6 +1268,31 @@ async function askOlder(live: Live, thread: ZaloThread): Promise<void> {
   }
 }
 
+/** Mở nhóm thì hỏi lại các tin mới nhất, phòng khi có tin lỡ mà Zalo không gửi bù */
+async function freshenGroup(live: Live, thread: ZaloThread): Promise<void> {
+  if (live.freshGroups.has(thread.id)) return;
+  live.freshGroups.add(thread.id);
+  const known = new Set(thread.messages.map((m) => m.id));
+  let last = '';
+  let isOld = 0;
+  let added = 0;
+  for (let i = 0; i < 3; i++) {
+    const page = await live.api.getCloudMessage(thread.id.slice(1), last || undefined, { isOld });
+    for (const msg of page.groupMsgs) {
+      const m = fromZalo(msg);
+      if (!putMessage(thread, m)) continue;
+      added++;
+      void fillSticker(live, thread, m).catch(quiet('Chưa lấy được nhãn dán'));
+    }
+    const next = String(page.lastMsgId || '');
+    if (!page.hasMore || !next || next === last) break;
+    if (page.groupMsgs.some((m) => known.has(String(m.data.msgId)))) break;
+    last = next;
+    isOld = page.isOld;
+  }
+  if (added > 0) changed(live.id, thread);
+}
+
 export async function zaloMessages(id: string, chat: string, before: number, beforeId: string) {
   requireAccount(id);
   parseChatId(chat);
@@ -1127,6 +1308,9 @@ export async function zaloMessages(id: string, chat: string, before: number, bef
     const older = pullOlder(live, thread);
     // Có sẵn tin mới nhất thì trả ngay, tin cũ về sau sẽ tự báo cho web tải lại
     if (before || page().length === 0) await older;
+  }
+  if (!before && live && chat.startsWith('g') && states.get(id)?.phase === 'connected') {
+    void freshenGroup(live, thread).catch(quiet('Chưa hỏi lại được tin mới của nhóm'));
   }
   const list = page();
   if (!chat.startsWith('g')) return list.map(toView);

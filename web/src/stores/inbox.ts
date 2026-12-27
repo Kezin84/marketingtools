@@ -37,6 +37,7 @@ import {
   normalizeNotificationDisplaySettings,
 } from '@/utils/notificationFormat';
 import { createChatCache } from '@/utils/outgoing';
+import { createReadQueue, pageVisible } from '@/utils/readQueue';
 import { DEFAULT_RINGTONE_ID, playRingtone } from '@/utils/sound';
 import {
   detectIsAppleWebKit,
@@ -53,6 +54,8 @@ const FCM_DOC_KEY = 'telehub_fcm_doc_id';
 const FCM_WRITTEN_AT_KEY = 'telehub_fcm_written_at';
 const FCM_RECHECK_GAP_MS = 5 * 60 * 1000;
 const MAX_CACHED_MESSAGES = 60;
+/** Số tin mới nhất nghe trực tiếp từ cơ sở dữ liệu */
+const DB_PAGE = 25;
 
 export function createDefaultAutoReplyRule(): AutoReplyRuleConfig {
   return {
@@ -127,6 +130,29 @@ export const useInboxStore = defineStore('inbox', () => {
   const quickReplies = ref<QuickReplyDoc[]>([]);
 
   // Unified global conversation list: ALWAYS includes ALL pinned conversations + top 150 recent
+  /** Khung chat đang mở trên màn hình, ChatWindow tự bật tắt */
+  const chatShown = ref(false);
+  const reads = createReadQueue();
+  /** Đang nhìn thấy cuộc trò chuyện này, trừ khi mở bằng "Xem ẩn" */
+  const isWatching = (convId: string): boolean =>
+    chatShown.value &&
+    pageVisible.value &&
+    activeConversationId.value === convId &&
+    !isOpenedHidden(convId) &&
+    !keptUnread.value[convId];
+  function sendRead(c: ConversationDoc): void {
+    reads.add(c.id, `${c.lastMessageId || c.lastMessageAt}:${c.unreadCount}`, () =>
+      dispatchWorkerCommand('mark_read', { chatId: c.chatId }, c.accountId)
+    );
+  }
+  /** Tin tới đúng cuộc trò chuyện đang xem thì là đã xem, số chưa đọc không được nhảy lên */
+  const withWatched = (list: ConversationDoc[]): ConversationDoc[] =>
+    list.map((c) => {
+      if (!(c.unreadCount > 0) || !isWatching(c.id)) return c;
+      sendRead(c);
+      return { ...c, unreadCount: 0 };
+    });
+
   const conversations = computed<ConversationDoc[]>(() => {
     const byId = new Map<string, ConversationDoc>();
     for (const c of pinnedConversations.value) {
@@ -253,6 +279,19 @@ export const useInboxStore = defineStore('inbox', () => {
     return null;
   });
 
+  // Mở cuộc trò chuyện, quay lại tab, tắt "Xem ẩn"... mà còn số chưa đọc thì xóa
+  watch(
+    () => {
+      const c = activeConversation.value;
+      return c && c.unreadCount > 0 && isWatching(c.id) ? c : null;
+    },
+    (c) => {
+      if (!c) return;
+      sendRead(c);
+      patchLocalConversation(c.id, { unreadCount: 0 });
+    }
+  );
+
   function start(): void {
     const accountsStore = useAccountsStore();
 
@@ -279,7 +318,7 @@ export const useInboxStore = defineStore('inbox', () => {
             lastSeenTimestamps.set(c.id, c.lastMessageAt || 0);
           }
           initialConvsLoaded = true;
-          recentConversations.value = next;
+          recentConversations.value = withWatched(next);
         },
         (err) => accountsStore.handleFirestoreError(err)
       );
@@ -289,10 +328,12 @@ export const useInboxStore = defineStore('inbox', () => {
       unsubPinned = onSnapshot(
         query(collection(db, 'conversations'), where('pinned', '==', true), limit(200)),
         (snap) => {
-          pinnedConversations.value = snap.docs.map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<ConversationDoc, 'id'>),
-          }));
+          pinnedConversations.value = withWatched(
+            snap.docs.map((d) => ({
+              id: d.id,
+              ...(d.data() as Omit<ConversationDoc, 'id'>),
+            }))
+          );
         },
         (err) => accountsStore.handleFirestoreError(err)
       );
@@ -302,10 +343,12 @@ export const useInboxStore = defineStore('inbox', () => {
       unsubUnread = onSnapshot(
         query(collection(db, 'conversations'), where('unreadCount', '>', 0), limit(200)),
         (snap) => {
-          unreadConversations.value = snap.docs.map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<ConversationDoc, 'id'>),
-          }));
+          unreadConversations.value = withWatched(
+            snap.docs.map((d) => ({
+              id: d.id,
+              ...(d.data() as Omit<ConversationDoc, 'id'>),
+            }))
+          );
         },
         (err) => accountsStore.handleFirestoreError(err)
       );
@@ -386,7 +429,7 @@ export const useInboxStore = defineStore('inbox', () => {
           .sort((a, b) => (b.lastMessageAt || 0) - (a.lastMessageAt || 0));
         conversationsByAccount.value = {
           ...conversationsByAccount.value,
-          [accountId]: list,
+          [accountId]: withWatched(list),
         };
       }
     );
@@ -405,6 +448,7 @@ export const useInboxStore = defineStore('inbox', () => {
     unsubMsgs?.();
     unsubMsgs = null;
     messageCache.clear();
+    reads.clear();
     unsubQuickReplies?.();
     unsubQuickReplies = null;
     unsubSettings?.();
@@ -455,18 +499,59 @@ export const useInboxStore = defineStore('inbox', () => {
     );
   }
 
+  /**
+   * Tin cũ hơn mốc này trong cơ sở dữ liệu không chắc nối liền với phần đang hiện, giữa có thể thiếu tin.
+   * Không lấy vào, kéo lên thì tải từ Telegram. 0 = không có mốc.
+   */
+  let historyFloor = 0;
+  /** Tăng mỗi khi bỏ phần cũ, để khung chat biết còn tin cũ để kéo lên */
+  const historyCuts = ref(0);
+
+  /** Ghép trang tin mới nhất, phần đang có mà không nối liền với trang này thì bỏ. before: các tin đã có từ trước. */
+  function mergeLatestPage(
+    convId: string,
+    page: MessageDoc[],
+    before: Set<number>,
+    hasMore: boolean
+  ): void {
+    if (activeConversationId.value !== convId || page.length === 0) return;
+    const first = Math.min(...page.map((m) => m.telegramMsgId));
+    const isolated = hasMore && !before.has(first);
+    const isOlder = (m: MessageDoc) =>
+      !m.pending && !m.failed && m.telegramMsgId > 0 && m.telegramMsgId < first;
+    if (isolated) historyFloor = first;
+    if (isolated && messages.value.some(isOlder)) {
+      messages.value = messages.value.filter((m) => !isOlder(m));
+      historyCuts.value++;
+    }
+    mergeLocalMessages(convId, page);
+  }
+
+  /** Ghép trang tin cũ kéo thêm từ Telegram */
+  function mergeOlderPage(convId: string, page: MessageDoc[]): void {
+    if (activeConversationId.value !== convId || page.length === 0) return;
+    const first = Math.min(...page.map((m) => m.telegramMsgId));
+    if (historyFloor > first) historyFloor = first;
+    mergeLocalMessages(convId, page);
+  }
+
   function selectConversation(convId: string | null): void {
     if (convId) {
       useMessagePopupStore().dismiss(convId);
     }
     if (activeConversationId.value === convId) return;
+    if (convId) reads.forget(convId);
     rememberMessages();
     if (peekConvId.value !== convId) peekConvId.value = null;
     activeConversationId.value = convId;
+    historyFloor = 0;
     unsubMsgs?.();
     unsubMsgs = null;
     messages.value = convId ? cachedMessages(convId) : [];
     let fromCache = messages.value.length > 0;
+    if (messages.value.length >= DB_PAGE) {
+      historyFloor = Math.min(...messages.value.map((m) => m.telegramMsgId));
+    }
 
     if (!convId) return;
 
@@ -474,22 +559,23 @@ export const useInboxStore = defineStore('inbox', () => {
       query(
         collection(db, 'conversations', convId, 'messages'),
         orderBy('createdAt', 'desc'),
-        limit(25)
+        limit(DB_PAGE)
       ),
       (snap) => {
+        const before = new Set(messages.value.map((m) => m.telegramMsgId));
         const fromDb = snap.docs
           .map((d) => ({
             id: d.id,
             ...(d.data() as Omit<MessageDoc, 'id'>),
           }))
+          .filter((m) => m.telegramMsgId >= historyFloor)
           .reverse();
         if (fromCache && fromDb.length > 0) {
           fromCache = false;
           dropGoneMessages(convId, fromDb);
         }
-        if (fromDb.length > 0 || messages.value.length === 0) {
-          mergeLocalMessages(convId, fromDb);
-        }
+        // Trang đủ tin mà không nối với phần đang hiện nghĩa là vừa bù nhiều tin, giữa còn thiếu
+        mergeLatestPage(convId, fromDb, before, fromDb.length === DB_PAGE);
       }
     );
   }
@@ -1131,6 +1217,7 @@ export const useInboxStore = defineStore('inbox', () => {
     activeConversationId,
     activeConversation,
     pendingJumpMsgId,
+    chatShown,
     stealthRead,
     keptUnread,
     messages,
@@ -1156,6 +1243,9 @@ export const useInboxStore = defineStore('inbox', () => {
     restoreKeptUnread,
     openConversationAtMessage,
     mergeLocalMessages,
+    mergeLatestPage,
+    historyCuts,
+    mergeOlderPage,
     appendOptimisticMessages,
     replaceOptimisticMessages,
     markOptimisticFailed,

@@ -19,6 +19,8 @@ export interface FacebookFlags {
   mutedUntil?: number;
   /** Đã xử lý tới tin có giờ này, khách nhắn tiếp thì lại tính là chưa rep */
   doneAt?: number;
+  /** Đã mở xem tới tin có giờ này */
+  seenAt?: number;
   /** Tự đánh dấu chưa rep */
   marked?: boolean;
   blocked?: boolean;

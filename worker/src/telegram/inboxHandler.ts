@@ -21,6 +21,7 @@ import {
   notifyManualOutgoingDm,
 } from './autoReplyEngine';
 import { handleKeywordMonitorIncomingGroupMessage } from './keywordMonitorEngine';
+import { callField, callOf, isChatMessage, textOf } from './callMessage';
 import {
   detectMediaKind,
   entityHasPhoto,
@@ -29,9 +30,19 @@ import {
 } from './dialogSync';
 import { buildSnippet, entitiesToTelegramHtml, SAVED_MESSAGES_TITLE } from './formatHelper';
 import { mediaField, type MessageMediaInfo } from './messageMedia';
+import {
+  chatTitleOf,
+  countsOf,
+  forwardField,
+  senderNameOf,
+  toMessageDoc,
+} from './messageDoc';
 import { extractMessageReactions } from './messageSender';
 import { attachPresenceListener, clearTyping } from './presence';
 import { invalidateReadReceiptsCache } from './readReceipts';
+import { markSaved } from './savedMessages';
+import { noteRead, noteUnread, onReadElsewhere } from './unreadChats';
+import { isHeard } from '../utils/callInfo';
 import { pushChat } from '../utils/chatPush';
 
 const attachedClients = new WeakSet<TelegramClient>();
@@ -202,24 +213,44 @@ export function attachInboxListener(accountId: string, client: TelegramClient): 
   attachedClients.add(client);
   attachPresenceListener(accountId, client);
 
-  client.addEventHandler(
-    async (event: NewMessageEvent) => {
-      try {
-        await handleIncomingMessage(accountId, client, event);
-      } catch (err) {
-        const msg = (err as Error).message || String(err);
-        if (isQuotaError(err)) {
-          markFirestoreQuotaExceeded();
-          if (Date.now() - lastQuotaWarnAt > 60_000) {
-            lastQuotaWarnAt = Date.now();
-            console.warn('[Inbox] ⚠️ Firestore tạm hết hạn mức (RESOURCE_EXHAUSTED). Tạm bỏ qua ghi cho tới khi quota phục hồi.');
-          }
-          return;
+  const receive = async (msg: Api.Message, isPrivate: boolean): Promise<void> => {
+    try {
+      await handleIncomingMessage(accountId, client, msg, isPrivate);
+    } catch (err) {
+      const reason = (err as Error).message || String(err);
+      if (isQuotaError(err)) {
+        markFirestoreQuotaExceeded();
+        if (Date.now() - lastQuotaWarnAt > 60_000) {
+          lastQuotaWarnAt = Date.now();
+          console.warn('[Inbox] ⚠️ Firestore tạm hết hạn mức (RESOURCE_EXHAUSTED). Tạm bỏ qua ghi cho tới khi quota phục hồi.');
         }
-        console.warn(`[Inbox][${accountId}] Lỗi xử lý tin nhắn mới:`, msg);
+        return;
       }
-    },
+      console.warn(`[Inbox][${accountId}] Lỗi xử lý tin nhắn mới:`, reason);
+    }
+  };
+
+  client.addEventHandler(
+    (event: NewMessageEvent) => receive(event.message, Boolean(event.isPrivate)),
     new NewMessage({})
+  );
+
+  // Cuộc gọi không nằm trong sự kiện tin nhắn mới ở trên
+  client.addEventHandler(
+    async (update: Api.TypeUpdate) => {
+      if (!(update instanceof Api.UpdateNewMessage)) return;
+      const msg: unknown = update.message;
+      if (!callOf(msg) || !isChatMessage(msg)) return;
+      // Như NewMessage tự làm, có vậy tin mới biết đọc tên người gọi
+      const { _entities } = update as { _entities?: Map<string, unknown> };
+      (msg as unknown as { _finishInit(...args: unknown[]): void })._finishInit(
+        client,
+        _entities || new Map(),
+        undefined
+      );
+      await receive(msg, msg.peerId instanceof Api.PeerUser);
+    },
+    new Raw({ types: [Api.UpdateNewMessage] })
   );
 
   // Realtime archive / mute changes made in the real Telegram app
@@ -245,6 +276,24 @@ export function attachInboxListener(accountId: string, client: TelegramClient): 
       }
     },
     new Raw({ types: [Api.UpdateFolderPeers, Api.UpdateNotifySettings] })
+  );
+
+  // Đọc tin ở app Telegram thì số chưa đọc trên SUPER SONAI cũng về theo.
+  client.addEventHandler(
+    async (update: Api.TypeUpdate) => {
+      const channel = update instanceof Api.UpdateReadChannelInbox;
+      if (!channel && !(update instanceof Api.UpdateReadHistoryInbox)) return;
+      const chatId = channel
+        ? utils.getPeerId(new Api.PeerChannel({ channelId: update.channelId })).toString()
+        : utils.getPeerId(update.peer).toString();
+      const isPrivate = !channel && update.peer instanceof Api.PeerUser;
+      const left = update.stillUnreadCount || 0;
+      onReadElsewhere(accountId, chatId, { left, maxId: update.maxId, isPrivate }, () => {
+        const waiting = pendingGroupWrites.get(`${accountId}__${chatId}`);
+        if (waiting) waiting.unread = 0;
+      });
+    },
+    new Raw({ types: [Api.UpdateReadHistoryInbox, Api.UpdateReadChannelInbox] })
   );
 
   // Realtime outbox read receipts for non-archived (Main / Bên ngoài) chats
@@ -350,35 +399,15 @@ export function attachInboxListener(accountId: string, client: TelegramClient): 
   );
 }
 
-function extractMessageViews(msg: Api.Message): number | null {
-  return typeof msg.views === 'number' && msg.views > 0 ? msg.views : null;
-}
-
-function extractMessageForwards(msg: Api.Message): number | null {
-  return typeof msg.forwards === 'number' && msg.forwards > 0 ? msg.forwards : null;
-}
-
-/** Tin chuyển tiếp thì trả về tên người gửi gốc, rỗng = Telegram không cho biết. Tin thường = null */
-export function forwardedFrom(msg: Api.Message): string | null {
-  const { fwdFrom, forward } = msg;
-  if (!fwdFrom) return null;
-  return extractSenderName(forward?.chat || forward?.sender, '') || fwdFrom.fromName || '';
-}
-const forwardField = (msg: Api.Message): { forwardFrom?: string } => {
-  const forwardFrom = forwardedFrom(msg);
-  return forwardFrom === null ? {} : { forwardFrom };
-};
-
 async function handleIncomingMessage(
   accountId: string,
   _client: TelegramClient,
-  event: NewMessageEvent
+  msg: Api.Message,
+  isPrivate: boolean
 ): Promise<void> {
-  const msg = event.message;
   if (!msg || !msg.chatId) return;
 
   const chatId = msg.chatId.toString();
-  const isPrivate = Boolean(event.isPrivate);
   // Telegram không đánh dấu tin trong Saved Messages là tin gửi đi, nên phải tự nhận ra
   // để không báo chuông / cộng chưa đọc cho ghi chú của chính mình
   const isSaved = accountManager.isSavedMessages(accountId, chatId);
@@ -400,7 +429,12 @@ async function handleIncomingMessage(
 
   // Hook Auto-Reply Engine for Private DMs & Keyword Monitor Engine for Groups/Channels
   // BEFORE archive/muted/quota skips so muted marketing groups are scanned in 0.001ms RAM!
-  if (isPrivate) {
+  const call = callOf(msg);
+  const heard = isHeard(call, isOutgoing);
+  if (call && isPrivate && !isOutgoing) clearTyping(accountId, chatId);
+  if (call && !isOutgoing) {
+    // Khách gọi thì chủ nick tự gọi lại, không để máy trả lời thay
+  } else if (isPrivate) {
     if (isOutgoing) {
       notifyManualOutgoingDm(accountId, chatId, msg.id);
     } else {
@@ -453,7 +487,7 @@ async function handleIncomingMessage(
     replyToMsgId = msg.replyTo.replyToMsgId ?? null;
   }
 
-  const text = msg.message || '';
+  const text = textOf(msg, isOutgoing);
   const settings = getNotificationSettings();
 
   if (isPrivate) {
@@ -463,7 +497,7 @@ async function handleIncomingMessage(
       try {
         const replied = await msg.getReplyMessage();
         if (replied) {
-          replyPreview = buildSnippet(replied.message || '', detectMediaKind(replied.media));
+          replyPreview = buildSnippet(textOf(replied), detectMediaKind(replied.media));
           if (
             replied.out ||
             (runtime.telegramUserId && replied.senderId?.toString() === runtime.telegramUserId)
@@ -527,8 +561,8 @@ async function handleIncomingMessage(
 
   const chat = await msg.getChat().catch(() => undefined);
   const sender = await msg.getSender().catch(() => undefined);
-  const chatTitle = isSaved ? SAVED_MESSAGES_TITLE : extractChatTitle(chat, chatId);
-  const senderName = extractSenderName(sender, isOutgoing ? accountNick : chatTitle);
+  const chatTitle = isSaved ? SAVED_MESSAGES_TITLE : chatTitleOf(chat, chatId);
+  const senderName = senderNameOf(sender, isOutgoing ? accountNick : chatTitle);
   const senderUsername =
     sender && 'username' in sender && typeof sender.username === 'string'
       ? sender.username
@@ -558,7 +592,7 @@ async function handleIncomingMessage(
   if (!isOutgoing) {
     // Hard mute checks: per-chat mute OR master Archive mute suppresses all push/bot alerts
     let shouldNotify = false;
-    if (!isMuted && !(isArchived && settings.muteArchive)) {
+    if (!heard && !isMuted && !(isArchived && settings.muteArchive)) {
       if (triggerReason === 'dm') {
         shouldNotify = isArchived ? settings.notifyArchivedDm : settings.notifyDm;
       } else if (triggerReason === 'reply') {
@@ -643,10 +677,13 @@ async function handleIncomingMessage(
 
   // Tin nhóm thường: chỉ cập nhật hội thoại, nội dung được tải từ Telegram khi mở nhóm
   if (triggerReason === 'group') {
+    noteUnread(accountId, chatId, msg.id);
     await queueGroupConversationWrite(accountId, chatId, convData);
     return;
   }
   const carriedUnread = takePendingGroupUnread(convId);
+  if (isOutgoing) noteRead(accountId, chatId);
+  else if (!heard) noteUnread(accountId, chatId, msg.id);
 
   await Promise.all([
     msgRef.set(
@@ -668,10 +705,10 @@ async function handleIncomingMessage(
         replyToMsgId,
         replyPreview,
         reactions: extractMessageReactions(msg.reactions),
-        ...(extractMessageViews(msg) !== null ? { views: extractMessageViews(msg) } : {}),
-        ...(extractMessageForwards(msg) !== null ? { forwards: extractMessageForwards(msg) } : {}),
+        ...countsOf(msg),
         ...forwardField(msg),
         ...mediaField(msg.media),
+        ...callField(msg),
         triggerReason,
         createdAt: timestampMs,
       },
@@ -680,12 +717,13 @@ async function handleIncomingMessage(
     convRef.set(
       {
         ...convData,
-        unreadCount: isOutgoing ? 0 : admin.firestore.FieldValue.increment(1 + carriedUnread),
+        unreadCount: isOutgoing ? 0 : admin.firestore.FieldValue.increment((heard ? 0 : 1) + carriedUnread),
         updatedAt: Date.now(),
       },
       { merge: true }
     ),
   ]);
+  markSaved(accountId, chatId, [msg.id]);
 }
 
 export async function fetchChatHistoryToFirestore(
@@ -714,7 +752,7 @@ export async function fetchChatHistoryToFirestore(
   const latestMessages = await client.getMessages(peer, { limit });
   const messageMap = new Map<number, Api.Message>();
   for (const m of latestMessages) {
-    if (m instanceof Api.Message) messageMap.set(m.id, m);
+    if (isChatMessage(m)) messageMap.set(m.id, m);
   }
 
   // If jumping to a specific older message (e.g. from Keyword Monitor), fetch ~35 surrounding messages too!
@@ -725,12 +763,12 @@ export async function fetchChatHistoryToFirestore(
         limit: 35,
       });
       for (const m of around) {
-        if (m instanceof Api.Message) messageMap.set(m.id, m);
+        if (isChatMessage(m)) messageMap.set(m.id, m);
       }
       if (!messageMap.has(aroundMsgId)) {
         const direct = await client.getMessages(peer, { ids: [aroundMsgId] });
         for (const m of direct) {
-          if (m instanceof Api.Message) messageMap.set(m.id, m);
+          if (isChatMessage(m)) messageMap.set(m.id, m);
         }
       }
     } catch {
@@ -739,7 +777,7 @@ export async function fetchChatHistoryToFirestore(
   }
   const messages = Array.from(messageMap.values());
   const isSaved = accountManager.isSavedMessages(accountId, chatId);
-  const chatTitle = isSaved ? SAVED_MESSAGES_TITLE : extractChatTitle(entity, chatId);
+  const chatTitle = isSaved ? SAVED_MESSAGES_TITLE : chatTitleOf(entity, chatId);
   const chatHasPhoto = entityHasPhoto(entity);
   const chatType =
     entity instanceof Api.User
@@ -758,58 +796,17 @@ export async function fetchChatHistoryToFirestore(
     null;
 
   for (const m of messages) {
-    if (!(m instanceof Api.Message)) continue;
-    const sender = await m.getSender().catch(() => undefined);
-    const senderName = extractSenderName(sender, m.out || isSaved ? accountNick : chatTitle);
-    const senderUsername =
-      sender && 'username' in sender && typeof sender.username === 'string'
-        ? sender.username
-        : null;
-    const senderHasPhoto = entityHasPhoto(sender);
-    const mediaKind = detectMediaKind(m.media);
-    const groupedId = m.groupedId ? String(m.groupedId) : null;
-    const text = m.message || '';
-    const html = entitiesToTelegramHtml(text, m.entities);
-    const createdAt = m.date ? m.date * 1000 : Date.now();
-    const replyToMsgId =
-      m.replyTo instanceof Api.MessageReplyHeader ? m.replyTo.replyToMsgId ?? null : null;
-
-    if (!newest || createdAt > newest.createdAt) {
+    if (!isChatMessage(m)) continue;
+    const msgDoc = await toMessageDoc(m, { accountId, chatId, accountNick, chatTitle, self: isSaved });
+    if (!newest || msgDoc.createdAt > newest.createdAt) {
       newest = {
-        snippet: buildSnippet(text, mediaKind),
-        senderName,
-        out: Boolean(m.out) || isSaved,
-        createdAt,
+        snippet: buildSnippet(msgDoc.text, msgDoc.mediaKind),
+        senderName: msgDoc.senderName,
+        out: msgDoc.isOutgoing,
+        createdAt: msgDoc.createdAt,
         msgId: m.id,
       };
     }
-
-    const views = extractMessageViews(m);
-    const forwards = extractMessageForwards(m);
-    const msgDoc = {
-      id: String(m.id),
-      telegramMsgId: m.id,
-      accountId,
-      chatId,
-      senderId: m.senderId?.toString() || null,
-      senderName,
-      senderUsername,
-      senderHasPhoto,
-      isOutgoing: Boolean(m.out) || isSaved,
-      text,
-      html,
-      mediaKind,
-      hasMedia: Boolean(mediaKind),
-      groupedId,
-      replyToMsgId,
-      replyPreview: null,
-      reactions: extractMessageReactions(m.reactions),
-      ...(views !== null ? { views } : {}),
-      ...(forwards !== null ? { forwards } : {}),
-      ...forwardField(m),
-      ...mediaField(m.media),
-      createdAt,
-    };
     collectedMessages.push(msgDoc);
     batch.set(convRef.collection('messages').doc(String(m.id)), msgDoc, { merge: true });
   }
@@ -855,6 +852,7 @@ export async function fetchChatHistoryToFirestore(
           setTimeout(() => reject(new Error('fetchHistory Firestore commit timeout')), 6_000)
         ),
       ]);
+      markSaved(accountId, chatId, [...messageMap.keys()]);
     } catch (err) {
       if (isQuotaError(err)) markFirestoreQuotaExceeded();
     }
@@ -894,7 +892,7 @@ export async function fetchOlderChatMessages(
   const accountNick = vaultAcc?.nick || accountId;
   const convId = `${accountId}__${chatId}`;
   const isSaved = accountManager.isSavedMessages(accountId, chatId);
-  const chatTitle = isSaved ? SAVED_MESSAGES_TITLE : extractChatTitle(entity, chatId);
+  const chatTitle = isSaved ? SAVED_MESSAGES_TITLE : chatTitleOf(entity, chatId);
 
   markChatActiveInUi(accountId, chatId);
 
@@ -905,50 +903,11 @@ export async function fetchOlderChatMessages(
 
   const collectedMessages: Array<Record<string, unknown>> = [];
   for (const m of rawMessages) {
-    if (!(m instanceof Api.Message)) continue;
+    if (!isChatMessage(m)) continue;
     if (m.id >= beforeMsgId) continue;
-
-    const sender = await m.getSender().catch(() => undefined);
-    const senderName = extractSenderName(sender, m.out || isSaved ? accountNick : chatTitle);
-    const senderUsername =
-      sender && 'username' in sender && typeof sender.username === 'string'
-        ? sender.username
-        : null;
-    const senderHasPhoto = entityHasPhoto(sender);
-    const mediaKind = detectMediaKind(m.media);
-    const groupedId = m.groupedId ? String(m.groupedId) : null;
-    const text = m.message || '';
-    const html = entitiesToTelegramHtml(text, m.entities);
-    const createdAt = m.date ? m.date * 1000 : Date.now();
-    const replyToMsgId =
-      m.replyTo instanceof Api.MessageReplyHeader ? m.replyTo.replyToMsgId ?? null : null;
-
-    const views = extractMessageViews(m);
-    const forwards = extractMessageForwards(m);
-    collectedMessages.push({
-      id: String(m.id),
-      telegramMsgId: m.id,
-      accountId,
-      chatId,
-      senderId: m.senderId?.toString() || null,
-      senderName,
-      senderUsername,
-      senderHasPhoto,
-      isOutgoing: Boolean(m.out) || isSaved,
-      text,
-      html,
-      mediaKind,
-      hasMedia: Boolean(mediaKind),
-      groupedId,
-      replyToMsgId,
-      replyPreview: null,
-      reactions: extractMessageReactions(m.reactions),
-      ...(views !== null ? { views } : {}),
-      ...(forwards !== null ? { forwards } : {}),
-      ...forwardField(m),
-      ...mediaField(m.media),
-      createdAt,
-    });
+    collectedMessages.push(
+      await toMessageDoc(m, { accountId, chatId, accountNick, chatTitle, self: isSaved })
+    );
   }
 
   collectedMessages.sort((a, b) => Number(a.createdAt || 0) - Number(b.createdAt || 0));
@@ -1083,6 +1042,7 @@ export async function recordOutgoingMessagesToFirestore(params: {
         setTimeout(() => reject(new Error('recordOutgoing Firestore commit timeout')), 6_000)
       ),
     ]);
+    markSaved(accountId, chatId, messageIds);
   } catch (err) {
     if (isQuotaError(err)) markFirestoreQuotaExceeded();
   }
@@ -1217,28 +1177,4 @@ export async function markConversationRead(
   } catch (err) {
     if (isQuotaError(err)) markFirestoreQuotaExceeded();
   }
-}
-
-function extractChatTitle(chat: unknown, fallback: string): string {
-  if (chat instanceof Api.User) {
-    return [chat.firstName, chat.lastName].filter(Boolean).join(' ') || chat.username || fallback;
-  }
-  if (chat instanceof Api.Channel || chat instanceof Api.Chat) {
-    return chat.title || fallback;
-  }
-  return fallback;
-}
-
-function extractSenderName(sender: unknown, fallback: string): string {
-  if (sender instanceof Api.User) {
-    return (
-      [sender.firstName, sender.lastName].filter(Boolean).join(' ') ||
-      sender.username ||
-      fallback
-    );
-  }
-  if (sender instanceof Api.Channel || sender instanceof Api.Chat) {
-    return sender.title || fallback;
-  }
-  return fallback;
 }

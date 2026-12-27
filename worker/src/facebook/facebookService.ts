@@ -74,7 +74,7 @@ export function facebookStatus() {
   const s = getFacebookState();
   return {
     /** Để web biết worker trên điện thoại có đủ chức năng chưa */
-    version: 29,
+    version: 30,
     appId: s.appId,
     hasSecret: Boolean(s.appSecret),
     configId: s.configId,
@@ -842,6 +842,7 @@ export interface FlagPatch {
   archived?: boolean;
   mutedUntil?: number;
   doneAt?: number;
+  seenAt?: number;
   marked?: boolean;
 }
 
@@ -867,9 +868,10 @@ function writeFlags(
 
   const ids = Object.keys(next);
   if (ids.length > MAX_FLAGS) {
-    // Quá nhiều thì bỏ bớt dấu "đã xử lý" cũ nhất, không đụng tới ghim, lưu trữ, chặn
+    // Quá nhiều thì bỏ bớt dấu "đã xử lý", "đã xem" cũ nhất, không đụng tới ghim, lưu trữ, chặn
+    const minor = new Set(['pageId', 'doneAt', 'seenAt']);
     ids
-      .filter((id) => id !== conversationId && !id.startsWith('comments_') && Object.keys(next[id]).length === 2 && next[id].doneAt)
+      .filter((id) => id !== conversationId && !id.startsWith('comments_') && Object.keys(next[id]).every((k) => minor.has(k)))
       .slice(0, ids.length - MAX_FLAGS)
       .forEach((id) => delete next[id]);
   }

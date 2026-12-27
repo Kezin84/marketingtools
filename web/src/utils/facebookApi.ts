@@ -7,6 +7,7 @@ export const FACEBOOK_WORKER_VERSION = 16;
 /** Từ bản này mới có đăng bài và bình luận */
 export const FACEBOOK_POSTS_VERSION = 17;
 export const FACEBOOK_EXTRAS_VERSION = 25;
+export const FACEBOOK_SEEN_VERSION = 30;
 
 export interface FacebookStatus {
   version?: number;
@@ -45,6 +46,8 @@ export interface FacebookFlags {
   /** Giờ hết tắt thông báo, -1 = tắt hẳn */
   mutedUntil?: number;
   doneAt?: number;
+  /** Đã mở xem tới tin có giờ này, vẫn có thể chưa trả lời */
+  seenAt?: number;
   marked?: boolean;
   blocked?: boolean;
   spam?: boolean;
