@@ -74,7 +74,7 @@ export function facebookStatus() {
   const s = getFacebookState();
   return {
     /** Để web biết worker trên điện thoại có đủ chức năng chưa */
-    version: 30,
+    version: 31,
     appId: s.appId,
     hasSecret: Boolean(s.appSecret),
     configId: s.configId,
@@ -84,7 +84,12 @@ export function facebookStatus() {
     expiresAt: s.userTokenExpiresAt,
     canPost: hasScopes(POST_SCOPES),
     canComment: hasScopes(COMMENT_SCOPES),
-    pages: s.pages.map((p) => ({ id: p.id, name: p.name, enabled: p.enabled })),
+    pages: s.pages.map((p) => ({
+      id: p.id,
+      name: p.name,
+      enabled: p.enabled,
+      calls: p.calls === true,
+    })),
   };
 }
 
@@ -218,7 +223,7 @@ export async function connectWithUserToken(shortToken: string): Promise<void> {
 
 async function fetchPages(userToken: string): Promise<FacebookPage[]> {
   const { appSecret, pages: old } = getFacebookState();
-  const enabled = new Set(old.filter((p) => p.enabled).map((p) => p.id));
+  const known = new Map(old.map((p) => [p.id, p]));
   const out: FacebookPage[] = [];
   let after = '';
   for (let i = 0; i < 10; i++) {
@@ -233,7 +238,14 @@ async function fetchPages(userToken: string): Promise<FacebookPage[]> {
     for (const p of res.data) {
       // Trang mới luôn tắt, người dùng tự chọn Trang nào đưa vào SUPER SONAI
       if (p.access_token) {
-        out.push({ id: p.id, name: p.name, token: p.access_token, enabled: enabled.has(p.id) });
+        const { enabled = false, calls } = known.get(p.id) || {};
+        out.push({
+          id: p.id,
+          name: p.name,
+          token: p.access_token,
+          enabled,
+          ...(calls ? { calls } : {}),
+        });
       }
     }
     after = res.paging?.next ? res.paging.cursors?.after || '' : '';

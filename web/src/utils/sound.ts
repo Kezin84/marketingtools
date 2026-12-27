@@ -605,6 +605,30 @@ export async function playRingtone(id?: string | null): Promise<void> {
   }
 }
 
+const CALL_WAIT_ID = 'call_wait';
+/** Một nhịp tút chờ máy khi gọi đi: kêu 1 giây, nghỉ 4 giây */
+export async function playCallWait(): Promise<void> {
+  try {
+    stopRingtone();
+    const render: ToneRenderer = (ctx, out, t0) => {
+      const tone = ctx.createOscillator();
+      const level = ctx.createGain();
+      tone.frequency.value = 425;
+      level.gain.setValueAtTime(0, t0);
+      level.gain.linearRampToValueAtTime(0.18, t0 + 0.02);
+      level.gain.setValueAtTime(0.18, t0 + 0.98);
+      level.gain.linearRampToValueAtTime(0, t0 + 1);
+      tone.connect(level).connect(out);
+      tone.start(t0);
+      tone.stop(t0 + 1);
+      return 5;
+    };
+    await startTone(CALL_WAIT_ID, render, playSeq);
+  } catch {
+    // Trình duyệt chưa cho phát tiếng
+  }
+}
+
 export async function playClipPreview(
   buffer: AudioBuffer,
   start: number,

@@ -8,6 +8,7 @@ export const FACEBOOK_WORKER_VERSION = 16;
 export const FACEBOOK_POSTS_VERSION = 17;
 export const FACEBOOK_EXTRAS_VERSION = 25;
 export const FACEBOOK_SEEN_VERSION = 30;
+export const FACEBOOK_CALLS_VERSION = 31;
 
 export interface FacebookStatus {
   version?: number;
@@ -21,7 +22,7 @@ export interface FacebookStatus {
   /** Nick đã cho app quyền đăng bài, quyền đọc và trả lời bình luận */
   canPost?: boolean;
   canComment?: boolean;
-  pages: Array<{ id: string; name: string; enabled: boolean }>;
+  pages: Array<{ id: string; name: string; enabled: boolean; calls?: boolean }>;
 }
 
 export interface FacebookConversation {
@@ -439,6 +440,9 @@ export const facebookApi = {
   connectToken: (token: string) => call<FacebookStatus>('connect-token', { token }),
   refreshPages: () => call<FacebookStatus>('refresh-pages', {}),
   setPages: (enabledIds: string[]) => call<FacebookStatus>('pages', { enabledIds }),
+  /** Bật, tắt gọi điện cho một Trang. base = địa chỉ web để Meta báo cuộc gọi về */
+  setPageCalls: (pageId: string, on: boolean, base: string) =>
+    call<FacebookStatus>('page-calls', { pageId, on, base }),
   disconnect: () => call<{ revoked: boolean; status: FacebookStatus }>('disconnect', {}),
   conversations: (pageId: string, after = '') =>
     call<ConversationList>(`conversations?${qs({ pageId, after })}`),

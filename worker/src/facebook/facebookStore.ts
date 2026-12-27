@@ -8,6 +8,8 @@ export interface FacebookPage {
   name: string;
   token: string;
   enabled: boolean;
+  /** Gọi điện với khách ngay trong SUPER SONAI */
+  calls?: boolean;
 }
 
 /** Đánh dấu riêng của SUPER SONAI cho từng cuộc trò chuyện, Facebook không biết tới. */

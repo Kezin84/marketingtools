@@ -16,8 +16,15 @@ import { startFriendQueue } from '../zalo/zaloFriendQueue';
 import { startZaloPosts } from '../zalo/zaloPosts';
 import { createZaloRouter } from '../zalo/zaloRoutes';
 import { createAiRouter } from '../ai/aiRoutes';
+import { createCallRouter } from '../calls/callRoutes';
+import { createMediaRouter, MEDIA_PATH, serveMediaSockets } from '../calls/mediaLink';
+import { registerPageCalls } from '../calls/pageCalls';
+import { registerTelegramCalls } from '../calls/telegramCalls';
+import { registerWhatsAppCalls } from '../calls/whatsappCalls';
+import { registerZaloCalls } from '../calls/zaloCalls';
 import { startFacebookAutoReply } from '../facebook/facebookAutoReply';
 import { startFacebookWatcher } from '../facebook/facebookWatcher';
+import { createPageHookRouter, PAGE_HOOK_PATH } from '../facebook/pageCallApi';
 import { startPersonalInboxes } from '../facebook/personalInbox';
 import { createCookieNickRouter } from '../inbox/cookieNickRoutes';
 import { instagramNicks } from '../instagram/instagram';
@@ -332,6 +339,8 @@ export function startMediaServer(): void {
     requireFirebaseAuth,
     express.json({ limit: '4mb' })
   );
+  // Meta báo cuộc gọi của Trang, cần nguyên văn nội dung để kiểm chữ ký
+  app.use(PAGE_HOOK_PATH, createPageHookRouter());
   // Chào khách hàng loạt trên Facebook và Zalo
   app.use('/api/outreach', requireFirebaseAuth, createOutreachRouter());
   app.use(express.json({ limit: '256kb' }));
@@ -367,6 +376,14 @@ export function startMediaServer(): void {
 
   // Phản hồi khách bằng AI, dùng chung cho mọi nền tảng
   app.use('/api/ai', requireFirebaseAuth, createAiRouter());
+
+  // Gọi thoại và video ngay trên web, dùng chung cho mọi nền tảng
+  registerTelegramCalls();
+  registerZaloCalls();
+  registerWhatsAppCalls();
+  registerPageCalls();
+  app.use(MEDIA_PATH, requireFirebaseAuth, createMediaRouter());
+  app.use('/api/calls', requireFirebaseAuth, createCallRouter());
 
   // Hai nút trong cuộc trò chuyện: trả lời AI, trả lời tự động
   const chatSwitch =
@@ -892,9 +909,10 @@ export function startMediaServer(): void {
   startPersonalPosts();
   startStories();
   startBump();
-  app.listen(env.mediaServerPort, () => {
+  const server = app.listen(env.mediaServerPort, () => {
     console.log(
       `[MediaServer] Đang chạy tại http://localhost:${env.mediaServerPort} (sẵn sàng cho Local hoặc Cloudflare Tunnel)`
     );
   });
+  serveMediaSockets(server);
 }

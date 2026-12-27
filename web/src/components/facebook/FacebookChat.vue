@@ -27,6 +27,7 @@ import AppleEmoji from '@/components/common/AppleEmoji.vue';
 import ChatAutoBar from '@/components/common/ChatAutoBar.vue';
 import ChatBubble from '@/components/common/ChatBubble.vue';
 import ChatSkeleton from '@/components/common/ChatSkeleton.vue';
+import CallButtons from '@/components/calls/CallButtons.vue';
 import CustomerButtons from '@/components/crm/CustomerButtons.vue';
 import CustomerPanel from '@/components/crm/CustomerPanel.vue';
 import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
@@ -41,6 +42,8 @@ import { useLayoutStore } from '@/stores/layout';
 import { useTelegramStickersStore } from '@/stores/telegramStickers';
 import { useToastStore } from '@/stores/toast';
 import type { QuickReplyDoc } from '@/types';
+import type { CallTarget } from '@/utils/calls/callApi';
+import { provideCallBack } from '@/utils/calls/callBack';
 import { isBigEmoji, placeInRuns, type BubbleView } from '@/utils/chatLook';
 import { jumpToMessage, useArrivals, useChatScroll } from '@/utils/chatMotion';
 import { MORE_REACTIONS, QUICK_REACTIONS } from '@/utils/composerEmojis';
@@ -93,6 +96,19 @@ const crmTarget = computed<CrmTarget | null>(() => {
     chatType: 'private',
   };
 });
+const callTarget = computed<CallTarget | null>(() => {
+  const c = fb.activeConversation;
+  if (!c || !fb.enabledPages.find((p) => p.id === c.pageId)?.calls) return null;
+  return {
+    platform: 'page',
+    account: c.pageId,
+    nick: c.pageName,
+    chat: c.customerId,
+    name: c.customerName,
+    avatar: fb.avatars[c.customerId],
+  };
+});
+provideCallBack(callTarget);
 const customerLines = computed<CustomerLine[]>(() =>
   fb.messages.map((m) => ({ text: m.text || '', mine: !m.fromCustomer, at: m.createdAt }))
 );
@@ -403,6 +419,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
       >
         <CheckCheck class="h-4.5 w-4.5" />
       </button>
+      <CallButtons v-if="callTarget" :target="callTarget" />
       <CustomerButtons v-if="crmTarget" :target="crmTarget" phone="profile" />
       <button
         type="button"

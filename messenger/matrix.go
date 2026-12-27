@@ -46,6 +46,7 @@ type hub struct {
 	db         *store
 	mediaDir   string
 	hasHistory func() bool
+	ringing    func(room string) bool // phòng này đang có cuộc gọi đến mà web đổ chuông
 	emit       func(any)
 	http       *http.Client
 
@@ -350,8 +351,8 @@ func (h *hub) save(room id.RoomID, evtID id.EventID, sender id.UserID, t event.T
 					return err
 				}
 			}
-			if isCallEnd(c) {
-				return nil // không rõ là cuộc nào thì bỏ qua
+			if isCallEnd(c) || h.db.hasOwnCall(m) {
+				return nil // không rõ là cuộc nào, hoặc gọi bằng SUPER SONAI nên đã ghi rồi
 			}
 		}
 		return h.db.putMessage(m)
@@ -411,7 +412,7 @@ func (h *hub) isNotice(evtID id.EventID) bool {
 
 func (h *hub) notify(room id.RoomID, evtID id.EventID) {
 	m, err := h.db.message(string(evtID))
-	if err != nil || m.Kind == "notice" {
+	if err != nil || m.Kind == "notice" || m.Call != nil && m.Call.Ring && h.ringing != nil && h.ringing(string(room)) {
 		return
 	}
 	var name string

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { PhoneIncoming, PhoneMissed, PhoneOutgoing, Video, VideoOff } from 'lucide-vue-next';
+import { Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing, Video, VideoOff } from 'lucide-vue-next';
 import type { CallInfo } from '@/types';
+import { useCallBack } from '@/utils/calls/callBack';
 import { talkTime } from '@/utils/chatLook';
 
 /** Cuộc gọi thoại, gọi video trong khung chat, dùng chung cho mọi nền tảng. */
@@ -11,6 +12,10 @@ const props = defineProps<{
   /** Chừa chỗ cuối dòng cho giờ gửi */
   spaced?: boolean;
 }>();
+
+const callBack = useCallBack();
+/** Chưa gọi được từ đây thì không có nút. Cuộc gọi nhóm thì không gọi lại được */
+const again = computed(() => (props.call.group ? null : callBack?.() || null));
 
 /** Khách gọi mà mình không nghe: cần gọi lại nên tô đỏ */
 const lost = computed(() => props.call.result === 'missed' && !props.mine);
@@ -64,5 +69,15 @@ const detail = computed(() => {
         >{{ detail }}</span
       >
     </span>
+    <button
+      v-if="again"
+      type="button"
+      class="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center self-start rounded-full bg-white/10 text-slate-100 transition hover:bg-white/20"
+      :title="mine ? 'Gọi tiếp' : 'Gọi lại'"
+      :aria-label="mine ? 'Gọi tiếp' : 'Gọi lại'"
+      @click.stop="again(call.video)"
+    >
+      <component :is="call.video ? Video : Phone" class="h-4.5 w-4.5" />
+    </button>
   </div>
 </template>

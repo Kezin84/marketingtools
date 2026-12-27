@@ -6,7 +6,13 @@ import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
 import { useConfirmStore } from '@/stores/confirm';
 import { useFacebookStore } from '@/stores/facebook';
 import { useToastStore } from '@/stores/toast';
-import { facebookApi, facebookPagePicture, type FacebookStatus } from '@/utils/facebookApi';
+import { getWorkerBaseUrl } from '@/config/firebase';
+import {
+  FACEBOOK_CALLS_VERSION,
+  facebookApi,
+  facebookPagePicture,
+  type FacebookStatus,
+} from '@/utils/facebookApi';
 import { formatDateTimeVN } from '@/utils/time';
 
 // App ID là thông tin công khai (nằm ngay trong link đăng nhập), chỉ App Secret mới phải giữ kín
@@ -134,6 +140,26 @@ const savePages = () =>
     toast.success(`Đang dùng ${fb.enabledPages.length} Trang`);
     void fb.refreshList();
   });
+
+const canCall = computed(() => (fb.status?.version || 0) >= FACEBOOK_CALLS_VERSION);
+async function toggleCalls(page: FacebookStatus['pages'][number]): Promise<void> {
+  const on = !page.calls;
+  if (on) {
+    const ok = await confirm.ask({
+      title: `Bật gọi điện cho ${page.name}?`,
+      message:
+        'Khách gọi cho Trang thì đổ chuông ở SUPER SONAI, không đổ chuông ở Meta Business Suite nữa.',
+      detail: 'Phải mở SUPER SONAI thì mới nghe được. Tắt ở đây là chuông trở về Meta như cũ.',
+      confirmText: 'Bật gọi điện',
+      variant: 'primary',
+    });
+    if (!ok) return;
+  }
+  await run(`calls-${page.id}`, async () => {
+    fb.applyStatus(await facebookApi.setPageCalls(page.id, on, getWorkerBaseUrl()));
+    toast.success(on ? `Đã bật gọi điện cho ${page.name}` : `Đã tắt gọi điện cho ${page.name}`);
+  });
+}
 
 async function disconnect(): Promise<void> {
   const ok = await confirm.ask({
@@ -335,6 +361,41 @@ const secondary =
             <Loader2 v-if="busy === 'pages'" class="h-4 w-4 animate-spin" />
             Lưu lựa chọn
           </button>
+        </section>
+
+        <!-- Gọi điện -->
+        <section v-if="fb.status.connected && canCall && fb.enabledPages.length" :class="card">
+          <h2 class="font-bold text-white">Gọi điện với khách</h2>
+          <p class="mt-1 text-slate-400">
+            Nghe khách gọi Trang và gọi lại khách ngay trong khung chat. Muốn gọi khách trước thì khách
+            phải bấm đồng ý một lần, dùng được 7 ngày.
+          </p>
+          <ul class="mt-3 grid gap-2 lg:grid-cols-2">
+            <li
+              v-for="p in fb.enabledPages"
+              :key="p.id"
+              class="flex items-center gap-3 rounded-xl border border-slate-800 p-3"
+            >
+              <FacebookAvatar :src="facebookPagePicture(p.id)" :name="p.name" size="sm" />
+              <span class="min-w-0 flex-1 break-words font-medium text-slate-100">{{ p.name }}</span>
+              <Loader2 v-if="busy === `calls-${p.id}`" class="h-4 w-4 animate-spin text-slate-400" />
+              <button
+                type="button"
+                role="switch"
+                :aria-checked="Boolean(p.calls)"
+                :aria-label="`Gọi điện cho ${p.name}`"
+                :disabled="Boolean(busy)"
+                class="relative h-6 w-11 shrink-0 cursor-pointer rounded-full transition disabled:opacity-60"
+                :class="p.calls ? 'bg-emerald-600' : 'bg-slate-700'"
+                @click="toggleCalls(p)"
+              >
+                <span
+                  class="absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white transition-transform"
+                  :class="p.calls ? 'translate-x-5' : ''"
+                />
+              </button>
+            </li>
+          </ul>
         </section>
 
         <!-- Quyền đăng bài, bình luận -->

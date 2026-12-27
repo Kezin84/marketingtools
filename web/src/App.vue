@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import CallCenter from '@/components/calls/CallCenter.vue';
 import SpinAssist from '@/components/ai/SpinAssist.vue';
 import AppSidebar from '@/components/layout/AppSidebar.vue';
 import ConfirmModal from '@/components/layout/ConfirmModal.vue';
@@ -12,6 +13,7 @@ import ToastContainer from '@/components/layout/ToastContainer.vue';
 import { useAccountsStore } from '@/stores/accounts';
 import { useAiReplyStore } from '@/stores/aiReply';
 import { useAuthStore } from '@/stores/auth';
+import { useCallsStore } from '@/stores/calls';
 import { useBulkDmStore } from '@/stores/bulkDm';
 import { useCrmStore } from '@/stores/crm';
 import { useFacebookStore } from '@/stores/facebook';
@@ -43,6 +45,7 @@ const authStore = useAuthStore();
 const accountsStore = useAccountsStore();
 const aiReply = useAiReplyStore();
 const bulkDmStore = useBulkDmStore();
+const callsStore = useCallsStore();
 const crmStore = useCrmStore();
 const facebookStore = useFacebookStore();
 const facebookComments = useFacebookCommentsStore();
@@ -93,6 +96,7 @@ watch(
     if (u) {
       accountsStore.start();
       bulkDmStore.start();
+      callsStore.begin();
       crmStore.start();
       facebookStore.start();
       facebookPersonal.start();
@@ -111,6 +115,7 @@ watch(
     } else {
       accountsStore.stop();
       bulkDmStore.stop();
+      callsStore.stop();
       crmStore.stop();
       facebookStore.stop();
       facebookPersonal.stop();
@@ -200,6 +205,7 @@ onMounted(() => {
     <MobileBottomNav v-if="!hideMobileNav" />
     <ConfirmModal />
     <SpinAssist />
+    <CallCenter />
     <MessagePopupBanner />
     <ToastContainer />
   </div>

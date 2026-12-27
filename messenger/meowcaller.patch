@@ -1,0 +1,79 @@
+--- a/engine.go
++++ b/engine.go
+@@ -118,6 +118,7 @@
+ 	videoTx           *videoSender // video send pipeline, live while media runs
+ 	appDataTx         *appDataSender
+ 	rekeyPeer         func(string) error
++	askPeerVideo      func() // SUPER SONAI: asks the peer for a full picture
+ 	group             bool
+ 	groupUpdate       *groupCallUpdate
+ 	groupReceivers    *participantReceiveRegistry
+--- a/engine_media.go
++++ b/engine_media.go
+@@ -756,6 +756,22 @@
+ 	if err = audioReceivers.attachSRTCPSender(videoRtcp); err != nil {
+ 		return fmt.Errorf("attach video SRTCP sender: %w", err)
+ 	}
++	// SUPER SONAI: lets Call.RequestPeerKeyframe reach the peer's latest video stream.
++	var peerVideo atomic.Uint32
++	askPeerVideo := func() {
++		ssrc := peerVideo.Load()
++		if ssrc == 0 {
++			return
++		}
++		if packet, err := videoRtcp.pictureLossIndication(ssrc); err == nil {
++			_, _ = ch.Send(packet)
++		}
++	}
++	e.mu.Lock()
++	if m := e.calls[callID]; m != nil {
++		m.askPeerVideo = askPeerVideo
++	}
++	e.mu.Unlock()
+ 	vsender := &videoSender{
+ 		pipe: txVideoPipe, stream: rtp.NewVideoRtpStream(videoSelfSsrc, defaultVideoRtpStepSamples),
+ 		ch: ch, ssrc: videoSelfSsrc, callID: callID, keyframeRequired: true,
+@@ -1086,6 +1102,7 @@
+ 				videoReceiveStates[media.receiver] = videoState
+ 			}
+ 			videoReception.Observe(vh.Ssrc, vh.SequenceNumber, vh.Timestamp, uint64(time.Now().UnixMilli()), 90000)
++			peerVideo.Store(vh.Ssrc)
+ 			if vh.VideoExtension != nil {
+ 				orientation := vh.VideoExtension.DisplayOrientation()
+ 				if orientation != videoState.orientation {
+--- a/livecall.go
++++ b/livecall.go
+@@ -667,6 +667,33 @@
+ 	}
+ }
+ 
++// RequestPeerKeyframe asks the peer to send a full picture, for a viewer that joined late
++// or had to skip frames. It does nothing until the peer's video has arrived.
++//
++// Added by SUPER SONAI.
++func (c *Call) RequestPeerKeyframe() {
++	c.eng.mu.Lock()
++	var ask func()
++	if m := c.eng.calls[c.id]; m != nil {
++		ask = m.askPeerVideo
++	}
++	c.eng.mu.Unlock()
++	if ask != nil {
++		ask()
++	}
++}
++
++// NeedsOpus reports that the server picked the Opus codec for this call, which this library
++// cannot speak yet.
++//
++// Added by SUPER SONAI.
++func (c *Call) NeedsOpus() bool {
++	c.eng.mu.Lock()
++	defer c.eng.mu.Unlock()
++	m := c.eng.calls[c.id]
++	return m != nil && m.codec == AudioCodecOpus
++}
++
+ // onVideoStateFn returns the Call's video-state callback under its lock.
+ func (c *Call) onVideoStateFn() func(VideoState) {
+ 	c.mu.Lock()

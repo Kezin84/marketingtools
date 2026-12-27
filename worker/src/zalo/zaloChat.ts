@@ -648,9 +648,10 @@ function listen(live: Live): void {
   const current = () => lives.get(live.id) === live;
   // Phiên hỏng thì đường nối vẫn mở được rồi mới bị cắt, nên có khóa giải mã mới tính là đã nối.
   // Có khóa rồi cũng mới xin được tin bị lỡ
-  listener.on('cipher_key', () => {
+  listener.on('cipher_key', (key) => {
     if (!current()) return;
     clearLiveTimers(live);
+    watchCalls(live, key);
     live.connectedAt = Date.now();
     setState(live.id, 'connected');
     startHeartbeat(live);
@@ -796,10 +797,26 @@ function kicked(id: string): void {
 interface Socket {
   ping: () => void;
   terminate: () => void;
-  on: (ev: string, fn: () => void) => void;
+  on: (ev: string, fn: (data: Buffer) => void) => void;
 }
 const socketOf = (live: Live): Socket | null =>
   (live.api.listener as unknown as { ws: Socket | null }).ws;
+
+type CallHook = (account: string, api: API, frame: Buffer, key: string) => void;
+let callHook: CallHook | null = null;
+/** Thư viện bỏ qua tin báo cuộc gọi, nên phần gọi điện đọc thẳng dữ liệu gốc */
+export function setZaloCallHook(hook: CallHook): void {
+  callHook = hook;
+}
+const watched = new WeakSet<Socket>();
+function watchCalls(live: Live, key: string): void {
+  const ws = socketOf(live);
+  if (!ws || watched.has(ws)) return;
+  watched.add(ws);
+  ws.on('message', (frame) => {
+    if (lives.get(live.id) === live && Buffer.isBuffer(frame)) callHook?.(live.id, live.api, frame, key);
+  });
+}
 
 /** Điện thoại đổi mạng thì kết nối chết mà không ai báo, nên phải tự hỏi thăm */
 function startHeartbeat(live: Live): void {
@@ -1778,6 +1795,18 @@ export async function zaloContacts(id: string): Promise<Contact[]> {
   const live = requireLive(id);
   await loadContacts(live);
   return [...(contacts.get(id)?.list.values() || [])].sort((a, b) => a.name.localeCompare(b.name, 'vi'));
+}
+
+/** Tên và ảnh của một người, chưa biết thì hỏi Zalo */
+export async function zaloPerson(id: string, chat: string): Promise<{ name: string; avatar: string }> {
+  const known = threadsOf(id).get(chat);
+  const friend = contacts.get(id)?.list.get(chat);
+  const name = friend?.name || known?.name || '';
+  if (name) return { name, avatar: friend?.avatar || known?.avatar || '' };
+  const { api } = requireLive(id);
+  const { changed_profiles: found } = await api.getUserInfo(parseChatId(chat).threadId);
+  const u = Object.values(found || {})[0];
+  return { name: u?.displayName || u?.zaloName || '', avatar: u?.avatar || '' };
 }
 
 /** Bạn bè của nick, dạng u + mã người */

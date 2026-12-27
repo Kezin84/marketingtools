@@ -60,6 +60,10 @@ func TestWhatsApp(t *testing.T) {
 	conn.SetUseDirectMedia()
 	a := &app{hub: h, conn: conn}
 	h.hasHistory = a.hasHistory
+	a.phone = &phone{app: a}
+	h.ringing = a.phone.rings
+	watchNewClients(a.phone)
+	t.Cleanup(func() { waconnector.OnNewClient = nil })
 	if err = br.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -100,6 +104,9 @@ func TestWhatsApp(t *testing.T) {
 	client := login.Client.(*waconnector.WhatsAppClient)
 	self = own.User
 	a.refreshSelf()
+	if a.phone.dial == nil {
+		t.Fatal("chưa gắn được máy gọi vào nick")
+	}
 
 	must := func(ok bool, what string, got ...any) {
 		t.Helper()

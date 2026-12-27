@@ -107,7 +107,7 @@ async function drawFace(ticket, platform) {
 async function countOf(tag) {
   try {
     const [old] = await self.registration.getNotifications({ tag });
-    return old ? (old.data?.count || 1) + 1 : 1;
+    return old ? (old.data?.count ?? 1) + 1 : 1;
   } catch {
     return 1;
   }
@@ -126,7 +126,9 @@ async function showPush(payload) {
   const platform = platformOf(data);
   const tag = data.tag || convId || 'telehub-msg';
   const ticket = data.ticket ? encodeURIComponent(data.ticket) : '';
-  const count = platform ? await countOf(tag) : 1;
+  const isCall = Boolean(data.call);
+  // Có người gọi không tính là một tin, tin cuộc gọi nhỡ tới sau mới tính
+  const count = isCall ? 0 : platform ? await countOf(tag) : 1;
   const many = count > 1 ? ` (${count} tin)` : '';
 
   let title = `${data.title || notif.title || 'SUPER SONAI - Tin nhắn mới'}${many}`;
@@ -149,20 +151,24 @@ async function showPush(payload) {
     tag,
     renotify: true,
     silent: false,
-    vibrate: [120, 60, 120],
+    requireInteraction: isCall,
+    vibrate: isCall ? [600, 300, 600, 300, 600, 300, 600] : [120, 60, 120],
     data: {
       conversationId: convId,
       url: ownPath(data.url) || (convId ? `/inbox?conv=${encodeURIComponent(convId)}` : '/inbox'),
       ticket,
       platform,
       count,
+      isCall,
     },
   };
   if (ticket && platform && !IS_APPLE_WEBKIT) {
-    options.actions = [
-      { action: 'reply', title: 'Trả lời' },
-      { action: 'seen', title: 'Đã xem' },
-    ];
+    options.actions = isCall
+      ? [{ action: 'reply', title: 'Mở để nghe' }]
+      : [
+          { action: 'reply', title: 'Trả lời' },
+          { action: 'seen', title: 'Đã xem' },
+        ];
     const photoUrl = `/api/push/photo?t=${ticket}`;
     const [face, photo] = await Promise.all([
       data.face ? drawFace(ticket, platform) : '',

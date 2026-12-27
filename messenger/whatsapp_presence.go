@@ -42,18 +42,7 @@ func (a *app) onWhatsAppPresence(client *whatsmeow.Client, raw any) {
 		p.reported = time.Time{}
 		p.lock.Unlock()
 	case *events.Presence:
-		// Một người có hai mã, cuộc trò chuyện có thể mang mã nào cũng được
-		from := evt.From.ToNonAD()
-		keys := []string{string(waid.MakeUserID(from))}
-		var alt types.JID
-		if from.Server == types.HiddenUserServer {
-			alt, _ = client.Store.LIDs.GetPNForLID(context.Background(), from)
-		} else {
-			alt, _ = client.Store.LIDs.GetLIDForPN(context.Background(), from)
-		}
-		if !alt.IsEmpty() {
-			keys = append(keys, string(waid.MakeUserID(alt)))
-		}
+		keys := a.userKeys(client, evt.From)
 		p.lock.Lock()
 		defer p.lock.Unlock()
 		if p.contacts == nil {

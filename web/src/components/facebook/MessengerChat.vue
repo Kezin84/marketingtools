@@ -25,6 +25,8 @@ import {
   Undo2,
   X,
 } from 'lucide-vue-next';
+import CallButtons from '@/components/calls/CallButtons.vue';
+import WebCallButton from '@/components/calls/WebCallButton.vue';
 import AppleEmoji from '@/components/common/AppleEmoji.vue';
 import ChatAutoBar from '@/components/common/ChatAutoBar.vue';
 import ChatBubble from '@/components/common/ChatBubble.vue';
@@ -43,6 +45,8 @@ import { useLayoutStore } from '@/stores/layout';
 import { useTelegramStickersStore } from '@/stores/telegramStickers';
 import { useToastStore } from '@/stores/toast';
 import { useMentions } from '@/utils/chatMentions';
+import type { CallTarget } from '@/utils/calls/callApi';
+import { provideCallBack } from '@/utils/calls/callBack';
 import { isBigEmoji, placeInRuns, type BubbleView } from '@/utils/chatLook';
 import { jumpToMessage, useArrivals, useChatScroll } from '@/utils/chatMotion';
 import { useChatPlatform, type ChatPlatformId } from '@/utils/chatPlatform';
@@ -100,6 +104,21 @@ const crmTarget = computed<CrmTarget | null>(() =>
       }
     : null
 );
+const callTarget = computed<CallTarget | null>(() => {
+  const r = row.value;
+  if (!r?.dm || (props.platform !== 'zalo' && props.platform !== 'whatsapp')) return null;
+  return {
+    platform: props.platform,
+    account: r.account,
+    nick: r.accountName,
+    chat: r.id,
+    name: r.name,
+    avatar: r.avatar,
+  };
+});
+provideCallBack(callTarget);
+/** Điện thoại có thêm nút gọi nên chật, chưa biết khách hoạt động lúc nào thì chỉ ghi tên nick */
+const nickFirst = computed(() => Boolean(row.value?.dm && !props.activity));
 const customerLines = computed<CustomerLine[]>(() =>
   messenger.messages.map((m) => ({
     text: m.kind === 'notice' || m.deleted ? '' : m.text,
@@ -465,15 +484,27 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
         </div>
         <!-- Thiếu chỗ thì cắt phần trạng thái, tên nick luôn phải thấy -->
         <p class="flex min-w-0 text-[11px] whitespace-pre text-slate-400 lg:text-xs">
-          <span class="truncate" :class="online && activity ? 'text-emerald-400' : ''">{{
-            activity || (row.dm ? 'Tin nhắn riêng' : 'Nhóm')
-          }}</span>
-          <span class="max-w-[60%] shrink-0 truncate">
-            <span>&nbsp;·&nbsp;</span><span :class="activity && 'hidden @xs:inline'">nhắn bằng </span
+          <span
+            class="truncate"
+            :class="[online && activity ? 'text-emerald-400' : '', nickFirst && 'hidden @3xs:inline']"
+            >{{ activity || (row.dm ? 'Tin nhắn riêng' : 'Nhóm') }}</span
+          >
+          <span
+            class="shrink-0 truncate"
+            :class="nickFirst ? 'max-w-full @3xs:max-w-[60%]' : 'max-w-[60%]'"
+          >
+            <span :class="nickFirst && 'hidden @3xs:inline'">&nbsp;·&nbsp;</span><span :class="activity && 'hidden @xs:inline'">nhắn bằng </span
             ><b class="font-semibold text-(--chat-tick)">{{ row.accountName }}</b>
           </span>
         </p>
       </div>
+      <CallButtons v-if="callTarget" :target="callTarget" />
+      <WebCallButton
+        v-else-if="row.dm && (props.platform === 'messenger' || props.platform === 'instagram')"
+        :platform="props.platform"
+        :chat="row.id"
+        :nick="row.accountName"
+      />
       <CustomerButtons v-if="crmTarget" :target="crmTarget" phone="profile" />
       <!-- Zalo có mục này trong nút ba chấm rồi -->
       <button

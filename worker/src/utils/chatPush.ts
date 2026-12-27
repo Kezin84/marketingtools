@@ -22,6 +22,8 @@ export interface ChatPush {
   url: string;
   /** Có thì hiện được ảnh khách và nút "Đã xem" */
   ref?: Omit<PushRef, 'p' | 'a'>;
+  /** Đang có người gọi: hết hạn sau một phút */
+  call?: boolean;
   /** Chuyện của app, như mất kết nối: dùng logo SUPER SONAI */
   system?: boolean;
 }
@@ -50,7 +52,9 @@ export function pushChat(n: ChatPush): void {
     accountId: n.account,
     accountNick: n.nick,
     url: n.url,
+    ...(n.call ? { ttl: 60 } : {}),
     look: {
+      ...(n.call ? { call: '1' } : {}),
       platform:
         n.system || fmt.masked
           ? 'app'

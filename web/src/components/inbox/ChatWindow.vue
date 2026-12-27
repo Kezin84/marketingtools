@@ -61,6 +61,7 @@ import TelegramAvatar from '@/components/common/TelegramAvatar.vue';
 import TelegramMediaGrid, { type MediaGridItem } from '@/components/common/TelegramMediaGrid.vue';
 import ChatRichInput from '@/components/inbox/ChatRichInput.vue';
 import ForwardMessageModal from '@/components/inbox/ForwardMessageModal.vue';
+import CallButtons from '@/components/calls/CallButtons.vue';
 import CallBubble from '@/components/common/CallBubble.vue';
 import FileBubble from '@/components/telegram/FileBubble.vue';
 import MessageMeta from '@/components/telegram/MessageMeta.vue';
@@ -101,6 +102,8 @@ import type {
 import { fadeIn, glideUp, useArrivals } from '@/utils/chatMotion';
 import { dayKey, dayLabel, isBigEmoji, mediaWidth, nameColor, sameRun } from '@/utils/chatLook';
 import { dispatchWorkerCommand } from '@/utils/commands';
+import type { CallTarget } from '@/utils/calls/callApi';
+import { provideCallBack } from '@/utils/calls/callBack';
 import type { CrmTarget } from '@/utils/crmTarget';
 import type { CustomerLine } from '@/utils/customerText';
 import { WorkerOutdatedError } from '@/utils/facebookApi';
@@ -1097,6 +1100,22 @@ const crmTarget = computed<CrmTarget | null>(() =>
       }
     : null
 );
+/** Chỉ gọi được cho người thật, không gọi được bot và tài khoản thông báo của Telegram */
+const callTarget = computed<CallTarget | null>(() => {
+  const c = conv.value;
+  if (!c || c.chatType !== 'private' || isSavedMessagesChat.value) return null;
+  if (c.chatId === '777000' || /bot$/i.test(c.chatUsername || '')) return null;
+  return {
+    platform: 'telegram',
+    account: c.accountId,
+    nick: activeAccountNick.value,
+    chat: c.chatId,
+    name: c.chatTitle,
+  };
+});
+provideCallBack(callTarget);
+/** Điện thoại có thêm nút gọi nên chật, chưa biết khách hoạt động lúc nào thì chỉ ghi tên nick */
+const nickFirst = computed(() => Boolean(callTarget.value && !presence.activity.text));
 const customerLines = computed<CustomerLine[]>(() =>
   inboxStore.messages.map((m) => ({ text: m.text || '', mine: m.isOutgoing, at: m.createdAt }))
 );
@@ -2796,11 +2815,17 @@ async function deleteOrLeaveActiveChat() {
               </div>
               <!-- Thiếu chỗ thì cắt phần khác, tên nick luôn phải thấy -->
               <p class="flex min-w-0 text-[11px] whitespace-pre text-slate-400 lg:text-xs">
-                <span class="truncate" :class="presence.activity.on ? 'text-emerald-400' : ''">{{
-                  presence.activity.text || chatKindLabel
-                }}</span>
-                <span v-if="activeAccountNick" class="max-w-[60%] shrink-0 truncate">
-                  <span>&nbsp;·&nbsp;</span
+                <span
+                  class="truncate"
+                  :class="[presence.activity.on ? 'text-emerald-400' : '', nickFirst && 'hidden @3xs:inline']"
+                  >{{ presence.activity.text || chatKindLabel }}</span
+                >
+                <span
+                  v-if="activeAccountNick"
+                  class="shrink-0 truncate"
+                  :class="nickFirst ? 'max-w-full @3xs:max-w-[60%]' : 'max-w-[60%]'"
+                >
+                  <span :class="nickFirst && 'hidden @3xs:inline'">&nbsp;·&nbsp;</span
                   ><span :class="presence.activity.text && 'hidden @xs:inline'">nhắn bằng </span
                   ><b class="font-semibold text-(--chat-tick)">{{ activeAccountNick }}</b>
                 </span>
@@ -2817,6 +2842,7 @@ async function deleteOrLeaveActiveChat() {
 
         <!-- Chỉ để hai việc hay làm với khách, phần còn lại nằm trong nút ba chấm -->
         <div class="relative flex shrink-0 items-center gap-0.5">
+          <CallButtons v-if="callTarget" :target="callTarget" />
           <CustomerButtons v-if="crmTarget" :target="crmTarget" phone="reminder" />
           <button
             type="button"

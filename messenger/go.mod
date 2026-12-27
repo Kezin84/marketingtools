@@ -4,6 +4,7 @@ go 1.27
 
 require (
 	github.com/google/uuid v1.6.0
+	github.com/purpshell/meowcaller v0.0.0-20261208073839-59cb69003f2b
 	github.com/rs/zerolog v1.35.1
 	go.mau.fi/mautrix-meta v0.2612.0
 	go.mau.fi/mautrix-whatsapp v0.2612.0
@@ -43,6 +44,12 @@ require (
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect
 	github.com/petermattis/goid v0.0.0-20261216001037-62aa10022a66 // indirect
+	github.com/pion/datachannel v1.6.0 // indirect
+	github.com/pion/dtls/v3 v3.1.2 // indirect
+	github.com/pion/logging v0.2.4 // indirect
+	github.com/pion/randutil v0.1.0 // indirect
+	github.com/pion/sctp v1.9.4 // indirect
+	github.com/pion/transport/v4 v4.0.1 // indirect
 	github.com/quic-go/qpack v0.6.0 // indirect
 	github.com/quic-go/quic-go v0.64.1 // indirect
 	github.com/refraction-networking/utls v1.8.2 // indirect

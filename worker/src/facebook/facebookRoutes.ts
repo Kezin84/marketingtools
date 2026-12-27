@@ -49,6 +49,7 @@ import {
 import { cancelFacebookQr, facebookQrStatus, startFacebookQr } from './facebookQr';
 import { mountInboxRoutes, readFile, readProxyBody, str } from '../inbox/inboxRoutes';
 import { waitForEvents } from './facebookWatcher';
+import { releasePageCalls, setPageCalls } from './pageCallApi';
 import { getFacebookAutoReply, notePageReply, saveFacebookAutoReply } from './facebookAutoReply';
 import {
   disableInbox,
@@ -182,16 +183,25 @@ export function createFacebookRouter(): Router {
   );
   router.post(
     '/pages',
-    handle((req) => {
+    handle(async (req) => {
       const ids = Array.isArray(req.body?.enabledIds) ? req.body.enabledIds.map(String) : null;
       if (!ids) throw new Error('Thiếu danh sách Trang');
+      await releasePageCalls(ids);
       setEnabledPages(ids);
+      return facebookStatus();
+    })
+  );
+  router.post(
+    '/page-calls',
+    handle(async (req) => {
+      await setPageCalls(str(req.body?.pageId), req.body?.on === true, str(req.body?.base));
       return facebookStatus();
     })
   );
   router.post(
     '/disconnect',
     handle(async () => {
+      await releasePageCalls();
       const { revoked } = await disconnectFacebook();
       return { revoked, status: facebookStatus() };
     })

@@ -190,6 +190,16 @@ export async function showSystemNotification(params: {
   }
 }
 
+/** Hết cuộc gọi đến thì gỡ thông báo "Đang gọi cho bạn" */
+export async function closeCallNotifications(): Promise<void> {
+  try {
+    const reg = await registerAppServiceWorker();
+    for (const n of (await reg?.getNotifications?.()) || []) if (n.data?.isCall) n.close();
+  } catch {
+    // Trình duyệt không cho đọc danh sách thông báo thì thôi
+  }
+}
+
 /** Đã mở cuộc trò chuyện trong app thì gỡ thông báo của nó khỏi điện thoại */
 export async function closeChatNotifications(tag: string): Promise<void> {
   try {

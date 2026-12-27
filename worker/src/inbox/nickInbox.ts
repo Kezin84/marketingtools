@@ -89,6 +89,28 @@ export interface NickInboxOptions {
   /** Lý do lỗi riêng của nền tảng, xét trước phần chung */
   reasons?: Array<[RegExp, string]>;
   onLink?: (id: string, event: LinkEvent) => void;
+  /** Tin về cuộc gọi, null = chương trình của nick vừa dừng */
+  onCall?: (id: string, event: InboxCallEvent | null) => void;
+}
+
+/** Cuộc gọi WhatsApp, xem messenger/whatsapp_calls.go */
+export interface InboxCallEvent {
+  event: 'call' | 'call-media';
+  call: string;
+  step?: 'incoming' | 'ringing' | 'accepted' | 'ready' | 'muted' | 'video' | 'refused' | 'ended';
+  chat?: string;
+  name?: string;
+  avatar?: string;
+  video?: boolean;
+  on?: boolean;
+  end?: string;
+  note?: string;
+  /** Loại gói tiếng, hình như trong calls/mediaLink.ts */
+  kind?: number;
+  ms?: number;
+  /** Số lần xoay 90 độ để hình đứng thẳng */
+  turn?: number;
+  data?: string;
 }
 
 /** Mã liên kết WhatsApp: qr và code là đang chờ quét, done và failed là xong */
@@ -520,6 +542,10 @@ export function createNickInbox(opt: NickInboxOptions) {
         if (recent.length > MAX_RECENT) recent.shift();
         wake();
         break;
+      case 'call':
+      case 'call-media':
+        opt.onCall?.(id, ev as unknown as InboxCallEvent);
+        break;
       case 'link':
         opt.onLink?.(id, {
           ref: String(ev.ref),
@@ -739,6 +765,7 @@ export function createNickInbox(opt: NickInboxOptions) {
       s.calls.clear();
       if (sessions.get(id) === s) sessions.delete(id);
       markExited();
+      opt.onCall?.(id, null);
       if (s.stopping) return;
       console.warn(`[${opt.name} ${id}] Tiến trình dừng: ${reason}`);
       setState(id, { phase: 'error', error: error.message });
@@ -1045,6 +1072,13 @@ export function createNickInbox(opt: NickInboxOptions) {
     return s;
   }
 
+  /** Lệnh riêng của một nền tảng, như gọi điện */
+  const inboxAsk = async (id: string, method: string, params: unknown): Promise<unknown> =>
+    call(active(id), method, params);
+  /** Gửi mà không chờ trả lời */
+  const inboxTell = (id: string, method: string, params: unknown): void =>
+    sessions.get(id)?.engine.write({ id: 0, method, params });
+
   const inboxReady = (id: string): boolean => states.get(id)?.phase === 'connected';
 
   const inboxHasHistory = (id: string): boolean =>
@@ -1273,6 +1307,8 @@ export function createNickInbox(opt: NickInboxOptions) {
     reloginInbox,
     restartInbox,
     inboxReady,
+    inboxAsk,
+    inboxTell,
     inboxHasHistory,
     inboxChats,
     inboxMessages,

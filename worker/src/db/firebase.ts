@@ -226,7 +226,11 @@ export async function dispatchPushNotification(params: {
   /** Trang mở ra khi bấm thông báo, bỏ trống = hội thoại Telegram */
   url?: string;
   /** Logo nền tảng, ảnh khách, nút bấm. Trang web tự vẽ, xem firebase-messaging-sw.js */
-  look?: Partial<Record<'platform' | 'head' | 'nick' | 'ticket' | 'face' | 'photo', string>>;
+  look?: Partial<
+    Record<'platform' | 'head' | 'nick' | 'ticket' | 'face' | 'photo' | 'call', string>
+  >;
+  /** Quá bao nhiêu giây chưa tới được điện thoại thì bỏ, mặc định một ngày */
+  ttl?: number;
 }): Promise<void> {
   const db = getDb();
 
@@ -261,7 +265,7 @@ export async function dispatchPushNotification(params: {
           webpush: {
             headers: {
               Urgency: 'high',
-              TTL: '86400',
+              TTL: String(params.ttl ?? 86_400),
             },
           },
         });

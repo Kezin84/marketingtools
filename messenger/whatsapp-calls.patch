@@ -1,3 +1,25 @@
+--- a/pkg/connector/client.go
++++ b/pkg/connector/client.go
+@@ -43,6 +43,9 @@
+ 	"go.mau.fi/mautrix-whatsapp/pkg/waid"
+ )
+ 
++// TeleHub: calls need their handlers in place before the first connection.
++var OnNewClient func(*WhatsAppClient)
++
+ func (wa *WhatsAppConnector) LoadUserLogin(ctx context.Context, login *bridgev2.UserLogin) error {
+ 	w := &WhatsAppClient{
+ 		Main:      wa,
+@@ -79,6 +82,9 @@
+ 	if w.Device != nil {
+ 		log := w.UserLogin.Log.With().Str("component", "whatsmeow").Logger()
+ 		w.Client = whatsmeow.NewClient(w.Device, waLog.Zerolog(log))
++		if OnNewClient != nil {
++			OnNewClient(w)
++		}
+ 		w.Client.AddEventHandlerWithSuccessStatus(w.handleWAEvent)
+ 		w.Client.SynchronousAck = true
+ 		w.Client.EnableDecryptedEventBuffer = wa.Bridge.Config.PortalEventBuffer == 0
 --- a/pkg/connector/handlewhatsapp.go
 +++ b/pkg/connector/handlewhatsapp.go
 @@ -29,6 +29,7 @@

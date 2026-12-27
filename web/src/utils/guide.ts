@@ -23,7 +23,7 @@ export interface GuideStep {
 }
 
 /** Bản gói điện thoại mới nhất lúc viết */
-export const GUIDE_PACKAGE = '69';
+export const GUIDE_PACKAGE = '70';
 
 const text = (t: string): GuideBlock => ({ kind: 'text', text: t });
 const title = (t: string): GuideBlock => ({ kind: 'title', text: t });
@@ -382,6 +382,50 @@ export const DAILY_STEPS: GuideStep[] = [
     ],
   },
   {
+    id: 'goi-dien',
+    title: 'Gọi điện cho khách',
+    goal: 'Gọi và nghe máy ngay trên web, không phải mở app.',
+    blocks: [
+      text(
+        'Mở khung chat với khách, bấm hình **điện thoại** để gọi thoại hoặc hình **máy quay** để gọi video. Trên điện thoại chỉ có một nút, bấm vào rồi chọn. Có người gọi tới thì web tự hiện khung **Trả lời** và **Từ chối**.'
+      ),
+      {
+        kind: 'table',
+        head: ['Nền tảng', 'Gọi thế nào'],
+        rows: [
+          ['**Telegram**', 'Gọi thoại và video ngay trên web. Đang gọi thoại vẫn bật được camera.'],
+          [
+            '**Zalo**',
+            'Gọi thoại và video ngay trên web. Muốn thấy hình thì phải gọi video từ đầu.',
+          ],
+          ['**WhatsApp**', 'Gọi thoại và video ngay trên web.'],
+          [
+            '**Trang Facebook**',
+            'Bật ở [Trang & kết nối](/facebook/pages), mục **Gọi điện với khách**. Muốn gọi khách trước thì gửi lời xin phép, khách đồng ý thì gọi được trong 7 ngày.',
+          ],
+          [
+            '**Nick Facebook, Instagram**',
+            'Nút gọi mở khung chat đó trên Facebook hoặc Instagram để bạn gọi ở đấy.',
+          ],
+          ['**Threads**', 'Threads không có gọi điện.'],
+        ],
+      },
+      title('Trước khi gọi'),
+      list(
+        'Dùng Chrome, mở web bằng địa chỉ https. Lần đầu trình duyệt hỏi micro và camera thì bấm **Cho phép**.',
+        'Phải đang mở SUPER SONAI thì mới nghe máy được. Đang đóng mà bật thông báo đẩy thì có thông báo, bấm vào là mở web.',
+        'Mỗi lúc chỉ một cuộc gọi, và chỉ gọi từng người, chưa gọi nhóm.',
+        'Tiếng của Zalo và WhatsApp đi qua điện thoại chạy phần mềm, nên điện thoại đó cần Wi-Fi khỏe.'
+      ),
+      warn(
+        'Gọi bằng Zalo và WhatsApp là cách không chính thức, thử bằng nick phụ trước. Proxy của nick không áp dụng cho tiếng và hình cuộc gọi: Telegram đi bằng mạng của máy bạn đang ngồi, Zalo và WhatsApp đi bằng mạng của điện thoại chạy phần mềm.'
+      ),
+      warn(
+        'Bật gọi điện cho Trang thì chuông reo ở SUPER SONAI, không còn reo ở Meta Business Suite. Muốn nghe lại ở đó thì tắt công tắc của Trang.'
+      ),
+    ],
+  },
+  {
     id: 'cap-nhat',
     title: 'Cập nhật bản mới',
     goal: 'Web và điện thoại cập nhật riêng, thường nên cập nhật điện thoại trước.',
@@ -472,6 +516,18 @@ export const DAILY_STEPS: GuideStep[] = [
           [
             '**Trang không bình luận được**',
             'Trong Up bài, bấm **Kiểm tra nick nào quản lý** rồi chọn nick có nhãn **Quản lý Trang**.',
+          ],
+          [
+            '**Gọi không có tiếng**',
+            'Bấm hình ổ khóa cạnh địa chỉ web, cho phép **Micro**. Kiểm tra máy đang chọn đúng micro và loa.',
+          ],
+          [
+            '**Hai máy không nối được với nhau**',
+            'Mạng đang chặn cuộc gọi. Đổi sang Wi-Fi khác hoặc 4G rồi gọi lại.',
+          ],
+          [
+            '**Meta chưa mở tính năng gọi điện cho Trang này**',
+            'Meta mở dần cho từng Trang, chưa tới lượt thì chưa bật được.',
           ],
           [
             '**Không nhận được thông báo**',

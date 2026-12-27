@@ -58,6 +58,7 @@ type app struct {
 	linkLock  sync.Mutex
 	linking   *linkJob // lần xin mã liên kết đang chờ quét
 	presence  presence
+	phone     *phone
 }
 
 func (a *app) write(v any) {
@@ -182,7 +183,8 @@ func run(conn bridgev2.NetworkConnector) error {
 	}
 
 	a := &app{conn: conn}
-	a.hub = &hub{db: inbox, mediaDir: mediaDir, emit: a.write, hasHistory: a.hasHistory, http: &http.Client{Transport: transport, Timeout: 2 * time.Minute}}
+	a.phone = &phone{app: a}
+	a.hub = &hub{db: inbox, mediaDir: mediaDir, emit: a.write, hasHistory: a.hasHistory, ringing: a.phone.rings, http: &http.Client{Transport: transport, Timeout: 2 * time.Minute}}
 	if err = a.pruneMedia(); err != nil {
 		return err
 	}
@@ -198,10 +200,14 @@ func run(conn bridgev2.NetworkConnector) error {
 	if user, err := existingLogin(raw); err == nil {
 		self = user
 	}
+	if current.linked {
+		watchNewClients(a.phone)
+	}
 	if err = br.Start(ctx); err != nil {
 		return err
 	}
 	defer br.StopWithTimeout(8 * time.Second)
+	defer a.phone.close()
 	a.refreshSelf()
 	a.write(map[string]any{"event": "ready", "version": protocolVersion, "loggedIn": self != "", "uid": self})
 
@@ -229,6 +235,10 @@ func run(conn bridgev2.NetworkConnector) error {
 			}
 			var req request
 			if json.Unmarshal(line, &req) != nil {
+				continue
+			}
+			if req.Method == "call-media" {
+				a.phone.fromPage(req.Params)
 				continue
 			}
 			go func() {
@@ -310,6 +320,11 @@ type params struct {
 	Ref    string   `json:"ref"`    // để worker biết sự kiện thuộc lần xin mã nào
 	Expect string   `json:"expect"` // đăng nhập lại: chỉ nhận đúng số này
 	Known  []string `json:"known"`  // các số đã có trong app
+	// Gọi WhatsApp
+	Call   string `json:"call"`
+	Action string `json:"action"`
+	Video  bool   `json:"video"`
+	On     bool   `json:"on"`
 }
 
 func (a *app) handle(ctx context.Context, req *request) (result any, err error) {
@@ -364,6 +379,10 @@ func (a *app) handle(ctx context.Context, req *request) (result any, err error) 
 		return nil, a.remove(ctx, &p)
 	case "read":
 		return nil, a.read(ctx, &p)
+	case "call":
+		return nil, a.phone.start(ctx, p.Call, p.Chat, p.Video)
+	case "call-do":
+		return nil, a.phone.do(p.Call, p.Action, p.On)
 	case "presence":
 		return a.getPresence(ctx, p.Chat)
 	case "media":

@@ -46,7 +46,7 @@ export type ProxyInput = string | Partial<PersonalProxyConfig> | null;
 
 export interface NicksOptions extends Pick<
   NickInboxOptions,
-  'cookies' | 'reasons' | 'onLink' | 'maxText' | 'alertTag' | 'dir' | 'cookieHelp'
+  'cookies' | 'reasons' | 'onLink' | 'onCall' | 'maxText' | 'alertTag' | 'dir' | 'cookieHelp'
 > {
   platform: 'instagram' | 'threads' | 'whatsapp';
   name: string;
@@ -132,6 +132,7 @@ export function createNicks(opt: NicksOptions) {
     cookieHelp: opt.cookieHelp,
     reasons: opt.reasons,
     onLink: opt.onLink,
+    onCall: opt.onCall,
     get: find,
     list: () => [...load()],
     setEnabled: (id, inboxEnabled) => void patch(id, { inboxEnabled }),
@@ -170,6 +171,7 @@ export function createNicks(opt: NicksOptions) {
   return {
     platform: opt.platform,
     name: service,
+    alertTag: opt.alertTag,
     inbox,
     autoReply,
     get: find,

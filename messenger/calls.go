@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"maunium.net/go/mautrix/event"
 )
@@ -17,6 +18,7 @@ type call struct {
 	Result  string `json:"result,omitempty"` // answered, missed, declined. Rỗng = nền tảng không cho biết
 	Seconds int    `json:"seconds,omitempty"`
 	Ring    bool   `json:"ring,omitempty"` // mới đổ chuông, chưa rõ kết quả
+	Own     bool   `json:"own,omitempty"`  // gọi hoặc nghe bằng chính SUPER SONAI
 }
 
 const (
@@ -28,6 +30,8 @@ const (
 	callKey = "telehub.call"
 	// Kết quả của cuộc gọi đổ chuông trước đó chừng này thì ghi vào chính dòng đó
 	callMaxAge = 3 * 60 * 60 * 1000
+	// Điện thoại gửi nhật ký về, giờ ghi có thể lệch chừng này so với lúc mình gọi
+	callOwnSlack = 2 * 60 * 1000
 )
 
 var (
@@ -190,15 +194,41 @@ func (s *store) endCall(m *message) (bool, error) {
 	if err != nil {
 		return false, nil // chưa có dòng đổ chuông
 	}
+	return true, s.fillCall(ringID, m.Call)
+}
+
+// Cuộc gọi đến đã nghe hoặc bỏ lỡ ở đây. Dòng đổ chuông có thể đã được điền vội theo tin báo của WhatsApp,
+// kết quả của mình mới đúng.
+func (s *store) endOwnCall(room string, since time.Time, c *call) (bool, error) {
+	var ringID string
+	err := s.db.QueryRow(`SELECT id FROM messages WHERE room=? AND mine=0 AND deleted=0 AND ts BETWEEN ? AND ?
+		AND extra LIKE '%"call":%' AND extra NOT LIKE '%"own":true%' ORDER BY ts DESC, rowid DESC LIMIT 1`,
+		room, since.UnixMilli()-callOwnSlack, time.Now().UnixMilli()+callOwnSlack).Scan(&ringID)
+	if err != nil {
+		return false, nil
+	}
+	return true, s.fillCall(ringID, c)
+}
+
+func (s *store) fillCall(ringID string, c *call) error {
 	ring, err := s.message(ringID)
 	if err != nil {
-		return false, err
+		return err
 	}
-	next := *m.Call
+	next := *c
 	next.Ring = false
 	if ring.Call != nil {
 		next.Video, next.Group = next.Video || ring.Call.Video, next.Group || ring.Call.Group
 	}
 	ring.setCall(&next)
-	return true, s.exec(`UPDATE messages SET kind=?, body=?, extra=? WHERE id=?`, ring.Kind, ring.Body, ring.extra.text(), ring.ID)
+	return s.exec(`UPDATE messages SET kind=?, body=?, extra=? WHERE id=?`, ring.Kind, ring.Body, ring.extra.text(), ring.ID)
+}
+
+// Cuộc gọi bằng SUPER SONAI đã được ghi ngay lúc tắt máy, nhật ký điện thoại gửi về sau thì bỏ qua
+func (s *store) hasOwnCall(m *message) bool {
+	var n int
+	length := int64(m.Call.Seconds) * 1000
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM messages WHERE room=? AND mine=? AND ts BETWEEN ? AND ? AND extra LIKE '%"own":true%'`,
+		m.Room, m.Mine, m.TS-length-callOwnSlack, m.TS+callOwnSlack).Scan(&n)
+	return err == nil && n > 0
 }

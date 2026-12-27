@@ -84,6 +84,8 @@ import {
   stopTelegramCatchUp,
 } from './telegram/catchUp';
 import { attachInboxListener, fixSavedMessagesTitle } from './telegram/inboxHandler';
+import { stopCalls } from './calls/callHub';
+import { attachCallListener } from './calls/telegramCalls';
 import { startWakeWatch, stopWakeWatch } from './utils/wakeWatch';
 
 async function main(): Promise<void> {
@@ -144,6 +146,7 @@ async function main(): Promise<void> {
   // 4. Attach realtime Inbox listener & auto-sync only if local cache has never synced this account
   accountManager.onClientConnected((accountId, client) => {
     attachInboxListener(accountId, client);
+    attachCallListener(accountId, client);
     setTimeout(() => void catchUpTelegram(accountId), catchUpTiming.afterConnect);
     fixSavedMessagesTitle(accountId).catch((err) => {
       if (isQuotaError(err)) markFirestoreQuotaExceeded();
@@ -223,6 +226,7 @@ async function main(): Promise<void> {
   const shutdown = async (signal: string) => {
     console.log(`\n[Worker] Nhận tín hiệu ${signal}, đang ngắt kết nối an toàn...`);
     clearInterval(heartbeatTimer);
+    await stopCalls();
     stopWakeWatch();
     stopTelegramCatchUp();
     saveDialogMetaCacheToDisk();

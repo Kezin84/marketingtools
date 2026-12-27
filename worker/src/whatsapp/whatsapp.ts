@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { resolveProxyInput } from '../facebook/facebookPersonal';
-import type { LinkEvent } from '../inbox/nickInbox';
+import type { InboxCallEvent, LinkEvent } from '../inbox/nickInbox';
 import {
   cleanNote,
   createNicks,
@@ -94,6 +94,12 @@ const reasons: Array<[RegExp, string]> = [
 
 let current: Job | null = null;
 
+type CallHook = (id: string, event: InboxCallEvent | null) => void;
+let callHook: CallHook | null = null;
+export const setWhatsAppCallHook = (hook: CallHook): void => {
+  callHook = hook;
+};
+
 const nicks = createNicks({
   platform: 'whatsapp',
   name: 'WhatsApp',
@@ -106,6 +112,7 @@ const nicks = createNicks({
     throw new Error(`Nick chưa liên kết xong. ${RELOGIN}`);
   },
   onLink,
+  onCall: (id, event) => callHook?.(id, event),
   async beforeRemove(id) {
     if (current?.record.id === id) await cancel(current);
     await nicks.inbox.unlinkInbox(id);
