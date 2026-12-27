@@ -12,7 +12,7 @@ export const platformOf = (path: string): PlatformTab =>
   isFacebookPath(path) ? 'facebook' : isZaloPath(path) ? 'zalo' : socialOf(path) || 'telegram';
 
 /** Trang chung cho cả app, mở ra thì menu vẫn đứng ở nền tảng đang xem */
-const NEUTRAL = ['/login', '/guide', '/settings'];
+const NEUTRAL = ['/login', '/guide', '/settings', '/split'];
 const PLATFORM_KEY = 'telehub_last_platform';
 const saved = sessionStorage.getItem(PLATFORM_KEY) as PlatformTab | null;
 const lastPlatform = ref<PlatformTab>(

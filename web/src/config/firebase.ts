@@ -21,6 +21,7 @@ import type {
   OutboxReadStatusItem,
   TelegramEntityProfile,
 } from '@/types';
+import { directBroken, viaDirect } from '@/utils/direct';
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY || 'AIzaSyDU-w0IT2C5ucG28EQGVWJffjlsm23agpo',
@@ -117,10 +118,14 @@ export async function fetchWithAuth(
     headers.set('Authorization', `Bearer ${t}`);
     return headers;
   };
-  let res = await fetch(input, { ...init, headers: buildHeaders(token) });
+  const url = await viaDirect(input);
+  let res = await fetch(url, { ...init, headers: buildHeaders(token) }).catch((err) => {
+    if (url !== input) directBroken();
+    throw err;
+  });
   if (res.status === 401 && auth.currentUser) {
     token = await getAuthIdToken(true);
-    res = await fetch(input, { ...init, headers: buildHeaders(token) });
+    res = await fetch(url, { ...init, headers: buildHeaders(token) });
   }
   return res;
 }

@@ -5,7 +5,13 @@ import { Loader2, RefreshCw, Undo2, WandSparkles, X } from 'lucide-vue-next';
 import { useToastStore } from '@/stores/toast';
 import { aiApi, type SpinTone } from '@/utils/aiApi';
 import { aiSettingsPath } from '@/utils/platform';
-import { hasSpinText, readSpinSelection, SPIN_EVENT, spinField, type SpinSelection } from '@/utils/spinSelection';
+import {
+  hasSpinText,
+  readSpinSelection,
+  SPIN_EVENT,
+  spinField,
+  type SpinSelection,
+} from '@/utils/spinSelection';
 import { renderTelegramHtmlSafe } from '@/utils/telegramFormat';
 
 /** Bôi đen chữ trong ô soạn thì hiện nút Spin AI: viết lại đoạn đó thành nhiều câu khác nhau. */
@@ -72,8 +78,7 @@ function plan(): void {
   timer = window.setTimeout(place, 120);
 }
 function onPointerDown(e: PointerEvent): void {
-  const field =
-    e.target instanceof Element ? e.target.closest<HTMLElement>('[data-spin]') : null;
+  const field = e.target instanceof Element ? e.target.closest<HTMLElement>('[data-spin]') : null;
   if (e.pointerType !== 'mouse' || e.button !== 0 || !field) return;
   dragging = field;
   anchor = null;
@@ -113,7 +118,10 @@ const error = ref('');
 const dialog = ref<HTMLElement | null>(null);
 const saved = (() => {
   try {
-    return JSON.parse(localStorage.getItem(SAVED_KEY) || '{}') as { count?: number; tone?: SpinTone };
+    return JSON.parse(localStorage.getItem(SAVED_KEY) || '{}') as {
+      count?: number;
+      tone?: SpinTone;
+    };
   } catch {
     return {};
   }
@@ -301,7 +309,9 @@ const pillOf = (on: boolean): string =>
           </button>
         </header>
 
-        <div class="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-slate-800 px-4 pb-3">
+        <div
+          class="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-slate-800 px-4 pb-3"
+        >
           <div role="group" aria-label="Số câu mới" class="flex items-center gap-0.5">
             <span class="mr-1 text-xs text-slate-400">Số câu</span>
             <button
@@ -334,8 +344,11 @@ const pillOf = (on: boolean): string =>
         <div class="min-h-40 flex-1 space-y-2 overflow-y-auto p-4">
           <p v-if="error" role="alert" class="rounded-xl bg-rose-500/10 p-3 text-xs text-rose-200">
             {{ error }}
-            <RouterLink v-if="error.includes('Cài đặt AI') || error.includes('Chưa nhập khóa API')"
-              :to="aiSettingsPath(route.path)" class="font-semibold underline" @click="close"
+            <RouterLink
+              v-if="error.includes('Cài đặt AI') || error.includes('Chưa nhập khóa API')"
+              :to="aiSettingsPath(route.path)"
+              class="font-semibold underline"
+              @click="close"
               >Mở trang Cài đặt AI</RouterLink
             >
           </p>
@@ -347,7 +360,11 @@ const pillOf = (on: boolean): string =>
               v-for="(o, i) in options"
               :key="i"
               class="flex items-start gap-3 rounded-2xl border p-3 transition"
-              :class="o.on || !target.many ? 'border-slate-700 bg-slate-950/60' : 'border-slate-800 opacity-50'"
+              :class="
+                o.on || !target.many
+                  ? 'border-slate-700 bg-slate-950/60'
+                  : 'border-slate-800 opacity-50'
+              "
             >
               <input
                 v-if="target.many"
@@ -357,9 +374,15 @@ const pillOf = (on: boolean): string =>
                 class="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-violet-500"
               />
               <div class="min-w-0 flex-1">
-                <p v-if="target.many && i === 0" class="mb-0.5 text-[11px] text-slate-400">Câu gốc</p>
+                <p v-if="target.many && i === 0" class="mb-0.5 text-[11px] text-slate-400">
+                  Câu gốc
+                </p>
                 <!-- eslint-disable-next-line vue/no-v-html -->
-                <p v-if="target.html" class="break-words whitespace-pre-wrap" v-html="shown(o.text)" />
+                <p
+                  v-if="target.html"
+                  class="break-words whitespace-pre-wrap"
+                  v-html="shown(o.text)"
+                />
                 <p v-else class="break-words whitespace-pre-wrap">{{ o.text }}</p>
               </div>
               <button

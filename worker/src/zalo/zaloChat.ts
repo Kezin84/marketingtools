@@ -11,10 +11,12 @@ import {
   type Message,
   type Style,
 } from 'zca-js';
+import { sentByField, trackSent } from '../autoReply/sentBy';
 import { aiIncoming, aiOutgoing, forgetAiChat, registerAiChannel } from '../ai/aiReply';
 import { getNotificationSettings } from '../db/firebase';
 import { resolveUpload, type UploadedFile } from '../facebook/facebookService';
 import type { InboxMember, InboxMention } from '../inbox/nickInbox';
+import { findLast, readState } from '../inbox/readState';
 import { isHeard } from '../utils/callInfo';
 import { pushChat, type ChatPush } from '../utils/chatPush';
 import { onWake } from '../utils/wakeWatch';
@@ -43,6 +45,7 @@ import {
   flushZaloThreads,
   forgetThreads,
   getThread,
+  markSeen,
   isMuted,
   putMessage,
   threadsOf,
@@ -87,8 +90,6 @@ export const zaloChatTiming = {
   /** Xin từng trang tin bị lỡ */
   page: 10_000,
   pageGap: 700,
-  /** Chờ Zalo báo lại tin vừa gửi để có đường dẫn ảnh, tệp */
-  echo: 5_000,
   send: 80_000,
 };
 const PAGE = 40;
@@ -166,7 +167,7 @@ interface Live {
   /** Đang hỏi dần lần truy cập cuối của những người vừa nhắn */
   askingSeen?: boolean;
   /** Ảnh người nhắn trong nhóm mà không có trong danh bạ: uid → ảnh, rỗng = chưa có */
-  faces: Map<string, string>;
+  people: Map<string, { name: string; avatar: string }>;
 }
 interface LastSeen {
   /** 0 = người này ẩn trạng thái hoạt động */
@@ -185,7 +186,10 @@ const retries = new Map<string, { failures: number; timer: NodeJS.Timeout | null
 /** Số lần liền nhau bị nơi khác giành kết nối */
 const kicks = new Map<string, number>();
 /** friends = null là chưa đọc được danh bạ */
-const contacts = new Map<string, { at: number; list: Map<string, Contact>; friends: Set<string> | null }>();
+const contacts = new Map<
+  string,
+  { at: number; list: Map<string, Contact>; friends: Set<string> | null }
+>();
 const flags = new Map<string, Flags>();
 const stickers = new Map<number, string>();
 
@@ -239,15 +243,22 @@ function collect(since: number, sameBoot: boolean) {
     states: Object.fromEntries(
       ids.map((id) => [
         id,
-        { ...(states.get(id) || { phase: 'starting' as const, error: '' }), hasHidden: hasHidden(id) },
+        {
+          ...(states.get(id) || { phase: 'starting' as const, error: '' }),
+          hasHidden: hasHidden(id),
+        },
       ])
     ),
     changes: sameBoot
-      ? [...changedAt.values()].filter((c) => c.seq > since).map(({ account, chat }) => ({ account, chat }))
+      ? [...changedAt.values()]
+          .filter((c) => c.seq > since)
+          .map(({ account, chat }) => ({ account, chat }))
       : ids.map((account) => ({ account, chat: '' })),
     recent: sameBoot ? recent.filter((e) => e.seq > since) : [],
     typing: sameBoot
-      ? [...typing.values()].filter((t) => t.seq > since).map(({ account, chat }) => ({ account, chat }))
+      ? [...typing.values()]
+          .filter((t) => t.seq > since)
+          .map(({ account, chat }) => ({ account, chat }))
       : [],
   };
 }
@@ -277,7 +288,8 @@ export async function waitForZaloEvents(
 
 // ---- Thông báo điện thoại ----
 
-const accountOf = (id: string): ZaloAccountView | undefined => listZaloAccounts().find((a) => a.id === id);
+const accountOf = (id: string): ZaloAccountView | undefined =>
+  listZaloAccounts().find((a) => a.id === id);
 const label = (a?: ZaloAccountView): string => a?.note || a?.name || 'Zalo';
 
 function push(
@@ -303,7 +315,9 @@ function push(
 export const zaloFace = (id: string, chat: string): string =>
   threadsOf(id).get(chat)?.avatar || contacts.get(id)?.list.get(chat)?.avatar || '';
 export const zaloPhoto = (id: string, chat: string, message: string): string =>
-  threadsOf(id).get(chat)?.messages.find((m) => m.id === message && !m.deleted)?.media || '';
+  threadsOf(id)
+    .get(chat)
+    ?.messages.find((m) => m.id === message && !m.deleted)?.media || '';
 
 function lost(id: string, error: string, quietly = false): void {
   const was = states.get(id)?.phase;
@@ -411,7 +425,13 @@ async function lookUp(live: Live, thread: ZaloThread): Promise<void> {
 
 const FACE_BATCH = 50;
 const faceOf = (id: string, uid: string): string =>
-  contacts.get(id)?.list.get(`u${uid}`)?.avatar || lives.get(id)?.faces.get(uid) || '';
+  contacts.get(id)?.list.get(`u${uid}`)?.avatar || lives.get(id)?.people.get(uid)?.avatar || '';
+
+const nameInGroup = (id: string, thread: ZaloThread, uid: string): string =>
+  findLast(thread.messages, (m) => m.sender === uid && Boolean(m.senderName))?.senderName ||
+  contacts.get(id)?.list.get(`u${uid}`)?.name ||
+  lives.get(id)?.people.get(uid)?.name ||
+  '';
 
 /** Những người đã nhắn trong nhóm */
 export function zaloWriters(id: string, chat: string): InboxMember[] {
@@ -422,19 +442,23 @@ export function zaloWriters(id: string, chat: string): InboxMember[] {
   return [...names].map(([uid, name]) => ({ id: uid, name, avatar: faceOf(id, uid) }));
 }
 
-/** Hỏi ảnh của những người lạ trong nhóm, có rồi thì báo web tải lại */
-async function lookUpFaces(live: Live, thread: ZaloThread, messages: ZaloMessage[]): Promise<void> {
-  const uids = [...new Set(messages.filter((m) => !m.mine && m.sender).map((m) => m.sender))]
-    .filter((uid) => !live.faces.has(uid) && !faceOf(live.id, uid))
+/** Hỏi tên, ảnh của những người lạ trong nhóm, có rồi thì báo web tải lại */
+async function lookUpPeople(live: Live, wanted: Map<string, ZaloThread>): Promise<void> {
+  const uids = [...wanted.keys()]
+    .filter((uid) => !live.people.has(uid) && !faceOf(live.id, uid))
     .slice(0, FACE_BATCH);
   if (uids.length === 0) return;
   // Mỗi người chỉ hỏi một lần
-  for (const uid of uids) live.faces.set(uid, '');
+  for (const uid of uids) live.people.set(uid, { name: '', avatar: '' });
   const { changed_profiles: found } = await live.api.getUserInfo(uids);
   for (const [key, u] of Object.entries(found || {})) {
-    live.faces.set(u.userId || key.split('_')[0], u.avatar || '');
+    live.people.set(u.userId || key.split('_')[0], {
+      name: u.displayName || u.zaloName || '',
+      avatar: u.avatar || '',
+    });
   }
-  if (uids.some((uid) => live.faces.get(uid))) changed(live.id, thread);
+  const got = uids.filter((uid) => live.people.get(uid)?.name || live.people.get(uid)?.avatar);
+  for (const thread of new Set(got.map((uid) => wanted.get(uid)!))) changed(live.id, thread);
 }
 
 // ---- Ghim, ẩn, tắt thông báo ----
@@ -478,11 +502,14 @@ async function loadFlags(live: Live): Promise<void> {
     hidden: new Set(threads.filter((t) => t.hidden).map((t) => t.id)),
     muted: new Map(threads.filter(isMuted).map((t) => [t.id, t.mutedUntil || 0])),
   };
-  if (pins.status === 'fulfilled') f.pinned = new Set((pins.value?.conversations || []).map(String));
+  if (pins.status === 'fulfilled')
+    f.pinned = new Set((pins.value?.conversations || []).map(String));
   if (hides.status === 'fulfilled') {
     dropOldPinKeys(live.id, String(hides.value?.pin || ''));
     f.hidden = new Set(
-      (hides.value?.threads || []).map((t) => `${Number(t.is_group) === 1 ? 'g' : 'u'}${t.thread_id}`)
+      (hides.value?.threads || []).map(
+        (t) => `${Number(t.is_group) === 1 ? 'g' : 'u'}${t.thread_id}`
+      )
     );
   }
   if (mutes.status === 'fulfilled') {
@@ -497,7 +524,8 @@ async function loadFlags(live: Live): Promise<void> {
   for (const t of threads) applyFlags(live.id, t);
   if (hasHidden(live.id) !== before) bump(live.id);
   const failed = [pins, hides, mutes].find((r) => r.status === 'rejected');
-  if (failed) console.warn('[zalo] Chưa đọc đủ ghim, ẩn, tắt thông báo:', (failed.reason as Error).message);
+  if (failed)
+    console.warn('[zalo] Chưa đọc đủ ghim, ẩn, tắt thông báo:', (failed.reason as Error).message);
 }
 
 async function fillSticker(live: Live, thread: ZaloThread, m: ZaloMessage): Promise<void> {
@@ -533,7 +561,8 @@ function store(
     applyFlags(live.id, thread);
   }
   if (!putMessage(thread, message)) return null;
-  if (!thread.name && msg.type === ThreadType.User && !message.mine) thread.name = message.senderName;
+  if (!thread.name && msg.type === ThreadType.User && !message.mine)
+    thread.name = message.senderName;
   // Trả lời từ điện thoại nghĩa là đã đọc
   if (message.mine) {
     thread.readTs = Math.max(thread.readTs, message.ts);
@@ -638,9 +667,20 @@ function recall(m: ZaloMessage): void {
   delete m.reactions;
 }
 
-function setReaction(m: ZaloMessage, r: { uid: string; name: string; emoji: string; mine: boolean }): void {
+function setReaction(
+  m: ZaloMessage,
+  r: { uid: string; name: string; emoji: string; mine: boolean }
+): void {
   const others = (m.reactions || []).filter((x) => x.uid !== r.uid && !(x.mine && r.mine));
   m.reactions = r.emoji ? [...others, r] : others;
+}
+
+function onSeen(live: Live, chat: string, people: unknown[], ids: unknown[], sentAt = 0): void {
+  const thread = threadsOf(live.id).get(chat);
+  if (!thread) return;
+  const me = accountOf(live.id)?.uid;
+  const others = people.map(String).filter((uid) => uid !== me);
+  if (markSeen(thread, others, ids.map(String), sentAt)) changed(live.id, thread);
 }
 
 function listen(live: Live): void {
@@ -691,19 +731,33 @@ function listen(live: Live): void {
   listener.on('seen_messages', (list) => {
     if (!current()) return;
     for (const s of list) {
-      if (s.type !== ThreadType.User) continue;
-      const thread = threadsOf(live.id).get(chatIdOf(String(s.threadId), s.type));
-      const ts = thread?.messages.find((m) => m.id === String(s.data.msgId))?.ts || 0;
-      if (!thread || ts <= thread.otherReadTs) continue;
-      thread.otherReadTs = ts;
-      changed(live.id, thread);
+      const people = s.type === ThreadType.Group ? s.data.seenUids : [s.threadId];
+      const real = s.type === ThreadType.Group ? [] : [s.data.realMsgId];
+      onSeen(live, chatIdOf(String(s.threadId), s.type), people, [s.data.msgId, ...real]);
+    }
+  });
+  // Có lúc Zalo gộp "đã xem" vào tin báo "đã nhận"
+  listener.on('delivered_messages', (list) => {
+    if (!current()) return;
+    for (const { type, data } of list) {
+      const people = data.seenUids || [];
+      const to = type === ThreadType.Group ? data.groupId : people[0];
+      if (people.length === 0) continue;
+      onSeen(
+        live,
+        chatIdOf(String(to), type),
+        people,
+        [data.msgId, data.realMsgId],
+        Number(data.mSTs)
+      );
     }
   });
   listener.on('typing', (t) => {
     if (!current() || t.type !== ThreadType.User) return;
     const chat = chatIdOf(String(t.threadId), t.type);
     const key = `${live.id}|${chat}`;
-    if (!threadsOf(live.id).has(chat) || Date.now() - (typing.get(key)?.at || 0) < TYPING_GAP_MS) return;
+    if (!threadsOf(live.id).has(chat) || Date.now() - (typing.get(key)?.at || 0) < TYPING_GAP_MS)
+      return;
     typing.set(key, { account: live.id, chat, seq: ++seq, at: Date.now() });
     wake();
   });
@@ -723,7 +777,10 @@ function listen(live: Live): void {
     touchThread(live.id, chat);
   });
   listener.on('error', (err) => {
-    console.warn('[zalo] Lỗi kết nối tin nhắn:', (err as { message?: string })?.message || 'không rõ');
+    console.warn(
+      '[zalo] Lỗi kết nối tin nhắn:',
+      (err as { message?: string })?.message || 'không rõ'
+    );
   });
   listener.on('closed', (code, reason) => {
     if (!current()) return;
@@ -814,7 +871,8 @@ function watchCalls(live: Live, key: string): void {
   if (!ws || watched.has(ws)) return;
   watched.add(ws);
   ws.on('message', (frame) => {
-    if (lives.get(live.id) === live && Buffer.isBuffer(frame)) callHook?.(live.id, live.api, frame, key);
+    if (lives.get(live.id) === live && Buffer.isBuffer(frame))
+      callHook?.(live.id, live.api, frame, key);
   });
 }
 
@@ -874,7 +932,8 @@ const tsOf = (m: Message): number => Number(m.data.ts) || 0;
  */
 async function askMissed(live: Live, type: ThreadType): Promise<void> {
   const connection = live.connectedAt;
-  const alive = () => lives.get(live.id) === live && live.connectedAt === connection && connection > 0;
+  const alive = () =>
+    lives.get(live.id) === live && live.connectedAt === connection && connection > 0;
   const first = await askPage(live, type, null);
   if (!first) return;
   const from = live.gaps.get(type) || 0;
@@ -1012,7 +1071,7 @@ function attach(id: string, api: API): void {
     flagsVersion: 0,
     online: { at: 0, chats: [] },
     lastSeen: new Map(),
-    faces: new Map(),
+    people: new Map(),
   };
   markGap(live);
   lives.set(id, live);
@@ -1114,7 +1173,10 @@ registerAiChannel('zalo', {
         mine: m.mine,
         auto: autoReply?.isAuto(id, chat, m) || false,
         at: m.ts,
-        text: m.kind === 'text' || !m.text ? previewOf(m) : `${previewOf({ ...m, text: '' })} ${m.text}`,
+        text:
+          m.kind === 'text' || !m.text
+            ? previewOf(m)
+            : `${previewOf({ ...m, text: '' })} ${m.text}`,
       }));
   },
   send: async (id, chat, text) => [(await sendZalo(id, { chat, text, replyTo: '' })).id],
@@ -1181,13 +1243,16 @@ export function requireLive(id: string): Live {
   return live;
 }
 
-function toView(m: ZaloMessage) {
+const scopeOf = (id: string, chat: string): string => `zalo:${id}:${chat}`;
+
+function toView(id: string, chat: string, m: ZaloMessage) {
   const { raw, sender: _sender, stickerId: _stickerId, reactions, ...rest } = m;
   return {
     ...rest,
     ...(reactions?.length ? { reactions: reactions.map(({ uid: _uid, ...r }) => r) } : {}),
     // Chưa có phần gốc thì chưa trả lời, thu hồi được
     ...(m.mine && !raw ? { status: 'sent' as const } : {}),
+    ...sentByField(scopeOf(id, chat), { id: m.id, mine: m.mine, text: m.text, at: m.ts }),
   };
 }
 
@@ -1219,13 +1284,18 @@ export function isZaloLocked(id: string, chat: string, key: string): boolean {
 export function zaloChats(id: string, key = '') {
   requireAccount(id);
   const live = lives.get(id);
-  if (live && states.get(id)?.phase === 'connected') {
-    void loadFlags(live).catch(quiet('Chưa đọc được ghim, ẩn, tắt thông báo'));
-  }
-  return [...threadsOf(id).values()]
+  const connected = live && states.get(id)?.phase === 'connected';
+  if (connected) void loadFlags(live).catch(quiet('Chưa đọc được ghim, ẩn, tắt thông báo'));
+  const viewers = new Map<string, ZaloThread>();
+  const list = [...threadsOf(id).values()]
     .filter((t) => (t.messages.length > 0 || t.openedAt > 0) && !isZaloLocked(id, t.id, key))
     .map((t) => {
       const last = t.messages.at(-1);
+      const read = readState({ ...t, dm: t.id.startsWith('u') }, (uid) => ({
+        name: nameInGroup(id, t, uid),
+        avatar: faceOf(id, uid),
+      }));
+      for (const p of read.seenBy?.people || []) viewers.set(p.id, t);
       return {
         id: t.id,
         name: threadName(t),
@@ -1237,9 +1307,9 @@ export function zaloChats(id: string, key = '') {
         hidden: Boolean(t.hidden),
         blocked: Boolean(t.blocked),
         unread: unreadOf(t) || (t.marked ? 1 : 0),
-        otherReadTs: t.otherReadTs,
+        ...read,
         last: last
-          ? toView(last)
+          ? toView(id, t.id, last)
           : {
               id: '',
               ts: t.openedAt,
@@ -1250,6 +1320,10 @@ export function zaloChats(id: string, key = '') {
             },
       };
     });
+  if (connected) {
+    void lookUpPeople(live, viewers).catch(quiet('Chưa lấy được ảnh người đã xem'));
+  }
+  return list;
 }
 
 const pulling = new WeakMap<ZaloThread, Promise<void>>();
@@ -1264,7 +1338,11 @@ function pullOlder(live: Live, thread: ZaloThread): Promise<void> {
 }
 
 async function askOlder(live: Live, thread: ZaloThread): Promise<void> {
-  const at = live.cloud.get(thread.id) || { last: thread.messages[0]?.id || '', isOld: 0, done: false };
+  const at = live.cloud.get(thread.id) || {
+    last: thread.messages[0]?.id || '',
+    isOld: 0,
+    done: false,
+  };
   if (at.done || !thread.id.startsWith('g')) return;
   live.cloud.set(thread.id, at);
   try {
@@ -1273,7 +1351,8 @@ async function askOlder(live: Live, thread: ZaloThread): Promise<void> {
     });
     for (const msg of page.groupMsgs) {
       const m = fromZalo(msg);
-      if (putMessage(thread, m)) void fillSticker(live, thread, m).catch(quiet('Chưa lấy được nhãn dán'));
+      if (putMessage(thread, m))
+        void fillSticker(live, thread, m).catch(quiet('Chưa lấy được nhãn dán'));
     }
     at.done = !page.hasMore || !page.lastMsgId || page.lastMsgId === at.last;
     at.last = String(page.lastMsgId || at.last);
@@ -1316,8 +1395,11 @@ export async function zaloMessages(id: string, chat: string, before: number, bef
   const thread = threadsOf(id).get(chat);
   if (!thread) return [];
   const page = () => {
-    const at = before ? thread.messages.findIndex((m) => m.id === beforeId) : thread.messages.length;
-    const list = at >= 0 ? thread.messages.slice(0, at) : thread.messages.filter((m) => m.ts < before);
+    const at = before
+      ? thread.messages.findIndex((m) => m.id === beforeId)
+      : thread.messages.length;
+    const list =
+      at >= 0 ? thread.messages.slice(0, at) : thread.messages.filter((m) => m.ts < before);
     return list.slice(-PAGE);
   };
   const live = lives.get(id);
@@ -1330,13 +1412,14 @@ export async function zaloMessages(id: string, chat: string, before: number, bef
     void freshenGroup(live, thread).catch(quiet('Chưa hỏi lại được tin mới của nhóm'));
   }
   const list = page();
-  if (!chat.startsWith('g')) return list.map(toView);
+  if (!chat.startsWith('g')) return list.map((m) => toView(id, chat, m));
   if (live && states.get(id)?.phase === 'connected') {
-    void lookUpFaces(live, thread, list).catch(quiet('Chưa lấy được ảnh người trong nhóm'));
+    const writers = new Map(list.flatMap((m) => (!m.mine && m.sender ? [[m.sender, thread]] : [])));
+    void lookUpPeople(live, writers).catch(quiet('Chưa lấy được ảnh người trong nhóm'));
   }
   return list.map((m) => {
     const senderAvatar = m.mine ? '' : faceOf(id, m.sender);
-    return { ...toView(m), ...(senderAvatar ? { senderAvatar } : {}) };
+    return { ...toView(id, chat, m), ...(senderAvatar ? { senderAvatar } : {}) };
   });
 }
 
@@ -1365,7 +1448,11 @@ export async function askZalo<T>(work: Promise<T>, ms = zaloChatTiming.send): Pr
   }
 }
 
-function requireMessage(id: string, chat: string, message: string): { thread: ZaloThread; m: ZaloMessage } {
+function requireMessage(
+  id: string,
+  chat: string,
+  message: string
+): { thread: ZaloThread; m: ZaloMessage } {
   parseChatId(chat);
   const thread = threadsOf(id).get(chat);
   const m = thread?.messages.find((x) => x.id === message);
@@ -1377,11 +1464,10 @@ function requireRaw(m: ZaloMessage): NonNullable<ZaloMessage['raw']> {
   return m.raw;
 }
 
-/** Chờ Zalo báo lại tin vừa gửi. Chưa báo thì tự thêm vào khung chat. */
-async function settleSent(id: string, thread: ZaloThread, message: ZaloMessage, wait: boolean) {
-  if (wait) await waitForEcho(thread, message.id);
+/** Tự thêm tin vừa gửi vào khung chat. Zalo báo lại sau vài giây thì bản đầy đủ thay vào. */
+function settleSent(id: string, thread: ZaloThread, message: ZaloMessage) {
   if (putMessage(thread, message)) changed(id, thread);
-  return toView(thread.messages.find((m) => m.id === message.id) || message);
+  return toView(id, thread.id, thread.messages.find((m) => m.id === message.id) || message);
 }
 
 /** Nhãn dán trong kho của Zalo. Zalo không cho gửi nhãn dán kèm trả lời tin khác. */
@@ -1409,7 +1495,7 @@ export async function sendZaloSticker(
     stickerId: sticker.id,
     ...(media ? { media } : {}),
   };
-  return settleSent(id, thread, message, Boolean(msgId));
+  return settleSent(id, thread, message);
 }
 
 interface ZaloText {
@@ -1420,10 +1506,7 @@ interface ZaloText {
   mentions?: InboxMention[];
 }
 
-export async function sendZalo(
-  id: string,
-  input: ZaloText & { file?: UploadedFile }
-) {
+export async function sendZalo(id: string, input: ZaloText & { file?: UploadedFile }) {
   if (!input.file) return sendZaloContent(id, input);
   const { path: filePath, mime } = await resolveUpload(input.file, MAX_FILE_MB);
   const data = await fs.promises.readFile(filePath);
@@ -1448,6 +1531,7 @@ export async function sendZaloContent(
   }
   const attachment = file && toAttachment(file.data, file.name, file.mime);
 
+  const track = trackSent(scopeOf(id, input.chat), input.text);
   const startedAt = Date.now();
   const res = await askZalo(
     live.api.sendMessage(
@@ -1466,6 +1550,7 @@ export async function sendZaloContent(
     )
   );
   const msgId = String(res.attachment[0]?.msgId || res.message?.msgId || '');
+  track(msgId);
   const message: ZaloMessage = {
     id: msgId || `tam-${startedAt}`,
     ts: startedAt,
@@ -1484,7 +1569,7 @@ export async function sendZaloContent(
     ...(attachment?.filename.endsWith('.gif') ? { gif: true } : {}),
     ...(quoted ? { replyTo: quoted.id, replyText: previewOf(quoted) } : {}),
   };
-  return settleSent(id, thread, message, Boolean(attachment));
+  return settleSent(id, thread, message);
 }
 
 /** Gửi một bài đăng: ảnh thành một album, rồi tới tệp khác, chữ nằm dưới cùng. Tin tự hiện trong khung chat. */
@@ -1500,15 +1585,22 @@ export async function postZalo(
     const { path: filePath, mime } = await resolveUpload(f, MAX_FILE_MB);
     all.push(toAttachment(await fs.promises.readFile(filePath), f.name || f.filename, mime));
   }
-  const isPhoto = (a: (typeof all)[number]): boolean => 'width' in a.metadata && !a.filename.endsWith('.gif');
+  const isPhoto = (a: (typeof all)[number]): boolean =>
+    'width' in a.metadata && !a.filename.endsWith('.gif');
   const photos = all.filter(isPhoto);
   const send = (content: Parameters<API['sendMessage']>[0], files = 1): Promise<unknown> =>
-    askZalo(live.api.sendMessage(content, threadId, type), zaloChatTiming.send * Math.max(1, files));
+    askZalo(
+      live.api.sendMessage(content, threadId, type),
+      zaloChatTiming.send * Math.max(1, files)
+    );
 
   let { text } = post;
   // Chú thích của ảnh không nhận chữ đậm, nghiêng nên khi có định dạng thì gửi chữ riêng
   const caption = all.length === 1 && photos.length === 1 && post.styles.length === 0 ? text : '';
   if (caption) text = '';
+  for (const part of [caption, text, ...(all.length ? [''] : [])]) {
+    if (part || all.length) trackSent(scopeOf(id, chat), part);
+  }
   if (photos.length) await send({ msg: caption, attachments: photos }, photos.length);
   let sent = photos.length;
   try {
@@ -1529,14 +1621,12 @@ export function zaloMessageFile(id: string, chat: string, message: string): Zalo
   return requireMessage(id, chat, message).m;
 }
 
-async function waitForEcho(thread: ZaloThread, msgId: string): Promise<void> {
-  const until = Date.now() + zaloChatTiming.echo;
-  while (Date.now() < until && !thread.messages.some((m) => m.id === msgId)) {
-    await new Promise((resolve) => setTimeout(resolve, 150));
-  }
-}
-
-export async function reactZalo(id: string, chat: string, message: string, emoji: string): Promise<void> {
+export async function reactZalo(
+  id: string,
+  chat: string,
+  message: string,
+  emoji: string
+): Promise<void> {
   const live = requireLive(id);
   const { thread, m } = requireMessage(id, chat, message);
   const icon = emoji ? iconOf(emoji) : Reactions.NONE;
@@ -1570,7 +1660,9 @@ export async function deleteZaloMessage(id: string, chat: string, message: strin
   const live = requireLive(id);
   const { thread, m } = requireMessage(id, chat, message);
   const { cliMsgId, uidFrom } = requireRaw(m);
-  await askZalo(live.api.deleteMessage({ data: { cliMsgId, msgId: m.id, uidFrom }, ...parseChatId(chat) }, true));
+  await askZalo(
+    live.api.deleteMessage({ data: { cliMsgId, msgId: m.id, uidFrom }, ...parseChatId(chat) }, true)
+  );
   dropMessage(thread, m);
   changed(id, thread);
 }
@@ -1590,7 +1682,9 @@ export async function deleteZaloChat(id: string, chat: string): Promise<void> {
   const last = thread.messages.filter((m) => m.raw).at(-1);
   if (last) {
     const { cliMsgId, uidFrom } = requireRaw(last);
-    await askZalo(live.api.deleteChat({ ownerId: uidFrom, cliMsgId, globalMsgId: last.id }, threadId, type));
+    await askZalo(
+      live.api.deleteChat({ ownerId: uidFrom, cliMsgId, globalMsgId: last.id }, threadId, type)
+    );
   } else if (thread.messages.length > 0) throw new Error('Tin vừa gửi, chờ vài giây rồi thử lại');
   clearThread(thread);
   changed(id, thread);
@@ -1624,7 +1718,8 @@ export async function flagZaloChat(id: string, chat: string, patch: ZaloFlagPatc
   const thread = requireThread(id, chat);
   const { threadId, type } = parseChatId(chat);
   const saved = flags.get(id);
-  const keep = (set: Set<string> | undefined, on: boolean) => (on ? set?.add(chat) : set?.delete(chat));
+  const keep = (set: Set<string> | undefined, on: boolean) =>
+    on ? set?.add(chat) : set?.delete(chat);
 
   if (patch.unread) thread.marked = true;
   if (patch.pinned !== undefined) {
@@ -1707,7 +1802,11 @@ async function readOnline(live: Live): Promise<void> {
   if (Date.now() - before < PRESENCE_TTL_MS) return;
   live.online.at = Date.now();
   try {
-    const res = await withTimeout(live.api.getFriendOnlines(), PRESENCE_WAIT_MS, 'Zalo trả lời quá lâu');
+    const res = await withTimeout(
+      live.api.getFriendOnlines(),
+      PRESENCE_WAIT_MS,
+      'Zalo trả lời quá lâu'
+    );
     const chats = (res?.onlines || []).map((o) => `u${o.userId}`);
     // Lần hỏi trước còn thấy, lần này không thấy nữa: vừa rời đi
     if (Date.now() - before < LEFT_GAP_MS) {
@@ -1756,7 +1855,8 @@ async function askRecentSeen(live: Live): Promise<void> {
     for (const t of recent) {
       if (lives.get(live.id) !== live || states.get(live.id)?.phase !== 'connected') return;
       const known = live.lastSeen.get(t.id);
-      if (live.online.chats.includes(t.id) || (known && Date.now() - known.at < SEEN_REFRESH_MS)) continue;
+      if (live.online.chats.includes(t.id) || (known && Date.now() - known.at < SEEN_REFRESH_MS))
+        continue;
       await readLastSeen(live, t.id);
       await new Promise((resolve) => setTimeout(resolve, SEEN_GAP_MS));
     }
@@ -1770,7 +1870,9 @@ function knownSeen(live: Live): Record<string, number> {
   const list = threadsOf(live.id);
   return Object.fromEntries(
     [...live.lastSeen]
-      .filter(([chat, v]) => v.seen.ts > 0 && Date.now() - v.at < SEEN_KEEP_MS && !list.get(chat)?.hidden)
+      .filter(
+        ([chat, v]) => v.seen.ts > 0 && Date.now() - v.at < SEEN_KEEP_MS && !list.get(chat)?.hidden
+      )
       .map(([chat, v]) => [chat, v.seen.ts])
   );
 }
@@ -1783,7 +1885,8 @@ export async function zaloPresence(id: string, chat: string) {
     open && /^u\d+$/.test(chat) ? readLastSeen(open, chat) : { ts: 0 },
     ...ready.map(readOnline),
   ]);
-  for (const live of ready) void askRecentSeen(live).catch(quiet('Chưa đọc được lần truy cập cuối'));
+  for (const live of ready)
+    void askRecentSeen(live).catch(quiet('Chưa đọc được lần truy cập cuối'));
   return {
     online: Object.fromEntries(ready.map((l) => [l.id, l.online.chats])),
     seen: Object.fromEntries(ready.map((l) => [l.id, knownSeen(l)])),
@@ -1794,11 +1897,16 @@ export async function zaloPresence(id: string, chat: string) {
 export async function zaloContacts(id: string): Promise<Contact[]> {
   const live = requireLive(id);
   await loadContacts(live);
-  return [...(contacts.get(id)?.list.values() || [])].sort((a, b) => a.name.localeCompare(b.name, 'vi'));
+  return [...(contacts.get(id)?.list.values() || [])].sort((a, b) =>
+    a.name.localeCompare(b.name, 'vi')
+  );
 }
 
 /** Tên và ảnh của một người, chưa biết thì hỏi Zalo */
-export async function zaloPerson(id: string, chat: string): Promise<{ name: string; avatar: string }> {
+export async function zaloPerson(
+  id: string,
+  chat: string
+): Promise<{ name: string; avatar: string }> {
   const known = threadsOf(id).get(chat);
   const friend = contacts.get(id)?.list.get(chat);
   const name = friend?.name || known?.name || '';

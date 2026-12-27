@@ -28,6 +28,7 @@ const define = (platform: SocialId) =>
     const chat = createPersonalChat<MessengerState>({
       api: api.chat,
       stickers: platform,
+      service: info.name,
       nickName: (id) => {
         const a = accounts.value.find((x) => x.id === id);
         return a?.note || a?.name || `Nick ${info.name}`;

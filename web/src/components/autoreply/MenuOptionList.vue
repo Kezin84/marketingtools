@@ -19,7 +19,11 @@ const confirmModal = useConfirmStore();
 const openId = ref<string | null>(null);
 
 const ACTIONS: { value: AutoReplyMenuAction; label: string; hint: string }[] = [
-  { value: 'reply', label: 'Trả lời', hint: 'Gửi nội dung bên dưới, khách chọn tiếp mục khác được.' },
+  {
+    value: 'reply',
+    label: 'Trả lời',
+    hint: 'Gửi nội dung bên dưới, khách chọn tiếp mục khác được.',
+  },
   { value: 'submenu', label: 'Mở menu con', hint: 'Đưa ra thêm các lựa chọn nhỏ hơn.' },
   {
     value: 'human',
@@ -49,7 +53,8 @@ function move(index: number, step: -1 | 1) {
 
 async function remove(index: number) {
   const o = options.value[index];
-  const isBlank = !o.title.trim() && !o.replyHtml && !o.replyAttachments.length && !o.children.length;
+  const isBlank =
+    !o.title.trim() && !o.replyHtml && !o.replyAttachments.length && !o.children.length;
   if (!isBlank) {
     const ok = await confirmModal.ask({
       title: 'Xoá mục này?',
@@ -64,7 +69,14 @@ async function remove(index: number) {
 }
 
 function setKeywords(o: AutoReplyMenuOption, raw: string) {
-  o.keywords = [...new Set(raw.split(',').map((s) => s.trim()).filter(Boolean))];
+  o.keywords = [
+    ...new Set(
+      raw
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+    ),
+  ];
 }
 </script>
 
@@ -73,8 +85,8 @@ function setKeywords(o: AutoReplyMenuOption, raw: string) {
     <div
       v-for="(o, i) in options"
       :key="o.id"
-      class="overflow-hidden rounded-xl border bg-slate-950/60"
-      :class="openId === o.id ? 'border-teal-500/50' : 'border-slate-800'"
+      class="overflow-hidden rounded-xl bg-white/4"
+      :class="openId === o.id ? 'ring-1 ring-(--chat-accent)' : ''"
     >
       <div class="flex items-center gap-1 pr-1.5">
         <button
@@ -83,22 +95,34 @@ function setKeywords(o: AutoReplyMenuOption, raw: string) {
           :aria-expanded="openId === o.id"
           @click="openId = openId === o.id ? null : o.id"
         >
-          <span class="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-teal-500/15 text-xs font-bold text-teal-300">
+          <span
+            class="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-white/10 text-xs font-bold text-white"
+          >
             {{ i + 1 }}
           </span>
           <span class="min-w-0 flex-1">
-            <span class="block truncate font-semibold" :class="o.title.trim() ? 'text-white' : 'text-slate-500'">
+            <span
+              class="block truncate font-semibold"
+              :class="o.title.trim() ? 'text-white' : 'text-slate-500'"
+            >
               {{ o.title.trim() || 'Mục chưa đặt tên' }}
             </span>
-            <span class="block truncate text-[11px]" :class="getMenuOptionProblem(o) ? 'text-amber-400' : 'text-slate-400'">
-              {{ actionLabel(o) }}{{ getMenuOptionProblem(o) ? ` · ${getMenuOptionProblem(o)}` : '' }}
+            <span
+              class="block truncate text-xs"
+              :class="getMenuOptionProblem(o) ? 'text-[#ffc857]' : 'text-slate-400'"
+            >
+              {{ actionLabel(o)
+              }}{{ getMenuOptionProblem(o) ? ` · ${getMenuOptionProblem(o)}` : '' }}
             </span>
           </span>
-          <ChevronDown class="h-4 w-4 shrink-0 text-slate-400 transition" :class="openId === o.id ? 'rotate-180' : ''" />
+          <ChevronDown
+            class="h-4 w-4 shrink-0 text-slate-400 transition"
+            :class="openId === o.id ? 'rotate-180' : ''"
+          />
         </button>
         <button
           type="button"
-          class="rounded-lg p-2 text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-25"
+          class="icon-btn !h-8 !w-8"
           :disabled="i === 0"
           :aria-label="`Đưa mục ${i + 1} lên`"
           @click="move(i, -1)"
@@ -107,7 +131,7 @@ function setKeywords(o: AutoReplyMenuOption, raw: string) {
         </button>
         <button
           type="button"
-          class="rounded-lg p-2 text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-25"
+          class="icon-btn !h-8 !w-8"
           :disabled="i === options.length - 1"
           :aria-label="`Đưa mục ${i + 1} xuống`"
           @click="move(i, 1)"
@@ -116,7 +140,7 @@ function setKeywords(o: AutoReplyMenuOption, raw: string) {
         </button>
         <button
           type="button"
-          class="rounded-lg p-2 text-slate-400 hover:bg-rose-500/15 hover:text-rose-300"
+          class="icon-btn !h-8 !w-8"
           :aria-label="`Xoá mục ${i + 1}`"
           @click="remove(i)"
         >
@@ -124,56 +148,54 @@ function setKeywords(o: AutoReplyMenuOption, raw: string) {
         </button>
       </div>
 
-      <div v-if="openId === o.id" class="space-y-3 border-t border-slate-800 p-3">
+      <div v-if="openId === o.id" class="space-y-3 border-t border-black/25 p-3">
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <label class="block">
-            <span class="mb-1 block text-[11px] text-slate-400">Tên mục khách nhìn thấy</span>
+            <span class="mb-1 block text-xs text-slate-400">Tên mục khách nhìn thấy</span>
             <input
               v-model="o.title"
               type="text"
               maxlength="80"
               placeholder="VD: Xem bảng giá"
-              class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-teal-500"
+              class="field"
             />
           </label>
           <label class="block">
-            <span class="mb-1 block text-[11px] text-slate-400">Từ khoá, cách nhau dấu phẩy (không bắt buộc)</span>
+            <span class="mb-1 block text-xs text-slate-400"
+              >Từ khoá, cách nhau dấu phẩy (không bắt buộc)</span
+            >
             <input
               :value="o.keywords.join(', ')"
               type="text"
               placeholder="VD: giá, bảng giá"
-              class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-teal-500"
+              class="field"
               @change="setKeywords(o, ($event.target as HTMLInputElement).value)"
             />
           </label>
         </div>
 
         <div>
-          <span class="mb-1 block text-[11px] text-slate-400">Khi khách chọn mục này</span>
+          <span class="mb-1 block text-xs text-slate-400">Khi khách chọn mục này</span>
           <div class="flex flex-wrap gap-1.5">
             <button
               v-for="a in availableActions"
               :key="a.value"
               type="button"
               :aria-pressed="o.action === a.value"
-              class="rounded-lg border px-3 py-1.5 text-xs font-semibold transition"
-              :class="
-                o.action === a.value
-                  ? 'border-teal-500/60 bg-teal-500/20 text-teal-200'
-                  : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-white'
-              "
+              class="chip"
+              :class="o.action === a.value ? 'is-on' : ''"
               @click="o.action = a.value"
             >
               {{ a.label }}
             </button>
           </div>
-          <p class="mt-1.5 text-[11px] text-slate-400">
+          <p class="mt-1.5 text-xs text-slate-400">
             {{ ACTIONS.find((a) => a.value === o.action)?.hint }}
           </p>
         </div>
 
         <div>
-          <span class="mb-1 block text-[11px] text-slate-400">
+          <span class="mb-1 block text-xs text-slate-400">
             {{
               o.action === 'submenu'
                 ? 'Lời dẫn trước menu con (bỏ trống thì dùng tên mục)'
@@ -185,14 +207,15 @@ function setKeywords(o: AutoReplyMenuOption, raw: string) {
           <TelegramEditor
             v-model="o.replyHtml"
             v-model:attachments="o.replyAttachments"
-            :compact="true"
+            bar
+            compact
             placeholder="Dùng được {name} là tên khách, {nick} là tên nick"
           />
         </div>
 
-        <div v-if="o.action === 'submenu'" class="border-l-2 border-teal-500/30 pl-2.5 sm:pl-3">
+        <div v-if="o.action === 'submenu'" class="border-l-2 border-(--chat-accent) pl-2.5 sm:pl-3">
           <p class="mb-2 flex items-center gap-1.5 font-semibold text-slate-200">
-            <CornerDownRight class="h-3.5 w-3.5 text-teal-400" />
+            <CornerDownRight class="h-3.5 w-3.5 text-(--chat-tick)" />
             Các mục con của "{{ o.title.trim() || `Mục ${i + 1}` }}"
           </p>
           <MenuOptionList v-model="o.children" :depth="depth + 1" />
@@ -203,12 +226,14 @@ function setKeywords(o: AutoReplyMenuOption, raw: string) {
     <button
       v-if="options.length < MENU_MAX_OPTIONS"
       type="button"
-      class="flex min-h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-slate-700 text-xs font-semibold text-slate-300 transition hover:border-teal-500/60 hover:text-teal-200"
+      class="pbtn w-full"
       @click="addOption"
     >
       <Plus class="h-3.5 w-3.5" />
       {{ depth > 1 ? 'Thêm mục con' : 'Thêm mục' }}
     </button>
-    <p v-else class="text-center text-[11px] text-slate-500">Tối đa {{ MENU_MAX_OPTIONS }} mục mỗi menu.</p>
+    <p v-else class="text-center text-xs text-slate-500">
+      Tối đa {{ MENU_MAX_OPTIONS }} mục mỗi menu.
+    </p>
   </div>
 </template>

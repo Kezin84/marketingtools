@@ -121,10 +121,10 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+  <div class="rounded-xl bg-white/4 p-4">
     <div v-if="qr?.status === 'finishing'" role="status" class="flex flex-col items-center gap-3 py-8">
-      <Loader2 class="h-8 w-8 animate-spin text-emerald-400" />
-      <p class="text-center font-semibold text-emerald-300">
+      <Loader2 class="h-8 w-8 animate-spin text-[#7ee0a0]" />
+      <p class="text-center font-semibold text-[#7ee0a0]">
         Điện thoại đã đồng ý, đang vào nick...
       </p>
     </div>
@@ -144,7 +144,7 @@ onBeforeUnmount(() => {
           <button
             type="button"
             title="Sao chép mã"
-            class="mt-1.5 inline-flex cursor-pointer items-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 font-mono text-lg font-bold tracking-wider whitespace-nowrap text-white transition hover:border-blue-500"
+            class="mt-1.5 inline-flex cursor-pointer items-center gap-2 rounded-xl bg-[#0e1621] px-3 py-2 font-mono text-lg font-bold tracking-wider whitespace-nowrap text-white transition hover:bg-white/8"
             @click="copyCode"
           >
             {{ code }}
@@ -156,7 +156,7 @@ onBeforeUnmount(() => {
           :href="qr.url"
           target="_blank"
           rel="noopener noreferrer"
-          class="inline-flex items-center gap-1.5 text-blue-300 underline hover:text-blue-200 lg:hidden"
+          class="inline-flex items-center gap-1.5 text-(--chat-tick) underline hover:text-blue-200 lg:hidden"
         >
           <Smartphone class="h-4 w-4 shrink-0" />
           Nick ở ngay điện thoại này? Mở app Facebook
@@ -179,7 +179,7 @@ onBeforeUnmount(() => {
       <p
         v-if="problem"
         role="alert"
-        class="w-full rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-rose-200"
+        class="w-full rounded-xl bg-[#a03434]/30 px-3 py-2.5 text-[#ffb4a8]"
       >
         {{ problem }}
       </p>
@@ -189,14 +189,14 @@ onBeforeUnmount(() => {
       <button
         type="button"
         :disabled="loading || Boolean(blocked)"
-        class="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-3 font-semibold text-white transition hover:bg-blue-500 disabled:cursor-default disabled:opacity-50 sm:w-auto"
+        class="pbtn is-main w-full sm:w-auto"
         @click="start"
       >
         <Loader2 v-if="loading" class="h-4 w-4 animate-spin" />
         <QrCode v-else class="h-4 w-4" />
         {{ loading ? 'Đang lấy mã...' : problem ? 'Lấy mã mới' : 'Hiện mã QR' }}
       </button>
-      <p v-if="blocked" class="text-xs text-amber-300">{{ blocked }}</p>
+      <p v-if="blocked" class="text-xs text-[#ffc857]">{{ blocked }}</p>
     </div>
   </div>
 </template>

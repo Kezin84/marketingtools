@@ -9,6 +9,7 @@ import TgSticker from '@/components/telegram/TgSticker.vue';
 import VideoBubble from '@/components/telegram/VideoBubble.vue';
 import VoiceBubble from '@/components/telegram/VoiceBubble.vue';
 import { mediaWidth, nameColor, type BubbleView } from '@/utils/chatLook';
+import { sentByTag } from '@/utils/sentBy';
 
 /** Một dòng trong khung chat, dùng chung cho mọi nền tảng trừ Telegram. Màu lấy từ data-chat. */
 const props = defineProps<{
@@ -52,11 +53,13 @@ const width = computed(() => {
 });
 /** Chừa chỗ cuối dòng chữ cho giờ gửi và dấu tích */
 const metaWidth = computed(
-  () => `${42 + (props.view.state ? 18 : 0) + (props.view.edited ? 40 : 0)}px`
+  () =>
+    `${42 + (props.view.state ? 18 : 0) + (props.view.edited ? 40 : 0) + (sentByTag(props.view.sentBy)?.width || 0)}px`
 );
 const meta = computed(() => ({
   at: props.view.at,
   edited: props.view.edited,
+  sentBy: props.view.sentBy,
   state: props.view.state,
 }));
 </script>

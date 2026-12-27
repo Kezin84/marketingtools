@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { readEncrypted, writeEncrypted } from '../autoReply/plainSend';
+import { sendingAs } from '../autoReply/sentBy';
 import { env } from '../config/env';
 import { dispatchPushNotification } from '../db/firebase';
 import { resolveUpload, type UploadedFile } from '../facebook/facebookService';
@@ -373,7 +374,9 @@ async function sendOne(p: ZaloPost, t: ZaloPostTarget): Promise<void> {
   try {
     if (isZaloLocked(t.account, t.chat, '')) throw new Error('Nhóm này đang ẩn bằng mã PIN');
     const html = applyVariables(expandSpin(p.html, { html: true }), { groupName: t.name });
-    await postZalo(t.account, t.chat, { ...htmlToZalo(html), files: p.files });
+    await sendingAs('post', () =>
+      postZalo(t.account, t.chat, { ...htmlToZalo(html), files: p.files })
+    );
     t.state = 'sent';
     p.errors[t.account] = 0;
   } catch (err) {

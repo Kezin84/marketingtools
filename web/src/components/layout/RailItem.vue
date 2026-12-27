@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useLayoutStore } from '@/stores/layout';
 import { plainName } from '@/utils/plainName';
 
@@ -19,11 +19,17 @@ const props = defineProps<{
 const layout = useLayoutStore();
 const compact = computed(() => layout.accountRailCompact);
 const badge = computed(() => ((props.count || 0) > 99 ? '99+' : props.count));
+/** Nick được chọn mà nằm khuất thì cột nick cuộn tới */
+const root = ref<HTMLElement | null>(null);
+watch([root, () => props.on], ([el, on]) => on && el?.scrollIntoView({ block: 'nearest' }), {
+  flush: 'post',
+});
 const press = (e: KeyboardEvent): void => (e.currentTarget as HTMLElement).click();
 </script>
 
 <template>
   <div
+    ref="root"
     role="button"
     tabindex="0"
     :aria-pressed="on"
@@ -60,6 +66,7 @@ const press = (e: KeyboardEvent): void => (e.currentTarget as HTMLElement).click
         >{{ sub }}</span
       >
     </span>
+    <slot v-if="!compact" name="end" />
     <span
       v-if="badge"
       class="count"

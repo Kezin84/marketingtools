@@ -1,10 +1,11 @@
 import { defineStore } from 'pinia';
-import { computed, ref, watch } from 'vue';
+import { computed, effectScope, ref, shallowRef, watch } from 'vue';
 import {
   addDoc,
   collection,
   deleteDoc,
   doc,
+  getDoc,
   getDocFromServer,
   limit,
   onSnapshot,
@@ -28,7 +29,12 @@ import type {
   NotificationSettingsDoc,
   QuickReplyDoc,
 } from '@/types';
-import { DEFAULT_ASK_REPLIES, DEFAULT_FOLLOW_HTML, DEFAULT_MENU_FOOTER, DEFAULT_MENU_INTRO } from '@/utils/autoReplyMenu';
+import {
+  DEFAULT_ASK_REPLIES,
+  DEFAULT_FOLLOW_HTML,
+  DEFAULT_MENU_FOOTER,
+  DEFAULT_MENU_INTRO,
+} from '@/utils/autoReplyMenu';
 import { dispatchWorkerCommand } from '@/utils/commands';
 import {
   createDefaultNotificationDisplaySettings,
@@ -56,6 +62,34 @@ const FCM_RECHECK_GAP_MS = 5 * 60 * 1000;
 const MAX_CACHED_MESSAGES = 60;
 /** Số tin mới nhất nghe trực tiếp từ cơ sở dữ liệu */
 const DB_PAGE = 25;
+/** Đường nghe cơ sở dữ liệu bị ngắt vì lỗi thì sau chừng này tự nghe lại */
+const LISTEN_AGAIN_MS = 30_000;
+const LISTEN_AGAIN_QUOTA_MS = 5 * 60_000;
+
+/** Firestore báo lỗi là ngừng nghe hẳn, không tự nối lại thì phải tải lại trang mới có tin */
+function keepListening(
+  listen: (onError: (err: unknown) => void) => Unsubscribe,
+  onError: (err: unknown) => void = () => undefined
+): Unsubscribe {
+  let timer = 0;
+  let stopped = false;
+  let stop: Unsubscribe = () => undefined;
+  const run = (): void => {
+    stop = listen((err) => {
+      console.warn('[Inbox] Mất đường nghe tin, sẽ nghe lại:', (err as Error).message);
+      onError(err);
+      if (stopped) return;
+      const full = (err as { code?: string }).code === 'resource-exhausted';
+      timer = window.setTimeout(run, full ? LISTEN_AGAIN_QUOTA_MS : LISTEN_AGAIN_MS);
+    });
+  };
+  run();
+  return () => {
+    stopped = true;
+    window.clearTimeout(timer);
+    stop();
+  };
+}
 
 export function createDefaultAutoReplyRule(): AutoReplyRuleConfig {
   return {
@@ -112,8 +146,6 @@ export const useInboxStore = defineStore('inbox', () => {
   const pinnedConversations = ref<ConversationDoc[]>([]);
   const unreadConversations = ref<ConversationDoc[]>([]);
   const conversationsByAccount = ref<Record<string, ConversationDoc[]>>({});
-  const activeConversationId = ref<string | null>(null);
-  const pendingJumpMsgId = ref<number | null>(null);
 
   /** Xem ẩn: mở hội thoại không gửi "đã xem" lên Telegram, áp dụng cho mọi hội thoại trên máy này */
   const stealthRead = ref(localStorage.getItem(STEALTH_READ_KEY) === '1');
@@ -121,33 +153,59 @@ export const useInboxStore = defineStore('inbox', () => {
     if (on) localStorage.setItem(STEALTH_READ_KEY, '1');
     else localStorage.removeItem(STEALTH_READ_KEY);
   });
-  /** Hội thoại đang được mở bằng "Xem trước" */
-  const peekConvId = ref<string | null>(null);
   /** Số tin chưa đọc của các hội thoại đã mở mà chưa báo đã xem */
   const keptUnread = ref<Record<string, number>>({});
-  const messages = ref<MessageDoc[]>([]);
   const messageCache = createChatCache<MessageDoc[]>();
   const quickReplies = ref<QuickReplyDoc[]>([]);
 
   // Unified global conversation list: ALWAYS includes ALL pinned conversations + top 150 recent
-  /** Khung chat đang mở trên màn hình, ChatWindow tự bật tắt */
-  const chatShown = ref(false);
   const reads = createReadQueue();
+  /** Trang Inbox đứng đầu, sau đó là các ô của trang chia màn hình */
+  const sessions = shallowRef<Session[]>([]);
+  const openIn = (convId: string): Session[] =>
+    sessions.value.filter((x) => x.open.activeConversationId.value === convId);
   /** Đang nhìn thấy cuộc trò chuyện này, trừ khi mở bằng "Xem ẩn" */
   const isWatching = (convId: string): boolean =>
-    chatShown.value &&
     pageVisible.value &&
-    activeConversationId.value === convId &&
-    !isOpenedHidden(convId) &&
-    !keptUnread.value[convId];
+    !keptUnread.value[convId] &&
+    openIn(convId).some((x) => x.isReading() && !x.open.isOpenedHidden(convId));
   function sendRead(c: ConversationDoc): void {
     reads.add(c.id, `${c.lastMessageId || c.lastMessageAt}:${c.unreadCount}`, () =>
       dispatchWorkerCommand('mark_read', { chatId: c.chatId }, c.accountId)
     );
   }
+  /**
+   * Dòng vừa đổi lúc bấm gửi. before là bản trước đó trong cơ sở dữ liệu: khách khác nhắn tới thì
+   * cả danh sách được gửi lại, dòng này mà vẫn là bản cũ thì giữ tin vừa gửi.
+   */
+  interface SentRow {
+    before: ConversationDoc;
+    shown: Partial<ConversationDoc>;
+    tempIds: string[];
+    /** Mã tin thật khi đã gửi xong */
+    sentId?: number;
+  }
+  const sentRows = new Map<string, SentRow>();
+  function withSent(c: ConversationDoc): ConversationDoc {
+    const sent = sentRows.get(c.id);
+    if (!sent) return c;
+    const { before, shown, sentId } = sent;
+    const same =
+      c.lastMessageAt === before.lastMessageAt && c.lastMessageId === before.lastMessageId;
+    if (!same) {
+      // Tin gửi trước đó vừa được ghi, tin sau thì chưa
+      const earlier = c.lastMessageOut && (!sentId || (c.lastMessageId || 0) < sentId);
+      if (!earlier) {
+        sentRows.delete(c.id);
+        return c;
+      }
+      sent.before = c;
+    }
+    return { ...c, ...shown };
+  }
   /** Tin tới đúng cuộc trò chuyện đang xem thì là đã xem, số chưa đọc không được nhảy lên */
   const withWatched = (list: ConversationDoc[]): ConversationDoc[] =>
-    list.map((c) => {
+    list.map(withSent).map((c) => {
       if (!(c.unreadCount > 0) || !isWatching(c.id)) return c;
       sendRead(c);
       return { ...c, unreadCount: 0 };
@@ -166,6 +224,15 @@ export const useInboxStore = defineStore('inbox', () => {
     }
     return Array.from(byId.values());
   });
+  function findConversation(convId: string): ConversationDoc | null {
+    const inGlobal = conversations.value.find((c) => c.id === convId);
+    if (inGlobal) return inGlobal;
+    for (const list of Object.values(conversationsByAccount.value)) {
+      const found = list.find((c) => c.id === convId);
+      if (found) return found;
+    }
+    return null;
+  }
   const autoReplySettings = ref<AutoReplySettingsDoc>({
     defaultRule: { ...createDefaultAutoReplyRule(), useDefault: false },
     byAccount: {},
@@ -205,12 +272,13 @@ export const useInboxStore = defineStore('inbox', () => {
   let unsubConvs: Unsubscribe | null = null;
   let unsubPinned: Unsubscribe | null = null;
   let unsubUnread: Unsubscribe | null = null;
-  let unsubMsgs: Unsubscribe | null = null;
   let unsubQuickReplies: Unsubscribe | null = null;
   let unsubSettings: Unsubscribe | null = null;
   let unsubAutoReply: Unsubscribe | null = null;
   const accountConvUnsubs = new Map<string, Unsubscribe>();
   let initialConvsLoaded = false;
+  /** Đã có danh sách gần đây */
+  const listsReady = ref(false);
   let fcmSyncInFlight = false;
   let lastSyncedVapidKey = '';
   let lastFcmCheckAt = 0;
@@ -224,13 +292,17 @@ export const useInboxStore = defineStore('inbox', () => {
     return true;
   }
 
-  function isConversationMuted(c: Pick<ConversationDoc, 'muted' | 'muteUntil' | 'archived'>): boolean {
+  function isConversationMuted(
+    c: Pick<ConversationDoc, 'muted' | 'muteUntil' | 'archived'>
+  ): boolean {
     if (c.archived && notifSettings.value.muteArchive) return true;
     return isChatMutedOnly(c);
   }
 
   /** Only unmuted conversations outside Archive (Main) count toward unread numbers & red badges */
-  function shouldCountUnread(c: Pick<ConversationDoc, 'muted' | 'muteUntil' | 'archived'>): boolean {
+  function shouldCountUnread(
+    c: Pick<ConversationDoc, 'muted' | 'muteUntil' | 'archived'>
+  ): boolean {
     if (c.archived) return false;
     if (isChatMutedOnly(c)) return false;
     return true;
@@ -268,88 +340,516 @@ export const useInboxStore = defineStore('inbox', () => {
     return map;
   });
 
-  const activeConversation = computed(() => {
-    if (!activeConversationId.value) return null;
-    const inGlobal = conversations.value.find((c) => c.id === activeConversationId.value);
-    if (inGlobal) return inGlobal;
-    for (const list of Object.values(conversationsByAccount.value)) {
-      const found = list.find((c) => c.id === activeConversationId.value);
-      if (found) return found;
-    }
-    return null;
-  });
+  // ---- Hội thoại đang mở. Trang Inbox có một, trang chia màn hình mỗi ô có một ----
 
-  // Mở cuộc trò chuyện, quay lại tab, tắt "Xem ẩn"... mà còn số chưa đọc thì xóa
-  watch(
-    () => {
-      const c = activeConversation.value;
-      return c && c.unreadCount > 0 && isWatching(c.id) ? c : null;
-    },
-    (c) => {
-      if (!c) return;
-      sendRead(c);
-      patchLocalConversation(c.id, { unreadCount: 0 });
+  /** Có onGone = một ô của trang chia màn hình */
+  function createSession(onGone?: () => void) {
+    const activeConversationId = ref<string | null>(null);
+    const pendingJumpMsgId = ref<number | null>(null);
+    /** Hội thoại đang được mở bằng "Xem trước" */
+    const peekConvId = ref<string | null>(null);
+    const messages = ref<MessageDoc[]>([]);
+    /** Khung chat đang mở trên màn hình, ChatWindow tự bật tắt */
+    const chatShown = ref(false);
+    /** Ô của trang chia màn hình phải được chọn thì tin mới tính là đã xem */
+    const reading = ref(!onGone);
+    const isReading = (): boolean => chatShown.value && reading.value;
+    /** Ô mở khách cũ không còn trong các danh sách đang tải */
+    const saved = ref<ConversationDoc | null>(null);
+    let unsubMsgs: Unsubscribe | null = null;
+
+    const activeConversation = computed(() => {
+      if (!activeConversationId.value) return null;
+      const listed = findConversation(activeConversationId.value);
+      return listed || (saved.value?.id === activeConversationId.value ? saved.value : null);
+    });
+
+    // Mở cuộc trò chuyện, quay lại tab, tắt "Xem ẩn"... mà còn số chưa đọc thì xóa
+    watch(
+      () => {
+        const c = activeConversation.value;
+        return c && c.unreadCount > 0 && isReading() && isWatching(c.id) ? c : null;
+      },
+      (c) => {
+        if (!c) return;
+        sendRead(c);
+        patchLocalConversation(c.id, { unreadCount: 0 });
+      }
+    );
+
+    /** Giữ tin của hội thoại sắp rời đi, để mở lại là hiện ngay */
+    function rememberMessages(): void {
+      const id = activeConversationId.value;
+      const list = messages.value.filter((m) => !m.pending && !m.failed);
+      if (id && list.length > 0) {
+        messageCache.put(
+          id,
+          list
+            .slice(-MAX_CACHED_MESSAGES)
+            .map(({ viewKey: _viewKey, optimisticSrc: _src, ...m }) => m)
+        );
+      }
     }
-  );
+
+    /**
+     * Tin nhóm không được lưu đủ trong cơ sở dữ liệu nên không ghép tiếp được:
+     * chỉ dùng bản nhớ khi nhóm chưa có tin nào mới hơn.
+     */
+    function cachedMessages(convId: string): MessageDoc[] {
+      const list = messageCache.get(convId) || [];
+      const c = activeConversation.value;
+      if (c?.chatType === 'private' || list.at(-1)?.telegramMsgId === c?.lastMessageId) return list;
+      return [];
+    }
+
+    /** Bỏ tin đã xóa trong lúc không mở hội thoại, và cả bản nhớ nếu không nối liền với tin mới */
+    function dropGoneMessages(convId: string, fromDb: MessageDoc[]): void {
+      if (activeConversationId.value !== convId) return;
+      if (activeConversation.value?.chatType !== 'private') return;
+      const oldest = fromDb[0].createdAt || 0;
+      const ids = new Set(fromDb.map((m) => m.id));
+      const joined = messages.value.some((m) => ids.has(m.id));
+      messages.value = messages.value.filter(
+        (m) => m.pending || m.failed || ids.has(m.id) || (joined && (m.createdAt || 0) < oldest)
+      );
+    }
+
+    /**
+     * Tin cũ hơn mốc này trong cơ sở dữ liệu không chắc nối liền với phần đang hiện, giữa có thể thiếu tin.
+     * Không lấy vào, kéo lên thì tải từ Telegram. 0 = không có mốc.
+     */
+    let historyFloor = 0;
+    /** Tăng mỗi khi bỏ phần cũ, để khung chat biết còn tin cũ để kéo lên */
+    const historyCuts = ref(0);
+
+    /** Ghép trang tin mới nhất, phần đang có mà không nối liền với trang này thì bỏ. before: các tin đã có từ trước. */
+    function mergeLatestPage(
+      convId: string,
+      page: MessageDoc[],
+      before: Set<number>,
+      hasMore: boolean
+    ): void {
+      if (activeConversationId.value !== convId || page.length === 0) return;
+      const first = Math.min(...page.map((m) => m.telegramMsgId));
+      const isolated = hasMore && !before.has(first);
+      const isOlder = (m: MessageDoc) =>
+        !m.pending && !m.failed && m.telegramMsgId > 0 && m.telegramMsgId < first;
+      if (isolated) historyFloor = first;
+      if (isolated && messages.value.some(isOlder)) {
+        messages.value = messages.value.filter((m) => !isOlder(m));
+        historyCuts.value++;
+      }
+      mergeLocalMessages(convId, page);
+    }
+
+    /** Ghép trang tin cũ kéo thêm từ Telegram */
+    function mergeOlderPage(convId: string, page: MessageDoc[]): void {
+      if (activeConversationId.value !== convId || page.length === 0) return;
+      const first = Math.min(...page.map((m) => m.telegramMsgId));
+      if (historyFloor > first) historyFloor = first;
+      mergeLocalMessages(convId, page);
+    }
+
+    function selectConversation(convId: string | null): void {
+      if (convId) {
+        useMessagePopupStore().dismiss(convId);
+      }
+      if (activeConversationId.value === convId) return;
+      if (convId) reads.forget(convId);
+      rememberMessages();
+      if (peekConvId.value !== convId) peekConvId.value = null;
+      activeConversationId.value = convId;
+      historyFloor = 0;
+      unsubMsgs?.();
+      unsubMsgs = null;
+      messages.value = convId ? cachedMessages(convId) : [];
+      let fromCache = messages.value.length > 0;
+      if (messages.value.length >= DB_PAGE) {
+        historyFloor = Math.min(...messages.value.map((m) => m.telegramMsgId));
+      }
+
+      if (!convId) return;
+
+      const page = query(
+        collection(db, 'conversations', convId, 'messages'),
+        orderBy('createdAt', 'desc'),
+        limit(DB_PAGE)
+      );
+      unsubMsgs = keepListening((onError) =>
+        onSnapshot(
+          page,
+          (snap) => {
+            const before = new Set(messages.value.map((m) => m.telegramMsgId));
+            const fromDb = snap.docs
+              .map((d) => ({
+                id: d.id,
+                ...(d.data() as Omit<MessageDoc, 'id'>),
+              }))
+              .filter((m) => m.telegramMsgId >= historyFloor)
+              .reverse();
+            if (fromCache && fromDb.length > 0) {
+              fromCache = false;
+              dropGoneMessages(convId, fromDb);
+            }
+            // Trang đủ tin mà không nối với phần đang hiện nghĩa là vừa bù nhiều tin, giữa còn thiếu
+            mergeLatestPage(convId, fromDb, before, fromDb.length === DB_PAGE);
+          },
+          onError
+        )
+      );
+    }
+
+    function peekConversation(convId: string): void {
+      peekConvId.value = convId;
+      selectConversation(convId);
+    }
+
+    function isOpenedHidden(convId: string): boolean {
+      return stealthRead.value || peekConvId.value === convId;
+    }
+
+    function openConversationAtMessage(
+      convId: string,
+      msgId: number,
+      fallbackConv?: ConversationDoc
+    ): void {
+      if (fallbackConv && !findConversation(convId)) upsertLocalConversation(fallbackConv);
+      pendingJumpMsgId.value = msgId > 0 ? msgId : null;
+      selectConversation(convId);
+    }
+
+    function mergeLocalMessages(convId: string, incoming: MessageDoc[]): void {
+      if (activeConversationId.value !== convId || incoming.length === 0) return;
+      const byId = new Map<string, MessageDoc>();
+      for (const m of messages.value) {
+        byId.set(m.id, m);
+      }
+      for (const m of incoming) {
+        if (m && m.id) {
+          const key = String(m.id);
+          const existing = byId.get(key);
+          byId.set(key, {
+            ...m,
+            ...(existing?.optimisticSrc && !m.editedAt
+              ? { optimisticSrc: existing.optimisticSrc }
+              : {}),
+            ...(existing?.viewKey ? { viewKey: existing.viewKey } : {}),
+            ...(existing?.media && !m.media && m.hasMedia ? { media: existing.media } : {}),
+          });
+        }
+      }
+      messages.value = Array.from(byId.values()).sort(
+        (a, b) => (a.createdAt || 0) - (b.createdAt || 0)
+      );
+    }
+
+    function appendMessages(list: MessageDoc[]): void {
+      messages.value = [...messages.value, ...list];
+    }
+
+    function replaceOptimisticMessages(
+      convId: string,
+      tempIds: string[],
+      realMsgs: MessageDoc[]
+    ): void {
+      if (activeConversationId.value !== convId) return;
+      const tempSet = new Set(tempIds);
+      const oldOptimistics = messages.value.filter((m) => tempSet.has(m.id));
+      const remaining = messages.value.filter((m) => !tempSet.has(m.id));
+
+      const byId = new Map<string, MessageDoc>();
+      for (const m of remaining) {
+        byId.set(m.id, m);
+      }
+      realMsgs.forEach((m, idx) => {
+        if (!m || !m.id) return;
+        const prevOpt = oldOptimistics[idx];
+        byId.set(String(m.id), {
+          ...m,
+          pending: false,
+          failed: false,
+          ...(prevOpt?.optimisticSrc ? { optimisticSrc: prevOpt.optimisticSrc } : {}),
+          ...(prevOpt ? { viewKey: prevOpt.id } : {}),
+        });
+      });
+
+      messages.value = Array.from(byId.values()).sort(
+        (a, b) => (a.createdAt || 0) - (b.createdAt || 0)
+      );
+    }
+
+    function markOptimisticFailed(convId: string, tempIds: string[], errorText: string): void {
+      if (activeConversationId.value !== convId) return;
+      const tempSet = new Set(tempIds);
+      messages.value = messages.value.map((m) =>
+        tempSet.has(m.id) ? { ...m, pending: false, failed: true, errorText } : m
+      );
+    }
+
+    function removeMessagesByDocIds(convId: string, docIds: string[]): void {
+      if (activeConversationId.value !== convId) return;
+      const idSet = new Set(docIds);
+      messages.value = messages.value.filter((m) => !idSet.has(m.id));
+    }
+
+    function patchLocalMessage(
+      convId: string,
+      telegramMsgId: number,
+      patch: Partial<MessageDoc>
+    ): void {
+      if (activeConversationId.value !== convId) return;
+      messages.value = messages.value.map((m) =>
+        m.telegramMsgId === telegramMsgId ? { ...m, ...patch } : m
+      );
+    }
+
+    function removeLocalMessage(convId: string, telegramMsgId: number): void {
+      if (activeConversationId.value !== convId) return;
+      messages.value = messages.value.filter((m) => m.telegramMsgId !== telegramMsgId);
+    }
+
+    /** Lấy một lần thông tin khách cũ mà các danh sách đang tải không có */
+    async function loadSaved(convId: string): Promise<void> {
+      try {
+        const snap = await getDoc(doc(db, 'conversations', convId));
+        if (activeConversationId.value !== convId || findConversation(convId)) return;
+        if (snap.exists()) {
+          saved.value = { id: snap.id, ...(snap.data() as Omit<ConversationDoc, 'id'>) };
+        } else onGone?.();
+      } catch (err) {
+        console.warn('[Inbox] Không đọc được cuộc trò chuyện:', (err as Error).message);
+      }
+    }
+    if (onGone) {
+      watch(
+        () => {
+          const id = activeConversationId.value;
+          return { id, listed: id ? findConversation(id) : null, ready: listsReady.value };
+        },
+        ({ id, listed, ready }) => {
+          if (listed) saved.value = listed;
+          else if (id && ready && saved.value?.id !== id) void loadSaved(id);
+        },
+        { immediate: true }
+      );
+    }
+
+    function halt(): void {
+      unsubMsgs?.();
+      unsubMsgs = null;
+    }
+    function empty(): void {
+      messages.value = [];
+    }
+    function patchSaved(patch: Partial<ConversationDoc>): void {
+      if (saved.value) saved.value = { ...saved.value, ...patch };
+    }
+
+    return {
+      reading,
+      isReading,
+      gone: onGone || (() => selectConversation(null)),
+      appendMessages,
+      halt,
+      empty,
+      patchSaved,
+      edit: {
+        mergeLocalMessages,
+        replaceOptimisticMessages,
+        markOptimisticFailed,
+        removeMessagesByDocIds,
+        patchLocalMessage,
+        removeLocalMessage,
+      },
+      open: {
+        activeConversationId,
+        activeConversation,
+        pendingJumpMsgId,
+        chatShown,
+        messages,
+        selectConversation,
+        peekConversation,
+        isOpenedHidden,
+        openConversationAtMessage,
+        mergeLatestPage,
+        historyCuts,
+        mergeOlderPage,
+      },
+    };
+  }
+  type Session = ReturnType<typeof createSession>;
+
+  const main = createSession();
+  const { activeConversationId, selectConversation } = main.open;
+  sessions.value = [main];
+
+  /** Mở thêm một hội thoại cho một ô, không đụng tới trang Inbox */
+  function openPane(convId: string, onGone: () => void) {
+    const scope = effectScope(true);
+    const session = scope.run(() => createSession(onGone)) as Session;
+    sessions.value = [...sessions.value, session];
+    session.open.selectConversation(convId);
+    return {
+      open: session.open,
+      setReading(on: boolean): void {
+        session.reading.value = on;
+      },
+      close(): void {
+        session.open.selectConversation(null);
+        sessions.value = sessions.value.filter((x) => x !== session);
+        scope.stop();
+      },
+    };
+  }
+
+  /** Sửa tin ở mọi khung đang mở hội thoại đó. Gửi xong thì khung có khi đã chuyển sang người khác. */
+  type Edits = Session['edit'];
+  const everywhere =
+    <K extends keyof Edits>(name: K) =>
+    (...args: Parameters<Edits[K]>): void => {
+      for (const x of openIn(args[0]))
+        (x.edit[name] as (...a: Parameters<Edits[K]>) => void)(...args);
+    };
+  const mergeLocalMessages = everywhere('mergeLocalMessages');
+  const replaceInPanes = everywhere('replaceOptimisticMessages');
+  function replaceOptimisticMessages(
+    ...args: Parameters<Edits['replaceOptimisticMessages']>
+  ): void {
+    replaceInPanes(...args);
+    const [convId, tempIds, real] = args;
+    const sent = sentRows.get(convId);
+    if (!sent?.tempIds.some((id) => tempIds.includes(id))) return;
+    sent.sentId = Math.max(0, ...real.map((m) => m.telegramMsgId || 0)) || undefined;
+  }
+  const failInPanes = everywhere('markOptimisticFailed');
+  function markOptimisticFailed(...args: Parameters<Edits['markOptimisticFailed']>): void {
+    failInPanes(...args);
+    const [convId, tempIds] = args;
+    const sent = sentRows.get(convId);
+    if (!sent?.tempIds.some((id) => tempIds.includes(id))) return;
+    // Chưa gửi được thì danh sách trở lại tin trước đó
+    sentRows.delete(convId);
+    const { lastMessageText, lastMessageSender, lastMessageOut, lastMessageAt } = sent.before;
+    patchLocalConversation(convId, {
+      lastMessageText,
+      lastMessageSender,
+      lastMessageOut,
+      lastMessageAt,
+      lastMessageId: sent.before.lastMessageId ?? null,
+      lastMessageRead: sent.before.lastMessageRead,
+    });
+  }
+  const removeInPanes = everywhere('removeMessagesByDocIds');
+  function removeMessagesByDocIds(convId: string, docIds: string[]): void {
+    removeInPanes(convId, docIds);
+    if (sentRows.get(convId)?.tempIds.some((id) => docIds.includes(id))) sentRows.delete(convId);
+  }
+  const patchLocalMessage = everywhere('patchLocalMessage');
+  const removeLocalMessage = everywhere('removeLocalMessage');
+
+  function appendOptimisticMessages(
+    convId: string,
+    optimisticMsgs: MessageDoc[],
+    previewSnippet?: string
+  ): void {
+    if (optimisticMsgs.length === 0) return;
+    for (const x of openIn(convId)) x.appendMessages(optimisticMsgs);
+
+    // Optimistically update ConversationList preview snippet at 0ms too
+    const conv = findConversation(convId) || openIn(convId)[0]?.open.activeConversation.value;
+    if (conv && previewSnippet !== undefined) {
+      const now = optimisticMsgs[optimisticMsgs.length - 1]?.createdAt || Date.now();
+      const shown: Partial<ConversationDoc> = {
+        lastMessageText: previewSnippet,
+        lastMessageSender: optimisticMsgs[0]?.senderName || conv.accountNick,
+        lastMessageOut: true,
+        lastMessageAt: now,
+        // Chưa có mã tin mới, để mã cũ thì tin này bị coi là đã xem
+        lastMessageId: null,
+        lastMessageRead: false,
+        unreadCount: 0,
+        updatedAt: now,
+      };
+      sentRows.set(convId, {
+        before: sentRows.get(convId)?.before || conv,
+        shown,
+        tempIds: optimisticMsgs.map((m) => m.id),
+      });
+      upsertLocalConversation({ ...conv, ...shown });
+    }
+  }
 
   function start(): void {
     const accountsStore = useAccountsStore();
 
     if (!unsubConvs) {
-      unsubConvs = onSnapshot(
-        query(collection(db, 'conversations'), orderBy('lastMessageAt', 'desc'), limit(150)),
-        (snap) => {
-          const next = snap.docs.map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<ConversationDoc, 'id'>),
-          }));
+      unsubConvs = keepListening(
+        (onError) =>
+          onSnapshot(
+            query(collection(db, 'conversations'), orderBy('lastMessageAt', 'desc'), limit(150)),
+            (snap) => {
+              const next = snap.docs.map((d) => ({
+                id: d.id,
+                ...(d.data() as Omit<ConversationDoc, 'id'>),
+              }));
 
-          // Trigger foreground chime + desktop notification on truly new incoming messages
-          if (initialConvsLoaded) {
-            for (const c of next) {
-              const prevTs = lastSeenTimestamps.get(c.id) || 0;
-              if (c.lastMessageAt > prevTs && !c.lastMessageOut && (c.unreadCount || 0) > 0) {
-                triggerLocalAlert(c);
+              // Trigger foreground chime + desktop notification on truly new incoming messages
+              if (initialConvsLoaded) {
+                for (const c of next) {
+                  const prevTs = lastSeenTimestamps.get(c.id) || 0;
+                  if (c.lastMessageAt > prevTs && !c.lastMessageOut && (c.unreadCount || 0) > 0) {
+                    triggerLocalAlert(c);
+                  }
+                }
               }
-            }
-          }
 
-          for (const c of next) {
-            lastSeenTimestamps.set(c.id, c.lastMessageAt || 0);
-          }
-          initialConvsLoaded = true;
-          recentConversations.value = withWatched(next);
-        },
+              for (const c of next) {
+                lastSeenTimestamps.set(c.id, c.lastMessageAt || 0);
+              }
+              initialConvsLoaded = true;
+              recentConversations.value = withWatched(next);
+              listsReady.value = true;
+            },
+            onError
+          ),
         (err) => accountsStore.handleFirestoreError(err)
       );
     }
 
     if (!unsubPinned) {
-      unsubPinned = onSnapshot(
-        query(collection(db, 'conversations'), where('pinned', '==', true), limit(200)),
-        (snap) => {
-          pinnedConversations.value = withWatched(
-            snap.docs.map((d) => ({
-              id: d.id,
-              ...(d.data() as Omit<ConversationDoc, 'id'>),
-            }))
-          );
-        },
+      unsubPinned = keepListening(
+        (onError) =>
+          onSnapshot(
+            query(collection(db, 'conversations'), where('pinned', '==', true), limit(200)),
+            (snap) => {
+              pinnedConversations.value = withWatched(
+                snap.docs.map((d) => ({
+                  id: d.id,
+                  ...(d.data() as Omit<ConversationDoc, 'id'>),
+                }))
+              );
+            },
+            onError
+          ),
         (err) => accountsStore.handleFirestoreError(err)
       );
     }
 
     if (!unsubUnread) {
-      unsubUnread = onSnapshot(
-        query(collection(db, 'conversations'), where('unreadCount', '>', 0), limit(200)),
-        (snap) => {
-          unreadConversations.value = withWatched(
-            snap.docs.map((d) => ({
-              id: d.id,
-              ...(d.data() as Omit<ConversationDoc, 'id'>),
-            }))
-          );
-        },
+      unsubUnread = keepListening(
+        (onError) =>
+          onSnapshot(
+            query(collection(db, 'conversations'), where('unreadCount', '>', 0), limit(200)),
+            (snap) => {
+              unreadConversations.value = withWatched(
+                snap.docs.map((d) => ({
+                  id: d.id,
+                  ...(d.data() as Omit<ConversationDoc, 'id'>),
+                }))
+              );
+            },
+            onError
+          ),
         (err) => accountsStore.handleFirestoreError(err)
       );
     }
@@ -418,20 +918,23 @@ export const useInboxStore = defineStore('inbox', () => {
 
   function watchAccountConversations(accountId: string): void {
     if (!accountId || accountId === 'all' || accountConvUnsubs.has(accountId)) return;
-    const unsub = onSnapshot(
-      query(collection(db, 'conversations'), where('accountId', '==', accountId)),
-      (snap) => {
-        const list = snap.docs
-          .map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<ConversationDoc, 'id'>),
-          }))
-          .sort((a, b) => (b.lastMessageAt || 0) - (a.lastMessageAt || 0));
-        conversationsByAccount.value = {
-          ...conversationsByAccount.value,
-          [accountId]: withWatched(list),
-        };
-      }
+    const unsub = keepListening((onError) =>
+      onSnapshot(
+        query(collection(db, 'conversations'), where('accountId', '==', accountId)),
+        (snap) => {
+          const list = snap.docs
+            .map((d) => ({
+              id: d.id,
+              ...(d.data() as Omit<ConversationDoc, 'id'>),
+            }))
+            .sort((a, b) => (b.lastMessageAt || 0) - (a.lastMessageAt || 0));
+          conversationsByAccount.value = {
+            ...conversationsByAccount.value,
+            [accountId]: withWatched(list),
+          };
+        },
+        onError
+      )
     );
     accountConvUnsubs.set(accountId, unsub);
   }
@@ -445,8 +948,7 @@ export const useInboxStore = defineStore('inbox', () => {
     unsubPinned = null;
     unsubUnread?.();
     unsubUnread = null;
-    unsubMsgs?.();
-    unsubMsgs = null;
+    for (const x of sessions.value) x.halt();
     messageCache.clear();
     reads.clear();
     unsubQuickReplies?.();
@@ -455,138 +957,14 @@ export const useInboxStore = defineStore('inbox', () => {
     unsubSettings = null;
     unsubAutoReply?.();
     unsubAutoReply = null;
+    sentRows.clear();
     for (const u of accountConvUnsubs.values()) u();
     accountConvUnsubs.clear();
     initialConvsLoaded = false;
+    listsReady.value = false;
     fcmTokenRegistered.value = false;
     lastSyncedVapidKey = '';
     useMessagePopupStore().dismissAll();
-  }
-
-  /** Giữ tin của hội thoại sắp rời đi, để mở lại là hiện ngay */
-  function rememberMessages(): void {
-    const id = activeConversationId.value;
-    const list = messages.value.filter((m) => !m.pending && !m.failed);
-    if (id && list.length > 0) {
-      messageCache.put(
-        id,
-        list.slice(-MAX_CACHED_MESSAGES).map(({ viewKey: _viewKey, optimisticSrc: _src, ...m }) => m)
-      );
-    }
-  }
-
-  /**
-   * Tin nhóm không được lưu đủ trong cơ sở dữ liệu nên không ghép tiếp được:
-   * chỉ dùng bản nhớ khi nhóm chưa có tin nào mới hơn.
-   */
-  function cachedMessages(convId: string): MessageDoc[] {
-    const list = messageCache.get(convId) || [];
-    const c = activeConversation.value;
-    if (c?.chatType === 'private' || list.at(-1)?.telegramMsgId === c?.lastMessageId) return list;
-    return [];
-  }
-
-  /** Bỏ tin đã xóa trong lúc không mở hội thoại, và cả bản nhớ nếu không nối liền với tin mới */
-  function dropGoneMessages(convId: string, fromDb: MessageDoc[]): void {
-    if (activeConversationId.value !== convId) return;
-    if (activeConversation.value?.chatType !== 'private') return;
-    const oldest = fromDb[0].createdAt || 0;
-    const ids = new Set(fromDb.map((m) => m.id));
-    const joined = messages.value.some((m) => ids.has(m.id));
-    messages.value = messages.value.filter(
-      (m) =>
-        m.pending || m.failed || ids.has(m.id) || (joined && (m.createdAt || 0) < oldest)
-    );
-  }
-
-  /**
-   * Tin cũ hơn mốc này trong cơ sở dữ liệu không chắc nối liền với phần đang hiện, giữa có thể thiếu tin.
-   * Không lấy vào, kéo lên thì tải từ Telegram. 0 = không có mốc.
-   */
-  let historyFloor = 0;
-  /** Tăng mỗi khi bỏ phần cũ, để khung chat biết còn tin cũ để kéo lên */
-  const historyCuts = ref(0);
-
-  /** Ghép trang tin mới nhất, phần đang có mà không nối liền với trang này thì bỏ. before: các tin đã có từ trước. */
-  function mergeLatestPage(
-    convId: string,
-    page: MessageDoc[],
-    before: Set<number>,
-    hasMore: boolean
-  ): void {
-    if (activeConversationId.value !== convId || page.length === 0) return;
-    const first = Math.min(...page.map((m) => m.telegramMsgId));
-    const isolated = hasMore && !before.has(first);
-    const isOlder = (m: MessageDoc) =>
-      !m.pending && !m.failed && m.telegramMsgId > 0 && m.telegramMsgId < first;
-    if (isolated) historyFloor = first;
-    if (isolated && messages.value.some(isOlder)) {
-      messages.value = messages.value.filter((m) => !isOlder(m));
-      historyCuts.value++;
-    }
-    mergeLocalMessages(convId, page);
-  }
-
-  /** Ghép trang tin cũ kéo thêm từ Telegram */
-  function mergeOlderPage(convId: string, page: MessageDoc[]): void {
-    if (activeConversationId.value !== convId || page.length === 0) return;
-    const first = Math.min(...page.map((m) => m.telegramMsgId));
-    if (historyFloor > first) historyFloor = first;
-    mergeLocalMessages(convId, page);
-  }
-
-  function selectConversation(convId: string | null): void {
-    if (convId) {
-      useMessagePopupStore().dismiss(convId);
-    }
-    if (activeConversationId.value === convId) return;
-    if (convId) reads.forget(convId);
-    rememberMessages();
-    if (peekConvId.value !== convId) peekConvId.value = null;
-    activeConversationId.value = convId;
-    historyFloor = 0;
-    unsubMsgs?.();
-    unsubMsgs = null;
-    messages.value = convId ? cachedMessages(convId) : [];
-    let fromCache = messages.value.length > 0;
-    if (messages.value.length >= DB_PAGE) {
-      historyFloor = Math.min(...messages.value.map((m) => m.telegramMsgId));
-    }
-
-    if (!convId) return;
-
-    unsubMsgs = onSnapshot(
-      query(
-        collection(db, 'conversations', convId, 'messages'),
-        orderBy('createdAt', 'desc'),
-        limit(DB_PAGE)
-      ),
-      (snap) => {
-        const before = new Set(messages.value.map((m) => m.telegramMsgId));
-        const fromDb = snap.docs
-          .map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<MessageDoc, 'id'>),
-          }))
-          .filter((m) => m.telegramMsgId >= historyFloor)
-          .reverse();
-        if (fromCache && fromDb.length > 0) {
-          fromCache = false;
-          dropGoneMessages(convId, fromDb);
-        }
-        // Trang đủ tin mà không nối với phần đang hiện nghĩa là vừa bù nhiều tin, giữa còn thiếu
-        mergeLatestPage(convId, fromDb, before, fromDb.length === DB_PAGE);
-      }
-    );
-  }
-
-  function peekConversation(convId: string): void {
-    peekConvId.value = convId;
-    selectConversation(convId);
-  }
-
-  function isOpenedHidden(convId: string): boolean {
-    return stealthRead.value || peekConvId.value === convId;
   }
 
   /** Bỏ trống convId là bỏ hết */
@@ -596,152 +974,12 @@ export const useInboxStore = defineStore('inbox', () => {
   }
 
   /** Worker đưa số chưa đọc về 0 mỗi khi tải tin, nên phải đặt lại nếu khách chưa được báo đã xem */
-  function restoreKeptUnread(convId: string): void {
-    const unreadCount = keptUnread.value[convId];
+  function restoreKeptUnread(convId: string, unreadCount = keptUnread.value[convId]): void {
     if (!unreadCount) return;
     patchLocalConversation(convId, { unreadCount });
     updateDoc(doc(db, 'conversations', convId), { unreadCount, updatedAt: Date.now() }).catch(
       (err) => console.warn('[Inbox] Không giữ được số chưa đọc:', (err as Error).message)
     );
-  }
-
-  function openConversationAtMessage(
-    convId: string,
-    msgId: number,
-    fallbackConv?: ConversationDoc
-  ): void {
-    const existsInGlobal = conversations.value.some((c) => c.id === convId);
-    let existsInAcc = false;
-    if (!existsInGlobal) {
-      for (const list of Object.values(conversationsByAccount.value)) {
-        if (list.some((c) => c.id === convId)) {
-          existsInAcc = true;
-          break;
-        }
-      }
-    }
-    if (!existsInGlobal && !existsInAcc && fallbackConv) {
-      upsertLocalConversation(fallbackConv);
-    }
-    pendingJumpMsgId.value = msgId > 0 ? msgId : null;
-    selectConversation(convId);
-  }
-
-  function mergeLocalMessages(convId: string, incoming: MessageDoc[]): void {
-    if (activeConversationId.value !== convId || incoming.length === 0) return;
-    const byId = new Map<string, MessageDoc>();
-    for (const m of messages.value) {
-      byId.set(m.id, m);
-    }
-    for (const m of incoming) {
-      if (m && m.id) {
-        const key = String(m.id);
-        const existing = byId.get(key);
-        byId.set(key, {
-          ...m,
-          ...(existing?.optimisticSrc && !m.editedAt
-            ? { optimisticSrc: existing.optimisticSrc }
-            : {}),
-          ...(existing?.viewKey ? { viewKey: existing.viewKey } : {}),
-          ...(existing?.media && !m.media && m.hasMedia ? { media: existing.media } : {}),
-        });
-      }
-    }
-    messages.value = Array.from(byId.values()).sort(
-      (a, b) => (a.createdAt || 0) - (b.createdAt || 0)
-    );
-  }
-
-  function appendOptimisticMessages(
-    convId: string,
-    optimisticMsgs: MessageDoc[],
-    previewSnippet?: string
-  ): void {
-    if (optimisticMsgs.length === 0) return;
-    if (activeConversationId.value === convId) {
-      messages.value = [...messages.value, ...optimisticMsgs];
-    }
-
-    // Optimistically update ConversationList preview snippet at 0ms too
-    const conv = conversations.value.find((c) => c.id === convId) || activeConversation.value;
-    if (conv && previewSnippet !== undefined) {
-      const now = optimisticMsgs[optimisticMsgs.length - 1]?.createdAt || Date.now();
-      upsertLocalConversation({
-        ...conv,
-        lastMessageText: previewSnippet,
-        lastMessageSender: optimisticMsgs[0]?.senderName || conv.accountNick,
-        lastMessageOut: true,
-        lastMessageAt: now,
-        lastMessageRead: false,
-        unreadCount: 0,
-        updatedAt: now,
-      });
-    }
-  }
-
-  function replaceOptimisticMessages(
-    convId: string,
-    tempIds: string[],
-    realMsgs: MessageDoc[]
-  ): void {
-    if (activeConversationId.value !== convId) return;
-    const tempSet = new Set(tempIds);
-    const oldOptimistics = messages.value.filter((m) => tempSet.has(m.id));
-    const remaining = messages.value.filter((m) => !tempSet.has(m.id));
-
-    const byId = new Map<string, MessageDoc>();
-    for (const m of remaining) {
-      byId.set(m.id, m);
-    }
-    realMsgs.forEach((m, idx) => {
-      if (!m || !m.id) return;
-      const prevOpt = oldOptimistics[idx];
-      byId.set(String(m.id), {
-        ...m,
-        pending: false,
-        failed: false,
-        ...(prevOpt?.optimisticSrc ? { optimisticSrc: prevOpt.optimisticSrc } : {}),
-        ...(prevOpt ? { viewKey: prevOpt.id } : {}),
-      });
-    });
-
-    messages.value = Array.from(byId.values()).sort(
-      (a, b) => (a.createdAt || 0) - (b.createdAt || 0)
-    );
-  }
-
-  function markOptimisticFailed(
-    convId: string,
-    tempIds: string[],
-    errorText: string
-  ): void {
-    if (activeConversationId.value !== convId) return;
-    const tempSet = new Set(tempIds);
-    messages.value = messages.value.map((m) =>
-      tempSet.has(m.id) ? { ...m, pending: false, failed: true, errorText } : m
-    );
-  }
-
-  function removeMessagesByDocIds(convId: string, docIds: string[]): void {
-    if (activeConversationId.value !== convId) return;
-    const idSet = new Set(docIds);
-    messages.value = messages.value.filter((m) => !idSet.has(m.id));
-  }
-
-  function patchLocalMessage(
-    convId: string,
-    telegramMsgId: number,
-    patch: Partial<MessageDoc>
-  ): void {
-    if (activeConversationId.value !== convId) return;
-    messages.value = messages.value.map((m) =>
-      m.telegramMsgId === telegramMsgId ? { ...m, ...patch } : m
-    );
-  }
-
-  function removeLocalMessage(convId: string, telegramMsgId: number): void {
-    if (activeConversationId.value !== convId) return;
-    messages.value = messages.value.filter((m) => m.telegramMsgId !== telegramMsgId);
   }
 
   function upsertLocalConversation(conv: ConversationDoc): void {
@@ -780,10 +1018,7 @@ export const useInboxStore = defineStore('inbox', () => {
     }
   }
 
-  function patchLocalConversation(
-    convId: string,
-    patch: Partial<ConversationDoc>
-  ): void {
+  function patchLocalConversation(convId: string, patch: Partial<ConversationDoc>): void {
     recentConversations.value = recentConversations.value.map((c) =>
       c.id === convId ? { ...c, ...patch } : c
     );
@@ -798,7 +1033,7 @@ export const useInboxStore = defineStore('inbox', () => {
       } else {
         const source =
           recentConversations.value.find((c) => c.id === convId) ||
-          activeConversation.value;
+          openIn(convId)[0]?.open.activeConversation.value;
         if (source && source.id === convId) {
           pinnedConversations.value = [{ ...source, ...patch }, ...pinnedConversations.value];
         }
@@ -816,13 +1051,12 @@ export const useInboxStore = defineStore('inbox', () => {
       updatedByAcc[accId] = list.map((c) => (c.id === convId ? { ...c, ...patch } : c));
     }
     conversationsByAccount.value = updatedByAcc;
+    for (const x of openIn(convId)) x.patchSaved(patch);
   }
 
   function clearLocalMessages(convId: string): void {
     messageCache.drop(convId);
-    if (activeConversationId.value === convId) {
-      messages.value = [];
-    }
+    for (const x of openIn(convId)) x.empty();
     patchLocalConversation(convId, { lastMessageText: '', unreadCount: 0 });
   }
 
@@ -835,9 +1069,7 @@ export const useInboxStore = defineStore('inbox', () => {
       updatedByAcc[accId] = list.filter((c) => c.id !== convId);
     }
     conversationsByAccount.value = updatedByAcc;
-    if (activeConversationId.value === convId) {
-      selectConversation(null);
-    }
+    for (const x of openIn(convId)) x.gone();
     messageCache.drop(convId);
   }
 
@@ -857,7 +1089,7 @@ export const useInboxStore = defineStore('inbox', () => {
     const isOnInboxRoute =
       typeof window === 'undefined' || window.location.pathname.startsWith('/inbox');
     const isViewingThisChat =
-      !document.hidden && isOnInboxRoute && activeConversationId.value === c.id;
+      !document.hidden && openIn(c.id).some((x) => x !== main || isOnInboxRoute);
 
     // 1. In-app floating popup banner (works on Mobile/iOS/Android/Desktop without OS permission)
     if (
@@ -928,15 +1160,24 @@ export const useInboxStore = defineStore('inbox', () => {
     }
   }
 
+  /** Chỉ ghi đúng phần vừa đổi, để không đè cài đặt khác khi trang chưa tải xong. */
   async function saveNotificationSettings(patch: Partial<NotificationSettingsDoc>): Promise<void> {
-    const merged = { ...notifSettings.value, ...patch };
-    notifSettings.value = merged;
+    const before = notifSettings.value;
+    notifSettings.value = { ...before, ...patch };
     if (typeof patch.fcmVapidKey === 'string') {
       const cleaned = patch.fcmVapidKey.trim();
       if (cleaned) localStorage.setItem(VAPID_STORAGE_KEY, cleaned);
       else localStorage.removeItem(VAPID_STORAGE_KEY);
     }
-    await setDoc(doc(db, 'settings', 'notifications'), merged, { merge: true });
+    try {
+      await setDoc(doc(db, 'settings', 'notifications'), patch, { merge: true });
+    } catch (err) {
+      const old = Object.fromEntries(
+        Object.keys(patch).map((k) => [k, before[k as keyof NotificationSettingsDoc]])
+      );
+      notifSettings.value = { ...notifSettings.value, ...old };
+      throw err;
+    }
   }
 
   /** Writes only the display format config so it never overwrites other notification rules. */
@@ -1042,7 +1283,9 @@ export const useInboxStore = defineStore('inbox', () => {
       serviceWorkerRegistration: swReg,
     });
     if (!token) {
-      throw new Error('Không lấy được FCM Token từ trình duyệt (kiểm tra lại VAPID Key hoặc quyền Push).');
+      throw new Error(
+        'Không lấy được FCM Token từ trình duyệt (kiểm tra lại VAPID Key hoặc quyền Push).'
+      );
     }
 
     const docId = token.slice(0, 40).replace(/[^a-zA-Z0-9_-]/g, '_');
@@ -1183,7 +1426,10 @@ export const useInboxStore = defineStore('inbox', () => {
     }
   }
 
-  async function saveQuickReply(data: Omit<QuickReplyDoc, 'id' | 'updatedAt'>, id?: string): Promise<void> {
+  async function saveQuickReply(
+    data: Omit<QuickReplyDoc, 'id' | 'updatedAt'>,
+    id?: string
+  ): Promise<void> {
     const payload = {
       shortcut: data.shortcut.replace(/^\/+/, '').trim().toLowerCase(),
       title: data.title.trim(),
@@ -1211,16 +1457,15 @@ export const useInboxStore = defineStore('inbox', () => {
   }
 
   return {
+    ...main.open,
+    openPane,
+    findConversation,
+    listsReady,
     conversations,
     unreadConversations,
     conversationsByAccount,
-    activeConversationId,
-    activeConversation,
-    pendingJumpMsgId,
-    chatShown,
     stealthRead,
     keptUnread,
-    messages,
     quickReplies,
     notifSettings,
     autoReplySettings,
@@ -1236,16 +1481,9 @@ export const useInboxStore = defineStore('inbox', () => {
     start,
     stop,
     watchAccountConversations,
-    selectConversation,
-    peekConversation,
-    isOpenedHidden,
     dropKeptUnread,
     restoreKeptUnread,
-    openConversationAtMessage,
     mergeLocalMessages,
-    mergeLatestPage,
-    historyCuts,
-    mergeOlderPage,
     appendOptimisticMessages,
     replaceOptimisticMessages,
     markOptimisticFailed,

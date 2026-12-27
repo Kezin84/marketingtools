@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { readEncrypted, splitText, wait, writeEncrypted } from '../autoReply/plainSend';
+import { sendingAs } from '../autoReply/sentBy';
 import { env } from '../config/env';
 import { dispatchPushNotification } from '../db/firebase';
 import type { UploadedFile } from '../facebook/facebookService';
@@ -436,7 +437,7 @@ async function deliver(c: Campaign, n: CampaignNick, r: Recipient, chat: string)
   for (const [i, part] of parts.entries()) {
     if (i > 0) await wait(outreachTiming.betweenParts);
     try {
-      await channel.send(n.id, chat, part.text, part.file);
+      await sendingAs('greet', () => channel.send(n.id, chat, part.text, part.file));
     } catch (err) {
       if (i === 0) throw err;
       throw new UnsureError(`Mới gửi được ${i}/${parts.length} phần. ${(err as Error).message}`);

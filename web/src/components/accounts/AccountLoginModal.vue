@@ -1,9 +1,13 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
-import { KeyRound, Loader2, ShieldCheck, Smartphone, X } from 'lucide-vue-next';
+import { Loader2, ShieldCheck } from 'lucide-vue-next';
+import PageDialog from '@/components/page/PageDialog.vue';
+import SegTabs from '@/components/page/SegTabs.vue';
+import SwitchToggle from '@/components/page/SwitchToggle.vue';
 import { useToastStore } from '@/stores/toast';
 import type { AccountDoc } from '@/types';
 import { dispatchWorkerCommand } from '@/utils/commands';
+import { parseQuickProxy } from '@/utils/proxyForm';
 
 const props = defineProps<{
   account: AccountDoc | null;
@@ -26,6 +30,16 @@ const proxyHost = ref('');
 const proxyPort = ref<number | string>('');
 const proxyUsername = ref('');
 const proxyPassword = ref('');
+const quick = ref('');
+function applyQuick(): void {
+  const p = parseQuickProxy(quick.value, proxyType.value === 'http' ? 'http' : 'socks5');
+  if (!p) return;
+  proxyType.value = p.type === 'https' ? 'http' : p.type;
+  proxyHost.value = p.host;
+  proxyPort.value = p.port;
+  proxyUsername.value = p.username;
+  proxyPassword.value = p.password;
+}
 
 watch(
   () => props.account,
@@ -48,6 +62,7 @@ watch(
     }
     proxyUsername.value = '';
     proxyPassword.value = '';
+    quick.value = '';
   },
   { immediate: true }
 );
@@ -57,7 +72,7 @@ async function startOtpLogin() {
   busy.value = true;
   try {
     await dispatchWorkerCommand('auth_start', {}, props.account.id);
-    toast.info('Đã gửi yêu cầu mã OTP tới Telegram của tài khoản này.');
+    toast.info('Đã xin mã, Telegram đang gửi tới nick này');
   } catch (err) {
     toast.error((err as Error).message);
   } finally {
@@ -75,7 +90,7 @@ async function submitCode() {
       props.account.id
     );
     otpCode.value = '';
-    toast.info('Đã gửi mã OTP lên Worker, đang xác thực...');
+    toast.info('Đang kiểm tra mã...');
   } catch (err) {
     toast.error((err as Error).message);
   } finally {
@@ -93,7 +108,7 @@ async function submitPassword() {
       props.account.id
     );
     password2fa.value = '';
-    toast.info('Đã gửi mật khẩu 2FA, đang hoàn tất đăng nhập...');
+    toast.info('Đang kiểm tra mật khẩu...');
   } catch (err) {
     toast.error((err as Error).message);
   } finally {
@@ -133,7 +148,7 @@ async function saveProxy() {
       },
       props.account.id
     );
-    toast.success('Đã cập nhật cấu hình Proxy cho tài khoản.');
+    toast.success('Đã lưu proxy');
     emit('close');
   } catch (err) {
     toast.error((err as Error).message);
@@ -144,256 +159,172 @@ async function saveProxy() {
 </script>
 
 <template>
-  <div
+  <PageDialog
     v-if="account"
-    class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
-    @click.self="emit('close')"
+    :title="account.nick"
+    :sub="[account.phoneMasked, account.deviceModel].filter(Boolean).join(' · ')"
+    @close="emit('close')"
   >
-    <div class="w-full max-w-md overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl">
-      <!-- Header -->
-      <div class="flex items-center justify-between border-b border-slate-800 px-5 py-4">
-        <div class="flex items-center gap-2.5">
-          <span
-            class="h-3 w-3 rounded-full"
-            :style="{ backgroundColor: account.color }"
-          />
-          <div>
-            <h3 class="text-sm font-bold text-white">{{ account.nick }}</h3>
-            <p class="text-xs text-slate-400">{{ account.phoneMasked }} · {{ account.deviceModel }}</p>
-          </div>
-        </div>
-        <button
-          type="button"
-          class="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
-          @click="emit('close')"
-        >
-          <X class="h-4 w-4" />
-        </button>
+    <SegTabs
+      :model-value="tab"
+      :tabs="[
+        { id: 'auth', label: 'Đăng nhập' },
+        { id: 'proxy', label: 'Proxy riêng' },
+      ]"
+      label="Đăng nhập hoặc proxy"
+      class="mb-4"
+      @update:model-value="tab = $event as 'auth' | 'proxy'"
+    />
+
+    <div v-if="tab === 'auth'" class="space-y-3.5">
+      <p
+        v-if="account.lastError"
+        class="rounded-xl bg-[#a03434]/30 px-3 py-2.5 text-[13px] break-words text-[#ffb4a8]"
+      >
+        {{ account.lastError }}
+      </p>
+
+      <div
+        v-if="account.status === 'online' && account.authState === 'authenticated'"
+        class="flex flex-col items-center gap-3 py-5 text-center"
+      >
+        <ShieldCheck class="h-10 w-10 text-[#4dcd7e]" />
+        <p class="font-semibold text-white">Nick đã đăng nhập và đang chạy</p>
+        <button type="button" class="pbtn is-main" @click="emit('close')">Xong</button>
       </div>
 
-      <!-- Tabs -->
-      <div class="flex border-b border-slate-800 px-5 pt-2 text-xs font-medium">
-        <button
-          type="button"
-          class="border-b-2 px-3 py-2 transition"
-          :class="
-            tab === 'auth'
-              ? 'border-sky-400 text-sky-300'
-              : 'border-transparent text-slate-400 hover:text-slate-200'
-          "
-          @click="tab = 'auth'"
-        >
-          Đăng nhập OTP / 2FA
-        </button>
-        <button
-          type="button"
-          class="border-b-2 px-3 py-2 transition"
-          :class="
-            tab === 'proxy'
-              ? 'border-sky-400 text-sky-300'
-              : 'border-transparent text-slate-400 hover:text-slate-200'
-          "
-          @click="tab = 'proxy'"
-        >
-          Cấu hình Proxy riêng
-        </button>
-      </div>
-
-      <!-- Tab: Auth -->
-      <div v-if="tab === 'auth'" class="space-y-4 p-5">
-        <div
-          v-if="account.lastError"
-          class="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200"
-        >
-          {{ account.lastError }}
-        </div>
-
-        <!-- Already Online -->
-        <div
-          v-if="account.status === 'online' && account.authState === 'authenticated'"
-          class="space-y-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-center"
-        >
-          <ShieldCheck class="mx-auto h-10 w-10 text-emerald-400" />
-          <p class="text-sm font-semibold text-emerald-200">
-            Đã đăng nhập thành công & Online!
-          </p>
-          <p class="text-xs text-emerald-300/80">
-            Session đã được mã hoá AES-256-GCM trong vault cục bộ của Worker.
-          </p>
-          <button
-            type="button"
-            class="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-400"
-            @click="emit('close')"
-          >
-            Hoàn tất
-          </button>
-        </div>
-
-        <!-- Step 2: Awaiting OTP -->
-        <form
-          v-else-if="account.authState === 'awaiting_code'"
-          class="space-y-3"
-          @submit.prevent="submitCode"
-        >
-          <div class="flex items-center gap-2 text-xs text-sky-300">
-            <Smartphone class="h-4 w-4" />
-            <span>Telegram đã gửi mã xác nhận về app Telegram hoặc SMS của số {{ account.phoneMasked }}.</span>
-          </div>
-          <input
-            v-model="otpCode"
-            type="text"
-            inputmode="numeric"
-            placeholder="Nhập mã OTP (VD: 12345)"
-            class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-center text-lg font-bold tracking-[0.35em] text-white outline-none focus:border-sky-500"
-            autofocus
-          />
-          <div class="flex gap-2">
-            <button
-              type="submit"
-              :disabled="busy || !otpCode.trim()"
-              class="flex flex-1 items-center justify-center gap-2 rounded-xl bg-sky-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-sky-400 disabled:opacity-50"
-            >
-              <Loader2 v-if="busy" class="h-4 w-4 animate-spin" />
-              <span>Xác nhận OTP</span>
-            </button>
-            <button
-              type="button"
-              class="rounded-xl border border-slate-700 px-3 py-2 text-xs text-slate-300 hover:bg-slate-800"
-              @click="cancelAuth"
-            >
-              Huỷ
-            </button>
-          </div>
-        </form>
-
-        <!-- Step 3: Awaiting 2FA Password -->
-        <form
-          v-else-if="account.authState === 'awaiting_password'"
-          class="space-y-3"
-          @submit.prevent="submitPassword"
-        >
-          <div class="flex items-center gap-2 text-xs text-amber-300">
-            <KeyRound class="h-4 w-4" />
-            <span>Tài khoản này có bật mật khẩu bảo mật 2 lớp (2FA Cloud Password).</span>
-          </div>
-          <input
-            v-model="password2fa"
-            type="password"
-            placeholder="Nhập mật khẩu 2FA..."
-            class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white outline-none focus:border-sky-500"
-            autofocus
-          />
-          <div class="flex gap-2">
-            <button
-              type="submit"
-              :disabled="busy || !password2fa"
-              class="flex flex-1 items-center justify-center gap-2 rounded-xl bg-sky-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-sky-400 disabled:opacity-50"
-            >
-              <Loader2 v-if="busy" class="h-4 w-4 animate-spin" />
-              <span>Xác nhận 2FA</span>
-            </button>
-            <button
-              type="button"
-              class="rounded-xl border border-slate-700 px-3 py-2 text-xs text-slate-300 hover:bg-slate-800"
-              @click="cancelAuth"
-            >
-              Huỷ
-            </button>
-          </div>
-        </form>
-
-        <!-- Step 1: Start Login -->
-        <div v-else class="space-y-3">
-          <p class="text-xs leading-relaxed text-slate-300">
-            Bấm nút bên dưới để Worker kết nối Telegram và yêu cầu gửi mã đăng nhập cho tài khoản
-            <strong class="text-white">{{ account.nick }}</strong> ({{ account.phoneMasked }}).
-          </p>
-          <p class="rounded-xl bg-slate-950/70 p-3 text-[11px] text-slate-400">
-            Mẹo an toàn: Nếu tài khoản có đầu số nước ngoài ({{ account.phoneCountry }}) và bạn muốn gắn Proxy riêng, hãy cấu hình ở tab <b>Cấu hình Proxy riêng</b> trước khi đăng nhập.
-          </p>
-          <button
-            type="button"
-            :disabled="busy"
-            class="flex w-full items-center justify-center gap-2 rounded-xl bg-sky-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-sky-400 disabled:opacity-50"
-            @click="startOtpLogin"
-          >
-            <Loader2 v-if="busy" class="h-4 w-4 animate-spin" />
-            <span>Gửi mã OTP đăng nhập</span>
-          </button>
-        </div>
-      </div>
-
-      <!-- Tab: Proxy -->
-      <form v-else class="space-y-3.5 p-5 text-xs" @submit.prevent="saveProxy">
-        <label class="flex cursor-pointer items-center justify-between rounded-xl border border-slate-800 bg-slate-950/50 px-3.5 py-2.5">
-          <span class="font-medium text-slate-200">Bật Proxy riêng cho tài khoản này</span>
-          <input v-model="proxyEnabled" type="checkbox" class="h-4 w-4 accent-sky-500" />
+      <form
+        v-else-if="account.authState === 'awaiting_code'"
+        class="space-y-3"
+        @submit.prevent="submitCode"
+      >
+        <label class="block text-slate-300" for="tg-code">
+          Telegram đã gửi mã vào app Telegram hoặc tin nhắn của số {{ account.phoneMasked }}.
         </label>
-
-        <div v-if="proxyEnabled" class="space-y-3">
-          <div class="grid grid-cols-3 gap-2">
-            <div>
-              <label class="mb-1 block text-slate-400">Loại</label>
-              <select
-                v-model="proxyType"
-                class="w-full rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-2 text-slate-100"
-              >
-                <option value="socks5">SOCKS5</option>
-                <option value="socks4">SOCKS4</option>
-                <option value="http">HTTP</option>
-              </select>
-            </div>
-            <div class="col-span-2">
-              <label class="mb-1 block text-slate-400">Host / IP</label>
-              <input
-                v-model="proxyHost"
-                type="text"
-                required
-                placeholder="1.2.3.4"
-                class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100"
-              />
-            </div>
-          </div>
-
-          <div class="grid grid-cols-3 gap-2">
-            <div>
-              <label class="mb-1 block text-slate-400">Port</label>
-              <input
-                v-model="proxyPort"
-                type="number"
-                required
-                placeholder="1080"
-                class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100"
-              />
-            </div>
-            <div>
-              <label class="mb-1 block text-slate-400">User (tuỳ chọn)</label>
-              <input
-                v-model="proxyUsername"
-                type="text"
-                class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100"
-              />
-            </div>
-            <div>
-              <label class="mb-1 block text-slate-400">Pass (tuỳ chọn)</label>
-              <input
-                v-model="proxyPassword"
-                type="password"
-                class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100"
-              />
-            </div>
-          </div>
+        <input
+          id="tg-code"
+          v-model="otpCode"
+          type="text"
+          inputmode="numeric"
+          autocomplete="one-time-code"
+          placeholder="Nhập mã"
+          class="field text-center !text-lg font-bold tracking-[0.3em]"
+          autofocus
+        />
+        <div class="flex justify-end gap-2">
+          <button type="button" class="pbtn" :disabled="busy" @click="cancelAuth">Huỷ</button>
+          <button type="submit" class="pbtn is-main" :disabled="busy || !otpCode.trim()">
+            <Loader2 v-if="busy" class="h-4 w-4 animate-spin" /> Đăng nhập
+          </button>
         </div>
-
-        <button
-          type="submit"
-          :disabled="busy"
-          class="flex w-full items-center justify-center gap-2 rounded-xl bg-sky-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-sky-400 disabled:opacity-50"
-        >
-          <Loader2 v-if="busy" class="h-4 w-4 animate-spin" />
-          <span>Lưu cấu hình Proxy</span>
-        </button>
       </form>
+
+      <form
+        v-else-if="account.authState === 'awaiting_password'"
+        class="space-y-3"
+        @submit.prevent="submitPassword"
+      >
+        <label class="block text-slate-300" for="tg-pass">
+          Nick này có đặt mật khẩu hai lớp trên Telegram. Nhập mật khẩu đó để vào.
+        </label>
+        <input
+          id="tg-pass"
+          v-model="password2fa"
+          type="password"
+          autocomplete="off"
+          placeholder="Mật khẩu hai lớp"
+          class="field"
+          autofocus
+        />
+        <div class="flex justify-end gap-2">
+          <button type="button" class="pbtn" :disabled="busy" @click="cancelAuth">Huỷ</button>
+          <button type="submit" class="pbtn is-main" :disabled="busy || !password2fa">
+            <Loader2 v-if="busy" class="h-4 w-4 animate-spin" /> Đăng nhập
+          </button>
+        </div>
+      </form>
+
+      <template v-else>
+        <p class="text-slate-300">
+          Bấm nút bên dưới, Telegram sẽ gửi mã đăng nhập tới
+          <b class="text-white">{{ account.nick }}</b> ({{ account.phoneMasked }}).
+        </p>
+        <p class="text-[13px] text-[#93a3b4]">
+          Muốn nick đi mạng riêng thì gắn proxy trước rồi mới đăng nhập.
+        </p>
+        <button type="button" class="pbtn is-main w-full" :disabled="busy" @click="startOtpLogin">
+          <Loader2 v-if="busy" class="h-4 w-4 animate-spin" /> Gửi mã đăng nhập
+        </button>
+      </template>
     </div>
-  </div>
+
+    <form v-else class="space-y-3.5" autocomplete="off" @submit.prevent="saveProxy">
+      <div class="flex items-center justify-between gap-3">
+        <span class="font-semibold text-white">Dùng proxy riêng cho nick này</span>
+        <SwitchToggle v-model="proxyEnabled" label="Dùng proxy riêng cho nick này" />
+      </div>
+      <template v-if="proxyEnabled">
+        <label class="block text-[13px] text-[#93a3b4]">
+          Dán nhanh cả chuỗi, các ô dưới tự điền
+          <input
+            v-model="quick"
+            type="text"
+            spellcheck="false"
+            autocapitalize="off"
+            placeholder="103.12.34.56:1080:user:pass"
+            class="field mt-1.5"
+            @input="applyQuick"
+          />
+        </label>
+        <div class="grid grid-cols-3 gap-2.5">
+          <label class="text-[13px] text-[#93a3b4]">
+            Loại
+            <select v-model="proxyType" class="field mt-1.5">
+              <option value="socks5">SOCKS5</option>
+              <option value="socks4">SOCKS4</option>
+              <option value="http">HTTP</option>
+            </select>
+          </label>
+          <label class="col-span-2 text-[13px] text-[#93a3b4]">
+            Địa chỉ
+            <input
+              v-model="proxyHost"
+              type="text"
+              required
+              spellcheck="false"
+              autocapitalize="off"
+              placeholder="103.12.34.56"
+              class="field mt-1.5"
+            />
+          </label>
+          <label class="text-[13px] text-[#93a3b4]">
+            Cổng
+            <input
+              v-model="proxyPort"
+              type="number"
+              required
+              placeholder="1080"
+              class="field mt-1.5"
+            />
+          </label>
+          <label class="text-[13px] text-[#93a3b4]">
+            Tên (nếu có)
+            <input v-model="proxyUsername" type="text" autocapitalize="off" class="field mt-1.5" />
+          </label>
+          <label class="text-[13px] text-[#93a3b4]">
+            Mật khẩu
+            <input
+              v-model="proxyPassword"
+              type="password"
+              autocomplete="new-password"
+              class="field mt-1.5"
+            />
+          </label>
+        </div>
+      </template>
+      <button type="submit" class="pbtn is-main w-full" :disabled="busy">
+        <Loader2 v-if="busy" class="h-4 w-4 animate-spin" /> Lưu proxy
+      </button>
+    </form>
+  </PageDialog>
 </template>

@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref } from 'vue';
-import { Check, Loader2, Music, Play, Save, Square, Trash2, Upload, X } from 'lucide-vue-next';
+import { Check, Loader2, Play, Square, Trash2, Upload } from 'lucide-vue-next';
+import InfoRow from '@/components/nick/InfoRow.vue';
+import SwitchToggle from '@/components/page/SwitchToggle.vue';
 import { useConfirmStore } from '@/stores/confirm';
 import { useInboxStore } from '@/stores/inbox';
 import { useRingtonesStore, type RingtoneOption } from '@/stores/ringtones';
@@ -33,17 +35,17 @@ const BUILT_IN_GROUPS: Array<{ id: RingtoneGroup; label: string; note?: string }
   {
     id: 'platform',
     label: 'Kiểu các nền tảng',
-    note: 'Âm mô phỏng, không phải file gốc của hãng. Muốn đúng tiếng gốc, tải file lên ở phần Chuông của bạn.',
+    note: 'Tiếng làm giống, không phải tiếng gốc. Muốn đúng tiếng gốc thì tải file lên.',
   },
-  { id: 'trending', label: 'Kiểu thịnh hành' },
-  { id: 'message', label: 'Tin nhắn ngắn gọn' },
-  { id: 'melody', label: 'Giai điệu quen thuộc' },
+  { id: 'trending', label: 'Đang được dùng nhiều' },
+  { id: 'message', label: 'Tiếng ngắn' },
+  { id: 'melody', label: 'Giai điệu' },
 ];
 
 const groups = computed<
   Array<{ id: string; label: string; note?: string; tones: RingtoneOption[] }>
 >(() => [
-  { id: 'custom', label: 'Chuông của bạn', tones: ringtonesStore.customTones },
+  { id: 'custom', label: 'Chuông của anh', tones: ringtonesStore.customTones },
   ...BUILT_IN_GROUPS.map((g) => ({ ...g, tones: RINGTONES.filter((r) => r.group === g.id) })),
 ]);
 
@@ -77,11 +79,12 @@ async function selectTone(id: string) {
   }
 }
 
-async function enableSound() {
+async function setSound(on: boolean) {
+  if (!on) stopRingtone();
   try {
-    await inboxStore.saveSoundSettings({ soundEnabled: true });
+    await inboxStore.saveSoundSettings({ soundEnabled: on });
   } catch (err) {
-    toast.error(`Chưa bật được chuông: ${(err as Error).message}`);
+    toast.error(`Chưa lưu được: ${(err as Error).message}`);
   }
 }
 
@@ -172,8 +175,8 @@ async function saveClip() {
     closeEditor();
     toast.success(
       confirmed
-        ? 'Đã lưu và chọn chuông của bạn.'
-        : 'Đã lưu chuông trên máy này, sẽ tự đồng bộ khi có kết nối tới Firebase.'
+        ? 'Đã lưu, từ giờ dùng chuông này'
+        : 'Đã lưu trên máy này, có mạng sẽ tự gửi sang máy khác'
     );
   } catch (err) {
     toast.error(`Chưa lưu được chuông: ${(err as Error).message}`);
@@ -184,194 +187,157 @@ async function saveClip() {
 </script>
 
 <template>
-  <div class="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/80 p-4 text-xs lg:p-5">
-    <div class="flex flex-wrap items-center justify-between gap-2">
-      <div class="flex items-center gap-2 text-sm font-bold text-white">
-        <Music class="h-4 w-4 text-sky-400" />
-        <span>Bộ chuông thông báo</span>
-      </div>
-      <span
-        class="max-w-full truncate rounded-full bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-sky-300 ring-1 ring-sky-500/30"
-      >
-        Đang dùng: {{ ringtonesStore.selected.name }}
-      </span>
-    </div>
-    <p class="leading-relaxed text-slate-400">
-      Chạm vào tên chuông để chọn và nghe, bấm nút tròn để chỉ nghe thử. Chuông phát khi SUPER SONAI đang mở; khi đóng app hoặc khoá màn hình, máy dùng âm thông báo của hệ thống.
-    </p>
-
-    <div
-      v-if="!inboxStore.notifSettings.soundEnabled"
-      class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-amber-100"
+  <section class="pcard">
+    <InfoRow
+      title="Kêu chuông khi có tin"
+      :sub="`Đang dùng: ${ringtonesStore.selected.name}. Chỉ kêu khi đang mở app, lúc khoá máy thì máy tự báo`"
     >
-      <span>Âm thanh chuông đang tắt nên tin nhắn mới sẽ không kêu.</span>
+      <SwitchToggle
+        :model-value="inboxStore.notifSettings.soundEnabled"
+        label="Kêu chuông khi có tin"
+        @update:model-value="setSound"
+      />
+    </InfoRow>
+  </section>
+
+  <section v-for="group in groups" :key="group.id" class="pcard">
+    <div class="flex items-center gap-3">
+      <div class="min-w-0 flex-1">
+        <h3 class="font-semibold text-white">{{ group.label }}</h3>
+        <p v-if="group.note" class="text-[13px] text-[#93a3b4]">{{ group.note }}</p>
+        <p
+          v-else-if="group.id === 'custom' && !group.tones.length && !sourceSeconds"
+          class="text-[13px] text-[#93a3b4]"
+        >
+          File nhạc hoặc video MP4, tối đa {{ MAX_SOURCE_FILE_MB }} MB. Cắt lấy đoạn dài nhất
+          {{ MAX_CLIP_SECONDS }} giây.
+        </p>
+      </div>
       <button
+        v-if="group.id === 'custom'"
         type="button"
-        class="rounded-lg bg-amber-500 px-3 py-1.5 font-semibold text-slate-950 transition hover:bg-amber-400"
-        @click="enableSound"
+        class="pbtn"
+        :disabled="decoding || saving"
+        @click="fileInput[0]?.click()"
       >
-        Bật chuông
+        <Loader2 v-if="decoding" class="h-4 w-4 animate-spin" />
+        <Upload v-else class="h-4 w-4" /> {{ decoding ? 'Đang đọc file' : 'Tải chuông lên' }}
       </button>
     </div>
 
-    <div v-for="group in groups" :key="group.id" class="space-y-2">
-      <div class="flex items-center justify-between gap-2 pt-1">
-        <h3 class="text-[11px] font-bold tracking-wide text-slate-300 uppercase">
-          {{ group.label }}
-        </h3>
+    <template v-if="group.id === 'custom'">
+      <input
+        ref="fileInput"
+        type="file"
+        accept="audio/*,video/mp4,.mp3,.m4a,.m4r,.aac,.wav,.ogg"
+        class="hidden"
+        @change="onFilePicked"
+      />
+      <form
+        v-if="sourceSeconds > 0"
+        class="mt-3.5 space-y-3.5 border-t border-black/25 pt-3.5"
+        @submit.prevent="saveClip"
+      >
+        <label class="block text-[13px] text-[#93a3b4]">
+          Tên chuông
+          <input v-model="clipName" type="text" maxlength="40" class="field mt-1.5" />
+        </label>
+        <label v-if="maxStart > 0" class="block text-[13px] text-[#93a3b4]">
+          <span class="flex justify-between gap-2">
+            Bắt đầu từ
+            <span class="text-slate-200 tabular-nums">
+              {{ formatTime(clipStart) }} / {{ formatTime(sourceSeconds) }}
+            </span>
+          </span>
+          <input
+            v-model.number="clipStart"
+            type="range"
+            min="0"
+            :max="maxStart"
+            step="0.1"
+            class="mt-1.5 w-full accent-(--chat-main)"
+            @change="previewClip"
+          />
+        </label>
+        <label v-if="maxLength > minLength" class="block text-[13px] text-[#93a3b4]">
+          <span class="flex justify-between gap-2">
+            Độ dài
+            <span class="text-slate-200 tabular-nums">{{ effectiveLength.toFixed(1) }} giây</span>
+          </span>
+          <input
+            v-model.number="clipLength"
+            type="range"
+            :min="minLength"
+            :max="maxLength"
+            step="0.1"
+            class="mt-1.5 w-full accent-(--chat-main)"
+            @change="previewClip"
+          />
+        </label>
+        <div class="flex flex-wrap gap-2">
+          <button type="submit" class="pbtn is-main" :disabled="saving">
+            <Loader2 v-if="saving" class="h-4 w-4 animate-spin" /> Lưu và dùng
+          </button>
+          <button type="button" class="pbtn" @click="toggleClipPreview">
+            <Square v-if="playingRingtoneId === CLIP_PREVIEW_ID" class="h-3.5 w-3.5 fill-current" />
+            <Play v-else class="h-3.5 w-3.5 fill-current" />
+            {{ playingRingtoneId === CLIP_PREVIEW_ID ? 'Dừng' : 'Nghe thử' }}
+          </button>
+          <button type="button" class="pbtn" :disabled="saving" @click="closeEditor">Bỏ</button>
+        </div>
+      </form>
+    </template>
+
+    <div v-if="group.tones.length" class="mt-3.5 grid gap-2 sm:grid-cols-2">
+      <div
+        v-for="tone in group.tones"
+        :key="tone.id"
+        class="flex min-w-0 items-center gap-3 rounded-xl pl-3 transition"
+        :class="
+          tone.id === ringtonesStore.selected.id
+            ? 'bg-(--chat-own) text-white'
+            : 'bg-[#0e1621] text-slate-200 hover:bg-[#131f2b]'
+        "
+      >
+        <button
+          type="button"
+          class="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full transition"
+          :class="
+            playingRingtoneId === tone.id
+              ? 'bg-(--chat-main) text-white'
+              : 'bg-white/12 text-white hover:bg-white/20'
+          "
+          :aria-label="
+            playingRingtoneId === tone.id ? `Dừng ${tone.name}` : `Nghe thử ${tone.name}`
+          "
+          @click="togglePreview(tone.id)"
+        >
+          <Square v-if="playingRingtoneId === tone.id" class="h-3.5 w-3.5 fill-current" />
+          <Play v-else class="h-3.5 w-3.5 fill-current" />
+        </button>
+        <button
+          type="button"
+          class="flex min-w-0 flex-1 cursor-pointer items-center gap-2 py-2.5 pr-3 text-left"
+          :aria-pressed="tone.id === ringtonesStore.selected.id"
+          @click="selectTone(tone.id)"
+        >
+          <span class="min-w-0 flex-1">
+            <span class="block truncate font-semibold">{{ tone.name }}</span>
+            <span class="block truncate text-[13px] opacity-75">{{ tone.desc }}</span>
+          </span>
+          <Check v-if="tone.id === ringtonesStore.selected.id" class="h-4 w-4 shrink-0" />
+        </button>
         <button
           v-if="group.id === 'custom'"
           type="button"
-          :disabled="decoding || saving"
-          class="flex items-center gap-1.5 rounded-lg bg-sky-500 px-3 py-1.5 font-semibold text-white transition hover:bg-sky-400 disabled:opacity-50"
-          @click="fileInput[0]?.click()"
+          class="icon-btn mr-1"
+          :aria-label="`Xoá ${tone.name}`"
+          title="Xoá chuông"
+          @click="removeTone(tone)"
         >
-          <Loader2 v-if="decoding" class="h-3.5 w-3.5 animate-spin" />
-          <Upload v-else class="h-3.5 w-3.5" />
-          <span>{{ decoding ? 'Đang đọc file' : 'Tải chuông lên' }}</span>
+          <Trash2 class="h-4 w-4" />
         </button>
       </div>
-      <p v-if="group.note" class="text-[11px] leading-relaxed text-slate-400">{{ group.note }}</p>
-
-      <template v-if="group.id === 'custom'">
-        <input
-          ref="fileInput"
-          type="file"
-          accept="audio/*,video/mp4,.mp3,.m4a,.m4r,.aac,.wav,.ogg"
-          class="hidden"
-          @change="onFilePicked"
-        />
-
-        <div
-          v-if="sourceSeconds > 0"
-          class="space-y-3 rounded-xl border border-sky-500/40 bg-slate-950/60 p-3.5"
-        >
-          <label class="block space-y-1">
-            <span class="font-semibold text-slate-200">Tên chuông</span>
-            <input
-              v-model="clipName"
-              type="text"
-              maxlength="40"
-              class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-sky-500"
-            />
-          </label>
-          <label v-if="maxStart > 0" class="block space-y-1">
-            <span class="flex justify-between gap-2">
-              <span class="font-semibold text-slate-200">Bắt đầu từ</span>
-              <span class="text-slate-300 tabular-nums">
-                {{ formatTime(clipStart) }} / {{ formatTime(sourceSeconds) }}
-              </span>
-            </span>
-            <input
-              v-model.number="clipStart"
-              type="range"
-              min="0"
-              :max="maxStart"
-              step="0.1"
-              class="w-full accent-sky-500"
-              @change="previewClip"
-            />
-          </label>
-          <label v-if="maxLength > minLength" class="block space-y-1">
-            <span class="flex justify-between gap-2">
-              <span class="font-semibold text-slate-200">Độ dài</span>
-              <span class="text-slate-300 tabular-nums">{{ effectiveLength.toFixed(1) }} giây</span>
-            </span>
-            <input
-              v-model.number="clipLength"
-              type="range"
-              :min="minLength"
-              :max="maxLength"
-              step="0.1"
-              class="w-full accent-sky-500"
-              @change="previewClip"
-            />
-          </label>
-          <div class="flex flex-wrap gap-2">
-            <button
-              type="button"
-              :disabled="saving"
-              class="flex items-center gap-1.5 rounded-lg bg-sky-500 px-3.5 py-2 font-semibold text-white transition hover:bg-sky-400 disabled:opacity-50"
-              @click="saveClip"
-            >
-              <Loader2 v-if="saving" class="h-3.5 w-3.5 animate-spin" />
-              <Save v-else class="h-3.5 w-3.5" />
-              <span>Lưu và dùng chuông này</span>
-            </button>
-            <button
-              type="button"
-              class="flex items-center gap-1.5 rounded-lg border border-slate-700 px-3.5 py-2 text-slate-200 transition hover:bg-slate-800"
-              @click="toggleClipPreview"
-            >
-              <Square v-if="playingRingtoneId === CLIP_PREVIEW_ID" class="h-3.5 w-3.5 fill-current" />
-              <Play v-else class="h-3.5 w-3.5 fill-current" />
-              <span>{{ playingRingtoneId === CLIP_PREVIEW_ID ? 'Dừng' : 'Nghe thử' }}</span>
-            </button>
-            <button
-              type="button"
-              :disabled="saving"
-              class="flex items-center gap-1.5 rounded-lg px-3 py-2 text-slate-400 transition hover:text-slate-200"
-              @click="closeEditor"
-            >
-              <X class="h-3.5 w-3.5" />
-              <span>Huỷ</span>
-            </button>
-          </div>
-        </div>
-
-        <p v-else-if="group.tones.length === 0" class="leading-relaxed text-slate-400">
-          Chọn file MP3, M4A, WAV hoặc video MP4 (tối đa {{ MAX_SOURCE_FILE_MB }}MB), rồi cắt đoạn bạn thích, dài nhất {{ MAX_CLIP_SECONDS }} giây.
-        </p>
-      </template>
-
-      <div v-if="group.tones.length > 0" class="grid gap-2 sm:grid-cols-2">
-        <div
-          v-for="tone in group.tones"
-          :key="tone.id"
-          class="flex min-w-0 items-center gap-2.5 rounded-xl border pl-2.5 transition"
-          :class="
-            tone.id === ringtonesStore.selected.id
-              ? 'border-sky-500/60 bg-sky-500/10'
-              : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
-          "
-        >
-          <button
-            type="button"
-            class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition"
-            :class="
-              playingRingtoneId === tone.id
-                ? 'bg-sky-500 text-white'
-                : 'bg-slate-800 text-sky-300 hover:bg-slate-700'
-            "
-            :aria-label="playingRingtoneId === tone.id ? `Dừng ${tone.name}` : `Nghe thử ${tone.name}`"
-            @click="togglePreview(tone.id)"
-          >
-            <Square v-if="playingRingtoneId === tone.id" class="h-3.5 w-3.5 fill-current" />
-            <Play v-else class="h-3.5 w-3.5 fill-current" />
-          </button>
-          <button
-            type="button"
-            class="flex min-w-0 flex-1 items-center gap-2 py-2.5 pr-3 text-left"
-            :aria-pressed="tone.id === ringtonesStore.selected.id"
-            @click="selectTone(tone.id)"
-          >
-            <span class="min-w-0 flex-1">
-              <span class="block truncate font-semibold text-slate-100">{{ tone.name }}</span>
-              <span class="block truncate text-[11px] text-slate-400">{{ tone.desc }}</span>
-            </span>
-            <Check v-if="tone.id === ringtonesStore.selected.id" class="h-4 w-4 shrink-0 text-sky-400" />
-          </button>
-          <button
-            v-if="group.id === 'custom'"
-            type="button"
-            class="mr-1.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-rose-500/15 hover:text-rose-300"
-            :aria-label="`Xoá ${tone.name}`"
-            @click="removeTone(tone)"
-          >
-            <Trash2 class="h-3.5 w-3.5" />
-          </button>
-        </div>
-      </div>
     </div>
-  </div>
+  </section>
 </template>

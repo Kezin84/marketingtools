@@ -57,11 +57,11 @@ export const useTelegramPresenceStore = defineStore('telegramPresence', () => {
   /** Lần cuối hoạt động của người kia, 0 = không rõ */
   const lastActive = (convId: string): number => activeAt(of(convId)?.text || '');
   /** Dòng trạng thái ở đầu khung chat, text rỗng = không rõ */
-  const activity = computed((): { text: string; on: boolean } => {
-    const p = of(inbox.activeConversationId || '');
+  const activityOf = (convId = ''): { text: string; on: boolean } => {
+    const p = of(convId);
     if (p?.typing) return { text: 'Đang nhập...', on: true };
     return { text: p?.text || '', on: p?.on || false };
-  });
+  };
 
   async function load(): Promise<void> {
     if (timer) window.clearTimeout(timer);
@@ -106,5 +106,5 @@ export const useTelegramPresenceStore = defineStore('telegramPresence', () => {
     listed.value = [];
   }
 
-  return { listed, of, lastActive, activity, setViewing };
+  return { listed, of, lastActive, activityOf, setViewing };
 });

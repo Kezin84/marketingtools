@@ -19,7 +19,7 @@ const subs = computed(() =>
     Object.entries(bulkDmStore.statsByAccount).map(([id, s]) => [
       id,
       s.running
-        ? 'Đang gửi lời chào'
+        ? 'Đang gửi'
         : `${s.campaigns} đợt · ${s.sent} gửi${s.failed ? ` · ${s.failed} lỗi` : ''}`,
     ])
   )

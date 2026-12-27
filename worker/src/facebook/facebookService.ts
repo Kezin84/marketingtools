@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { sentByField, trackSent } from '../autoReply/sentBy';
 import { env } from '../config/env';
 import { FacebookError, GRAPH_VERSION, graph } from './graphClient';
 import {
@@ -599,6 +600,8 @@ const MESSAGE_READS = [
 const readLevel = new Map<string, number>();
 
 // Facebook chỉ cho xem chi tiết 20 tin gần nhất của mỗi cuộc trò chuyện
+const scopeOf = (pageId: string): string => `page:${pageId}`;
+
 export async function listMessages(
   pageId: string,
   conversationId: string
@@ -635,6 +638,12 @@ export async function listMessages(
   return res.data
     .filter((m) => !isHidden(m.id))
     .map((m) => ({
+      ...sentByField(scopeOf(pageId), {
+        id: m.id,
+        mine: m.from?.id === pageId,
+        text: '',
+        at: 0,
+      }),
       id: m.id,
       text: textOf(m),
       fromCustomer: m.from?.id !== pageId,
@@ -742,6 +751,7 @@ export async function sendText(
     })
   );
   dropListCache(pageId);
+  trackSent(scopeOf(pageId))(res.message_id);
   return { messageId: res.message_id };
 }
 
@@ -798,6 +808,7 @@ export async function sendAttachment(
     })
   );
   dropListCache(pageId);
+  trackSent(scopeOf(pageId))(res.message_id);
   return { messageId: res.message_id };
 }
 

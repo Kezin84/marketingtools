@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue';
-import { Loader2, X } from 'lucide-vue-next';
+import { Loader2 } from 'lucide-vue-next';
+import PageDialog from '@/components/page/PageDialog.vue';
 import { useToastStore } from '@/stores/toast';
 import { dispatchWorkerCommand } from '@/utils/commands';
 
@@ -44,7 +45,7 @@ async function submit() {
       color: color.value,
       deviceModel: deviceModel.value.trim() || 'Desktop Windows 11',
     });
-    toast.success(`Đã thêm & mã hoá tài khoản ${nick.value.trim()} vào Worker vault.`);
+    toast.success(`Đã thêm ${nick.value.trim()}, bấm Đăng nhập để nhận mã`);
     nick.value = '';
     phone.value = '+84';
     apiId.value = '';
@@ -59,88 +60,71 @@ async function submit() {
 </script>
 
 <template>
-  <div
-    v-if="open"
-    class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
-    @click.self="emit('close')"
-  >
-    <div class="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl">
-      <div class="flex items-center justify-between border-b border-slate-800 px-5 py-4">
-        <h3 class="text-sm font-bold text-white">Thêm tài khoản Telegram mới</h3>
-        <button type="button" class="text-slate-400 hover:text-white" @click="emit('close')">
-          <X class="h-4 w-4" />
-        </button>
+  <PageDialog v-if="open" title="Thêm nick Telegram" @close="emit('close')">
+    <form class="space-y-3.5" autocomplete="off" @submit.prevent="submit">
+      <label class="block text-[13px] text-[#93a3b4]">
+        Tên gợi nhớ
+        <input v-model="nick" required placeholder="Ví dụ: Bếp Nhà Làm" class="field mt-1.5" />
+      </label>
+      <label class="block text-[13px] text-[#93a3b4]">
+        Số điện thoại, có mã nước
+        <input
+          v-model="phone"
+          type="tel"
+          required
+          placeholder="+849xxxxxxxx"
+          class="field mt-1.5"
+        />
+      </label>
+      <div class="grid grid-cols-2 gap-2.5">
+        <label class="block text-[13px] text-[#93a3b4]">
+          api_id
+          <input v-model="apiId" type="number" required class="field mt-1.5" />
+        </label>
+        <label class="block text-[13px] text-[#93a3b4]">
+          Tên thiết bị
+          <input v-model="deviceModel" class="field mt-1.5" />
+        </label>
       </div>
-
-      <form class="space-y-3.5 p-5 text-xs" @submit.prevent="submit">
-        <div>
-          <label class="mb-1 block text-slate-400">Tên gợi nhớ (Nick / Brand)</label>
-          <input
-            v-model="nick"
-            required
-            placeholder="VD: Bếp Nhà Làm"
-            class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-sky-500"
+      <label class="block text-[13px] text-[#93a3b4]">
+        api_hash
+        <input
+          v-model="apiHash"
+          required
+          spellcheck="false"
+          autocapitalize="off"
+          class="field mt-1.5"
+        />
+      </label>
+      <p class="text-[13px] text-[#93a3b4]">
+        Lấy api_id và api_hash ở
+        <a
+          href="https://my.telegram.org/apps"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="text-(--chat-tick) underline"
+          >my.telegram.org</a
+        >. Hai mã này được khoá lại và chỉ nằm trên điện thoại chạy worker.
+      </p>
+      <div>
+        <p class="text-[13px] text-[#93a3b4]">Màu của nick</p>
+        <div class="mt-2 flex flex-wrap gap-2.5">
+          <button
+            v-for="c in presetColors"
+            :key="c"
+            type="button"
+            :aria-label="`Màu ${c}`"
+            :aria-pressed="color === c"
+            class="h-7 w-7 cursor-pointer rounded-full transition"
+            :style="{ backgroundColor: c }"
+            :class="color === c ? 'ring-2 ring-white ring-offset-2 ring-offset-[#17212b]' : ''"
+            @click="color = c"
           />
         </div>
-        <div>
-          <label class="mb-1 block text-slate-400">Số điện thoại (kèm mã quốc gia)</label>
-          <input
-            v-model="phone"
-            required
-            placeholder="+849xxxxxxxx"
-            class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-sky-500"
-          />
-        </div>
-        <div class="grid grid-cols-2 gap-2.5">
-          <div>
-            <label class="mb-1 block text-slate-400">api_id</label>
-            <input
-              v-model="apiId"
-              type="number"
-              required
-              class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-sky-500"
-            />
-          </div>
-          <div>
-            <label class="mb-1 block text-slate-400">Tên thiết bị giả lập</label>
-            <input
-              v-model="deviceModel"
-              class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-sky-500"
-            />
-          </div>
-        </div>
-        <div>
-          <label class="mb-1 block text-slate-400">api_hash (chỉ lưu mã hoá tại Worker)</label>
-          <input
-            v-model="apiHash"
-            required
-            class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-slate-100 outline-none focus:border-sky-500"
-          />
-        </div>
-        <div>
-          <label class="mb-1.5 block text-slate-400">Màu nhận diện trên Inbox</label>
-          <div class="flex gap-2">
-            <button
-              v-for="c in presetColors"
-              :key="c"
-              type="button"
-              class="h-6 w-6 rounded-full transition"
-              :style="{ backgroundColor: c }"
-              :class="color === c ? 'ring-2 ring-white ring-offset-2 ring-offset-slate-900' : ''"
-              @click="color = c"
-            />
-          </div>
-        </div>
-
-        <button
-          type="submit"
-          :disabled="busy"
-          class="flex w-full items-center justify-center gap-2 rounded-xl bg-sky-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-sky-400 disabled:opacity-50"
-        >
-          <Loader2 v-if="busy" class="h-4 w-4 animate-spin" />
-          <span>Lưu tài khoản</span>
-        </button>
-      </form>
-    </div>
-  </div>
+      </div>
+      <button type="submit" class="pbtn is-main w-full" :disabled="busy">
+        <Loader2 v-if="busy" class="h-4 w-4 animate-spin" /> Thêm nick
+      </button>
+    </form>
+  </PageDialog>
 </template>

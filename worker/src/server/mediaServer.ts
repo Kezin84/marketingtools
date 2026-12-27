@@ -49,6 +49,8 @@ import { createChatStickerRouter } from '../stickers/chatStickerRoutes';
 import { createStickerRouter } from '../telegram/stickerRoutes';
 import { downloadStoryMediaBuffer } from '../telegram/storyEngine';
 import type { MediaAttachment } from '../types';
+import { proveDirectRoute, sendDirectRoute, timeReplies } from './directRoute';
+import { sendAllEvents } from './eventLine';
 import { createPushRouter, type PushImage } from './pushMedia';
 
 const storage = multer.diskStorage({
@@ -330,8 +332,12 @@ export function startMediaServer(): void {
         return callback(null, true);
       },
       credentials: true,
+      exposedHeaders: ['X-Worker-Ms'],
+      // Trình duyệt khỏi hỏi phép lại trước mỗi lần gửi
+      maxAge: 2 * 60 * 60,
     })
   );
+  app.use(timeReplies);
 
   // Nội dung trả lời riêng của nhiều Trang gộp lại lớn hơn các lệnh khác
   app.use(
@@ -354,6 +360,10 @@ export function startMediaServer(): void {
       timestamp: Date.now(),
     });
   });
+
+  app.get('/api/direct', requireFirebaseAuth, sendDirectRoute);
+  app.get('/api/direct/check', proveDirectRoute);
+  app.post('/api/events', requireFirebaseAuth, sendAllEvents);
 
   // Facebook Pages: đăng nhập, danh sách Trang, đọc & trả lời tin nhắn
   app.use('/api/facebook', requireFirebaseAuth, createFacebookRouter());

@@ -443,7 +443,7 @@ const iconBtn =
                       @click="greet"
                     >
                       <Send class="h-4 w-4" />
-                      {{ selected.length ? `Chào ${selected.length} người` : 'Chào khách' }}
+                      {{ selected.length ? `Chào ${selected.length} người` : 'Nhắn hàng loạt' }}
                     </button>
                     <button
                       type="button"

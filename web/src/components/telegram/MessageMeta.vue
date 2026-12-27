@@ -1,11 +1,15 @@
 <script setup lang="ts">
-import { AlertCircle, Check, CheckCheck, Clock, Eye } from 'lucide-vue-next';
+import { computed } from 'vue';
+import { AlertCircle, Bot, Check, CheckCheck, Clock, Eye, Zap } from 'lucide-vue-next';
 import { formatDateTimeVN } from '@/utils/time';
 import { clockTime } from '@/utils/chatLook';
+import { sentByTag } from '@/utils/sentBy';
 
 /** Giờ gửi và dấu tích ở góc bong bóng, rê chuột vào giờ thì thấy đủ ngày. */
-defineProps<{
+const props = defineProps<{
   at: number;
+  /** Tin do AI hoặc phần tự động gửi */
+  sentBy?: string;
   edited?: boolean;
   views?: string;
   viewsTitle?: string;
@@ -14,10 +18,19 @@ defineProps<{
   canOpenReaders?: boolean;
 }>();
 const emit = defineEmits<{ readers: [] }>();
+const tag = computed(() => sentByTag(props.sentBy));
 </script>
 
 <template>
   <span class="flex items-center gap-1 text-[11px] leading-none whitespace-nowrap">
+    <span
+      v-if="tag"
+      class="sent-by -my-0.5 inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[10px] font-semibold"
+      :class="tag.ai ? 'bg-violet-300/25 text-violet-100' : 'bg-amber-300/20 text-amber-100'"
+      :title="tag.title"
+    >
+      <component :is="tag.ai ? Bot : Zap" class="h-2.5 w-2.5" />{{ tag.label }}
+    </span>
     <span v-if="views" class="inline-flex items-center gap-0.5" :title="viewsTitle">
       <Eye class="h-3 w-3" />{{ views }}
     </span>

@@ -30,6 +30,7 @@ import { stopFriendQueue } from './zalo/zaloFriendQueue';
 import { stopZaloPosts } from './zalo/zaloPosts';
 import { stopOutreach } from './outreach/outreachEngine';
 import { stopAiReply } from './ai/aiReply';
+import { flushSentBy } from './autoReply/sentBy';
 import { stopFacebookAutoReply } from './facebook/facebookAutoReply';
 import { startMediaServer } from './server/mediaServer';
 import { accountManager } from './telegram/accountManager';
@@ -243,6 +244,7 @@ async function main(): Promise<void> {
     stopBump();
     stopFacebookAutoReply();
     stopAiReply();
+    flushSentBy();
     stopZaloAutoReply();
     stopFriendQueue();
     stopZaloPosts();

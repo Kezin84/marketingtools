@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia';
-import { computed, ref, watch } from 'vue';
+import { computed, ref } from 'vue';
 import { useZaloStore } from '@/stores/zalo';
 import { useToastStore } from '@/stores/toast';
 import { createPersonalChat, type PersonalChatRow } from '@/utils/personalChat';
@@ -16,6 +16,7 @@ export const useZaloChatStore = defineStore('zaloChat', () => {
   const chat = createPersonalChat<ZaloChatState>({
     api: zaloChatApi,
     stickers: 'zalo',
+    service: 'Zalo',
     nickName: (id) => {
       const a = zalo.accounts.find((x) => x.id === id);
       return a?.note || a?.name || 'Nick Zalo';
@@ -24,6 +25,7 @@ export const useZaloChatStore = defineStore('zaloChat', () => {
     alertTag: 'zalo',
     tooBig: 'Mỗi tệp gửi qua Zalo tối đa 25 MB',
     hiddenPollMs: 10_000,
+    closeWhenGone: true,
     // Nhóm ít tin thì worker phải hỏi Zalo để kéo thêm tin cũ
     autoWarm: (row) => row.dm,
     // Thêm, xóa nick hoặc nick đổi trạng thái: tải lại tên, ảnh và tình trạng đăng nhập
@@ -83,8 +85,6 @@ export const useZaloChatStore = defineStore('zaloChat', () => {
     await chat.loadChats(account).catch(() => {});
     return true;
   }
-  const isActive = (row: PersonalChatRow): boolean =>
-    chat.activeKey.value === `${row.account}|${row.id}`;
 
   // ---- Trò chuyện ẩn ----
 
@@ -117,16 +117,11 @@ export const useZaloChatStore = defineStore('zaloChat', () => {
     }
   }
 
-  // Đang mở mà bị ẩn, bị xóa ở nơi khác thì đóng lại, không để khung chat trống
-  watch(chat.activeRow, (row, old) => {
-    if (!row && old && isActive(old)) chat.select(null);
-  });
-
   async function flag(row: PersonalChatRow, patch: ZaloFlagPatch, done: string): Promise<void> {
     // Đang mở thì số chưa đọc bị xóa ngay, nên phải đóng trước
-    if (patch.unread && isActive(row)) chat.select(null);
+    if (patch.unread) chat.closeChat(row.account, row.id);
     // Ẩn rồi thì chưa nhập mã PIN là không xem được nữa
-    if (patch.hidden && isActive(row) && !isUnlocked(row.account)) chat.select(null);
+    if (patch.hidden && !isUnlocked(row.account)) chat.closeChat(row.account, row.id);
     await change(row.account, () => zaloChatApi.flag(row.account, row.id, patch), done);
   }
 
@@ -136,7 +131,7 @@ export const useZaloChatStore = defineStore('zaloChat', () => {
       () => zaloChatApi.removeChat(row.account, row.id),
       'Đã xóa cuộc trò chuyện'
     );
-    if (ok && isActive(row)) chat.select(null);
+    if (ok) chat.closeChat(row.account, row.id);
   }
 
   function stop(): void {

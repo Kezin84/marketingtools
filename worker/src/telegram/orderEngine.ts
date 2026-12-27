@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { sendingAs } from '../autoReply/sentBy';
 import { env } from '../config/env';
 import { dispatchPushNotification } from '../db/firebase';
 import { localVault } from '../db/localStore';
@@ -319,7 +320,7 @@ export async function actOnOrder(
     sendingIds.add(id);
     try {
       if (platformOf(order) === 'telegram') onManualSend(order.accountId, order.chatId);
-      await sayToCustomer(order, message);
+      await sendingAs('order', () => sayToCustomer(order, message));
     } finally {
       sendingIds.delete(id);
     }
@@ -372,11 +373,13 @@ async function botSay(order: OrderDoc, tpl: string, stillWanted = () => true): P
   if (!stillWanted()) return;
   botSending.add(key);
   try {
-    const res = await sendTelegramPost(order.accountId, order.chatId, {
-      html: escapeHtml(fill(tpl, order)),
-      attachments: [],
-      linkPreview: false,
-    });
+    const res = await sendingAs('order', () =>
+      sendTelegramPost(order.accountId, order.chatId, {
+        html: escapeHtml(fill(tpl, order)),
+        attachments: [],
+        linkPreview: false,
+      })
+    );
     botMsgIds.push(...(res.messageIds || []));
     botMsgIds.splice(0, Math.max(0, botMsgIds.length - 500));
   } finally {

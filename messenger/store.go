@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS reactions (
 	id TEXT PRIMARY KEY, room TEXT NOT NULL, target TEXT NOT NULL, sender TEXT NOT NULL, emoji TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS reactions_target ON reactions (target);
+CREATE TABLE IF NOT EXISTS seen (room TEXT NOT NULL, user TEXT NOT NULL, ts INTEGER NOT NULL, PRIMARY KEY (room, user));
 CREATE TABLE IF NOT EXISTS members (room TEXT NOT NULL, user TEXT NOT NULL, PRIMARY KEY (room, user));
 CREATE TABLE IF NOT EXISTS profiles (user TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', avatar TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS files (uri TEXT PRIMARY KEY, path TEXT NOT NULL, mime TEXT NOT NULL, name TEXT NOT NULL);
@@ -93,6 +94,7 @@ type chat struct {
 	Muted       bool     `json:"muted"`
 	Unread      int      `json:"unread"`
 	OtherReadTS int64    `json:"otherReadTs"`
+	SeenBy      *seenBy  `json:"seenBy,omitempty"` // nhóm: ai đã xem tin cuối mình gửi
 	Last        *message `json:"last"`
 }
 
@@ -246,7 +248,8 @@ func (s *store) messages(room string, beforeTS int64, beforeID string, limit int
 }
 
 func (s *store) chats(now int64) ([]*chat, error) {
-	rows, err := s.db.Query(`SELECT r.id, r.name, r.avatar, r.dm, r.muted_until, r.other_read_ts,
+	rows, err := s.db.Query(`SELECT r.id, r.name, r.avatar, r.dm, r.muted_until,
+		MAX(r.other_read_ts, COALESCE((SELECT o.ts FROM messages o WHERE o.room=r.id AND ` + isReply + ` ORDER BY o.ts DESC LIMIT 1), 0)),
 		(SELECT COUNT(*) FROM messages u WHERE u.room=r.id AND u.ts>r.read_ts AND u.mine=0 AND u.deleted=0 AND u.kind<>'notice'),
 		(SELECT id FROM messages l WHERE l.room=r.id AND l.deleted<2 ORDER BY l.ts DESC, l.rowid DESC LIMIT 1)
 		FROM rooms r WHERE r.space=0`)
@@ -279,6 +282,9 @@ func (s *store) chats(now int64) ([]*chat, error) {
 		}
 		if !c.DM {
 			if c.Faces, err = s.faces(c.ID); err != nil {
+				return nil, err
+			}
+			if c.SeenBy, err = s.seenBy(c.ID); err != nil {
 				return nil, err
 			}
 		}

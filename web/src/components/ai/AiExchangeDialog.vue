@@ -70,14 +70,13 @@ function onKey(e: KeyboardEvent): void {
 onMounted(() => window.addEventListener('keydown', onKey));
 onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
 
-const box = 'rounded-2xl border border-slate-800 bg-slate-900/70';
+const box = 'rounded-2xl bg-[#17212b]';
 const summary =
   'cursor-pointer px-3.5 py-2.5 text-xs font-semibold text-slate-200 select-none hover:text-white';
 const pre =
-  'max-h-80 overflow-auto border-t border-slate-800 px-3.5 py-3 text-xs break-words whitespace-pre-wrap text-slate-300';
+  'max-h-80 overflow-auto border-t border-black/25 px-3.5 py-3 text-xs break-words whitespace-pre-wrap text-slate-300';
 const heading = 'flex items-center gap-2 text-sm font-bold text-white';
-const copyBtn =
-  'ml-auto rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-white';
+const copyBtn = 'icon-btn ml-auto';
 </script>
 
 <template>
@@ -90,33 +89,28 @@ const copyBtn =
         role="dialog"
         aria-modal="true"
         aria-label="Đã gửi gì cho AI và nhận gì về"
-        class="flex max-h-[92dvh] w-full max-w-5xl flex-col rounded-t-3xl border border-slate-700 bg-slate-950 sm:rounded-3xl"
+        class="flex max-h-[92dvh] w-full max-w-5xl flex-col rounded-t-3xl border border-black/25 bg-slate-950 sm:rounded-3xl"
       >
-        <header class="flex items-start gap-3 border-b border-slate-800 px-4 py-3">
+        <header class="flex items-start gap-3 border-b border-black/25 px-4 py-3">
           <div class="min-w-0 flex-1">
             <h2 class="truncate text-sm font-bold text-white">{{ data?.name || 'Lượt hỏi AI' }}</h2>
             <p v-if="data" class="text-xs text-slate-400">
               {{ nick }} · {{ KIND[data.kind] }} · {{ formatDateTimeVN(data.at) }}
             </p>
           </div>
-          <button
-            type="button"
-            class="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
-            aria-label="Đóng"
-            @click="emit('close')"
-          >
+          <button type="button" class="icon-btn" aria-label="Đóng" @click="emit('close')">
             <X class="h-4 w-4" />
           </button>
         </header>
 
-        <p v-if="error" role="alert" class="px-4 py-12 text-center text-sm text-rose-200">
+        <p v-if="error" role="alert" class="px-4 py-12 text-center text-sm text-[#ffb4a8]">
           {{ error }}
         </p>
         <p
           v-else-if="!data"
           class="flex items-center justify-center gap-2 py-16 text-sm text-slate-400"
         >
-          <Loader2 class="h-4 w-4 animate-spin text-sky-400" /> Đang tải...
+          <Loader2 class="h-4 w-4 animate-spin text-(--chat-tick)" /> Đang tải...
         </p>
         <div
           v-else
@@ -125,7 +119,7 @@ const copyBtn =
         >
           <section class="min-w-0 space-y-3">
             <h3 :class="heading">
-              <ArrowUpRight class="h-4 w-4 text-sky-400" /> Gửi đi
+              <ArrowUpRight class="h-4 w-4 text-(--chat-tick)" /> Gửi đi
               <span class="text-xs font-normal text-slate-400 tabular-nums"
                 >{{ data.model }}{{ data.tokensIn ? ` · ${data.tokensIn} token` : '' }}</span
               >
@@ -150,7 +144,7 @@ const copyBtn =
                 </p>
               </div>
             </div>
-            <div :class="[box, 'divide-y divide-slate-800 overflow-hidden']">
+            <div :class="[box, 'divide-y divide-black/25 overflow-hidden']">
               <details v-for="(s, i) in sections" :key="i">
                 <summary :class="summary">{{ s.title }}</summary>
                 <pre :class="[pre, 'font-sans']">{{ s.text }}</pre>
@@ -160,8 +154,13 @@ const copyBtn =
                   Nguyên văn gửi đi (không kèm khóa API)
                 </summary>
                 <pre :class="pre">{{ data.request }}</pre>
-                <div class="flex border-t border-slate-800 p-1">
-                  <button type="button" :class="copyBtn" aria-label="Chép" @click="copy(data.request)">
+                <div class="flex border-t border-black/25 p-1">
+                  <button
+                    type="button"
+                    :class="copyBtn"
+                    aria-label="Chép"
+                    @click="copy(data.request)"
+                  >
                     <Copy class="h-4 w-4" />
                   </button>
                 </div>
@@ -171,7 +170,7 @@ const copyBtn =
 
           <section class="min-w-0 space-y-3">
             <h3 :class="heading">
-              <ArrowDownLeft class="h-4 w-4 text-emerald-400" /> Nhận về
+              <ArrowDownLeft class="h-4 w-4 text-[#7ee0a0]" /> Nhận về
               <span class="text-xs font-normal text-slate-400 tabular-nums"
                 >{{ (data.ms / 1000).toFixed(1) }} giây{{
                   data.tokensOut ? ` · ${data.tokensOut} token` : ''
@@ -181,7 +180,7 @@ const copyBtn =
             <p
               v-if="data.error"
               role="alert"
-              class="rounded-2xl border border-rose-500/30 bg-rose-500/10 p-3.5 text-sm text-rose-200"
+              class="rounded-2xl border border-rose-500/30 bg-rose-500/10 p-3.5 text-sm text-[#ffb4a8]"
             >
               {{ data.error }}
             </p>

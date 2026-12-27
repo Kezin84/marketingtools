@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
+import { sendingAs } from '../autoReply/sentBy';
 import { env } from '../config/env';
 import { dispatchPushNotification } from '../db/firebase';
 import {
@@ -732,7 +733,10 @@ async function transmit(
   // Ghi dấu trước khi gửi, lỡ mất mạng giữa chừng vẫn nhận ra tin của mình
   memory.sent.push({ id: '', mark: markOf(text), at });
   try {
-    for (const id of await channelOf(platform).send(account, chat, text, approved)) {
+    const ids = await sendingAs(approved ? 'ai-ok' : 'ai', () =>
+      channelOf(platform).send(account, chat, text, approved)
+    );
+    for (const id of ids) {
       memory.sent.push({ id, mark: '', at });
     }
   } finally {

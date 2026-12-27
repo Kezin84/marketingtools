@@ -8,6 +8,7 @@ import ConfirmModal from '@/components/layout/ConfirmModal.vue';
 import MessagePopupBanner from '@/components/layout/MessagePopupBanner.vue';
 import MobileBottomNav from '@/components/layout/MobileBottomNav.vue';
 import NewsBoard from '@/components/layout/NewsBoard.vue';
+import PageTabs from '@/components/layout/PageTabs.vue';
 import PlatformBar from '@/components/layout/PlatformBar.vue';
 import ToastContainer from '@/components/layout/ToastContainer.vue';
 import { useAccountsStore } from '@/stores/accounts';
@@ -28,10 +29,13 @@ import { usePlaybooksStore } from '@/stores/playbooks';
 import { useRingtonesStore } from '@/stores/ringtones';
 import { useSchedulesStore } from '@/stores/schedules';
 import { useSeedingStore } from '@/stores/seeding';
+import { useSplitStore } from '@/stores/split';
 import { useStoriesStore } from '@/stores/stories';
 import { useSocialStore } from '@/stores/social';
 import { useZaloStore } from '@/stores/zalo';
 import { useZaloChatStore } from '@/stores/zaloChat';
+import { startDirect } from '@/utils/direct';
+import { callWorker } from '@/utils/facebookApi';
 import { currentPlatform } from '@/utils/platform';
 import { useOpenChatNotifications } from '@/utils/openChatNotifications';
 import { usePlatformTabs } from '@/utils/platformTabs';
@@ -59,6 +63,7 @@ const playbooksStore = usePlaybooksStore();
 const ringtonesStore = useRingtonesStore();
 const schedulesStore = useSchedulesStore();
 const seedingStore = useSeedingStore();
+const splitStore = useSplitStore();
 const storiesStore = useStoriesStore();
 const zaloStore = useZaloStore();
 const zaloChat = useZaloChatStore();
@@ -83,9 +88,11 @@ router.afterEach(() => {
 // On mobile (< lg), hide bottom tab bar when inside an active chat conversation
 const hideMobileNav = computed(
   () =>
+    layoutStore.paneOpen ||
     (route.path.startsWith('/inbox') && Boolean(inboxStore.activeConversationId)) ||
     (route.path === '/facebook' && Boolean(facebookStore.activeId || messengerStore.active)) ||
     (route.path === '/zalo/chat' && Boolean(zaloChat.active)) ||
+    (route.path === '/split' && !splitStore.listOpen && Boolean(splitStore.current)) ||
     socialStores.some(({ id, store }) => route.path === `/${id}/chat` && Boolean(store.active)) ||
     (route.path === '/facebook/comments' && facebookComments.viewing && Boolean(facebookComments.activeId))
 );
@@ -112,6 +119,7 @@ watch(
       zaloChat.start();
       for (const { store } of socialStores) store.start();
       aiReply.start();
+      startDirect(() => callWorker('direct'));
     } else {
       accountsStore.stop();
       bulkDmStore.stop();
@@ -198,7 +206,8 @@ onMounted(() => {
     />
     <AppSidebar />
     <main class="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-      <PlatformBar v-if="!layoutStore.railCount" />
+      <PlatformBar v-if="!layoutStore.railCount && route.path !== '/split'" />
+      <PageTabs />
       <div class="min-h-0 flex-1"><RouterView /></div>
       <NewsBoard v-if="layoutStore.boardOpen" />
     </main>

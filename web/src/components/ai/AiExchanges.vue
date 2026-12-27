@@ -50,7 +50,9 @@ onBeforeUnmount(() => run++);
 
 const usage = computed(() =>
   ai.state.accounts
-    .filter((a) => (props.account ? a.key === props.account : aiGroupOf(a.platform) === props.group))
+    .filter((a) =>
+      props.account ? a.key === props.account : aiGroupOf(a.platform) === props.group
+    )
     .reduce(
       (sum, a) => ({
         calls: sum.calls + (a.usage?.calls || 0),
@@ -73,7 +75,7 @@ const nickOf = (platform: AiPlatform, id: string): string =>
       <b class="text-slate-200">{{ num(usage.tokensOut) }}</b> token. Giữ 60 lượt gần nhất của mỗi
       nick, tối đa 7 ngày.
     </p>
-    <p v-if="error" role="alert" class="rounded-xl bg-rose-500/10 p-3 text-sm text-rose-200">
+    <p v-if="error" role="alert" class="rounded-xl bg-rose-500/10 p-3 text-sm text-[#ffb4a8]">
       {{ error }}
       <button type="button" class="ml-1 font-semibold underline" @click="load">Thử lại</button>
     </p>
@@ -81,17 +83,17 @@ const nickOf = (platform: AiPlatform, id: string): string =>
       v-else-if="!items"
       class="flex items-center justify-center gap-2 py-12 text-sm text-slate-400"
     >
-      <Loader2 class="h-4 w-4 animate-spin text-sky-400" /> Đang tải...
+      <Loader2 class="h-4 w-4 animate-spin text-(--chat-tick)" /> Đang tải...
     </p>
     <p
       v-else-if="items.length === 0"
-      class="rounded-2xl border border-slate-800 bg-slate-900/70 px-4 py-10 text-center text-sm text-slate-400"
+      class="rounded-2xl px-4 py-10 text-center text-sm text-slate-400 bg-[#17212b]"
     >
       Chưa có lượt hỏi AI nào. Khách nhắn tới hoặc bạn hỏi thử thì hiện ở đây.
     </p>
     <ul
       v-if="items?.length"
-      class="divide-y divide-slate-800/80 overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/70"
+      class="divide-y divide-slate-800/80 overflow-hidden rounded-2xl bg-[#17212b]"
     >
       <li v-for="x in items" :key="x.id">
         <button
@@ -99,22 +101,26 @@ const nickOf = (platform: AiPlatform, id: string): string =>
           class="flex w-full cursor-pointer gap-3 px-3.5 py-3 text-left transition hover:bg-slate-800/50"
           @click="emit('open', x.id)"
         >
-          <AiNickAvatar :id="x.account" :platform="x.platform" :name="nickOf(x.platform, x.account)" />
+          <AiNickAvatar
+            :id="x.account"
+            :platform="x.platform"
+            :name="nickOf(x.platform, x.account)"
+          />
           <span class="min-w-0 flex-1">
             <span class="flex flex-wrap items-center gap-x-2 gap-y-1">
               <b class="min-w-0 truncate text-sm text-white">{{ x.name }}</b>
               <span
                 v-if="x.error || x.action"
-                class="rounded-full px-2 py-0.5 text-[11px] font-semibold"
-                :class="x.action ? AI_VERDICT[x.action].cls : 'bg-rose-500/15 text-rose-300'"
+                class="rounded-full px-2 py-0.5 text-xs font-semibold"
+                :class="x.action ? AI_VERDICT[x.action].cls : 'bg-rose-500/15 text-[#ffb4a8]'"
                 >{{ x.action ? AI_VERDICT[x.action].label : 'Lỗi' }}</span
               >
               <span
                 v-if="x.script"
-                class="max-w-48 truncate rounded-full bg-violet-500/15 px-2 py-0.5 text-[11px] font-semibold text-violet-300"
+                class="max-w-48 truncate rounded-full bg-violet-500/15 px-2 py-0.5 text-xs font-semibold text-violet-300"
                 >{{ x.script }}</span
               >
-              <span v-if="KIND[x.kind] && x.name !== KIND[x.kind]" class="text-[11px] text-slate-400">{{
+              <span v-if="KIND[x.kind] && x.name !== KIND[x.kind]" class="text-xs text-slate-400">{{
                 KIND[x.kind]
               }}</span>
             </span>
@@ -124,14 +130,19 @@ const nickOf = (platform: AiPlatform, id: string): string =>
               {{ num(x.tokensIn + x.tokensOut) }} token
             </span>
             <span class="mt-1.5 flex items-start gap-1.5 text-sm text-slate-300">
-              <ArrowUpRight class="mt-0.5 h-4 w-4 shrink-0 text-sky-400" aria-label="Gửi đi" />
-              <span class="line-clamp-2 min-w-0 break-words">{{ x.question || '(không có chữ)' }}</span>
+              <ArrowUpRight
+                class="mt-0.5 h-4 w-4 shrink-0 text-(--chat-tick)"
+                aria-label="Gửi đi"
+              />
+              <span class="line-clamp-2 min-w-0 break-words">{{
+                x.question || '(không có chữ)'
+              }}</span>
             </span>
             <span
               class="mt-1 flex items-start gap-1.5 text-sm"
-              :class="x.error ? 'text-rose-300' : 'text-slate-100'"
+              :class="x.error ? 'text-[#ffb4a8]' : 'text-slate-100'"
             >
-              <ArrowDownLeft class="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" aria-label="Nhận về" />
+              <ArrowDownLeft class="mt-0.5 h-4 w-4 shrink-0 text-[#7ee0a0]" aria-label="Nhận về" />
               <span class="line-clamp-2 min-w-0 break-words">{{
                 x.error || x.text || x.reason || '(không có chữ)'
               }}</span>

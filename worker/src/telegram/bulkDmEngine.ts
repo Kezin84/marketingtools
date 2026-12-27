@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { Api, utils } from 'teleproto';
+import { sendingAs } from '../autoReply/sentBy';
 import { env } from '../config/env';
 import { localVault } from '../db/localStore';
 import type {
@@ -773,16 +774,18 @@ async function startCampaignRunner(campaignId: string): Promise<void> {
               invertMedia: Boolean(variant.invertMedia),
             };
 
-            const sendRes = await sendTelegramPost(accountId, resolvedChatId, postPayload, {
-              chatMeta: {
-                chatTitle: fullName,
-                chatUsername: resolvedUsername,
-                chatType: 'private',
-                category: 'dm',
-                hasPhoto,
-                archived: false,
-              },
-            });
+            const sendRes = await sendingAs('greet', () =>
+              sendTelegramPost(accountId, resolvedChatId, postPayload, {
+                chatMeta: {
+                  chatTitle: fullName,
+                  chatUsername: resolvedUsername,
+                  chatType: 'private',
+                  category: 'dm',
+                  hasPhoto,
+                  archived: false,
+                },
+              })
+            );
 
             usedHeavySend = true;
             const sentAt = Date.now();

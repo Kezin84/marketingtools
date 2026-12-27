@@ -1,63 +1,113 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { Copy, ExternalLink, Facebook, Loader2, RefreshCw, Unplug } from 'lucide-vue-next';
-import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
+import {
+  Copy,
+  ExternalLink,
+  Facebook,
+  Inbox,
+  Loader2,
+  Plug,
+  RefreshCw,
+  Unplug,
+  UserRound,
+} from 'lucide-vue-next';
+import InfoRow from '@/components/nick/InfoRow.vue';
+import NickBody from '@/components/nick/NickBody.vue';
+import NickCard from '@/components/nick/NickCard.vue';
+import NickPane from '@/components/nick/NickPane.vue';
+import NickPicture from '@/components/nick/NickPicture.vue';
+import ListRow from '@/components/page/ListRow.vue';
+import PageColumns from '@/components/page/PageColumns.vue';
+import PageGate from '@/components/page/PageGate.vue';
+import PageHead from '@/components/page/PageHead.vue';
+import SwitchToggle from '@/components/page/SwitchToggle.vue';
+import { getWorkerBaseUrl } from '@/config/firebase';
 import { useConfirmStore } from '@/stores/confirm';
 import { useFacebookStore } from '@/stores/facebook';
+import { useLayoutStore } from '@/stores/layout';
 import { useToastStore } from '@/stores/toast';
-import { getWorkerBaseUrl } from '@/config/firebase';
 import {
   FACEBOOK_CALLS_VERSION,
   facebookApi,
   facebookPagePicture,
   type FacebookStatus,
 } from '@/utils/facebookApi';
+import { useFacebookInbox } from '@/utils/facebookInbox';
+import type { NickEntry, NickMark } from '@/utils/nickEntry';
+import { usePickedNick } from '@/utils/pickedNick';
 import { formatDateTimeVN } from '@/utils/time';
+
+type Page = FacebookStatus['pages'][number];
 
 // App ID là thông tin công khai (nằm ngay trong link đăng nhập), chỉ App Secret mới phải giữ kín
 const DEFAULT_APP_ID = '984331697890218';
+/** Dòng đầu danh sách: phần đăng nhập và app Facebook */
+const LINK = '__link__';
 
 const route = useRoute();
 const router = useRouter();
 const fb = useFacebookStore();
 const toast = useToastStore();
 const confirm = useConfirmStore();
+const layout = useLayoutStore();
+const { scope } = useFacebookInbox();
 
 const busy = ref('');
-const appId = ref(DEFAULT_APP_ID);
-const appSecret = ref('');
-const configId = ref('');
-const manualToken = ref('');
-const showSetup = ref(false);
-const picked = ref<Set<string>>(new Set());
-/** Trang vừa thấy lần đầu: tick sẵn nhưng chưa lưu */
+/** Trang vừa thấy lần đầu, chưa bật */
 const fresh = ref<Set<string>>(new Set());
-
-const redirectUri = `${window.location.origin}/facebook/pages`;
-const secretUrl = computed(
-  () => `https://developers.facebook.com/apps/${encodeURIComponent(appId.value.trim())}/settings/basic/`
+const newPages = computed(
+  () => fb.status?.pages.filter((p) => !p.enabled && fresh.value.has(p.id)) || []
 );
 const configured = computed(() => Boolean(fb.status?.appId && fb.status.hasSecret));
-const savedIds = computed(() => fb.enabledPages.map((p) => p.id).sort().join(','));
-const dirty = computed(() => [...picked.value].sort().join(',') !== savedIds.value);
+const canCall = computed(() => (fb.status?.version || 0) >= FACEBOOK_CALLS_VERSION);
 
-watch(
-  () => fb.status,
-  (s) => {
-    if (!s) return;
-    appId.value = s.appId || DEFAULT_APP_ID;
-    configId.value = s.configId;
-    picked.value = new Set(s.pages.filter((p) => p.enabled || fresh.value.has(p.id)).map((p) => p.id));
-  },
-  { immediate: true }
+const rows = computed<NickEntry[]>(() =>
+  (fb.status?.connected ? fb.status.pages : []).map((p) => {
+    const error = p.enabled ? fb.pageErrors[p.id] : '';
+    return {
+      id: p.id,
+      name: p.name,
+      sub: error
+        ? 'Đang lỗi'
+        : p.enabled
+          ? p.calls
+            ? 'Nhận tin và cuộc gọi'
+            : 'Đang nhận tin'
+          : fresh.value.has(p.id)
+            ? 'Trang mới, chưa bật'
+            : 'Chưa bật',
+      subTone: error ? 'bad' : !p.enabled && fresh.value.has(p.id) ? 'wait' : 'dim',
+      live: p.enabled && !error,
+      off: !p.enabled,
+      src: facebookPagePicture(p.id),
+      find: p.id,
+    };
+  })
 );
+const { row, current, open, back } = usePickedNick(() => [LINK, ...rows.value.map((r) => r.id)]);
+const page = computed(() => fb.status?.pages.find((p) => p.id === current.value));
+const entry = computed(() => rows.value.find((r) => r.id === current.value));
+const marks = computed<NickMark[]>(() => {
+  const p = page.value;
+  if (!p) return [];
+  if (!p.enabled) return [{ label: 'Chưa bật', tone: 'mute' }];
+  return [
+    fb.pageErrors[p.id]
+      ? { label: 'Đang lỗi', tone: 'bad' }
+      : { label: 'Đang nhận tin', tone: 'good' },
+    ...(p.calls ? [{ label: 'Nhận cuộc gọi', tone: 'main' } as const] : []),
+  ];
+});
+const linkLine = computed(() => {
+  const s = fb.status;
+  if (!s?.connected) return { text: 'Chưa đăng nhập', tone: 'wait' as const };
+  return s.needsReconnect
+    ? { text: 'Phải đăng nhập lại', tone: 'bad' as const }
+    : { text: `Nick ${s.userName}`, tone: 'dim' as const };
+});
 
-const freshCount = computed(
-  () => fb.status?.pages.filter((p) => !p.enabled && picked.value.has(p.id) && fresh.value.has(p.id)).length || 0
-);
-
-/** Trang người dùng đã tự tắt trước đó thì để yên, chỉ tick Trang chưa từng có trong danh sách */
+/** Trang người dùng đã tự tắt trước đó thì để yên, chỉ đánh dấu Trang chưa từng có trong danh sách */
 function applyPages(next: FacebookStatus, before: FacebookStatus | null): void {
   if (before) {
     const known = new Set(before.pages.map((p) => p.id));
@@ -78,7 +128,68 @@ async function run(name: string, fn: () => Promise<void>): Promise<void> {
   }
 }
 
-const saveConfig = () =>
+/** Bật hoặc tắt vài Trang rồi lưu luôn */
+const setPages = (ids: string[], on: boolean): Promise<void> =>
+  run(`pages-${ids[0]}`, async () => {
+    const next = new Set(fb.enabledPages.map((p) => p.id));
+    for (const id of ids) {
+      if (on) next.add(id);
+      else next.delete(id);
+    }
+    fb.applyStatus(await facebookApi.setPages([...next]));
+    for (const id of ids) fresh.value.delete(id);
+    const name =
+      ids.length > 1 ? `${ids.length} Trang` : fb.status?.pages.find((p) => p.id === ids[0])?.name;
+    toast.success(`${on ? 'Đã bật' : 'Đã tắt'} ${name}`);
+    void fb.refreshList();
+  });
+
+const refreshPages = (): Promise<void> =>
+  run('refresh', async () => {
+    applyPages(await facebookApi.refreshPages(), fb.status);
+    toast.success('Đã lấy lại danh sách Trang');
+  });
+
+async function toggleCalls(p: Page): Promise<void> {
+  const on = !p.calls;
+  if (on) {
+    const ok = await confirm.ask({
+      title: `Nhận cuộc gọi của ${p.name}?`,
+      message:
+        'Khách gọi cho Trang thì đổ chuông ở SUPER SONAI, không đổ chuông ở Meta Business Suite nữa.',
+      detail: 'Phải mở SUPER SONAI thì mới nghe được. Tắt ở đây là chuông trở về Meta như cũ.',
+      confirmText: 'Bật',
+      variant: 'primary',
+    });
+    if (!ok) return;
+  }
+  await run(`calls-${p.id}`, async () => {
+    fb.applyStatus(await facebookApi.setPageCalls(p.id, on, getWorkerBaseUrl()));
+    toast.success(on ? `${p.name} đã nhận cuộc gọi` : `${p.name} không nhận cuộc gọi nữa`);
+  });
+}
+
+/* Đăng nhập và thông tin app */
+const appId = ref(fb.status?.appId || DEFAULT_APP_ID);
+const configId = ref(fb.status?.configId || '');
+const appSecret = ref('');
+const manualToken = ref('');
+const showSetup = ref(false);
+const redirectUri = `${window.location.origin}/facebook/pages`;
+const secretUrl = computed(
+  () =>
+    `https://developers.facebook.com/apps/${encodeURIComponent(appId.value.trim())}/settings/basic/`
+);
+function openSetup(): void {
+  appId.value = fb.status?.appId || DEFAULT_APP_ID;
+  configId.value = fb.status?.configId || '';
+  showSetup.value = !showSetup.value;
+}
+
+const login = (): Promise<void> => run('login', () => fb.openLogin());
+const grant = (): Promise<void> => run('grant', () => fb.openLogin(true));
+
+const saveConfig = (): Promise<void> =>
   run('config', async () => {
     fb.applyStatus(
       await facebookApi.saveConfig({
@@ -93,73 +204,20 @@ const saveConfig = () =>
     if (!fb.status?.connected) await fb.openLogin();
   });
 
-const login = () => run('login', () => fb.openLogin());
-const grant = () => run('grant', () => fb.openLogin(true));
-const permissions = computed(() => [
-  { label: 'Đăng bài', ok: Boolean(fb.status?.canPost) },
-  { label: 'Bình luận', ok: Boolean(fb.status?.canComment) },
-]);
-
 function afterConnect(): void {
-  const added = fb.status?.pages.filter((p) => fresh.value.has(p.id)).length || 0;
-  const next = added
-    ? ` Có ${added} Trang mới đã tick sẵn, bấm Lưu lựa chọn để dùng.`
-    : fb.enabledPages.length > 0
-      ? ''
-      : ' Chọn Trang muốn dùng bên dưới.';
-  toast.success(`Đã kết nối nick ${fb.status?.userName}.${next}`);
+  const added = newPages.value.length;
+  toast.success(
+    `Đã kết nối nick ${fb.status?.userName}.${added ? ` Có ${added} Trang mới, gạt nút để bật.` : ''}`
+  );
   void fb.refreshList();
 }
-
-const connectToken = () =>
+const connectToken = (): Promise<void> =>
   run('token', async () => {
     const token = manualToken.value.trim();
     manualToken.value = '';
     applyPages(await facebookApi.connectToken(token), fb.status);
     afterConnect();
   });
-
-const refreshPages = () =>
-  run('refresh', async () => {
-    applyPages(await facebookApi.refreshPages(), fb.status);
-    toast.success('Đã cập nhật danh sách Trang');
-  });
-
-function toggle(id: string): void {
-  const next = new Set(picked.value);
-  if (!next.delete(id)) next.add(id);
-  else fresh.value.delete(id);
-  picked.value = next;
-}
-
-const savePages = () =>
-  run('pages', async () => {
-    const next = await facebookApi.setPages([...picked.value]);
-    fresh.value.clear();
-    fb.applyStatus(next);
-    toast.success(`Đang dùng ${fb.enabledPages.length} Trang`);
-    void fb.refreshList();
-  });
-
-const canCall = computed(() => (fb.status?.version || 0) >= FACEBOOK_CALLS_VERSION);
-async function toggleCalls(page: FacebookStatus['pages'][number]): Promise<void> {
-  const on = !page.calls;
-  if (on) {
-    const ok = await confirm.ask({
-      title: `Bật gọi điện cho ${page.name}?`,
-      message:
-        'Khách gọi cho Trang thì đổ chuông ở SUPER SONAI, không đổ chuông ở Meta Business Suite nữa.',
-      detail: 'Phải mở SUPER SONAI thì mới nghe được. Tắt ở đây là chuông trở về Meta như cũ.',
-      confirmText: 'Bật gọi điện',
-      variant: 'primary',
-    });
-    if (!ok) return;
-  }
-  await run(`calls-${page.id}`, async () => {
-    fb.applyStatus(await facebookApi.setPageCalls(page.id, on, getWorkerBaseUrl()));
-    toast.success(on ? `Đã bật gọi điện cho ${page.name}` : `Đã tắt gọi điện cho ${page.name}`);
-  });
-}
 
 async function disconnect(): Promise<void> {
   const ok = await confirm.ask({
@@ -176,7 +234,7 @@ async function disconnect(): Promise<void> {
     if (res.revoked) toast.success('Đã ngắt kết nối Facebook');
     else {
       toast.error(
-        'Đã xóa kết nối khỏi SUPER SONAI, nhưng chưa gỡ được app trên Facebook. Hãy tự gỡ trong Cài đặt Facebook > Tiện ích tích hợp cho doanh nghiệp.'
+        'Đã xoá kết nối khỏi SUPER SONAI, nhưng chưa gỡ được app trên Facebook. Hãy tự gỡ trong Cài đặt Facebook > Tiện ích tích hợp cho doanh nghiệp.'
       );
     }
   });
@@ -194,7 +252,7 @@ async function copyRedirect(): Promise<void> {
 onMounted(async () => {
   const { code, state, error, error_description: detail } = route.query;
   if (!code && !error) return;
-  // Xóa mã đăng nhập khỏi thanh địa chỉ trước khi làm gì khác
+  // Xoá mã đăng nhập khỏi thanh địa chỉ trước khi làm gì khác
   await router.replace({ path: '/facebook/pages' });
   if (error) {
     toast.error(`Facebook chưa cho đăng nhập: ${String(detail || error)}`);
@@ -208,369 +266,342 @@ onMounted(async () => {
   });
 });
 
-const card = 'rounded-2xl border border-slate-800 bg-slate-900/70 p-4 lg:p-5';
-const input =
-  'mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-base text-slate-100 outline-none focus:border-blue-500 lg:text-sm';
-const primary =
-  'inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-500 disabled:opacity-50';
-const secondary =
-  'inline-flex items-center justify-center gap-2 rounded-xl border border-slate-700 px-3.5 py-2.5 text-sm font-semibold text-slate-200 transition hover:bg-slate-800 disabled:opacity-50';
+function openInbox(): void {
+  scope.value = `page:${current.value}`;
+  void router.push('/facebook');
+}
 </script>
 
 <template>
-  <div class="h-full overflow-y-auto bg-slate-950 p-4 text-sm text-slate-200 lg:p-6">
-    <div class="mx-auto max-w-4xl space-y-4">
-      <header class="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 class="text-lg font-bold text-white">Trang &amp; kết nối Facebook</h1>
-          <p class="mt-1 text-slate-400">
-            Đăng nhập một nick Facebook, SUPER SONAI sẽ lấy các Trang mà nick đó quản lý.
-          </p>
-        </div>
-        <RouterLink to="/facebook/personal" :class="secondary">
-          Đăng nhập nick cá nhân (Cookie / Token)
-        </RouterLink>
-      </header>
-
-      <div v-if="!fb.status" :class="card">
-        <p class="font-semibold text-white">
-          {{
-            fb.loadState === 'outdated'
-              ? 'Worker trên điện thoại chưa có phần Facebook'
-              : fb.loadState === 'error'
-                ? 'Chưa tải được'
-                : 'Đang tải...'
-          }}
-        </p>
-        <p v-if="fb.loadState === 'outdated'" class="mt-1 text-slate-400">
-          Cập nhật worker lên bản mới rồi bấm Thử lại.
-        </p>
-        <p v-else-if="fb.loadError" class="mt-1 text-slate-400">{{ fb.loadError }}</p>
-        <button
-          v-if="fb.loadState === 'outdated' || fb.loadState === 'error'"
-          type="button"
-          :class="[secondary, 'mt-3']"
-          @click="fb.loadStatus()"
-        >
-          Thử lại
-        </button>
-      </div>
-
-      <template v-else>
-        <!-- Kết nối -->
-        <section :class="card">
-          <div class="flex flex-wrap items-center justify-between gap-3">
-            <div class="min-w-0">
-              <h2 class="font-bold text-white">
-                {{
-                  fb.status.connected ? `Nick ${fb.status.userName}` : 'Chưa đăng nhập Facebook'
-                }}
-              </h2>
-              <p v-if="fb.status.needsReconnect" class="mt-1 text-amber-300">
-                Facebook đã hủy phiên này. Hãy đăng nhập lại.
-              </p>
-              <p v-else-if="fb.status.connected && fb.status.expiresAt" class="mt-1 text-slate-400">
-                Phiên của nick hết hạn {{ formatDateTimeVN(fb.status.expiresAt) }}
-              </p>
-              <p v-else-if="!configured" class="mt-1 text-slate-400">
-                Lần đầu cần dán App Secret bên dưới. Từ lần sau chỉ bấm đăng nhập.
-              </p>
-            </div>
-            <div class="flex flex-wrap gap-2">
-              <button
-                v-if="configured"
-                type="button"
-                :disabled="Boolean(busy)"
-                :class="fb.status.connected && !fb.status.needsReconnect ? secondary : primary"
-                @click="login"
-              >
-                <Loader2 v-if="busy === 'login'" class="h-4 w-4 animate-spin" />
-                <Facebook v-else class="h-4 w-4" />
-                {{ fb.status.connected ? 'Đăng nhập lại' : 'Đăng nhập bằng Facebook' }}
-              </button>
-              <button
-                v-if="fb.status.connected"
-                type="button"
-                :disabled="Boolean(busy)"
-                :class="[secondary, 'text-rose-300']"
-                @click="disconnect"
-              >
-                <Unplug class="h-4 w-4" />
-                Ngắt kết nối
-              </button>
-            </div>
-          </div>
-        </section>
-
-        <!-- Danh sách Trang -->
-        <section v-if="fb.status.connected" :class="card">
-          <div class="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 class="font-bold text-white">Trang dùng trong SUPER SONAI</h2>
-              <p class="mt-1 text-slate-400">
-                Chỉ Trang được bật mới hiện tin nhắn. Đang bật {{ fb.enabledPages.length }}/{{
-                  fb.status.pages.length
-                }}.
-              </p>
-            </div>
-            <button type="button" :disabled="Boolean(busy)" :class="secondary" @click="refreshPages">
-              <RefreshCw class="h-4 w-4" :class="busy === 'refresh' ? 'animate-spin' : ''" />
-              Cập nhật danh sách
-            </button>
-          </div>
-          <div class="mt-3 grid gap-2 lg:grid-cols-2">
-            <label
-              v-for="p in fb.status.pages"
-              :key="p.id"
-              class="flex cursor-pointer items-center gap-3 rounded-xl border p-3 transition"
-              :class="
-                picked.has(p.id)
-                  ? 'border-blue-500/50 bg-blue-500/10'
-                  : 'border-slate-800 hover:bg-slate-800/50'
-              "
-            >
-              <input
-                type="checkbox"
-                class="h-4.5 w-4.5 shrink-0 accent-blue-600"
-                :checked="picked.has(p.id)"
-                @change="toggle(p.id)"
-              />
-              <FacebookAvatar :src="facebookPagePicture(p.id)" :name="p.name" size="sm" />
-              <span class="min-w-0 flex-1 break-words font-medium text-slate-100">{{ p.name }}</span>
-              <span
-                v-if="fresh.has(p.id)"
-                class="shrink-0 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-300"
-              >
-                Mới
-              </span>
-            </label>
-          </div>
-          <p v-if="freshCount" class="mt-3 text-emerald-300">
-            Đã tick sẵn {{ freshCount }} Trang mới. Bỏ tick Trang không dùng rồi bấm Lưu lựa chọn.
-          </p>
-          <p v-if="fb.status.pages.length === 0" class="mt-3 text-slate-400">
-            Nick này chưa cho app quyền với Trang nào. Đăng nhập lại và tick Trang cần dùng.
-          </p>
+  <PageGate
+    v-if="!fb.status"
+    :loading="fb.loadState !== 'outdated' && fb.loadState !== 'error'"
+    :title="
+      fb.loadState === 'outdated'
+        ? 'Worker trên điện thoại chưa có phần Facebook'
+        : 'Chưa kết nối được worker'
+    "
+    :text="fb.loadState === 'outdated' ? 'Cài bản worker mới rồi bấm Thử lại.' : fb.loadError"
+  >
+    <button type="button" class="pbtn is-main" @click="fb.loadStatus()">Thử lại</button>
+  </PageGate>
+  <PageColumns v-else :open="open">
+    <template #list>
+      <NickPane
+        v-model="row"
+        title="Trang Facebook"
+        :sub="`${fb.enabledPages.length}/${rows.length} Trang đang bật`"
+        :rows="rows"
+        add-label="Thêm Trang bằng cách đăng nhập Facebook"
+        @add="configured ? login() : (row = LINK)"
+      >
+        <template v-if="fb.status.connected" #actions>
           <button
-            v-else
             type="button"
-            :disabled="!dirty || Boolean(busy)"
-            :class="[primary, 'mt-4']"
-            @click="savePages"
+            class="icon-btn"
+            title="Lấy lại danh sách Trang"
+            aria-label="Lấy lại danh sách Trang"
+            :disabled="Boolean(busy)"
+            @click="refreshPages"
           >
-            <Loader2 v-if="busy === 'pages'" class="h-4 w-4 animate-spin" />
-            Lưu lựa chọn
+            <RefreshCw class="h-4.5 w-4.5" :class="busy === 'refresh' ? 'animate-spin' : ''" />
           </button>
-        </section>
-
-        <!-- Gọi điện -->
-        <section v-if="fb.status.connected && canCall && fb.enabledPages.length" :class="card">
-          <h2 class="font-bold text-white">Gọi điện với khách</h2>
-          <p class="mt-1 text-slate-400">
-            Nghe khách gọi Trang và gọi lại khách ngay trong khung chat. Muốn gọi khách trước thì khách
-            phải bấm đồng ý một lần, dùng được 7 ngày.
+        </template>
+        <template #before>
+          <ListRow
+            title="Kết nối Facebook"
+            :sub="linkLine.text"
+            :sub-tone="linkLine.tone"
+            :icon="Plug"
+            :tone="linkLine.tone === 'dim' ? 'main' : linkLine.tone"
+            :on="layout.isDesktop && current === LINK"
+            @click="row = LINK"
+          />
+        </template>
+        <template #end="{ nick }">
+          <Loader2
+            v-if="busy === `pages-${nick.id}`"
+            class="mx-3 h-4.5 w-4.5 shrink-0 animate-spin"
+          />
+          <SwitchToggle
+            v-else
+            :model-value="nick.live || !nick.off"
+            :label="`Dùng ${nick.name}`"
+            :disabled="Boolean(busy)"
+            @update:model-value="setPages([nick.id], $event)"
+          />
+        </template>
+        <template #empty>
+          <p v-if="fb.status.connected" class="px-4 py-8 text-center text-sm text-[#93a3b4]">
+            Nick này chưa cho app quyền với Trang nào. Đăng nhập lại và chọn Trang cần dùng.
           </p>
-          <ul class="mt-3 grid gap-2 lg:grid-cols-2">
-            <li
-              v-for="p in fb.enabledPages"
-              :key="p.id"
-              class="flex items-center gap-3 rounded-xl border border-slate-800 p-3"
-            >
-              <FacebookAvatar :src="facebookPagePicture(p.id)" :name="p.name" size="sm" />
-              <span class="min-w-0 flex-1 break-words font-medium text-slate-100">{{ p.name }}</span>
-              <Loader2 v-if="busy === `calls-${p.id}`" class="h-4 w-4 animate-spin text-slate-400" />
-              <button
-                type="button"
-                role="switch"
-                :aria-checked="Boolean(p.calls)"
-                :aria-label="`Gọi điện cho ${p.name}`"
-                :disabled="Boolean(busy)"
-                class="relative h-6 w-11 shrink-0 cursor-pointer rounded-full transition disabled:opacity-60"
-                :class="p.calls ? 'bg-emerald-600' : 'bg-slate-700'"
-                @click="toggleCalls(p)"
-              >
-                <span
-                  class="absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white transition-transform"
-                  :class="p.calls ? 'translate-x-5' : ''"
-                />
-              </button>
-            </li>
-          </ul>
-        </section>
+        </template>
+        <template #foot>
+          <button
+            v-if="newPages.length"
+            type="button"
+            class="pbtn is-main mb-2 w-full"
+            :disabled="Boolean(busy)"
+            @click="
+              setPages(
+                newPages.map((p) => p.id),
+                true
+              )
+            "
+          >
+            Bật {{ newPages.length }} Trang mới
+          </button>
+          <RouterLink to="/facebook/personal" class="pbtn w-full">
+            <UserRound class="h-4 w-4" /> Nick cá nhân
+          </RouterLink>
+        </template>
+      </NickPane>
+    </template>
 
-        <!-- Quyền đăng bài, bình luận -->
-        <section v-if="fb.status.connected && !fb.postsOutdated" :class="card">
-          <div class="flex flex-wrap items-center justify-between gap-3">
-            <div class="min-w-0">
-              <h2 class="font-bold text-white">Quyền đăng bài và bình luận</h2>
-              <p class="mt-1 flex flex-wrap gap-x-4 text-slate-400">
-                <span
-                  v-for="p in permissions"
-                  :key="p.label"
-                  :class="p.ok ? 'text-emerald-300' : 'text-amber-300'"
-                  >{{ p.label }}: {{ p.ok ? 'đã có' : 'chưa có' }}</span
-                >
-              </p>
-            </div>
-            <button
-              v-if="permissions.some((p) => !p.ok)"
-              type="button"
+    <!-- Một Trang -->
+    <template v-if="page && entry">
+      <PageHead :title="page.name" :sub="entry.sub" back @back="back">
+        <template #lead><NickPicture :nick="entry" /></template>
+        <button v-if="page.enabled" type="button" class="pbtn" @click="openInbox">
+          <Inbox class="h-4 w-4" /> <span class="max-sm:hidden">Mở tin nhắn</span>
+        </button>
+      </PageHead>
+      <NickBody>
+        <NickCard :nick="entry" :line="`Mã số ${page.id}`" :marks="marks">
+          <a
+            :href="`https://www.facebook.com/${page.id}`"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="pbtn"
+          >
+            <ExternalLink class="h-4 w-4" /> Mở trên Facebook
+          </a>
+        </NickCard>
+        <p
+          v-if="page.enabled && fb.pageErrors[page.id]"
+          class="rounded-2xl bg-[#a03434]/30 px-4 py-3 break-words text-[#ffb4a8]"
+        >
+          {{ fb.pageErrors[page.id] }}
+        </p>
+        <section class="pcard">
+          <InfoRow
+            title="Dùng Trang này"
+            :sub="
+              page.enabled
+                ? 'Tin nhắn, bình luận của Trang vào app và đăng bài được'
+                : 'Đang tắt, tin nhắn của Trang không vào app'
+            "
+          >
+            <SwitchToggle
+              :model-value="page.enabled"
+              label="Dùng Trang này"
               :disabled="Boolean(busy)"
-              :class="primary"
+              @update:model-value="setPages([page.id], $event)"
+            />
+          </InfoRow>
+          <InfoRow
+            v-if="canCall && page.enabled"
+            title="Gọi điện với khách"
+            sub="Khách gọi Trang thì nghe trong khung chat. Muốn gọi khách trước thì khách phải đồng ý một lần, dùng được 7 ngày."
+          >
+            <Loader2 v-if="busy === `calls-${page.id}`" class="h-5 w-5 animate-spin" />
+            <SwitchToggle
+              v-else
+              :model-value="Boolean(page.calls)"
+              :label="`Gọi điện cho ${page.name}`"
+              :disabled="Boolean(busy)"
+              @update:model-value="toggleCalls(page)"
+            />
+          </InfoRow>
+        </section>
+      </NickBody>
+    </template>
+
+    <!-- Kết nối -->
+    <template v-else>
+      <PageHead title="Kết nối Facebook" :sub="linkLine.text" back @back="back" />
+      <NickBody>
+        <section class="pcard">
+          <InfoRow
+            :title="fb.status.connected ? `Nick ${fb.status.userName}` : 'Chưa đăng nhập Facebook'"
+            :tone="fb.status.needsReconnect ? 'bad' : 'dim'"
+            :sub="
+              fb.status.needsReconnect
+                ? 'Facebook đã huỷ phiên này, hãy đăng nhập lại'
+                : fb.status.connected
+                  ? fb.status.expiresAt
+                    ? `Phiên hết hạn ${formatDateTimeVN(fb.status.expiresAt)}`
+                    : 'Đang dùng bình thường'
+                  : configured
+                    ? 'Đăng nhập một nick, app lấy các Trang mà nick đó quản lý'
+                    : 'Lần đầu cần dán App Secret bên dưới, lần sau chỉ bấm đăng nhập'
+            "
+          >
+            <button
+              v-if="configured"
+              type="button"
+              class="pbtn"
+              :class="fb.status.connected && !fb.status.needsReconnect ? '' : 'is-main'"
+              :disabled="Boolean(busy)"
+              @click="login"
+            >
+              <Loader2 v-if="busy === 'login'" class="h-4 w-4 animate-spin" />
+              <Facebook v-else class="h-4 w-4" />
+              {{ fb.status.connected ? 'Đăng nhập lại' : 'Đăng nhập Facebook' }}
+            </button>
+          </InfoRow>
+          <InfoRow
+            v-if="fb.status.connected && !fb.postsOutdated"
+            title="Quyền đăng bài và bình luận"
+            :sub="`Đăng bài: ${fb.status.canPost ? 'đã có' : 'chưa có'}. Bình luận: ${fb.status.canComment ? 'đã có' : 'chưa có'}.`"
+            :tone="fb.status.canPost && fb.status.canComment ? 'dim' : 'wait'"
+          >
+            <button
+              v-if="!fb.status.canPost || !fb.status.canComment"
+              type="button"
+              class="pbtn is-main"
+              :disabled="Boolean(busy)"
               @click="grant"
             >
               <Loader2 v-if="busy === 'grant'" class="h-4 w-4 animate-spin" />
-              <Facebook v-else class="h-4 w-4" />
-              Cấp quyền trên Facebook
+              <Facebook v-else class="h-4 w-4" /> Cấp quyền
             </button>
-          </div>
-        </section>
-
-        <section v-if="fb.avatarIssue" :class="card">
-          <h2 class="font-bold text-white">Chưa lấy được ảnh đại diện khách</h2>
-          <p class="mt-1 text-slate-400">
-            Facebook chỉ cho xem ảnh khách khi app có "Business Asset User Profile Access". Tin nhắn
-            vẫn đọc và trả lời bình thường.
-          </p>
-          <p class="mt-1 text-xs break-words text-slate-500">{{ fb.avatarIssue }}</p>
-          <div class="mt-3 flex flex-wrap gap-2">
+          </InfoRow>
+          <InfoRow v-if="fb.avatarIssue" title="Chưa lấy được ảnh khách" tone="wait">
+            <template #sub>
+              App chưa có quyền "Business Asset User Profile Access". Tin nhắn vẫn đọc và trả lời
+              bình thường.
+              <span class="mt-1 block text-xs text-[#7f8fa0]">{{ fb.avatarIssue }}</span>
+            </template>
             <a
               :href="`https://developers.facebook.com/apps/${encodeURIComponent(fb.status.appId)}/use_cases/`"
               target="_blank"
               rel="noopener noreferrer"
-              :class="secondary"
+              class="pbtn"
             >
-              Mở trang quyền của app
-              <ExternalLink class="h-4 w-4" />
+              <ExternalLink class="h-4 w-4" /> Mở trang quyền
             </a>
-            <button type="button" :class="secondary" @click="fb.retryAvatars()">Thử lấy lại</button>
-          </div>
-        </section>
-
-        <!-- Thông tin app -->
-        <section :class="card">
-          <div class="flex items-center justify-between gap-3">
-            <div class="min-w-0">
-              <h2 class="font-bold text-white">Thông tin app Facebook</h2>
-              <p v-if="configured" class="mt-1 truncate text-slate-400">
-                App ID {{ fb.status.appId }}
-              </p>
-            </div>
+            <button type="button" class="pbtn" @click="fb.retryAvatars()">Thử lại</button>
+          </InfoRow>
+          <InfoRow
+            title="App Facebook"
+            :sub="configured ? `App ID ${fb.status.appId}` : 'Chưa có App Secret'"
+          >
             <button
               v-if="configured"
               type="button"
-              :class="secondary"
+              class="pbtn"
               :aria-expanded="showSetup"
-              @click="showSetup = !showSetup"
+              @click="openSetup"
             >
               {{ showSetup ? 'Đóng' : 'Sửa' }}
             </button>
-          </div>
-
-          <form
-            v-if="!configured || showSetup"
-            class="mt-4 space-y-4"
-            autocomplete="off"
-            @submit.prevent="saveConfig"
-          >
-            <div>
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <label for="fb-secret" class="font-medium">App Secret</label>
-                <a
-                  :href="secretUrl"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="inline-flex items-center gap-1.5 font-semibold text-blue-300 hover:text-blue-200"
-                >
-                  Mở trang lấy App Secret
-                  <ExternalLink class="h-4 w-4" />
-                </a>
-              </div>
-              <input
-                id="fb-secret"
-                v-model="appSecret"
-                type="password"
-                autocomplete="new-password"
-                :required="!fb.status.hasSecret"
-                :placeholder="
-                  fb.status.hasSecret ? 'Đã lưu, để trống nếu không đổi' : 'Dán App Secret vào đây'
-                "
-                :class="input"
-              />
-              <p class="mt-1.5 text-xs text-slate-400">
-                Ở trang vừa mở, bấm Hiển thị cạnh "App Secret" rồi chép. Mã được mã hóa và chỉ lưu
-                trên điện thoại chạy worker.
-              </p>
-            </div>
-
-            <details>
-              <summary class="cursor-pointer text-slate-300">Cài đặt nâng cao</summary>
-              <div class="mt-3 space-y-4">
-                <label class="block font-medium">
-                  App ID
-                  <input v-model="appId" inputmode="numeric" :class="input" />
-                </label>
-                <label class="block font-medium">
-                  Mã cấu hình (Configuration ID)
-                  <input v-model="configId" inputmode="numeric" :class="input" />
-                  <span class="mt-1 block text-xs font-normal text-slate-400">
-                    Chỉ cần khi app dùng "Đăng nhập bằng Facebook cho doanh nghiệp". Không có thì để
-                    trống.
-                  </span>
-                </label>
+            <template v-if="!configured || showSetup" #more>
+              <form class="mt-3 space-y-4" autocomplete="off" @submit.prevent="saveConfig">
                 <div>
-                  <p class="font-medium">Địa chỉ quay lại sau khi đăng nhập</p>
-                  <div class="mt-1.5 flex items-center gap-2">
-                    <code
-                      class="min-w-0 flex-1 rounded-xl bg-slate-950 px-3 py-2.5 text-[13px] break-all text-blue-200"
-                      >{{ redirectUri }}</code
+                  <div
+                    class="flex flex-wrap items-center justify-between gap-2 text-[13px] text-[#93a3b4]"
+                  >
+                    <label for="fb-secret">App Secret</label>
+                    <a
+                      :href="secretUrl"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="inline-flex items-center gap-1.5 font-semibold text-(--chat-tick) hover:underline"
                     >
-                    <button
-                      type="button"
-                      :class="secondary"
-                      aria-label="Sao chép"
-                      @click="copyRedirect"
-                    >
-                      <Copy class="h-4 w-4" />
-                    </button>
+                      Mở trang lấy App Secret <ExternalLink class="h-3.5 w-3.5" />
+                    </a>
                   </div>
-                  <p class="mt-1 text-xs text-slate-400">
-                    Nếu Facebook báo URL bị chặn, thêm địa chỉ này vào ô "URI chuyển hướng OAuth hợp
-                    lệ" của app.
+                  <input
+                    id="fb-secret"
+                    v-model="appSecret"
+                    type="password"
+                    autocomplete="new-password"
+                    :required="!fb.status.hasSecret"
+                    :placeholder="
+                      fb.status.hasSecret
+                        ? 'Đã lưu, để trống nếu không đổi'
+                        : 'Dán App Secret vào đây'
+                    "
+                    class="field mt-1.5"
+                  />
+                  <p class="mt-1.5 text-[13px] text-[#93a3b4]">
+                    Ở trang vừa mở, bấm Hiển thị cạnh "App Secret" rồi chép. Mã được khoá lại và chỉ
+                    nằm trên điện thoại chạy worker.
                   </p>
                 </div>
-              </div>
-            </details>
+                <details>
+                  <summary class="cursor-pointer text-slate-300">Phần ít khi phải đổi</summary>
+                  <div class="mt-3 space-y-4">
+                    <label class="block text-[13px] text-[#93a3b4]">
+                      App ID
+                      <input v-model="appId" inputmode="numeric" class="field mt-1.5" />
+                    </label>
+                    <label class="block text-[13px] text-[#93a3b4]">
+                      Mã cấu hình (Configuration ID)
+                      <input v-model="configId" inputmode="numeric" class="field mt-1.5" />
+                      <span class="mt-1.5 block">
+                        Chỉ cần khi app dùng "Đăng nhập bằng Facebook cho doanh nghiệp". Không có
+                        thì để trống.
+                      </span>
+                    </label>
+                    <div class="text-[13px] text-[#93a3b4]">
+                      <p>Địa chỉ quay lại sau khi đăng nhập</p>
+                      <div class="mt-1.5 flex items-center gap-2">
+                        <code class="field !text-[13px] break-all">{{ redirectUri }}</code>
+                        <button
+                          type="button"
+                          class="icon-btn"
+                          title="Sao chép"
+                          aria-label="Sao chép"
+                          @click="copyRedirect"
+                        >
+                          <Copy class="h-4.5 w-4.5" />
+                        </button>
+                      </div>
+                      <p class="mt-1.5">
+                        Nếu Facebook báo URL bị chặn, thêm địa chỉ này vào ô "URI chuyển hướng OAuth
+                        hợp lệ" của app.
+                      </p>
+                    </div>
+                  </div>
+                </details>
+                <button type="submit" class="pbtn is-main" :disabled="Boolean(busy)">
+                  <Loader2 v-if="busy === 'config'" class="h-4 w-4 animate-spin" />
+                  {{ fb.status.connected ? 'Lưu' : 'Lưu và đăng nhập Facebook' }}
+                </button>
+              </form>
+            </template>
+          </InfoRow>
+        </section>
 
-            <button type="submit" :disabled="Boolean(busy)" :class="primary">
-              <Loader2 v-if="busy === 'config'" class="h-4 w-4 animate-spin" />
-              {{ fb.status.connected ? 'Lưu thông tin app' : 'Lưu và đăng nhập Facebook' }}
+        <details v-if="configured" class="pcard">
+          <summary class="cursor-pointer text-slate-300">
+            Nút đăng nhập không chạy? Kết nối bằng mã truy cập
+          </summary>
+          <form class="mt-3 space-y-3" autocomplete="off" @submit.prevent="connectToken">
+            <label class="block text-[13px] text-[#93a3b4]">
+              Mã của nick (User Token) lấy từ Graph API Explorer
+              <input
+                v-model="manualToken"
+                type="password"
+                autocomplete="new-password"
+                required
+                class="field mt-1.5"
+              />
+            </label>
+            <button type="submit" class="pbtn is-main" :disabled="Boolean(busy)">
+              <Loader2 v-if="busy === 'token'" class="h-4 w-4 animate-spin" /> Kết nối
             </button>
           </form>
+        </details>
 
-          <details v-if="configured" class="mt-4 border-t border-slate-800 pt-3">
-            <summary class="cursor-pointer text-slate-300">
-              Nút đăng nhập chưa chạy? Kết nối bằng mã truy cập
-            </summary>
-            <form class="mt-3 space-y-3" autocomplete="off" @submit.prevent="connectToken">
-              <label class="block font-medium">
-                Mã của nick (User Token) lấy từ Graph API Explorer
-                <input
-                  v-model="manualToken"
-                  type="password"
-                  autocomplete="new-password"
-                  required
-                  :class="input"
-                />
-              </label>
-              <button type="submit" :disabled="Boolean(busy)" :class="primary">
-                <Loader2 v-if="busy === 'token'" class="h-4 w-4 animate-spin" />
-                Kết nối
-              </button>
-            </form>
-          </details>
-        </section>
-      </template>
-    </div>
-  </div>
+        <div v-if="fb.status.connected" class="flex justify-end">
+          <button type="button" class="pbtn is-bad" :disabled="Boolean(busy)" @click="disconnect">
+            <Unplug class="h-4 w-4" /> Ngắt kết nối
+          </button>
+        </div>
+      </NickBody>
+    </template>
+  </PageColumns>
 </template>

@@ -32,6 +32,7 @@ import type {
 } from '../types';
 import { expandSpin } from '../utils/spintax';
 
+import { sendingAs } from './sentBy';
 /**
  * Phần tự động trả lời dùng chung cho Telegram và Facebook: khi nào chào, trả lời gì, nhắc ai, hỏi lại lúc nào.
  * Cách đọc và gửi tin của từng nơi nằm ở AutoReplyChannel.
@@ -1492,10 +1493,12 @@ export function createAutoReplyEngine(channel: AutoReplyChannel) {
         }
         const isLast = i === job.parts.length - 1;
         const buttons = isLast && channel.hasButtons?.(accountId) ? job.buttons : [];
-        await channel.send(accountId, chatId, { ...job.parts[i], buttons }, (ids) => {
-          const known = peerStates.get(key)?.autoMsgIds || [];
-          updatePeerState(key, { autoMsgIds: [...known, ...ids].slice(-(channel.keepIds || 30)) });
-        });
+        await sendingAs('reply', () =>
+          channel.send(accountId, chatId, { ...job.parts[i], buttons }, (ids) => {
+            const known = peerStates.get(key)?.autoMsgIds || [];
+            updatePeerState(key, { autoMsgIds: [...known, ...ids].slice(-(channel.keepIds || 30)) });
+          })
+        );
       }
       sentOk = true;
 

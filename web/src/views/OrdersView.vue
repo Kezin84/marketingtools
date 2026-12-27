@@ -1,84 +1,262 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { RefreshCw } from 'lucide-vue-next';
-import OrderCard from '@/components/orders/OrderCard.vue';
+import { ClipboardList, Plus, SlidersHorizontal } from 'lucide-vue-next';
+import PlatformIcon from '@/components/common/PlatformIcon.vue';
+import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
+import NewsBell from '@/components/layout/NewsBell.vue';
 import OrderSettings from '@/components/orders/OrderSettings.vue';
-import { ORDER_OPEN, useOrdersStore } from '@/stores/orders';
+import OrderStage from '@/components/orders/OrderStage.vue';
+import ListPane from '@/components/page/ListPane.vue';
+import ListRow from '@/components/page/ListRow.vue';
+import PageColumns from '@/components/page/PageColumns.vue';
+import PageHead from '@/components/page/PageHead.vue';
+import PickDialog from '@/components/page/PickDialog.vue';
+import SegTabs from '@/components/page/SegTabs.vue';
+import { useCrmStore } from '@/stores/crm';
+import { useLayoutStore } from '@/stores/layout';
+import { ORDER_OPEN, orderConvId, useOrdersStore } from '@/stores/orders';
+import { useToastStore } from '@/stores/toast';
+import { CRM_PLATFORM_NAMES, crmPlatformOf, crmTabOf } from '@/utils/crmTarget';
+import { foldText } from '@/utils/listChips';
+import { useNoPlatformBar } from '@/utils/noPlatformBar';
+import { orderState } from '@/utils/orderStatus';
+import { formatRelativeTime } from '@/utils/time';
 
 const store = useOrdersStore();
+const crm = useCrmStore();
+const layout = useLayoutStore();
+const toast = useToastStore();
 const route = useRoute();
 const router = useRouter();
+useNoPlatformBar();
 
-type Tab = 'open' | 'done' | 'settings';
-const tab = ref<Tab>('open');
-const focusId = ref('');
-const open = computed(() => store.orders.filter((o) => ORDER_OPEN.includes(o.status)));
-const done = computed(() => store.orders.filter((o) => !ORDER_OPEN.includes(o.status)));
-const shown = computed(() => {
-  const list = tab.value === 'done' ? done.value : open.value;
-  return [...list].sort(
-    (a, b) => Number(b.id === focusId.value) - Number(a.id === focusId.value) || b.createdAt - a.createdAt
-  );
+onMounted(() => {
+  void store.load();
+  void crm.refreshState(Object.keys(crm.customers).length === 0);
 });
+
+/** Đơn chưa giao xong nằm ở "Đang xử lý" */
+const running = [...ORDER_OPEN, 'confirmed'];
+const tab = ref('open');
+const search = ref('');
+const picked = ref('');
+/** Điện thoại đang hiện phần chính */
+const open = ref(false);
+const settings = ref(false);
+
+const lists = computed(() => ({
+  open: store.orders.filter((o) => running.includes(o.status)),
+  done: store.orders.filter((o) => !running.includes(o.status)),
+}));
 const tabs = computed(() => [
-  { id: 'open' as const, label: `Đang xử lý (${open.value.length})` },
-  { id: 'done' as const, label: 'Đã xong' },
-  { id: 'settings' as const, label: 'Cài đặt đơn' },
+  { id: 'open', label: 'Đang xử lý', count: lists.value.open.length },
+  { id: 'done', label: 'Đã xong', count: lists.value.done.length },
 ]);
+const shown = computed(() => {
+  const words = foldText(search.value).split(/\s+/).filter(Boolean);
+  return (tab.value === 'done' ? lists.value.done : lists.value.open)
+    .filter((o) => {
+      const hay = foldText(`${o.customerName} ${o.item} ${o.phone} ${o.address} ${o.note}`);
+      return words.every((w) => hay.includes(w));
+    })
+    .sort((a, b) => b.createdAt - a.createdAt);
+});
+const order = computed(() => {
+  const mine = store.orders.find((o) => o.id === picked.value);
+  return mine || shown.value[0];
+});
+const sub = computed(() =>
+  store.todoCount ? `${store.todoCount} đơn cần anh làm` : 'Không có đơn nào phải làm ngay'
+);
 
-onMounted(() => void store.load());
+function choose(id: string): void {
+  picked.value = id;
+  settings.value = false;
+  open.value = true;
+}
+function openSettings(): void {
+  settings.value = true;
+  open.value = true;
+}
+function back(): void {
+  open.value = false;
+  settings.value = false;
+}
 
-// Bấm thông báo thì đưa đúng đơn đó lên đầu
+// Bấm thông báo thì mở đúng đơn đó
 watch(
   [() => route.query.id, () => store.orders.length],
   ([id]) => {
     if (typeof id !== 'string') return;
-    const order = store.orders.find((o) => o.id === id);
-    if (!order) return;
-    focusId.value = id;
-    tab.value = ORDER_OPEN.includes(order.status) ? 'open' : 'done';
+    const found = store.orders.find((o) => o.id === id);
+    if (!found) return;
+    tab.value = running.includes(found.status) ? 'open' : 'done';
+    choose(id);
     void router.replace({ path: route.path });
   },
   { immediate: true }
 );
+
+/* Tạo đơn: chọn khách đã có trong trang Khách hàng */
+const adding = ref(false);
+/** Đơn vừa tạo: mở sẵn phần điền thông tin */
+const fresh = ref('');
+const customers = computed(() =>
+  Object.values(crm.customers)
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .map((c) => ({
+      id: c.convId,
+      title: c.chatTitle,
+      sub: [CRM_PLATFORM_NAMES[crmPlatformOf(c.convId)], c.phone, c.note]
+        .filter(Boolean)
+        .join(' · '),
+    }))
+);
+function startAdd(): void {
+  if (customers.value.length) adding.value = true;
+  else toast.info('Chưa có khách nào. Mở cuộc trò chuyện, vào hồ sơ khách rồi bấm Tạo đơn.');
+}
+async function create(convId: string): Promise<void> {
+  adding.value = false;
+  const c = crm.customers[convId];
+  if (!c) return;
+  try {
+    const made = await store.saveOrder({
+      platform: crmPlatformOf(convId),
+      accountId: c.accountId,
+      chatId: c.chatId,
+      customerName: c.chatTitle,
+      phone: c.phone,
+      address: c.address,
+      item: '',
+    });
+    tab.value = 'open';
+    fresh.value = made.id;
+    choose(made.id);
+    toast.success('Đã tạo đơn, điền món khách cần');
+  } catch (err) {
+    toast.error((err as Error).message);
+  }
+}
 </script>
 
 <template>
-  <div class="h-full w-full overflow-y-auto bg-slate-950 p-3 text-sm text-slate-200 lg:p-5">
-    <div class="mx-auto max-w-5xl space-y-3 pb-24 lg:pb-6">
-      <div class="flex items-center justify-between">
-        <h1 class="text-lg font-bold text-white">Đơn hàng</h1>
-        <button type="button" class="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-700 hover:bg-slate-800" aria-label="Tải lại đơn hàng" @click="store.load()">
-          <RefreshCw class="h-4 w-4" :class="store.loading ? 'animate-spin' : ''" />
-        </button>
-      </div>
-      <div class="grid grid-cols-3 gap-1 rounded-xl bg-slate-900 p-1 text-xs font-semibold">
-        <button
-          v-for="t in tabs"
-          :key="t.id"
-          type="button"
-          class="rounded-lg py-2.5 transition"
-          :class="tab === t.id ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-slate-200'"
-          :aria-pressed="tab === t.id"
-          @click="tab = t.id"
+  <PageColumns :open="open">
+    <template #list>
+      <ListPane
+        v-model:search="search"
+        title="Đơn hàng"
+        :sub="sub"
+        placeholder="Tìm khách, món hàng"
+      >
+        <template #actions>
+          <NewsBell class="max-lg:hidden" />
+          <button
+            type="button"
+            class="icon-btn"
+            :class="settings ? 'is-on' : ''"
+            title="Nguồn hàng và bot hỏi đơn"
+            aria-label="Nguồn hàng và bot hỏi đơn"
+            @click="openSettings"
+          >
+            <SlidersHorizontal class="h-4.5 w-4.5" />
+          </button>
+          <button
+            type="button"
+            class="icon-btn"
+            title="Tạo đơn"
+            aria-label="Tạo đơn"
+            @click="startAdd"
+          >
+            <Plus class="h-5 w-5" />
+          </button>
+        </template>
+        <template #top>
+          <SegTabs v-model="tab" :tabs="tabs" label="Lọc đơn" class="mx-3 mb-2.5" />
+        </template>
+        <p
+          v-if="store.loadError"
+          class="mx-1 mb-2 rounded-xl bg-[#a03434]/30 px-3 py-2.5 text-[13px] text-[#ffb4a8]"
         >
-          {{ t.label }}
-        </button>
-      </div>
-      <p v-if="store.loadError" class="rounded-xl bg-rose-500/10 p-3 text-xs text-rose-200">{{ store.loadError }}</p>
-
-      <OrderSettings v-if="tab === 'settings'" />
-      <template v-else>
-        <div class="grid items-start gap-3 lg:grid-cols-2">
-          <OrderCard v-for="o in shown" :key="o.id" :order="o" :highlight="o.id === focusId" />
-        </div>
-        <p v-if="!shown.length && !store.loadError" class="py-12 text-center text-slate-400">
-          <template v-if="store.loading">Đang tải đơn hàng...</template>
-          <template v-else-if="tab === 'done'">Chưa có đơn nào xong.</template>
-          <template v-else>Chưa có đơn nào. Mở chat với khách, vào hồ sơ khách rồi bấm Tạo đơn.</template>
+          {{ store.loadError }}
         </p>
-      </template>
+        <ListRow
+          v-for="o in shown"
+          :key="o.id"
+          :title="[o.item, o.quantity].filter(Boolean).join(', ') || 'Chưa rõ món'"
+          :right="formatRelativeTime(o.updatedAt).replace(' trước', '')"
+          :on="layout.isDesktop && !settings && order?.id === o.id"
+          @click="choose(o.id)"
+        >
+          <template #lead>
+            <span class="relative block">
+              <FacebookAvatar :name="o.customerName" size="rail" />
+              <PlatformIcon
+                :name="crmTabOf(orderConvId(o))"
+                class="absolute -right-1 -bottom-1 h-4.5 w-4.5 rounded-full ring-2 ring-(--row-bg)"
+              />
+            </span>
+          </template>
+          <template #sub>
+            <span class="flex items-center gap-2">
+              <span class="min-w-0 flex-1 truncate text-[13px] text-(--dim)">{{
+                o.customerName
+              }}</span>
+              <span
+                class="side-chip shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold"
+                :class="orderState(o).cls"
+                >{{ orderState(o).label }}</span
+              >
+            </span>
+          </template>
+        </ListRow>
+        <p
+          v-if="!shown.length && !store.loadError"
+          class="px-4 py-10 text-center text-sm text-[#93a3b4]"
+        >
+          {{
+            store.loading
+              ? 'Đang tải đơn hàng...'
+              : search
+                ? 'Không có đơn nào khớp.'
+                : tab === 'done'
+                  ? 'Chưa có đơn nào xong.'
+                  : 'Chưa có đơn nào.'
+          }}
+        </p>
+      </ListPane>
+    </template>
+
+    <template v-if="settings">
+      <PageHead title="Nguồn hàng và bot hỏi đơn" sub="Dùng chung cho mọi đơn" back @back="back">
+        <button v-if="layout.isDesktop" type="button" class="pbtn" @click="back">Đóng</button>
+      </PageHead>
+      <OrderSettings />
+    </template>
+    <OrderStage
+      v-else-if="order"
+      :key="order.id"
+      :order="order"
+      :edit="fresh === order.id"
+      @back="back"
+      @settings="openSettings"
+    />
+    <div v-else class="m-auto max-w-sm space-y-2 p-6 text-center text-sm">
+      <ClipboardList class="mx-auto h-10 w-10 text-[#42525f]" />
+      <p class="font-semibold text-white">Chưa có đơn nào</p>
+      <p class="text-[#93a3b4]">
+        Bấm dấu cộng để tạo đơn cho khách đã lưu, hoặc mở cuộc trò chuyện, vào hồ sơ khách rồi bấm
+        Tạo đơn.
+      </p>
     </div>
-  </div>
+
+    <PickDialog
+      v-if="adding"
+      title="Tạo đơn cho khách nào?"
+      :rows="customers"
+      @pick="create"
+      @close="adding = false"
+    />
+  </PageColumns>
 </template>

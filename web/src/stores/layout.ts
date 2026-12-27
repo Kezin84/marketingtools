@@ -160,6 +160,10 @@ export const useLayoutStore = defineStore('layout', () => {
 
   /** Số cột nick đang có trên trang, bằng 0 thì ô chọn nền tảng lên đầu trang */
   const railCount = ref(0);
+  /** Điện thoại đang mở phần chính của một trang thì thanh dưới nhường chỗ */
+  const paneOpen = ref(false);
+  /** Trang tự đặt hàng tab (Theo mẫu, AI...) vào cột danh sách thì khung ngoài thôi hiện */
+  const tabsInPage = ref(0);
   /** Bảng tin mới của mọi nền tảng, mở bằng cái chuông */
   const boardOpen = ref(false);
 
@@ -296,6 +300,8 @@ export const useLayoutStore = defineStore('layout', () => {
     outreachRightOpen,
     outreachRightWidth,
     railCount,
+    paneOpen,
+    tabsInPage,
     boardOpen,
     isResizing,
     isDesktop,

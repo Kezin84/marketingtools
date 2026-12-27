@@ -113,12 +113,12 @@ export function proxyProblem(f: ProxyForm): string {
   if (!f.enabled) return '';
   const port = Number(f.port);
   if (!f.host.trim() || !Number.isInteger(port) || port < 1 || port > 65535)
-    return 'Nhập đủ Host và Port của Proxy, hoặc bỏ tick Proxy.';
-  if (f.password && !f.username.trim()) return 'Nhập cả Username của Proxy.';
+    return 'Nhập đủ địa chỉ và cổng, hoặc tắt proxy.';
+  if (f.password && !f.username.trim()) return 'Nhập cả tên của proxy.';
   // Đổi loại hoặc cổng mà bỏ trống thì worker lưu proxy không còn tài khoản
   const sameHost = f.saved.includes('(') && f.host.trim() === proxyFormFrom(f.saved).host;
   return sameHost && !typed(f) && !proxyUntouched(f)
-    ? 'Đổi loại hoặc cổng thì nhập lại Username và Password.'
+    ? 'Đổi loại hoặc cổng thì nhập lại tên và mật khẩu.'
     : '';
 }
 

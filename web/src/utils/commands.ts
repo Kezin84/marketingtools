@@ -1,5 +1,6 @@
 import { addDoc, collection, doc, onSnapshot } from 'firebase/firestore';
 import { db, fetchWithAuth, getWorkerBaseUrl } from '@/config/firebase';
+import { rememberTook } from '@/utils/sendNotes';
 
 export async function dispatchWorkerCommand<T = Record<string, unknown>>(
   type: string,
@@ -97,6 +98,7 @@ async function tryDirectHttpCommand<T>(
       return { handled: false };
     }
     if (res.ok && data.ok) {
+      rememberTook(data.result, res);
       return { handled: true, result: (data.result || ({ ok: true } as unknown)) as T };
     }
     return {

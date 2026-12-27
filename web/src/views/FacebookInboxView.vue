@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { Loader2, UserCog, X } from 'lucide-vue-next';
+import { Loader2, UserCog } from 'lucide-vue-next';
 import FacebookChat from '@/components/facebook/FacebookChat.vue';
 import FacebookConversationList from '@/components/facebook/FacebookConversationList.vue';
 import FacebookGate from '@/components/facebook/FacebookGate.vue';
 import FacebookPageRail from '@/components/facebook/FacebookPageRail.vue';
+import PageDialog from '@/components/page/PageDialog.vue';
 import MessengerAccounts from '@/components/facebook/MessengerAccounts.vue';
 import MessengerChat from '@/components/facebook/MessengerChat.vue';
 import PaneResizer from '@/components/layout/PaneResizer.vue';
@@ -121,7 +122,7 @@ onBeforeUnmount(() => {
     <template #extra>
       <button
         type="button"
-        class="rounded-xl border border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-200 hover:bg-slate-800"
+        class="pbtn"
         @click="managing = true"
       >
         Bật tin nhắn nick cá nhân
@@ -168,62 +169,23 @@ onBeforeUnmount(() => {
     </div>
   </FacebookGate>
 
-  <Teleport to="body">
-    <div
-      v-if="managing"
-      class="fixed inset-0 z-40 flex items-end justify-center bg-black/65 sm:items-center sm:p-4"
-      @click.self="closeManage"
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Nick cá nhân nhận tin nhắn"
-        class="max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-t-3xl border border-slate-700 bg-slate-950 p-4 sm:rounded-3xl"
-        style="padding-bottom: max(1rem, env(safe-area-inset-bottom))"
-      >
-        <div class="mb-3 flex items-center justify-between">
-          <h2 class="text-sm font-bold text-white">Nick cá nhân nhận tin nhắn</h2>
-          <button
-            type="button"
-            class="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
-            aria-label="Đóng"
-            @click="closeManage"
-          >
-            <X class="h-4 w-4" />
-          </button>
-        </div>
-        <template v-if="messenger.loadState === 'ready'">
-          <MessengerAccounts />
-          <RouterLink
-            to="/facebook/personal"
-            class="mt-3 inline-block text-xs font-semibold text-blue-300 hover:underline"
-          >
-            Thêm nick khác
-          </RouterLink>
-        </template>
-        <p
-          v-else-if="messenger.loadState === 'idle'"
-          class="flex items-center gap-2 py-4 text-sm text-slate-300"
-        >
-          <Loader2 class="h-4 w-4 animate-spin text-sky-400" /> Đang hỏi worker...
-        </p>
-        <div v-else class="space-y-3 py-2 text-sm text-slate-300">
-          <p>
-            {{
-              messenger.loadState === 'outdated'
-                ? 'Worker trên điện thoại chưa có phần tin nhắn cá nhân. Cài gói cập nhật mới rồi bấm Thử lại.'
-                : messenger.loadError
-            }}
-          </p>
-          <button
-            type="button"
-            class="rounded-xl border border-slate-700 px-4 py-2 text-xs font-semibold hover:bg-slate-800"
-            @click="messenger.nudge()"
-          >
-            Thử lại
-          </button>
-        </div>
-      </div>
+  <PageDialog v-if="managing" title="Nick cá nhân nhận tin nhắn" wide @close="closeManage">
+    <template v-if="messenger.loadState === 'ready'">
+      <MessengerAccounts />
+      <RouterLink to="/facebook/personal" class="pbtn mt-3">Thêm nick khác</RouterLink>
+    </template>
+    <p v-else-if="messenger.loadState === 'idle'" class="flex items-center gap-2 py-4">
+      <Loader2 class="h-4 w-4 animate-spin" /> Đang kết nối điện thoại...
+    </p>
+    <div v-else class="space-y-3 py-2">
+      <p>
+        {{
+          messenger.loadState === 'outdated'
+            ? 'Worker trên điện thoại chưa có phần tin nhắn cá nhân. Cài gói cập nhật mới rồi bấm Thử lại.'
+            : messenger.loadError
+        }}
+      </p>
+      <button type="button" class="pbtn is-main" @click="messenger.nudge()">Thử lại</button>
     </div>
-  </Teleport>
+  </PageDialog>
 </template>

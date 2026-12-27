@@ -24,6 +24,7 @@ import {
   Italic,
   Link2,
   Loader2,
+  Paperclip,
   Quote,
   RemoveFormatting,
   SlidersHorizontal,
@@ -57,6 +58,8 @@ const props = withDefaults(
     silent?: boolean;
     invertMedia?: boolean;
     compact?: boolean;
+    /** Ô soạn ở chân khung chat: một ô bo tròn, nút định dạng ẩn sau nút Aa */
+    bar?: boolean;
     placeholder?: string;
     /** Spin AI: many = lúc gửi hiểu {câu 1|câu 2}, one = chỉ thay bằng một câu */
     spin?: 'many' | 'one';
@@ -95,6 +98,8 @@ const fileInputRef = ref<HTMLInputElement | null>(null);
 const linkUrlInputRef = ref<HTMLInputElement | null>(null);
 
 const rawHtmlMode = ref(false);
+/** Kiểu `bar`: đang mở hàng nút định dạng */
+const toolsOpen = ref(false);
 const uploading = ref(false);
 const draggingFiles = ref(false);
 const showLinkInput = ref(false);
@@ -880,16 +885,16 @@ onMounted(() => {
 onBeforeUnmount(() => {
   document.removeEventListener('selectionchange', updateActiveFormats);
 });
+defineExpose({ insertToken });
 </script>
 
 <template>
   <div
-    class="relative overflow-hidden rounded-2xl border bg-slate-900/80 transition"
-    :class="
-      draggingFiles
-        ? 'border-sky-400 ring-2 ring-sky-500/30'
-        : 'border-slate-800'
-    "
+    class="relative overflow-hidden rounded-2xl transition"
+    :class="[
+      bar ? 'flex flex-col' : 'border bg-slate-900/80',
+      draggingFiles ? 'border-sky-400 ring-2 ring-sky-500/30' : 'border-slate-800',
+    ]"
     @dragover="handleDragOver"
     @dragleave="handleDragLeave"
     @drop="handleDrop"
@@ -905,7 +910,11 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- Formatting Toolbar -->
-    <div class="flex flex-wrap items-center gap-1 border-b border-slate-800 bg-slate-900/95 px-2.5 py-2 sm:px-3">
+    <div
+      v-if="!bar || toolsOpen"
+      class="flex flex-wrap items-center gap-1"
+      :class="bar ? 'pb-2' : 'border-b border-slate-800 bg-slate-900/95 px-2.5 py-2 sm:px-3'"
+    >
       <template v-if="!plainText">
       <button
         type="button"
@@ -1066,16 +1075,8 @@ onBeforeUnmount(() => {
           <span>HTML</span>
         </button>
 
-        <input
-          ref="fileInputRef"
-          type="file"
-          multiple
-          accept="image/*,video/*,.pdf,.doc,.docx,.xlsx,.zip"
-          class="hidden"
-          @change="handleFileSelect"
-        />
         <button
-          v-if="!textOnly"
+          v-if="!textOnly && !bar"
           type="button"
           class="flex items-center gap-1.5 rounded-lg bg-sky-500/15 px-2.5 py-1.5 text-xs font-medium text-sky-300 ring-1 ring-sky-500/30 transition hover:bg-sky-500/25 disabled:opacity-50"
           :disabled="uploading || attachments.length >= 10"
@@ -1126,9 +1127,31 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- Mode 1 (Default): Rich WYSIWYG Telegram Editor -->
-    <div v-if="!rawHtmlMode" class="relative bg-slate-950/40">
+    <div v-if="!rawHtmlMode" :class="bar ? 'flex items-end gap-0.5' : ''">
+      <button
+        v-if="bar && !textOnly"
+        type="button"
+        class="icon-btn my-1"
+        title="Thêm ảnh, video, tệp"
+        aria-label="Thêm ảnh, video, tệp"
+        :disabled="uploading || attachments.length >= 10"
+        @click="fileInputRef?.click()"
+      >
+        <Loader2 v-if="uploading" class="h-5 w-5 animate-spin" />
+        <Paperclip v-else class="h-5 w-5" />
+      </button>
       <div
-        v-if="isEmpty"
+        class="relative"
+        :class="bar ? 'min-w-0 flex-1 rounded-[22px] bg-[#0e1621]' : 'bg-slate-950/40'"
+      >
+      <div
+        v-if="isEmpty && bar"
+        class="pointer-events-none absolute inset-x-0 top-0 truncate px-4 py-2.5 text-sm leading-relaxed text-slate-500 select-none"
+      >
+        {{ placeholder || 'Soạn nội dung...' }}
+      </div>
+      <div
+        v-else-if="isEmpty"
         class="pointer-events-none absolute inset-x-0 top-0 text-sm leading-relaxed text-slate-500 select-none"
         :class="compact ? 'p-3' : 'p-4'"
       >
@@ -1149,7 +1172,9 @@ onBeforeUnmount(() => {
         spellcheck="false"
         class="tg-editor w-full overflow-y-auto text-sm text-slate-100 outline-none"
         :class="
-          compact
+          bar
+            ? 'max-h-[min(220px,32dvh)] min-h-[44px] px-4 py-2.5'
+            : compact
             ? 'min-h-[115px] max-h-[260px] p-3'
             : 'min-h-[160px] max-h-[420px] p-3.5 lg:min-h-[220px] lg:max-h-[460px] lg:p-4'
         "
@@ -1159,6 +1184,21 @@ onBeforeUnmount(() => {
         @keydown="handleEditorKeydown"
         @paste="handlePaste"
       />
+      </div>
+      <button
+        v-if="bar"
+        type="button"
+        class="icon-btn my-1 text-[15px] font-bold"
+        :class="toolsOpen ? 'is-on' : ''"
+        title="Chữ đậm, nghiêng, chèn link..."
+        aria-label="Định dạng chữ"
+        :aria-pressed="toolsOpen"
+        @mousedown.prevent
+        @click="toolsOpen = !toolsOpen"
+      >
+        Aa
+      </button>
+      <slot />
     </div>
 
     <!-- Mode 2 (Optional): Raw Telegram HTML Textarea -->
@@ -1179,9 +1219,9 @@ onBeforeUnmount(() => {
     <!-- Attachments Strip -->
     <div
       v-if="attachments.length > 0"
-      class="border-t border-slate-800 bg-slate-950/60 px-3.5 py-3"
+      :class="bar ? '-order-1 pb-2' : 'border-t border-slate-800 bg-slate-950/60 px-3.5 py-3'"
     >
-      <div class="mb-2 flex items-center justify-between text-xs text-slate-400">
+      <div v-if="!bar" class="mb-2 flex items-center justify-between text-xs text-slate-400">
         <span>
           Đính kèm <b class="text-slate-200">{{ attachments.length }}/10</b> tệp
           <span class="text-slate-500">(tự gom thành Album khi có từ 2 ảnh/video)</span>
@@ -1194,11 +1234,12 @@ onBeforeUnmount(() => {
           Xoá tất cả
         </button>
       </div>
-      <div class="grid grid-cols-2 gap-2.5 sm:grid-cols-4 md:grid-cols-5">
+      <div :class="bar ? 'flex gap-2 overflow-x-auto' : 'grid grid-cols-2 gap-2.5 sm:grid-cols-4 md:grid-cols-5'">
         <div
           v-for="(att, idx) in attachments"
           :key="att.id"
           class="group relative overflow-hidden rounded-xl border border-slate-800 bg-slate-900"
+          :class="bar ? 'w-32 shrink-0' : ''"
         >
           <div class="flex h-22 items-center justify-center overflow-hidden bg-slate-950">
             <img
@@ -1254,7 +1295,9 @@ onBeforeUnmount(() => {
 
     <!-- Integrated Options & Character Counter Footer -->
     <div
-      class="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 bg-slate-900/90 px-3.5 py-2 text-[11px]"
+      v-if="!bar || toolsOpen || plainLength > charLimit * 0.85"
+      class="flex flex-wrap items-center justify-between gap-2 text-[11px]"
+      :class="bar ? 'px-1 pt-2' : 'border-t border-slate-800 bg-slate-900/90 px-3.5 py-2'"
     >
       <div v-if="!compact && !zalo" class="flex flex-wrap items-center gap-1.5">
         <button
@@ -1323,6 +1366,14 @@ onBeforeUnmount(() => {
       </span>
     </div>
 
+    <input
+      ref="fileInputRef"
+      type="file"
+      multiple
+      accept="image/*,video/*,.pdf,.doc,.docx,.xlsx,.zip"
+      class="hidden"
+      @change="handleFileSelect"
+    />
     <ImageEditModal
       :open="editingPhotoIdx !== null"
       :image-url="editingPhotoUrl"

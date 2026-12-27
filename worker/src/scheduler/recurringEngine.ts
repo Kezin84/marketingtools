@@ -1,3 +1,4 @@
+import { sendingAs } from '../autoReply/sentBy';
 import { getDb, keepWatching } from '../db/firebase';
 import type { ScheduledCampaignDoc } from '../types';
 import { accountManager, delay } from '../telegram/accountManager';
@@ -190,21 +191,23 @@ async function executeCampaign(
           throw new Error(`Tài khoản đang trong thời gian chờ FloodWait (${remainSec}s)`);
         }
 
-        const res = await sendTelegramPost(
-          target.accountId,
-          target.chatId,
-          {
-            html: expandSpin(activeHtml, { html: true }),
-            attachments: activeAttachments,
-            linkPreview: activeLinkPreview,
-            silent: activeSilent,
-            invertMedia: activeInvertMedia,
-            topMsgId: target.topMsgId ?? null,
-          },
-          {
-            groupName: target.chatTitle,
-            timezone: campaign.timezone || 'Asia/Ho_Chi_Minh',
-          }
+        const res = await sendingAs('post', () =>
+          sendTelegramPost(
+            target.accountId,
+            target.chatId,
+            {
+              html: expandSpin(activeHtml, { html: true }),
+              attachments: activeAttachments,
+              linkPreview: activeLinkPreview,
+              silent: activeSilent,
+              invertMedia: activeInvertMedia,
+              topMsgId: target.topMsgId ?? null,
+            },
+            {
+              groupName: target.chatTitle,
+              timezone: campaign.timezone || 'Asia/Ho_Chi_Minh',
+            }
+          )
         );
 
         sent++;

@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue';
 import { Copy, KeyRound, Loader2, QrCode } from 'lucide-vue-next';
+import HowTo from '@/components/nick/HowTo.vue';
+import SegTabs from '@/components/page/SegTabs.vue';
 import ProxyFields from '@/components/common/ProxyFields.vue';
 import QrPicture from '@/components/common/QrPicture.vue';
 import { useSocialStore } from '@/stores/social';
@@ -17,7 +19,7 @@ import { proxyFormFrom, proxyInput, proxyProblem } from '@/utils/proxyForm';
 
 /** Liên kết nick như một thiết bị mới: quét mã QR, hoặc gõ mã 8 ký tự trên điện thoại. */
 const props = defineProps<{ platform: SocialId; target: SocialAccount | null }>();
-const emit = defineEmits<{ done: [account: SocialAccount]; cancel: [] }>();
+const emit = defineEmits<{ done: [account: SocialAccount] }>();
 
 const POLL_MS = 1_500;
 
@@ -27,9 +29,9 @@ const store = useSocialStore(props.platform);
 const toast = useToastStore();
 
 const MODES = [
-  { id: 'qr', label: 'Quét mã QR', icon: QrCode },
-  { id: 'code', label: 'Dùng số điện thoại', icon: KeyRound },
-] as const;
+  { id: 'qr', label: 'Quét mã QR' },
+  { id: 'code', label: 'Dùng số điện thoại' },
+];
 // Đang mở web ngay trên điện thoại thì không tự quét được màn hình của mình
 const mode = ref<'qr' | 'code'>(window.matchMedia('(pointer: coarse)').matches ? 'code' : 'qr');
 const phone = ref(props.target?.username || '');
@@ -124,41 +126,19 @@ async function copyCode(): Promise<void> {
 }
 
 onBeforeUnmount(drop);
-
-const inputCls =
-  'mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-base text-slate-100 outline-none placeholder:text-slate-500 focus:border-blue-500 disabled:opacity-60 lg:text-sm';
 </script>
 
 <template>
-  <section
-    class="grid grid-cols-1 gap-5 rounded-2xl border border-slate-800 bg-slate-900/70 p-4 lg:grid-cols-[1fr_320px] lg:p-5"
-  >
-    <form @submit.prevent="start">
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <h2 class="font-bold text-white">
-          {{ target ? `Đăng nhập lại ${target.name}` : 'Thêm nick' }}
-        </h2>
-        <div class="flex gap-1 rounded-xl bg-slate-950/70 p-1">
-          <button
-            v-for="m in MODES"
-            :key="m.id"
-            type="button"
-            :aria-pressed="mode === m.id"
-            :disabled="loading"
-            class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition disabled:cursor-default"
-            :class="mode === m.id ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'"
-            @click="pick(m.id)"
-          >
-            <component :is="m.icon" class="h-3.5 w-3.5" />
-            {{ m.label }}
-          </button>
-        </div>
-      </div>
+  <div class="grid grid-cols-1 gap-3.5 xl:grid-cols-[1fr_300px]">
+    <form class="pcard space-y-4 self-start" @submit.prevent="start">
+      <SegTabs
+        :model-value="mode"
+        :tabs="MODES"
+        label="Cách đăng nhập"
+        @update:model-value="pick($event as 'qr' | 'code')"
+      />
 
-      <div
-        v-if="waiting && link"
-        class="mt-4 flex flex-col items-center gap-4 rounded-xl bg-slate-950/70 p-5 text-center"
-      >
+      <div v-if="waiting && link" class="flex flex-col items-center gap-4 py-3 text-center">
         <template v-if="link.data">
           <QrPicture
             v-if="link.kind === 'qr'"
@@ -171,108 +151,92 @@ const inputCls =
             <button
               type="button"
               title="Sao chép mã"
-              class="inline-flex cursor-pointer items-center gap-3 rounded-xl border border-slate-700 bg-slate-900 px-4 py-3 font-mono text-2xl font-bold tracking-widest whitespace-nowrap text-white transition hover:border-blue-500"
+              class="inline-flex cursor-pointer items-center gap-3 rounded-xl bg-[#0e1621] px-4 py-3 font-mono text-2xl font-bold tracking-widest whitespace-nowrap text-white transition hover:bg-white/8"
               @click="copyCode"
             >
               {{ link.data }}
-              <Copy class="h-5 w-5 text-slate-400" />
+              <Copy class="h-5 w-5 text-[#93a3b4]" />
             </button>
           </template>
         </template>
         <p
-          class="flex flex-wrap items-center justify-center gap-2 text-xs text-slate-400"
+          class="flex flex-wrap items-center justify-center gap-2 text-[13px] text-[#93a3b4]"
           role="status"
         >
-          <Loader2 class="h-3.5 w-3.5 animate-spin" />
+          <Loader2 class="h-4 w-4 animate-spin" />
           {{
             link.kind === 'qr' ? 'Đang chờ quét. Mã tự đổi khi hết hạn.' : 'Đang chờ điện thoại.'
           }}
           <button type="button" class="cursor-pointer underline hover:text-white" @click="drop">
-            Hủy
+            Huỷ
           </button>
         </p>
       </div>
 
       <template v-else>
-        <template v-if="mode === 'code'">
-          <label class="mt-4 block font-medium" for="link-phone">Số điện thoại {{ service }}</label>
+        <label v-if="mode === 'code'" class="block text-[13px] text-[#93a3b4]">
+          Số điện thoại {{ service }}
           <input
-            id="link-phone"
             v-model="phone"
             type="tel"
             autocomplete="off"
             :disabled="locked"
             placeholder="0912 345 678"
-            :class="inputCls"
+            class="field mt-1.5"
           />
-        </template>
+        </label>
         <template v-if="!target">
-          <label class="mt-3 block font-medium" for="link-note">Ghi chú (không bắt buộc)</label>
-          <input
-            id="link-note"
-            v-model="note"
-            type="text"
-            maxlength="120"
-            :disabled="locked"
-            placeholder="Ví dụ: số bán hàng"
-            :class="inputCls"
-          />
-          <ProxyFields v-model="proxy" :disabled="locked" class="mt-4" />
+          <label class="block text-[13px] text-[#93a3b4]">
+            Ghi chú, bỏ trống cũng được
+            <input
+              v-model="note"
+              type="text"
+              maxlength="120"
+              :disabled="locked"
+              placeholder="Ví dụ: số bán hàng"
+              class="field mt-1.5"
+            />
+          </label>
+          <ProxyFields v-model="proxy" :disabled="locked" />
         </template>
-        <p
-          v-if="error"
-          role="alert"
-          class="mt-3 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-rose-200"
-        >
+        <p v-if="error" role="alert" class="rounded-xl bg-[#a03434]/30 px-3 py-2.5 text-[#ffb4a8]">
           {{ error }}
         </p>
-        <div class="mt-4 flex flex-wrap gap-2">
-          <button
-            type="submit"
-            :disabled="loading || Boolean(proxyError) || (mode === 'code' && !phone.trim())"
-            class="inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-500 disabled:cursor-default disabled:opacity-50"
-          >
-            <Loader2 v-if="loading" class="h-4 w-4 animate-spin" />
-            <component :is="mode === 'qr' ? QrCode : KeyRound" v-else class="h-4 w-4" />
-            {{ loading ? 'Đang lấy mã...' : mode === 'qr' ? 'Hiện mã QR' : 'Lấy mã' }}
-          </button>
-          <button
-            v-if="target"
-            type="button"
-            :disabled="loading"
-            class="inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-slate-700 px-3.5 py-2 text-sm font-semibold text-slate-200 transition hover:bg-slate-800 disabled:cursor-default disabled:opacity-50"
-            @click="emit('cancel')"
-          >
-            Thôi, không đăng nhập lại
-          </button>
-        </div>
+        <button
+          type="submit"
+          class="pbtn is-main w-full"
+          :disabled="loading || Boolean(proxyError) || (mode === 'code' && !phone.trim())"
+        >
+          <Loader2 v-if="loading" class="h-4 w-4 animate-spin" />
+          <component :is="mode === 'qr' ? QrCode : KeyRound" v-else class="h-4 w-4" />
+          {{ loading ? 'Đang lấy mã' : mode === 'qr' ? 'Hiện mã QR' : 'Lấy mã' }}
+        </button>
       </template>
     </form>
 
-    <aside class="rounded-xl bg-slate-950/70 p-4 text-slate-300">
-      <h3 class="font-semibold text-white">Làm trên điện thoại</h3>
-      <ol class="mt-2 list-decimal space-y-1.5 pl-4.5 marker:text-slate-500">
-        <li>Mở {{ service }}.</li>
-        <li>
-          Vào <b class="text-white">Thiết bị đã liên kết</b> (Android: dấu ba chấm ở góc trên,
-          iPhone: Cài đặt).
-        </li>
-        <li>
-          Bấm <b class="text-white">Liên kết thiết bị</b
-          ><template v-if="mode === 'qr'"> rồi quét mã.</template
-          ><template v-else
-            >, chọn <b class="text-white">Liên kết bằng số điện thoại</b> rồi gõ mã.</template
-          >
-        </li>
-      </ol>
-      <p class="mt-3 text-slate-400">
-        Sau đó tắt {{ service }} trên điện thoại vẫn chạy. Nhưng 2 tuần không mở app lần nào thì
-        nick tự thoát.
-      </p>
-      <p class="mt-2 text-amber-200/90">
-        {{ service }} không hỗ trợ chính thức cách này và có thể khóa số, nhất là khi nhắn nhiều
-        người lạ. Nên dùng số phụ.
-      </p>
-    </aside>
-  </section>
+    <HowTo title="Làm trên điện thoại">
+      <li>Mở {{ service }}.</li>
+      <li>
+        Vào <b class="text-white">Thiết bị đã liên kết</b> (Android: dấu ba chấm ở góc trên, iPhone:
+        Cài đặt).
+      </li>
+      <li>
+        Bấm <b class="text-white">Liên kết thiết bị</b
+        ><template v-if="mode === 'qr'"> rồi quét mã.</template
+        ><template v-else
+          >, chọn <b class="text-white">Liên kết bằng số điện thoại</b> rồi gõ mã.</template
+        >
+      </li>
+      <template #note>
+        <p>
+          Sau đó tắt {{ service }} trên điện thoại vẫn chạy. Nhưng 2 tuần không mở app lần nào thì
+          nick tự thoát.
+        </p>
+        <p class="text-[#ffd685]">
+          {{ service }} không hỗ trợ chính thức cách này và có thể khoá số, nhất là khi nhắn nhiều
+          người lạ. Nên dùng số phụ.
+        </p>
+      </template>
+    </HowTo>
+  </div>
 </template>

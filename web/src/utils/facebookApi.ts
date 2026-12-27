@@ -1,6 +1,7 @@
 import type { AutoReplySettingsDoc } from '@/types';
 import type { AutoReplyStatus } from '@/utils/autoReplyMenu';
 import { fetchWithAuth, getWorkerBaseUrl } from '@/config/firebase';
+import { rememberTook } from '@/utils/sendNotes';
 
 /** Bản worker mà hộp thư cần, cũ hơn thì vẫn chạy nhưng thiếu số tin và báo tin ngay. */
 export const FACEBOOK_WORKER_VERSION = 16;
@@ -84,6 +85,8 @@ export interface FacebookMessage {
   replyToId?: string;
   pageReaction?: string;
   customerReaction?: string;
+  /** Tin do AI hoặc phần tự động gửi. Worker cũ không gửi */
+  sentBy?: string;
   /** Chỉ có trên web: tin vừa bấm gửi, đang chờ Facebook nhận */
   pending?: boolean;
 }
@@ -400,13 +403,22 @@ export async function callWorker<T>(
 ): Promise<T> {
   let res: Response;
   const timer = window.setTimeout(() => abort.abort(), timeoutMs);
+  // Kẹt ở bước lấy phiên đăng nhập thì cũng phải thôi chờ, không thì phần nghe tin đứng luôn
+  const stopped = new Promise<never>((_, reject) => {
+    const stop = (): void => reject(new Error('Đã thôi chờ'));
+    if (abort.signal.aborted) stop();
+    else abort.signal.addEventListener('abort', stop, { once: true });
+  });
   try {
-    res = await fetchWithAuth(`${getWorkerBaseUrl()}/api/${path}`, {
-      method: body === undefined ? 'GET' : 'POST',
-      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      signal: abort.signal,
-    });
+    res = await Promise.race([
+      fetchWithAuth(`${getWorkerBaseUrl()}/api/${path}`, {
+        method: body === undefined ? 'GET' : 'POST',
+        headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: abort.signal,
+      }),
+      stopped,
+    ]);
   } catch {
     window.clearTimeout(timer);
     throw new WorkerUnreachableError('Không kết nối được worker trên điện thoại');
@@ -416,6 +428,7 @@ export async function callWorker<T>(
   if (res.status === 404 && !data) throw new WorkerOutdatedError();
   if (!data) throw new WorkerUnreachableError(`Worker báo lỗi HTTP ${res.status}`);
   if (!res.ok) throw new Error(data.error || `Worker báo lỗi HTTP ${res.status}`);
+  rememberTook(data.result, res);
   return data.result as T;
 }
 
@@ -446,14 +459,6 @@ export const facebookApi = {
   disconnect: () => call<{ revoked: boolean; status: FacebookStatus }>('disconnect', {}),
   conversations: (pageId: string, after = '') =>
     call<ConversationList>(`conversations?${qs({ pageId, after })}`),
-  /** Chờ tin mới: worker giữ yêu cầu tới khi có thay đổi, tối đa khoảng 25 giây */
-  events: (since: number, boot: string, active: boolean, abort: AbortController) =>
-    call<FacebookEvents>(
-      `events?${qs({ since: String(since), boot, active: active ? '1' : '0' })}`,
-      undefined,
-      45_000,
-      abort
-    ),
   messages: (pageId: string, conversationId: string) =>
     call<FacebookMessage[]>(`messages?${qs({ pageId, conversationId })}`),
   avatars: (pageId: string, ids: string[]) =>
@@ -486,7 +491,9 @@ export const facebookApi = {
     call<{ items: FacebookPost[]; after: string }>(`posts?${qs({ pageId, kind, after })}`),
   /** Tìm Trang để gắn thẻ hoặc làm vị trí. q là tên, link hoặc mã số */
   findPages: (q: string, places: boolean) =>
-    call<{ items: FoundPage[]; note: string }>(`pages/find?${qs({ q, places: places ? '1' : '' })}`),
+    call<{ items: FoundPage[]; note: string }>(
+      `pages/find?${qs({ q, places: places ? '1' : '' })}`
+    ),
   /** Gọi lại cùng jobId thì worker không đăng thêm lần nữa */
   createPost: (input: {
     jobId: string;
@@ -593,7 +600,10 @@ export const facebookApi = {
     call<{ deleted: boolean; accounts: FacebookPersonalAccount[] }>('personal/delete', { id }),
   personalPosts: () => call<PersonalPost[]>('personal/posts'),
   createPersonalPost: (
-    input: Pick<PersonalPost, 'id' | 'accountId' | 'mode' | 'text' | 'files' | 'audience' | 'at' | 'extras'>
+    input: Pick<
+      PersonalPost,
+      'id' | 'accountId' | 'mode' | 'text' | 'files' | 'audience' | 'at' | 'extras'
+    >
   ) => call<PersonalPost>('personal/posts/create', input),
   deletePersonalPost: (id: string) => call<null>('personal/posts/delete', { id }),
   donePersonalPost: (id: string) => call<null>('personal/posts/done', { id }),
@@ -623,7 +633,10 @@ export const facebookApi = {
     call<PersonalWall>('personal/comments/add', { id, url }),
   reloadPersonalWallPost: (id: string, postId: string) =>
     call<PersonalWall>('personal/comments/reload', { id, postId }),
-  replyPersonalComment: (id: string, input: { postId: string; commentId: string; text: string; photo?: UploadedFile }) =>
+  replyPersonalComment: (
+    id: string,
+    input: { postId: string; commentId: string; text: string; photo?: UploadedFile }
+  ) =>
     call<PersonalWall>('personal/comments/reply', { id, ...input }, input.photo ? 180_000 : 90_000),
 };
 

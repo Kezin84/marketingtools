@@ -40,8 +40,8 @@ export interface MultiAccountFormatTemplate {
 export const MULTI_ACCOUNT_TEMPLATES: MultiAccountFormatTemplate[] = [
   {
     id: 'bracket_standard',
-    name: '[Nick] Nhóm/Khách → Tin nhắn',
-    desc: 'Ghim tên nick ở đầu dòng — tên nhóm dài mấy cũng không che mất nick',
+    name: 'Tên nick đứng đầu',
+    desc: 'Tên nhóm dài mấy cũng vẫn thấy tên nick',
     dmTitleTemplate: '{emoji} [{account}]{archive} {sender}',
     groupTitleTemplate: '{emoji} [{account}]{archive} {chat}',
     bodyTemplate: '{sender_prefix}{message}',
@@ -49,8 +49,8 @@ export const MULTI_ACCOUNT_TEMPLATES: MultiAccountFormatTemplate[] = [
   },
   {
     id: 'customer_first',
-    name: 'Nhóm rút gọn (Nick) → Tin nhắn',
-    desc: 'Tự cắt gọn tên nhóm dài để không bao giờ che mất tên nick phía sau',
+    name: 'Tên khách đứng đầu',
+    desc: 'Tên nhóm dài thì tự cắt bớt, tên nick ở sau',
     dmTitleTemplate: '{emoji} {sender} ({account}){archive}',
     groupTitleTemplate: '{emoji} {chat_short} ({account}){archive}',
     bodyTemplate: '{sender_prefix}{message}',
@@ -58,8 +58,8 @@ export const MULTI_ACCOUNT_TEMPLATES: MultiAccountFormatTemplate[] = [
   },
   {
     id: 'arrow_clean',
-    name: 'Emoji · Nick ▸ Nhóm/Khách',
-    desc: 'Ghim emoji + nick trước mũi tên, tách riêng tên nhóm/khách phía sau',
+    name: 'Có mũi tên ngăn giữa',
+    desc: 'Tên nick, mũi tên, rồi tới khách hoặc nhóm',
     dmTitleTemplate: '{emoji} {account} ▸ {sender}{archive}',
     groupTitleTemplate: '{emoji} {account} ▸ {chat}{archive}',
     bodyTemplate: '{sender_prefix}{message}',
@@ -67,8 +67,8 @@ export const MULTI_ACCOUNT_TEMPLATES: MultiAccountFormatTemplate[] = [
   },
   {
     id: 'discreet_with_nick',
-    name: 'Ẩn nội dung (vẫn rõ Nick)',
-    desc: 'Che tin nhắn nhạy cảm nhưng vẫn ghim nick ở đầu dòng',
+    name: 'Giấu nội dung',
+    desc: 'Vẫn thấy nick nào, khách nào',
     dmTitleTemplate: '{emoji} [{account}] {sender}',
     groupTitleTemplate: '{emoji} [{account}] {chat}',
     bodyTemplate: 'Bạn có {unread} tin nhắn mới',
@@ -76,8 +76,8 @@ export const MULTI_ACCOUNT_TEMPLATES: MultiAccountFormatTemplate[] = [
   },
   {
     id: 'stealth_per_nick',
-    name: 'Ngụy trang riêng từng Nick',
-    desc: 'Giấu cả tên khách/nhóm lẫn nội dung, chỉ hiện mã/emoji nick',
+    name: 'Giấu hết, chỉ còn nick',
+    desc: 'Không hiện tên khách và nội dung',
     dmTitleTemplate: '{emoji} {account} · Thông báo mới',
     groupTitleTemplate: '{emoji} {account} · Cập nhật nhóm',
     bodyTemplate: 'Chạm để xem chi tiết',

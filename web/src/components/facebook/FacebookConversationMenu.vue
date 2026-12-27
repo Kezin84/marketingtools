@@ -28,6 +28,7 @@ import {
   type FacebookFlagPatch,
 } from '@/utils/facebookApi';
 import { clampToScreen } from '@/utils/menuPosition';
+import { usePaneStore } from '@/utils/splitPane';
 
 const HOUR_MS = 60 * 60_000;
 const MUTE_OPTIONS = [
@@ -37,7 +38,7 @@ const MUTE_OPTIONS = [
   { label: 'Vĩnh viễn', ms: -1 },
 ];
 
-const fb = useFacebookStore();
+const fb = usePaneStore(useFacebookStore());
 const confirm = useConfirmStore();
 const toast = useToastStore();
 

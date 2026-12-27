@@ -1,22 +1,26 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRoute } from 'vue-router';
-import {
-  FlaskConical,
-  GripVertical,
-  KeyRound,
-  Loader2,
-  PenLine,
-  Plus,
-  Trash2,
-  TriangleAlert,
-} from 'lucide-vue-next';
+import { FlaskConical, Loader2, PenLine, Plus, Sparkles, Trash2 } from 'lucide-vue-next';
 import AiModelDialog from '@/components/ai/AiModelDialog.vue';
+import MoreMenu from '@/components/layout/MoreMenu.vue';
+import NewsBell from '@/components/layout/NewsBell.vue';
+import InfoRow from '@/components/nick/InfoRow.vue';
+import NickBody from '@/components/nick/NickBody.vue';
+import ListPane from '@/components/page/ListPane.vue';
+import ListRow from '@/components/page/ListRow.vue';
+import PageColumns from '@/components/page/PageColumns.vue';
+import PageGate from '@/components/page/PageGate.vue';
+import PageHead from '@/components/page/PageHead.vue';
+import SwitchToggle from '@/components/page/SwitchToggle.vue';
 import { useAiReplyStore } from '@/stores/aiReply';
 import { useConfirmStore } from '@/stores/confirm';
+import { useLayoutStore } from '@/stores/layout';
 import { useToastStore } from '@/stores/toast';
 import { aiApi, type AiModel, type AiModelsView } from '@/utils/aiApi';
 import { WorkerOutdatedError } from '@/utils/facebookApi';
+import type { MoreItem } from '@/utils/moreMenu';
+import { useNoPlatformBar } from '@/utils/noPlatformBar';
 import { aiReplyPath, platformOf } from '@/utils/platform';
 import { formatDateTimeVN } from '@/utils/time';
 
@@ -24,6 +28,8 @@ import { formatDateTimeVN } from '@/utils/time';
 const POLL_MS = 5_000;
 
 const ai = useAiReplyStore();
+const layout = useLayoutStore();
+useNoPlatformBar();
 const confirm = useConfirmStore();
 const toast = useToastStore();
 const route = useRoute();
@@ -76,7 +82,7 @@ const leftOf = (m: AiModel): number => Math.max(0, m.quota - m.used);
 const providerOf = (m: AiModel) => view.value?.providers.find((p) => p.id === m.provider);
 const providerText = (m: AiModel): string => {
   const p = providerOf(m);
-  return p ? `${p.name} · khóa ...${p.keyTail}` : '';
+  return p ? `${p.name}, khoá ...${p.keyTail}` : '';
 };
 const summary = computed(() => {
   const on = view.value?.models.filter((m) => m.enabled && !m.out) || [];
@@ -90,15 +96,41 @@ const summary = computed(() => {
     .filter(Boolean)
     .join(', ');
 });
-const hasBytePlus = computed(() => view.value?.providers.some((p) => p.name === 'BytePlus'));
-
-function chipOf(m: AiModel): { label: string; cls: string } {
-  if (!m.enabled) return { label: 'Đang tắt', cls: 'bg-slate-700/70 text-slate-300' };
-  if (m.out) return { label: 'Hết token', cls: 'bg-rose-500/15 text-rose-300' };
-  if (m.active) return { label: 'Đang dùng', cls: 'bg-emerald-500/15 text-emerald-300' };
-  if (m.restUntil) return { label: 'Đang lỗi, tạm nghỉ', cls: 'bg-amber-500/15 text-amber-200' };
-  return { label: 'Chờ tới lượt', cls: 'bg-sky-500/15 text-sky-300' };
+function stateOf(m: AiModel): { label: string; tone: 'dim' | 'good' | 'wait' | 'bad' } {
+  if (!m.enabled) return { label: 'Đang tắt', tone: 'dim' };
+  if (m.out) return { label: 'Hết token', tone: 'bad' };
+  if (m.active) return { label: 'Đang dùng', tone: 'good' };
+  if (m.restUntil) return { label: 'Đang lỗi, tạm nghỉ', tone: 'wait' };
+  return { label: 'Chờ tới lượt', tone: 'dim' };
 }
+const usedPart = (m: AiModel): number | null => (m.quota ? (m.used / m.quota) * 100 : null);
+
+const picked = ref('');
+/** Điện thoại đang hiện phần chi tiết */
+const open = ref(false);
+const current = computed(
+  () =>
+    view.value?.models.find((m) => m.id === picked.value) ||
+    view.value?.models.find((m) => m.active) ||
+    view.value?.models[0] ||
+    null
+);
+function pick(id: string): void {
+  if (justDropped) return;
+  picked.value = id;
+  open.value = true;
+  keyOf.value = '';
+}
+const provider = computed(() => (current.value ? providerOf(current.value) : undefined));
+const menu = computed<MoreItem[]>(() => {
+  const m = current.value;
+  return m
+    ? [
+        { label: 'Sửa', icon: PenLine, run: () => (editing.value = { model: m }) },
+        { label: 'Xoá', icon: Trash2, run: () => void remove(m) },
+      ]
+    : [];
+});
 
 /** Mã model đang có lệnh chạy, để khóa nút của nó */
 const busy = ref('');
@@ -120,14 +152,16 @@ const test = (m: AiModel) => run(m.id, () => aiApi.testModel(m.id), `${m.model} 
 async function remove(m: AiModel): Promise<void> {
   const lastOfKey = view.value?.models.filter((x) => x.provider === m.provider).length === 1;
   const ok = await confirm.ask({
-    title: `Xóa ${m.model}?`,
+    title: `Xoá ${m.model}?`,
     message: lastOfKey
-      ? `Đây là model cuối dùng khóa ${providerOf(m)?.name || ''} này nên khóa cũng bị xóa theo.`
-      : 'AI sẽ không dùng model này nữa. Khóa API vẫn giữ cho các model khác.',
-    confirmText: 'Xóa',
+      ? `Đây là model cuối dùng khoá ${providerOf(m)?.name || ''} này nên khoá cũng bị xoá theo.`
+      : 'AI sẽ không dùng model này nữa. Khoá API vẫn giữ cho các model khác.',
+    confirmText: 'Xoá',
     variant: 'danger',
   });
-  if (ok) await run(m.id, () => aiApi.deleteModel(m.id), 'Đã xóa model');
+  if (!ok) return;
+  await run(m.id, () => aiApi.deleteModel(m.id), 'Đã xoá model');
+  if (!view.value?.models.some((x) => x.id === m.id)) open.value = false;
 }
 
 // ---- Thêm, sửa ----
@@ -140,6 +174,8 @@ function saved(next: AiModelsView): void {
 // ---- Kéo đổi thứ tự ----
 const dragging = ref('');
 let orderBefore = '';
+/** Vừa thả tay sau khi kéo thì không tính là bấm vào dòng */
+let justDropped = false;
 const rows = ref<HTMLElement | null>(null);
 const idsNow = (): string[] => view.value?.models.map((m) => m.id) || [];
 function swap(from: number, to: number): void {
@@ -177,7 +213,10 @@ function drop(): void {
   if (!dragging.value) return;
   const id = dragging.value;
   dragging.value = '';
-  if (idsNow().join() !== orderBefore) void run(id, () => aiApi.orderModels(idsNow()));
+  if (idsNow().join() === orderBefore) return;
+  justDropped = true;
+  setTimeout(() => (justDropped = false));
+  void run(id, () => aiApi.orderModels(idsNow()));
 }
 function nudge(id: string, by: number): void {
   if (busy.value) return;
@@ -198,210 +237,224 @@ async function saveKey(): Promise<void> {
     show(await aiApi.changeKey(id, newKey.value.trim()));
     keyOf.value = '';
     newKey.value = '';
-    toast.success('Đã đổi khóa');
+    toast.success('Đã đổi khoá');
   } catch (err) {
     toast.error((err as Error).message);
   } finally {
     busy.value = '';
   }
 }
-
-const card = 'rounded-2xl border border-slate-800 bg-slate-900/70';
-const btn =
-  'inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-700 px-2.5 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-800 disabled:cursor-default disabled:opacity-50';
 </script>
 
 <template>
-  <div class="h-full overflow-y-auto bg-slate-950 p-4 text-sm text-slate-200 lg:p-6">
-    <div class="mx-auto max-w-4xl space-y-5">
-      <header class="flex flex-wrap items-start justify-between gap-3">
-        <div class="min-w-0">
-          <h1 class="text-lg font-bold text-white">Cài đặt AI</h1>
-          <p class="mt-1 text-slate-400">
-            Hết token ở model trên thì tự chuyển xuống model dưới. Dùng chung cho mọi nền tảng
-            và Spin AI.
+  <div class="h-full w-full">
+    <PageColumns v-if="view" :open="open">
+      <template #list>
+        <ListPane title="Cài đặt AI" :sub="summary || 'Dùng chung mọi nền tảng'">
+          <template #actions>
+            <NewsBell class="max-lg:hidden" />
+            <button
+              type="button"
+              class="icon-btn"
+              title="Thêm model"
+              aria-label="Thêm model"
+              @click="editing = {}"
+            >
+              <Plus class="h-5 w-5" />
+            </button>
+          </template>
+          <p
+            v-if="view.stopped"
+            role="alert"
+            class="mx-1 mb-2 rounded-xl bg-[#a03434]/30 px-3 py-2.5 text-[13px] text-[#ffb4a8]"
+          >
+            {{ view.stopped }}
           </p>
-        </div>
-        <button
-          v-if="view"
-          type="button"
-          class="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 font-semibold text-white transition hover:bg-blue-500"
-          @click="editing = {}"
-        >
-          <Plus class="h-4 w-4" /> Thêm model
-        </button>
-      </header>
-
-      <template v-if="view">
-        <p
-          v-if="view.stopped"
-          role="alert"
-          class="flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-rose-200"
-        >
-          <TriangleAlert class="mt-0.5 h-4 w-4 shrink-0" /> {{ view.stopped }}
-        </p>
-
-        <section :class="card">
-          <div v-if="!view.models.length" class="px-5 py-12 text-center">
-            <p class="font-semibold text-white">Chưa có model nào</p>
-            <p class="mt-1 text-slate-400">
-              Bấm Thêm model rồi dán lệnh curl của nhà cung cấp, app tự lấy địa chỉ, khóa và tên model.
-            </p>
+          <div v-if="!view.models.length" class="px-4 py-10 text-center text-sm text-[#93a3b4]">
+            <p>Chưa có model nào.</p>
+            <button type="button" class="pbtn is-main mt-3" @click="editing = {}">
+              Thêm model
+            </button>
           </div>
-          <template v-else>
-            <p v-if="summary" class="border-b border-slate-800 px-4 py-3 font-semibold text-white tabular-nums">
-              {{ summary }}
-            </p>
-            <ol ref="rows" class="divide-y divide-slate-800">
-              <li
-                v-for="(m, i) in view.models"
-                :key="m.id"
-                class="flex gap-2 py-3.5 pr-4 pl-1.5"
-                :class="dragging === m.id ? 'bg-slate-800' : ''"
-              >
+          <div ref="rows" class="space-y-0.5">
+            <ListRow
+              v-for="(m, i) in view.models"
+              :key="m.id"
+              :title="m.model"
+              :sub="stateOf(m).label"
+              :sub-tone="stateOf(m).tone"
+              :progress="usedPart(m)"
+              :tone="m.out ? 'bad' : 'main'"
+              :on="layout.isDesktop && current?.id === m.id"
+              :class="dragging === m.id ? 'opacity-70' : ''"
+              @click="pick(m.id)"
+            >
+              <template #lead>
                 <button
                   type="button"
-                  class="flex w-9 shrink-0 cursor-grab touch-none flex-col items-center gap-1 self-start rounded-lg py-1 text-slate-400 hover:text-white active:cursor-grabbing"
+                  class="flex h-11 w-11 cursor-grab touch-none items-center justify-center rounded-full bg-white/10 text-sm font-bold text-white tabular-nums hover:bg-white/20 active:cursor-grabbing"
                   :aria-label="`${m.model} đang ở vị trí ${i + 1}. Kéo hoặc bấm mũi tên lên xuống để đổi thứ tự`"
                   title="Kéo để đổi thứ tự"
                   @pointerdown="grab($event, m.id)"
                   @keydown.up.prevent="nudge(m.id, -1)"
                   @keydown.down.prevent="nudge(m.id, 1)"
                 >
-                  <span class="text-sm font-bold tabular-nums">{{ i + 1 }}</span>
-                  <GripVertical class="h-4 w-4" />
+                  {{ i + 1 }}
                 </button>
-                <div class="min-w-0 flex-1 space-y-2">
-                  <div class="flex items-start gap-3">
-                    <div class="min-w-0 flex-1">
-                      <p class="flex flex-wrap items-center gap-x-2 gap-y-1">
-                        <b class="break-all text-white">{{ m.model }}</b>
-                        <span class="rounded-full px-2 py-0.5 text-[11px] font-semibold" :class="chipOf(m).cls">{{
-                          chipOf(m).label
-                        }}</span>
-                      </p>
-                      <p class="mt-0.5 truncate text-xs text-slate-400">{{ providerText(m) }}</p>
-                    </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      :aria-checked="m.enabled"
-                      :aria-label="`Dùng ${m.model}`"
-                      :disabled="busy !== ''"
-                      class="relative mt-0.5 h-6 w-11 shrink-0 cursor-pointer rounded-full transition disabled:opacity-60"
-                      :class="m.enabled ? 'bg-blue-600' : 'bg-slate-700'"
-                      @click="toggle(m)"
-                    >
-                      <span
-                        class="absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white transition-transform"
-                        :class="m.enabled ? 'translate-x-5' : ''"
-                      />
-                    </button>
-                  </div>
-                  <template v-if="m.quota">
-                    <div class="h-1.5 overflow-hidden rounded-full bg-slate-800">
-                      <div
-                        class="h-full transition-[width] duration-500"
-                        :class="m.out ? 'bg-rose-500' : 'bg-sky-500'"
-                        :style="{ width: `${Math.min(100, (m.used / m.quota) * 100)}%` }"
-                      />
-                    </div>
-                    <p class="text-xs text-slate-300 tabular-nums">
-                      Đã dùng {{ num(m.used) }} / {{ num(m.quota) }} token
-                    </p>
-                  </template>
-                  <p v-else class="text-xs text-slate-300 tabular-nums">
-                    Đã dùng {{ num(m.used) }} token, không giới hạn
-                  </p>
-                  <p v-if="m.lastError" class="text-xs break-words text-amber-200">
-                    {{ formatDateTimeVN(m.lastAt) }}: {{ m.lastError }}
-                  </p>
-                  <div class="flex flex-wrap gap-2">
-                    <button type="button" :disabled="busy !== ''" :class="btn" @click="test(m)">
-                      <Loader2 v-if="busy === m.id" class="h-3.5 w-3.5 animate-spin" />
-                      <FlaskConical v-else class="h-3.5 w-3.5" /> Thử
-                    </button>
-                    <button type="button" :disabled="busy !== ''" :class="btn" @click="editing = { model: m }">
-                      <PenLine class="h-3.5 w-3.5" /> Sửa
-                    </button>
-                    <button type="button" :disabled="busy !== ''" :class="btn" @click="remove(m)">
-                      <Trash2 class="h-3.5 w-3.5" /> Xóa
-                    </button>
-                  </div>
-                </div>
-              </li>
-            </ol>
-          </template>
-        </section>
-
-        <p v-if="hasBytePlus" class="text-xs text-slate-400">
-          Với BytePlus, giữ chế độ Free Tokens Only đang bật thì hết token free là model tự dừng, không bị tính
-          tiền. App chỉ đếm được phần nó gọi, nên model đã dùng ở chỗ khác thì bấm Sửa và ghi số đã dùng.
-        </p>
-
-        <section v-if="view.providers.length" :class="[card, 'p-4']">
-          <h2 class="flex items-center gap-2 font-bold text-white">
-            <KeyRound class="h-4 w-4 text-sky-400" /> Khóa API
-          </h2>
-          <p class="mt-1 text-xs text-slate-400">
-            Khóa được mã hóa và chỉ lưu trên điện thoại chạy worker. AI chạy model của bên nào thì tin nhắn của
-            khách được gửi sang bên đó.
-          </p>
-          <ul class="mt-2 divide-y divide-slate-800">
-            <li v-for="p in view.providers" :key="p.id" class="py-3">
-              <div class="flex items-center gap-3">
-                <div class="min-w-0 flex-1">
-                  <p class="font-semibold text-slate-100">{{ p.name }} ...{{ p.keyTail }}</p>
-                  <p class="truncate text-xs text-slate-400">{{ p.baseUrl }}</p>
-                </div>
-                <button
-                  type="button"
-                  :aria-expanded="keyOf === p.id"
-                  :class="btn"
-                  @click="((keyOf = keyOf === p.id ? '' : p.id), (newKey = ''))"
-                >
-                  {{ keyOf === p.id ? 'Thôi' : 'Đổi khóa' }}
-                </button>
-              </div>
-              <form v-if="keyOf === p.id" class="mt-2 flex gap-2" @submit.prevent="saveKey">
-                <input
-                  v-model="newKey"
-                  type="password"
-                  autocomplete="new-password"
-                  placeholder="Dán khóa mới"
-                  :aria-label="`Khóa mới của ${p.name}`"
-                  class="min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-base text-slate-100 outline-none focus:border-blue-500 lg:text-sm"
+              </template>
+              <template #end>
+                <SwitchToggle
+                  small
+                  :model-value="m.enabled"
+                  :label="`Dùng ${m.model}`"
+                  :disabled="busy !== ''"
+                  @update:model-value="toggle(m)"
                 />
-                <button type="submit" :disabled="!newKey.trim() || busy !== ''" :class="btn">
-                  <Loader2 v-if="busy === p.id" class="h-3.5 w-3.5 animate-spin" /> Lưu
-                </button>
-              </form>
-            </li>
-          </ul>
-        </section>
-
-        <RouterLink :to="replyPath" class="inline-block text-xs font-semibold text-sky-300 hover:text-sky-200">
-          Bật AI cho nick và ghi thông tin shop ở trang Phản hồi AI
-        </RouterLink>
+              </template>
+            </ListRow>
+          </div>
+          <template v-if="view.models.length > 1" #foot>
+            <p class="text-[13px] text-[#93a3b4]">
+              AI dùng số 1 trước, hết token thì tự xuống số dưới. Kéo con số để đổi thứ tự.
+            </p>
+          </template>
+        </ListPane>
       </template>
 
-      <div v-else-if="outdated || loadError" :class="[card, 'p-5']">
-        <p class="font-semibold text-white">
-          {{ outdated ? 'Worker trên điện thoại chưa có danh sách model' : 'Chưa kết nối được worker' }}
-        </p>
-        <p class="mt-1 text-slate-400">
-          {{
-            outdated
-              ? 'Cài bản worker mới rồi bấm Thử lại. Trong lúc chờ, khóa và model vẫn sửa được ở trang Phản hồi AI.'
-              : loadError
-          }}
-        </p>
-        <button type="button" :class="[btn, 'mt-3']" @click="load">Thử lại</button>
+      <template v-if="current">
+        <PageHead back :title="current.model" :sub="providerText(current)" @back="open = false">
+          <template #lead>
+            <span
+              class="flex h-10 w-10 items-center justify-center rounded-full bg-(--chat-main) text-white"
+            >
+              <Sparkles class="h-5 w-5" />
+            </span>
+          </template>
+          <button type="button" class="pbtn" :disabled="busy !== ''" @click="test(current)">
+            <Loader2 v-if="busy === current.id" class="h-4 w-4 animate-spin" />
+            <FlaskConical v-else class="h-4 w-4" /> Gọi thử
+          </button>
+          <MoreMenu :items="menu" label="Thêm" />
+        </PageHead>
+        <NickBody>
+          <section class="pcard">
+            <InfoRow
+              title="Dùng model này"
+              :sub="stateOf(current).label"
+              :tone="stateOf(current).tone"
+            >
+              <SwitchToggle
+                :model-value="current.enabled"
+                label="Dùng model này"
+                :disabled="busy !== ''"
+                @update:model-value="toggle(current)"
+              />
+            </InfoRow>
+            <InfoRow
+              title="Token đã dùng"
+              :sub="
+                current.quota
+                  ? `${num(current.used)} trên ${num(current.quota)}, còn ${num(leftOf(current))}`
+                  : `${num(current.used)}, không giới hạn`
+              "
+              :tone="current.out ? 'bad' : 'dim'"
+            >
+              <button type="button" class="pbtn" @click="editing = { model: current }">
+                Sửa số
+              </button>
+              <template v-if="current.quota" #more>
+                <div class="mt-2.5 h-1.5 overflow-hidden rounded-full bg-white/10">
+                  <div
+                    class="h-full rounded-full transition-[width] duration-500"
+                    :class="current.out ? 'bg-[#ff8a7a]' : 'bg-(--chat-tick)'"
+                    :style="{ width: `${Math.min(100, usedPart(current) || 0)}%` }"
+                  />
+                </div>
+              </template>
+            </InfoRow>
+            <InfoRow
+              v-if="current.lastError"
+              title="Lỗi gần nhất"
+              :sub="`${formatDateTimeVN(current.lastAt)}: ${current.lastError}`"
+              tone="wait"
+            />
+          </section>
+
+          <section v-if="provider" class="pcard">
+            <InfoRow
+              :title="`Khoá API ${provider.name}`"
+              :sub="`...${provider.keyTail}, ${provider.baseUrl}`"
+            >
+              <button
+                type="button"
+                class="pbtn"
+                :aria-expanded="keyOf === provider.id"
+                @click="((keyOf = keyOf === provider.id ? '' : provider.id), (newKey = ''))"
+              >
+                {{ keyOf === provider.id ? 'Thôi' : 'Đổi khoá' }}
+              </button>
+              <template #more>
+                <form
+                  v-if="keyOf === provider.id"
+                  class="mt-3 flex gap-2"
+                  @submit.prevent="saveKey"
+                >
+                  <input
+                    v-model="newKey"
+                    type="password"
+                    autocomplete="new-password"
+                    placeholder="Dán khoá mới"
+                    :aria-label="`Khoá mới của ${provider.name}`"
+                    class="field flex-1"
+                  />
+                  <button
+                    type="submit"
+                    class="pbtn is-main"
+                    :disabled="!newKey.trim() || busy !== ''"
+                  >
+                    <Loader2 v-if="busy === provider.id" class="h-4 w-4 animate-spin" /> Lưu
+                  </button>
+                </form>
+                <p class="mt-2.5 text-[13px] text-[#93a3b4]">
+                  Khoá được mã hoá, chỉ lưu trên điện thoại chạy app. Tin của khách được gửi sang
+                  {{ provider.name }} để AI trả lời.
+                </p>
+                <p v-if="provider.name === 'BytePlus'" class="mt-2 text-[13px] text-[#93a3b4]">
+                  Trên BytePlus nhớ bật Free Tokens Only, hết phần miễn phí là tự dừng, không bị
+                  tính tiền. App chỉ đếm phần nó dùng, nếu model đã dùng ở chỗ khác thì bấm Sửa số.
+                </p>
+              </template>
+            </InfoRow>
+          </section>
+
+          <section class="pcard">
+            <InfoRow title="Trả lời bằng AI" sub="Bật cho từng nick, ghi thông tin shop">
+              <RouterLink :to="replyPath" class="pbtn">Mở trang đó</RouterLink>
+            </InfoRow>
+          </section>
+        </NickBody>
+      </template>
+      <div v-else class="flex h-full items-center justify-center bg-[#0e1621] p-6 text-center">
+        <div class="max-w-sm">
+          <Sparkles class="mx-auto h-8 w-8 text-[#7f8fa0]" />
+          <p class="mt-3 font-semibold text-white">Chưa có model nào</p>
+          <p class="mt-1 text-sm text-[#93a3b4]">
+            Bấm Thêm model rồi dán lệnh curl của nhà cung cấp, app tự lấy địa chỉ, khoá và tên
+            model.
+          </p>
+          <button type="button" class="pbtn is-main mt-4" @click="editing = {}">Thêm model</button>
+        </div>
       </div>
-      <p v-else class="flex items-center justify-center gap-2 py-16 text-slate-400">
-        <Loader2 class="h-4 w-4 animate-spin text-sky-400" /> Đang hỏi worker...
-      </p>
-    </div>
+    </PageColumns>
+
+    <PageGate
+      v-else
+      :loading="!outdated && !loadError"
+      :title="outdated ? 'Điện thoại chưa có phần này' : 'Chưa kết nối được điện thoại'"
+      :text="outdated ? 'Cài bản mới trên điện thoại rồi bấm Thử lại.' : loadError"
+    >
+      <button type="button" class="pbtn is-main" @click="load">Thử lại</button>
+    </PageGate>
 
     <AiModelDialog
       v-if="editing && view"

@@ -1,6 +1,7 @@
 import { getWorkerBaseUrl } from '@/config/firebase';
 import type { CallInfo } from '@/types';
 import type { ChatMember, MentionMark } from '@/utils/chatMentions';
+import { waitForNews } from '@/utils/eventLine';
 import { callWorker, qs, type UploadedFile } from '@/utils/facebookApi';
 import type { PersonalPresence, RemoveScope } from '@/utils/personalChat';
 
@@ -50,6 +51,8 @@ export interface MessengerMessage {
   error?: string;
   edited?: boolean;
   forwarded?: boolean;
+  /** Tin do AI hoặc phần tự động gửi. Worker cũ không gửi */
+  sentBy?: string;
   deleted?: boolean;
   reactions?: Array<{ emoji: string; name: string; mine: boolean }>;
 }
@@ -69,6 +72,14 @@ export interface MessengerChat {
   blocked?: boolean;
   /** Người kia đã xem tới giờ này */
   otherReadTs: number;
+  /** Nhóm: ai đã xem tin cuối mình gửi. Worker cũ không gửi */
+  seenBy?: {
+    id: string;
+    count: number;
+    people?: { id: string; name: string; avatar: string }[];
+    /** Worker v71 gửi cái này thay cho people */
+    names?: string[];
+  };
   last: MessengerMessage;
 }
 
@@ -103,12 +114,7 @@ const LOGIN_TIMEOUT_MS = 95_000;
 export const createInboxApi = (base: string) => ({
   /** Worker giữ yêu cầu tới khi có thay đổi, tối đa khoảng 25 giây */
   events: (since: number, boot: string, abort: AbortController) =>
-    callWorker<MessengerEvents>(
-      `${base}/events?${qs({ since: String(since), boot })}`,
-      undefined,
-      45_000,
-      abort
-    ),
+    waitForNews<MessengerEvents>(`${base}/events`, { since: String(since), boot }, abort),
   presence: (id: string, chat: string) =>
     callWorker<PersonalPresence>(`${base}/presence?${qs({ id, chat })}`),
   chats: (id: string) => callWorker<MessengerChat[]>(`${base}/chats?${qs({ id })}`),

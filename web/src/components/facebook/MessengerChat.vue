@@ -7,7 +7,6 @@ import {
   Copy,
   Eye,
   EyeOff,
-  FileText,
   Forward,
   Image as ImageIcon,
   Library,
@@ -31,15 +30,16 @@ import AppleEmoji from '@/components/common/AppleEmoji.vue';
 import ChatAutoBar from '@/components/common/ChatAutoBar.vue';
 import ChatBubble from '@/components/common/ChatBubble.vue';
 import ChatSkeleton from '@/components/common/ChatSkeleton.vue';
+import SendProgress from '@/components/common/SendProgress.vue';
+import StagedFiles from '@/components/common/StagedFiles.vue';
 import MentionPicker from '@/components/common/MentionPicker.vue';
+import SeenMark from '@/components/common/SeenMark.vue';
 import CustomerButtons from '@/components/crm/CustomerButtons.vue';
 import CustomerPanel from '@/components/crm/CustomerPanel.vue';
 import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
 import PackModal from '@/components/telegram/PackModal.vue';
 import StickerPanel from '@/components/telegram/StickerPanel.vue';
 import ZaloShareDialog from '@/components/zalo/ZaloShareDialog.vue';
-import { buildUploadedMediaUrl } from '@/config/firebase';
-import { useAuthStore } from '@/stores/auth';
 import { useConfirmStore } from '@/stores/confirm';
 import { useLayoutStore } from '@/stores/layout';
 import { useTelegramStickersStore } from '@/stores/telegramStickers';
@@ -57,6 +57,10 @@ import { clampToScreen } from '@/utils/menuPosition';
 import { messengerPreview, type MessengerMessage } from '@/utils/messengerApi';
 import type { PersonalChatRow, RemoveScope } from '@/utils/personalChat';
 import { stickerApi, stickerPlatformInfo, type StickerItem } from '@/utils/telegramStickers';
+import PaneMark from '@/components/split/PaneMark.vue';
+import PaneTools from '@/components/split/PaneTools.vue';
+import { usePane, usePaneStore } from '@/utils/splitPane';
+import { groupViewers, partnerViewer, seenText } from '@/utils/viewers';
 
 const props = withDefaults(
   defineProps<{
@@ -76,8 +80,8 @@ const sharing = ref<{ account: string; chat: string; message: MessengerMessage }
 const isZalo = props.platform === 'zalo';
 
 const platform = useChatPlatform(props.platform);
-const messenger = platform.store;
-const authStore = useAuthStore();
+const messenger = usePaneStore(platform.store);
+const pane = usePane();
 const layoutStore = useLayoutStore();
 const toast = useToastStore();
 const confirm = useConfirmStore();
@@ -139,7 +143,6 @@ const offline = computed(() => {
 });
 const canSend = computed(
   () =>
-    !messenger.uploading &&
     (draft.value.trim().length > 0 || messenger.activeStaged.length > 0)
 );
 const mediaUrl = (m: MessengerMessage): string =>
@@ -153,10 +156,26 @@ function stateOf(m: MessengerMessage, seenTs: number): BubbleView['state'] {
   return seenTs >= m.ts ? 'read' : 'sent';
 }
 
+/** Ảnh người xem nằm dưới tin mới nhất của mình mà họ đã xem */
+const seenMark = computed(() => {
+  const r = row.value;
+  if (!r) return null;
+  if (!r.dm) {
+    const viewers = groupViewers(r, platform.mediaUrl);
+    return r.seenBy && { id: r.seenBy.id, count: r.seenBy.count, viewers };
+  }
+  const read = [...messenger.messages]
+    .reverse()
+    .find((m) => !m.deleted && !m.call && m.kind !== 'notice' && stateOf(m, r.otherReadTs) === 'read');
+  return read && { id: read.id, count: 1, viewers: [partnerViewer(r, platform.mediaUrl)] };
+});
+/** Nhóm: đang mở tên những người đã xem của tin nào */
+const namesOf = ref('');
+
 const entries = computed(() => {
   const list = messenger.messages;
   const byId = new Map(list.map((m) => [m.id, m]));
-  const seenTs = row.value?.dm ? row.value.otherReadTs : 0;
+  const seenTs = row.value?.otherReadTs || 0;
   const places = placeInRuns(
     list.map((m) => ({
       at: m.ts,
@@ -227,6 +246,7 @@ const entries = computed(() => {
       })),
       at: m.ts,
       edited: Boolean(m.edited),
+      sentBy: m.sentBy,
       state: stateOf(m, seenTs),
     };
     return { m, key: messenger.viewKey(m.id), view };
@@ -442,13 +462,18 @@ async function menuRemove(scope: RemoveScope): Promise<void> {
 }
 
 function onEscape(e: KeyboardEvent): void {
-  if (e.key !== 'Escape') return;
+  if (e.key !== 'Escape' || pane?.selected.value === false) return;
   if (lightboxUrl.value) lightboxUrl.value = '';
   else if (menu.value) menu.value = null;
   else if (panelOpen.value) panelOpen.value = false;
   else messenger.replyingTo = null;
 }
 onMounted(() => window.addEventListener('keydown', onEscape));
+// Sang ô khác thì cất bảng nhãn dán của ô này
+watch(
+  () => pane?.selected.value,
+  (on) => on === false && (panelOpen.value = false)
+);
 onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
 </script>
 
@@ -459,13 +484,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
     class="flex h-full min-h-0 w-full min-w-0 flex-col bg-[#0e1621]"
   >
     <header
-      class="flex shrink-0 items-center gap-2 border-b border-black/25 bg-[#17212b] px-3 py-2.5 lg:gap-3 lg:px-5"
+      class="chat-head flex shrink-0 items-center gap-2 border-b border-black/25 bg-[#17212b] px-3 py-2.5 lg:gap-3 lg:px-5"
     >
       <button
         type="button"
         class="-ml-1 flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl text-slate-300 active:bg-slate-800 lg:hidden"
         aria-label="Quay lại danh sách"
-        @click="messenger.select(null)"
+        @click="pane ? pane.back() : messenger.select(null)"
       >
         <ArrowLeft class="h-5 w-5" />
       </button>
@@ -474,6 +499,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
         :faces="platform.faces(row)"
         :name="row.name"
       />
+      <PaneMark v-if="pane" />
       <div class="@container min-w-0 flex-1">
         <div class="flex items-center gap-1.5 lg:gap-2">
           <h3 class="truncate text-sm font-bold text-white lg:text-[15px]" :title="row.name">
@@ -498,6 +524,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
           </span>
         </p>
       </div>
+      <div class="chat-extra contents">
       <CallButtons v-if="callTarget" :target="callTarget" />
       <WebCallButton
         v-else-if="row.dm && (props.platform === 'messenger' || props.platform === 'instagram')"
@@ -527,9 +554,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
       >
         <MoreVertical class="h-5 w-5" />
       </button>
+      </div>
+      <PaneTools v-if="pane" />
     </header>
     <ChatAutoBar
-      v-if="row.dm && !row.hidden && !row.blocked"
+      v-if="row.dm && !row.hidden && !row.blocked && (!pane || pane.showAuto.value)"
       :platform="props.platform"
       :account="row.account"
       :chat="row.id"
@@ -594,6 +623,18 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
                 size="sm"
               />
             </template>
+            <template v-if="seenMark && e.m.id === seenMark.id && e.m.status !== 'failed'">
+              <SeenMark
+                :viewers="seenMark.viewers"
+                :count="seenMark.count"
+                :group="!row.dm"
+                @open="namesOf = namesOf === e.m.id ? '' : e.m.id"
+              />
+              <p v-if="namesOf === e.m.id" class="mt-0.5 text-right text-[11px] text-slate-400">
+                {{ seenText(seenMark.viewers, seenMark.count) }}
+              </p>
+            </template>
+            <SendProgress :id="e.key" />
             <p v-if="e.m.status === 'failed'" class="mt-1 px-1 text-right text-[11px] text-rose-300">
               Chưa gửi được{{ e.m.error ? `: ${e.m.error}` : '' }}
               <button
@@ -620,7 +661,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
     </div>
 
     <footer
-      class="relative shrink-0 border-t border-black/25 bg-[#17212b] px-2.5 pt-2 lg:px-4 lg:pt-2.5"
+      class="chat-foot relative shrink-0 border-t border-black/25 bg-[#17212b] px-2.5 pt-2 lg:px-4 lg:pt-2.5"
       style="padding-bottom: max(0.625rem, env(safe-area-inset-bottom))"
     >
       <!-- Điện thoại nằm trên ô nhập, máy tính nổi lên -->
@@ -629,7 +670,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
         :key="stickerAccount"
         :account="stickerAccount"
         :nick="row.accountName"
-        class="z-20 mb-2 lg:absolute lg:right-3 lg:bottom-full lg:w-[440px]"
+        class="chat-float z-20 mb-2 lg:absolute lg:right-3 lg:bottom-full lg:w-[440px]"
         @emoji="insertEmoji"
         @sticker="messenger.sendSticker($event, false)"
         @gif="messenger.sendSticker($event, true)"
@@ -667,31 +708,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
           <X class="h-4 w-4" />
         </button>
       </div>
-      <div v-if="messenger.activeStaged.length" class="mb-2 flex gap-2 overflow-x-auto pt-1.5 pb-0.5">
-        <div v-for="f in messenger.activeStaged" :key="f.id" class="relative shrink-0">
-          <img
-            v-if="f.mimeType.startsWith('image/')"
-            :src="buildUploadedMediaUrl(f.filename, authStore.idToken || '')"
-            :alt="f.originalName"
-            class="h-16 w-16 rounded-xl object-cover ring-1 ring-slate-700"
-          />
-          <div
-            v-else
-            class="flex h-16 w-32 items-center gap-2 rounded-xl bg-slate-900 px-2.5 text-[11px] text-slate-200 ring-1 ring-slate-700"
-          >
-            <FileText class="h-4 w-4 shrink-0 text-sky-300" />
-            <span class="line-clamp-2 min-w-0 break-all">{{ f.originalName }}</span>
-          </div>
-          <button
-            type="button"
-            class="absolute -top-1.5 -right-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-slate-700 text-white ring-2 ring-slate-950 hover:bg-rose-500"
-            :aria-label="`Bỏ tệp ${f.originalName}`"
-            @click="messenger.unstage(f.id)"
-          >
-            <X class="h-3 w-3" />
-          </button>
-        </div>
-      </div>
+      <StagedFiles
+        v-if="messenger.activeStaged.length"
+        :files="messenger.activeStaged"
+        @remove="messenger.unstage(messenger.activeStaged[$event].id)"
+      />
       <div class="flex items-end gap-2 lg:gap-2.5">
         <div
           class="flex min-w-0 flex-1 items-end gap-0.5 rounded-[22px] border border-white/10 bg-[#0e1621] px-1.5 py-1 transition focus-within:border-(--chat-accent)"
@@ -700,14 +721,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
           <button
             v-if="platform.accept !== null"
             type="button"
-            :disabled="messenger.uploading"
             class="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-800/90 hover:text-(--chat-tick)"
             title="Đính kèm ảnh, video, tệp (tối đa 25 MB)"
             aria-label="Đính kèm tệp"
             @click="fileRef?.click()"
           >
-            <Loader2 v-if="messenger.uploading" class="h-4.5 w-4.5 animate-spin text-(--chat-tick)" />
-            <Paperclip v-else class="h-4.5 w-4.5" />
+            <Paperclip class="h-4.5 w-4.5" />
           </button>
           <textarea
             ref="inputRef"

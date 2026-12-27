@@ -1,9 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { AlarmClock, Check, ChevronDown, MessageCircle, Search, Users } from 'lucide-vue-next';
+import { AlarmClock, Check, Search, Send, Tag, Users, X } from 'lucide-vue-next';
 import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
 import PlatformIcon from '@/components/common/PlatformIcon.vue';
+import NewsBell from '@/components/layout/NewsBell.vue';
+import ChipPop from '@/components/page/ChipPop.vue';
+import PageWide from '@/components/page/PageWide.vue';
+import SidePanel from '@/components/page/SidePanel.vue';
 import { useAccountsStore } from '@/stores/accounts';
 import { useCrmStore } from '@/stores/crm';
 import { useFacebookStore } from '@/stores/facebook';
@@ -25,6 +29,7 @@ import {
   type CrmTarget,
 } from '@/utils/crmTarget';
 import { digitsOf } from '@/utils/customerText';
+import { useNoPlatformBar } from '@/utils/noPlatformBar';
 import { platformOf, type PlatformTab } from '@/utils/platform';
 import { plainText } from '@/utils/postExtras';
 import { formatDateTimeVN } from '@/utils/time';
@@ -44,6 +49,7 @@ const layout = useLayoutStore();
 const toast = useToastStore();
 const route = useRoute();
 const router = useRouter();
+useNoPlatformBar();
 
 onMounted(() => {
   void crm.refreshState(Object.keys(crm.customers).length === 0);
@@ -51,7 +57,7 @@ onMounted(() => {
 });
 
 const TABS: Array<{ id: PlatformTab | 'all'; label: string }> = [
-  { id: 'all', label: 'Tất cả' },
+  { id: 'all', label: 'Mọi nền tảng' },
   { id: 'telegram', label: 'Telegram' },
   { id: 'facebook', label: 'Facebook' },
   { id: 'zalo', label: 'Zalo' },
@@ -63,6 +69,7 @@ const tab = ref<PlatformTab | 'all'>('all');
 const search = ref('');
 const label = ref('');
 const labelChoices = computed(() => crm.tags.filter((t) => !isStage(t.id)));
+const labelName = computed(() => labelChoices.value.find((t) => t.id === label.value)?.label || '');
 
 const lastOrder = computed(() => {
   const map = new Map<string, OrderDoc>();
@@ -194,163 +201,184 @@ const open = (c: CrmCustomerDoc | CrmReminderDoc): void => openCrmChat(router, c
 
 const empty = computed(() => Object.keys(crm.customers).length === 0);
 const here = computed(() => platformOf(route.path));
-const pill =
-  'inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition lg:min-h-8';
+
+/** "Nhắn hôm nay", "Mai", "Thứ năm", xa hơn thì ghi ngày */
+function dueText(r?: CrmReminderDoc): string {
+  if (!r) return 'Chưa hẹn';
+  const days = Math.round(
+    (new Date(r.dueAt).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 86_400_000
+  );
+  if (days < 0) return 'Đã quá hẹn';
+  if (days === 0) return 'Nhắn hôm nay';
+  if (days === 1) return 'Mai';
+  if (days < 7) {
+    const day = new Date(r.dueAt).toLocaleDateString('vi-VN', { weekday: 'long' });
+    return day.charAt(0).toUpperCase() + day.slice(1).toLowerCase();
+  }
+  return new Date(r.dueAt).toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' });
+}
+const isSoon = (r?: CrmReminderDoc): boolean =>
+  Boolean(r) && r!.dueAt <= new Date().setHours(23, 59, 59, 999);
+const total = computed(() => Object.keys(crm.customers).length);
 </script>
 
 <template>
-  <div class="flex h-full w-full flex-col overflow-hidden bg-slate-950 text-sm text-slate-200">
-    <div class="shrink-0 space-y-3 px-3 pt-3 lg:px-5 lg:pt-5">
-      <div class="flex flex-wrap items-center gap-x-4 gap-y-2.5">
-        <h1 class="text-lg font-bold text-white">Khách hàng</h1>
-        <div class="no-scrollbar flex min-w-0 gap-1.5 overflow-x-auto max-lg:order-3 max-lg:w-full">
-          <button
-            v-for="t in TABS"
-            :key="t.id"
-            type="button"
-            :class="[
-              pill,
-              tab === t.id
-                ? 'bg-sky-500 text-white'
-                : 'bg-slate-800/70 text-slate-300 hover:bg-slate-800',
-            ]"
-            :aria-pressed="tab === t.id"
-            @click="tab = t.id"
-          >
-            {{ t.label }}
-          </button>
-        </div>
-        <div class="flex flex-1 items-center justify-end gap-2">
-          <select
-            v-if="labelChoices.length"
-            v-model="label"
-            aria-label="Lọc theo nhãn"
-            class="h-9 max-w-32 cursor-pointer rounded-xl border border-slate-800 bg-slate-900 px-2.5 text-xs text-slate-200 outline-none focus:border-sky-500"
-          >
-            <option value="">Mọi nhãn</option>
-            <option v-for="t in labelChoices" :key="t.id" :value="t.id">{{ t.label }}</option>
-          </select>
-          <label
-            class="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-xl border border-slate-800 bg-slate-900 px-3 focus-within:border-sky-500 lg:max-w-64"
-          >
-            <Search class="h-4 w-4 shrink-0 text-slate-500" />
-            <input
-              v-model="search"
-              type="search"
-              placeholder="Tên, số điện thoại..."
-              aria-label="Tìm khách"
-              class="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-slate-500 lg:text-[13px]"
-            />
-          </label>
-        </div>
-      </div>
-
-      <section v-if="today.length" class="rounded-2xl bg-amber-500/10 text-amber-100">
+  <PageWide
+    title="Khách hàng"
+    :sub="`${total} khách, ${today.length ? `${today.length} người cần nhắn hôm nay` : 'hôm nay không cần nhắn ai'}`"
+  >
+    <template #actions>
+      <label
+        class="flex h-[38px] items-center gap-2.5 rounded-full bg-[#0e1621] px-3.5 ring-(--chat-accent) focus-within:ring-1 max-lg:order-last max-lg:mr-2 max-lg:h-[42px] max-lg:w-full lg:w-[260px]"
+      >
+        <Search class="h-4 w-4 shrink-0 text-[#7f8fa0]" />
+        <input
+          v-model="search"
+          type="search"
+          placeholder="Tên, số điện thoại"
+          aria-label="Tìm khách"
+          class="w-full min-w-0 bg-transparent text-base text-slate-100 outline-none placeholder:text-[#7f8fa0] lg:text-[13.5px] [&::-webkit-search-cancel-button]:hidden"
+        />
         <button
+          v-if="search"
           type="button"
-          class="flex w-full cursor-pointer items-center gap-2.5 px-3.5 py-2.5 text-left"
-          :aria-expanded="todayOpen"
-          @click="todayOpen = !todayOpen"
+          class="shrink-0 cursor-pointer text-[#93a3b4] hover:text-white"
+          aria-label="Xoá ô tìm"
+          @click.prevent="search = ''"
         >
-          <AlarmClock class="h-4.5 w-4.5 shrink-0 text-amber-300" />
-          <span class="shrink-0 font-semibold">Hôm nay cần nhắn {{ today.length }} khách</span>
-          <span v-if="!todayOpen" class="min-w-0 flex-1 truncate text-xs text-amber-200/80">
-            {{ today.map((r) => `${r.chatTitle} ${timeOf(r.dueAt)}`).join(', ') }}
-          </span>
-          <ChevronDown
-            class="ml-auto h-4 w-4 shrink-0 transition-transform"
-            :class="todayOpen ? 'rotate-180' : ''"
-          />
+          <X class="h-4 w-4" />
         </button>
-        <ul v-if="todayOpen" class="max-h-64 space-y-0.5 overflow-y-auto px-2 pb-2">
-          <li
-            v-for="r in today"
-            :key="r.id"
-            class="flex items-center gap-2 rounded-xl px-2 py-1 hover:bg-amber-500/10"
-          >
-            <PlatformIcon :name="crmTabOf(r.convId)" class="h-4 w-4 shrink-0" />
-            <button
-              type="button"
-              class="min-w-0 flex-1 cursor-pointer truncate py-1 text-left"
-              @click="open(r)"
-            >
-              <b class="font-semibold">{{ r.chatTitle }}</b>
-              <span class="text-xs text-amber-200/80">
-                {{ r.status === 'due' ? 'đã tới giờ' : '' }} {{ timeOf(r.dueAt) }}, {{ r.note }}
-              </span>
-            </button>
-            <button
-              type="button"
-              class="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-emerald-500/20 hover:text-emerald-300"
-              title="Đã nhắn xong"
-              :aria-label="`Đã nhắn xong ${r.chatTitle}`"
-              @click="finish(r)"
-            >
-              <Check class="h-4 w-4" />
-            </button>
-          </li>
-        </ul>
-      </section>
+      </label>
+      <NewsBell class="max-lg:hidden" />
+    </template>
 
-      <div v-if="!layout.isDesktop && !empty" class="no-scrollbar flex gap-1.5 overflow-x-auto">
+    <template #filters>
+      <div
+        class="no-scrollbar -mx-3 flex gap-2 overflow-x-auto px-3 lg:-mx-5 lg:px-5 [&>*]:shrink-0"
+      >
+        <button
+          v-if="today.length"
+          type="button"
+          class="chip !bg-[#8a5d10] !text-[#ffe2a6] hover:!bg-[#9c6b16]"
+          @click="todayOpen = true"
+        >
+          <AlarmClock class="h-4 w-4" /> Cần nhắn hôm nay {{ today.length }}
+        </button>
+        <button
+          v-for="t in TABS"
+          :key="t.id"
+          type="button"
+          class="chip"
+          :class="tab === t.id ? 'is-on' : ''"
+          :aria-pressed="tab === t.id"
+          @click="tab = t.id"
+        >
+          <PlatformIcon v-if="t.id !== 'all'" :name="t.id" class="h-4 w-4" />
+          {{ t.label }}
+        </button>
+        <ChipPop
+          v-if="labelChoices.length"
+          v-slot="{ close }"
+          :label="labelName || 'Nhãn'"
+          :icon="Tag"
+          :on="Boolean(label)"
+          title="Lọc theo nhãn"
+        >
+          <div class="flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              class="chip"
+              :class="label ? '' : 'is-on'"
+              @click="
+                label = '';
+                close();
+              "
+            >
+              Mọi nhãn
+            </button>
+            <button
+              v-for="t in labelChoices"
+              :key="t.id"
+              type="button"
+              class="chip"
+              :class="label === t.id ? 'is-on' : ''"
+              @click="
+                label = t.id;
+                close();
+              "
+            >
+              <span class="h-2.5 w-2.5 rounded-full" :style="{ backgroundColor: t.color }" />
+              {{ t.label }}
+            </button>
+          </div>
+        </ChipPop>
+      </div>
+      <div
+        v-if="!layout.isDesktop && !empty"
+        role="tablist"
+        aria-label="Bước"
+        class="no-scrollbar -mx-3 mt-3 flex gap-1 overflow-x-auto border-b border-black/40 px-3"
+      >
         <button
           v-for="s in columns"
           :key="s.id"
           type="button"
-          :class="[pill, shownStage === s.id ? 'text-slate-950' : 'bg-slate-900 text-slate-300']"
-          :style="shownStage === s.id ? { backgroundColor: s.color } : undefined"
-          :aria-pressed="shownStage === s.id"
+          role="tab"
+          :aria-selected="shownStage === s.id"
+          class="flex h-10 shrink-0 cursor-pointer items-center gap-1.5 border-b-2 px-2.5 text-sm font-semibold"
+          :class="
+            shownStage === s.id
+              ? 'border-(--chat-tick) text-white'
+              : 'border-transparent text-[#93a3b4]'
+          "
           @click="phoneStage = s.id"
         >
-          {{ s.label }} <span class="opacity-70">{{ s.total }}</span>
+          <span class="h-2.5 w-2.5 rounded-full" :style="{ backgroundColor: s.color }" />
+          {{ s.label }} <span class="tabular-nums opacity-75">{{ s.total }}</span>
         </button>
       </div>
-    </div>
+    </template>
 
     <div v-if="empty" class="m-auto max-w-sm space-y-2 p-6 text-center">
-      <Users class="mx-auto h-10 w-10 text-slate-600" />
-      <p class="font-semibold text-slate-200">
+      <Users class="mx-auto h-10 w-10 text-[#42525f]" />
+      <p class="font-semibold text-white">
         {{ crm.loading ? 'Đang tải khách hàng...' : 'Chưa có khách nào' }}
       </p>
       <template v-if="!crm.loading">
-        <p class="text-xs text-slate-400">
+        <p class="text-[#93a3b4]">
           Mở một cuộc trò chuyện, bấm hình chiếc nhãn ở góc trên rồi chọn khách đang ở bước nào.
           Khách sẽ hiện ở đây.
         </p>
         <RouterLink
           :to="here === 'telegram' ? '/inbox' : here === 'facebook' ? '/facebook' : `/${here}/chat`"
-          class="inline-block pt-1 text-xs font-semibold text-sky-300 hover:underline"
+          class="pbtn is-main !mt-4"
+          >Mở tin nhắn</RouterLink
         >
-          Mở tin nhắn
-        </RouterLink>
       </template>
     </div>
 
-    <div v-else class="flex min-h-0 flex-1 gap-3 overflow-x-auto p-3 lg:px-5 lg:pb-5">
+    <div v-else class="flex min-h-0 flex-1 gap-2.5 overflow-x-auto p-3 lg:px-5 lg:pb-5">
       <section
         v-for="s in shownColumns"
         :key="s.id"
         :aria-label="s.label"
-        class="flex min-h-0 w-full min-w-0 flex-col rounded-2xl transition lg:min-w-52 lg:flex-1 lg:bg-slate-900/60"
-        :class="over === s.id ? 'ring-2 ring-sky-500/70' : ''"
+        class="flex min-h-0 w-full min-w-0 flex-col rounded-2xl lg:min-w-[200px] lg:flex-1 lg:bg-[#17212b]"
+        :class="over === s.id ? 'ring-2 ring-(--chat-accent)' : ''"
         @dragover.prevent="over = s.id"
         @dragleave.self="over = ''"
         @drop.prevent="onDrop(s.id)"
       >
-        <h2
-          class="hidden items-center gap-2 px-3.5 pt-3 pb-2 text-[13px] font-bold text-white lg:flex"
-        >
-          <span class="h-2.5 w-2.5 rounded-full" :style="{ backgroundColor: s.color }" />{{
-            s.label
-          }}
-          <span class="ml-auto font-semibold text-slate-400">{{ s.total }}</span>
+        <h2 class="hidden items-center gap-2 px-3.5 pt-3.5 pb-2.5 font-bold text-white lg:flex">
+          <span class="h-2.5 w-2.5 rounded-full" :style="{ backgroundColor: s.color }" />
+          <span class="min-w-0 flex-1 truncate">{{ s.label }}</span>
+          <span class="count is-mute">{{ s.total }}</span>
         </h2>
-        <div class="min-h-0 flex-1 space-y-2 overflow-y-auto lg:px-2 lg:pb-2">
+        <div class="min-h-0 flex-1 space-y-2 overflow-y-auto lg:px-2.5 lg:pb-2.5">
           <article
             v-for="x in s.cards"
             :key="x.c.convId"
             :draggable="layout.isDesktop"
-            class="rounded-xl bg-slate-900 p-3 transition lg:bg-slate-800/60 lg:hover:bg-slate-800"
+            class="rounded-2xl bg-[#17212b] p-3 transition lg:bg-[#0e1621] lg:hover:bg-[#131e2a]"
             :class="[
               layout.isDesktop ? 'cursor-grab active:cursor-grabbing' : '',
               dragging === x.c.convId || moving === x.c.convId ? 'opacity-50' : '',
@@ -364,74 +392,132 @@ const pill =
             <button
               type="button"
               class="flex w-full cursor-pointer items-center gap-2.5 text-left"
+              :title="`Mở tin nhắn với ${x.c.chatTitle}`"
               @click="open(x.c)"
             >
-              <span class="relative shrink-0">
-                <FacebookAvatar :name="x.c.chatTitle" size="sm" />
+              <span class="relative shrink-0" style="--av: 40px">
+                <FacebookAvatar :name="x.c.chatTitle" size="rail" />
                 <PlatformIcon
                   :name="x.platform"
-                  class="absolute -right-1 -bottom-1 h-4 w-4 rounded-full ring-2 ring-slate-900"
+                  class="absolute -right-1 -bottom-1 h-4.5 w-4.5 rounded-full ring-2 ring-[#17212b] lg:ring-[#0e1621]"
                 />
               </span>
               <span class="min-w-0 flex-1">
-                <span class="block truncate text-[13px] font-semibold text-white">{{
+                <span class="block truncate text-sm font-semibold text-white">{{
                   x.c.chatTitle
                 }}</span>
-                <span class="block truncate text-[11px] text-slate-400">{{ x.where }}</span>
+                <span class="block truncate text-[13px] text-[#93a3b4]">{{
+                  x.about || x.where
+                }}</span>
               </span>
-              <MessageCircle class="h-4 w-4 shrink-0 text-slate-500" />
             </button>
-            <p v-if="x.about" class="mt-2 line-clamp-2 text-xs break-words text-slate-300">
-              {{ x.about }}
-            </p>
-            <div
-              v-if="x.labels.length || x.reminder"
-              class="mt-2 flex flex-wrap items-center gap-1.5"
-            >
+            <p v-if="x.about" class="mt-2 truncate text-xs text-[#7f8fa0]">{{ x.where }}</p>
+            <p v-if="x.labels.length" class="mt-2 flex flex-wrap gap-1.5">
               <span
                 v-for="t in x.labels.slice(0, 3)"
                 :key="t.id"
-                class="rounded-full px-2 py-0.5 text-[11px] font-semibold"
+                class="rounded-full px-2 py-0.5 text-xs font-semibold"
                 :style="{ backgroundColor: `${t.color}24`, color: t.color }"
+                >{{ t.label }}</span
               >
-                {{ t.label }}
-              </span>
+            </p>
+            <div class="mt-2 flex items-center gap-2">
               <span
-                v-if="x.reminder"
-                class="flex items-center gap-1 text-[11px] font-semibold"
-                :class="x.reminder.status === 'due' ? 'text-rose-300' : 'text-amber-300'"
-                :title="x.reminder.note"
+                class="flex min-w-0 flex-1 items-center gap-1.5 truncate text-[13px] font-semibold"
+                :class="isSoon(x.reminder) ? 'text-[#ffc857]' : 'text-[#93a3b4]'"
+                :title="
+                  x.reminder
+                    ? `${formatDateTimeVN(x.reminder.dueAt)} ${x.reminder.note}`
+                    : 'Đặt lời hẹn trong khung chat, phần Khách hàng'
+                "
               >
-                <AlarmClock class="h-3.5 w-3.5" />{{ formatDateTimeVN(x.reminder.dueAt) }}
+                <AlarmClock class="h-4 w-4 shrink-0" /> {{ dueText(x.reminder) }}
               </span>
-            </div>
-            <label
-              v-if="!layout.isDesktop"
-              class="mt-2.5 flex items-center gap-2 text-xs text-slate-400"
-            >
-              Bước
               <select
+                v-if="!layout.isDesktop"
                 :value="x.stage"
-                class="h-9 flex-1 rounded-lg bg-slate-800 px-2 text-base text-slate-200 outline-none"
+                class="field !w-auto !py-1.5"
+                :aria-label="`Bước của ${x.c.chatTitle}`"
                 @change="move(x.c, ($event.target as HTMLSelectElement).value)"
               >
                 <option v-for="o in CRM_STAGES" :key="o.id" :value="o.id">{{ o.label }}</option>
               </select>
-            </label>
+              <button
+                type="button"
+                class="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-(--chat-main) text-white transition hover:brightness-110"
+                :title="`Nhắn ${x.c.chatTitle}`"
+                :aria-label="`Nhắn ${x.c.chatTitle}`"
+                @click="open(x.c)"
+              >
+                <Send class="h-4 w-4" />
+              </button>
+            </div>
           </article>
           <button
             v-if="s.total > s.cards.length"
             type="button"
-            class="w-full cursor-pointer rounded-xl py-2.5 text-xs font-semibold text-sky-300 hover:bg-slate-800/60"
+            class="w-full cursor-pointer rounded-xl py-2.5 text-[13px] font-semibold text-(--chat-tick) hover:bg-white/5"
             @click="showMore(s.id)"
           >
             Xem thêm {{ s.total - s.cards.length }} khách
           </button>
-          <p v-if="!s.total" class="px-3 py-8 text-center text-xs text-slate-500">
+          <p v-if="!s.total" class="px-3 py-8 text-center text-[13px] text-[#7f8fa0]">
             {{ search || label || tab !== 'all' ? 'Không có khách khớp' : 'Chưa có khách' }}
           </p>
         </div>
       </section>
     </div>
-  </div>
+
+    <SidePanel
+      v-if="todayOpen"
+      title="Cần nhắn hôm nay"
+      :sub="`${today.length} khách`"
+      @close="todayOpen = false"
+    >
+      <p v-if="!today.length" class="py-8 text-center text-[#93a3b4]">Đã nhắn hết, không còn ai.</p>
+      <ul class="-mx-2 space-y-0.5">
+        <li
+          v-for="r in today"
+          :key="r.id"
+          class="flex items-center gap-3 rounded-xl px-2 py-2 hover:bg-white/5"
+        >
+          <button
+            type="button"
+            class="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-left"
+            @click="open(r)"
+          >
+            <span class="relative shrink-0" style="--av: 40px">
+              <FacebookAvatar :name="r.chatTitle" size="rail" />
+              <PlatformIcon
+                :name="crmTabOf(r.convId)"
+                class="absolute -right-1 -bottom-1 h-4.5 w-4.5 rounded-full ring-2 ring-[#17212b]"
+              />
+            </span>
+            <span class="min-w-0 flex-1">
+              <span class="flex items-baseline gap-2">
+                <span class="min-w-0 flex-1 truncate font-semibold text-white">{{
+                  r.chatTitle
+                }}</span>
+                <span
+                  class="shrink-0 text-xs"
+                  :class="r.status === 'due' ? 'text-[#ffc857]' : 'text-[#93a3b4]'"
+                  >{{ timeOf(r.dueAt) }}</span
+                >
+              </span>
+              <span class="block truncate text-[13px] text-[#93a3b4]">{{ r.note }}</span>
+            </span>
+          </button>
+          <button
+            type="button"
+            class="icon-btn hover:!text-[#7ee0a0]"
+            title="Đã nhắn xong"
+            :aria-label="`Đã nhắn xong ${r.chatTitle}`"
+            @click="finish(r)"
+          >
+            <Check class="h-4.5 w-4.5" />
+          </button>
+        </li>
+      </ul>
+    </SidePanel>
+  </PageWide>
 </template>

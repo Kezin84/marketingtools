@@ -1,4 +1,5 @@
 import { Api } from 'teleproto';
+import { sentByField } from '../autoReply/sentBy';
 import { callField, textOf } from './callMessage';
 import { detectMediaKind, entityHasPhoto } from './dialogSync';
 import { entitiesToTelegramHtml } from './formatHelper';
@@ -44,6 +45,16 @@ export const forwardField = (msg: Api.Message): { forwardFrom?: string } => {
   return forwardFrom === null ? {} : { forwardFrom };
 };
 
+export const telegramScope = (accountId: string, chatId: string): string =>
+  `telegram:${accountId}:${chatId}`;
+/** Tin do máy gửi thì ghi rõ máy nào. Chưa có chữ và giờ gửi thì chỉ tra theo mã */
+export const telegramSentBy = (
+  accountId: string,
+  chatId: string,
+  id: number,
+  m = { mine: true, text: '', at: 0 }
+) => sentByField(telegramScope(accountId, chatId), { id, ...m });
+
 export interface MessageDocContext {
   accountId: string;
   chatId: string;
@@ -59,6 +70,7 @@ export async function toMessageDoc(m: Api.Message, ctx: MessageDocContext) {
   const isOutgoing = Boolean(m.out) || ctx.self;
   const text = textOf(m, isOutgoing);
   const mediaKind = detectMediaKind(m.media);
+  const createdAt = m.date ? m.date * 1000 : Date.now();
   return {
     id: String(m.id),
     telegramMsgId: m.id,
@@ -85,6 +97,7 @@ export async function toMessageDoc(m: Api.Message, ctx: MessageDocContext) {
     ...forwardField(m),
     ...mediaField(m.media),
     ...callField(m),
-    createdAt: m.date ? m.date * 1000 : Date.now(),
+    ...telegramSentBy(ctx.accountId, ctx.chatId, m.id, { mine: isOutgoing, text, at: createdAt }),
+    createdAt,
   };
 }

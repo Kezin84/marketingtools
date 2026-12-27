@@ -14,6 +14,7 @@ import { useChatPlatform } from '@/utils/chatPlatform';
 import { facebookPagePicture } from '@/utils/facebookApi';
 import { useFacebookInbox } from '@/utils/facebookInbox';
 import { phaseNickState, telegramNickState, type NickState } from '@/utils/nickState';
+import { pagePicker } from '@/utils/pagePicker';
 import { currentPlatform, platformBase } from '@/utils/platform';
 import { SOCIALS, type SocialId } from '@/utils/socialApi';
 
@@ -21,15 +22,17 @@ export interface PickRow extends NickState {
   id: string;
   name: string;
   count: number;
+  /** Tiêu đề nhóm, dòng đầu mỗi nhóm mới hiện */
+  section?: string;
   /** Nick Telegram thì lấy ảnh theo nick, còn lại dùng `src` */
   acc?: AccountDoc;
   src?: string;
 }
-interface Picker {
+export interface Picker {
   title: string;
   sub: string;
   /** Dòng đầu: tất cả nick, hoặc mục riêng của trang đang mở */
-  top: { id: string; name: string; short: string; sub: string; count: number; icon: Component };
+  top?: { id: string; name: string; short: string; sub: string; count: number; icon: Component };
   picked: string;
   rows: PickRow[];
   /** Trang thêm nick */
@@ -93,7 +96,7 @@ export function useNickPicker() {
     if (page === '/outreach') {
       return {
         ...base,
-        title: 'Chọn nick để chào khách',
+        title: 'Chọn nick để nhắn',
         sub: `${bulkDm.runningCount} đợt đang chạy`,
         top: {
           id: '__multi__',
@@ -207,6 +210,7 @@ export function useNickPicker() {
   }));
 
   return computed<Picker>(() => {
+    if (pagePicker.value) return pagePicker.value();
     const at = currentPlatform(route.path);
     if (at === 'telegram') return telegram.value;
     if (at === 'facebook') return facebook.value;

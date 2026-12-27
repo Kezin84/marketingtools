@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { InboxEngine, InboxPerson, EngineInput } from '../inbox/nickInbox';
 import { cookieMap } from '../inbox/nickInbox';
+import { readState } from '../inbox/readState';
 import {
   byTime,
   flat,
@@ -267,6 +268,7 @@ export function createThreadsEngine({
       const { messages: _drop, people, ...rest } = next;
       Object.assign(box, rest, {
         otherReadTs: Math.max(old.otherReadTs, next.otherReadTs),
+        seen: { ...old.seen, ...next.seen },
         people: new Map([...old.people, ...people]),
       });
     }
@@ -401,6 +403,7 @@ export function createThreadsEngine({
       box.avatar,
       box.unread,
       box.otherReadTs,
+      JSON.stringify(box.seen),
       box.muted,
       ...box.messages.slice(-3).map((m) => `${m.id}${m.text}${JSON.stringify(m.reactions || '')}`),
     ].join('|');
@@ -570,7 +573,10 @@ export function createThreadsEngine({
           muted: box.muted,
           unread:
             unseen === 0 || last.ts <= read ? 0 : read ? Math.min(unseen, box.unread) : box.unread,
-          otherReadTs: box.otherReadTs,
+          ...readState({ ...box, messages: list }, (id) => {
+            const person = box.people.get(id);
+            return { name: person?.name, avatar: person?.picture ? keep(person.picture) : '' };
+          }),
           last,
         },
       ];

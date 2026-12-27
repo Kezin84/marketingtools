@@ -434,57 +434,43 @@ export function generateNativeBatchSlotsForDraft(draft: ComposerDraftConfig): {
   return { slots, truncated };
 }
 
-export function buildSchedulePreviewLabel(draft: ComposerDraftConfig): string | null {
-  const validPosts = getValidDraftPosts(draft);
-  const scriptSuffix = validPosts.length > 1 ? ` · ${validPosts.length} bài` : '';
+/** "20:00 hôm nay", "08:00 ngày mai", "20:00 28/12" */
+function sayDateTime(iso: string): string {
+  const [day, time] = iso.split('T');
+  const today = todayLocalDateInput();
+  if (!day || !time) return 'chưa chọn giờ';
+  const when =
+    day === today ? 'hôm nay' : day === addDaysToYmd(today, 1) ? 'ngày mai' : formatYmdVN(day).slice(0, 5);
+  return `${time.slice(0, 5)} ${when}`;
+}
+const sayEvery = (value: number, unit: 'minutes' | 'hours'): string =>
+  `mỗi ${value} ${unit === 'hours' ? 'giờ' : 'phút'}`;
 
+/** Giờ đăng nói gọn trong một dòng */
+export function sayWhen(draft: ComposerDraftConfig): string {
+  if (draft.dispatchMode === 'now') return 'Đăng ngay';
   if (draft.dispatchMode === 'native_schedule') {
-    if (draft.nativeSubMode === 'batch') {
-      const { slots, truncated } = generateNativeBatchSlotsForDraft(draft);
-      if (slots.length === 0) return 'Chưa có khung giờ hợp lệ trong tương lai';
-      const first = slots[0].label;
-      const last = slots[slots.length - 1].label;
-      const jitterText = draft.batchJitterMin > 0 ? ` · ±${draft.batchJitterMin}p` : '';
-      return slots.length === 1
-        ? `${first} (Telegram Native${jitterText}${scriptSuffix})`
-        : `${slots.length}${truncated ? '+' : ''} khung giờ (${first} → ${last}${jitterText}${scriptSuffix})`;
-    }
-    if (draft.nativeDateTime) {
-      const repeatText =
+    if (draft.nativeSubMode === 'single') {
+      const again =
         draft.nativeRepeatSec === 86400
-          ? ' · lặp 24h'
+          ? ', lặp mỗi ngày'
           : draft.nativeRepeatSec === 604800
-            ? ' · lặp 7 ngày'
+            ? ', lặp mỗi tuần'
             : '';
-      return `${draft.nativeDateTime.replace('T', ' ')} (Telegram Native${repeatText}${scriptSuffix})`;
+      return sayDateTime(draft.nativeDateTime) + again;
     }
+    const { slots, truncated } = generateNativeBatchSlotsForDraft(draft);
+    if (!slots.length) return 'Chưa có giờ hẹn nào';
+    return `${slots.length}${truncated ? '+' : ''} lần, tới ${slots[slots.length - 1].label.slice(0, 5)}`;
   }
-  if (draft.dispatchMode === 'recurring_campaign') {
-    const endSuffix = draft.recurringEndDate ? ` · tới ${formatYmdVN(draft.recurringEndDate)}` : '';
-    if (draft.recurringType === 'daily' || draft.recurringType === 'weekly') {
-      const slots = getDraftRecurringEffectiveTimeSlots(draft);
-      const slotDesc =
-        slots.length === 0
-          ? 'chưa có giờ'
-          : slots.length === 1
-            ? `lúc ${slots[0]}`
-            : `${slots.length} giờ (${slots[0]}–${slots[slots.length - 1]})`;
-      return `${draft.recurringType === 'daily' ? 'Hàng ngày' : 'Theo tuần'} ${slotDesc}${endSuffix}${scriptSuffix}`;
-    }
-    if (draft.recurringType === 'interval') {
-      const mins = getDraftRecurringIntervalMinutes(draft);
-      const stepLabel = mins >= 60 && mins % 60 === 0 ? `${mins / 60} giờ` : `${mins} phút`;
-      const startSuffix = draft.recurringIntervalStartTime
-        ? ` (từ ${draft.recurringIntervalStartTime})`
-        : '';
-      return `Mỗi ${stepLabel}${startSuffix}${endSuffix}${scriptSuffix}`;
-    }
-    return `${draft.onceMultiDateTime.replace('T', ' ')} (Đa nhóm${scriptSuffix})`;
+  if (draft.recurringType === 'once_multi') return sayDateTime(draft.onceMultiDateTime);
+  if (draft.recurringType === 'interval') {
+    return `Lặp ${sayEvery(draft.recurringIntervalValue, draft.recurringIntervalUnit)}`;
   }
-  if (validPosts.length > 1) {
-    return `Đăng ngay · kịch bản ${validPosts.length} bài`;
-  }
-  return null;
+  const times = getDraftRecurringEffectiveTimeSlots(draft);
+  const days = draft.recurringType === 'daily' ? 'Hằng ngày' : 'Theo thứ';
+  if (!times.length) return `${days}, chưa có giờ`;
+  return times.length === 1 ? `${days} lúc ${times[0]}` : `${days} ${times.length} lần`;
 }
 
 /**
@@ -632,38 +618,5 @@ export function postingScriptDataToDraft(
 /**
  * Compact Vietnamese summary of a saved PostingScriptDoc for quick-pick chips.
  */
-export function describePostingScriptSchedule(script: PostingScriptDoc): string {
-  const d = script.sharedData;
-  if (!d) return '';
-  if (d.dispatchMode === 'native_schedule') {
-    if (d.nativeSubMode === 'batch') {
-      const days = d.batchDaysCount || 3;
-      if (d.batchTimeMode === 'interval') {
-        const unitLabel = d.batchRepeatUnit === 'minutes' ? 'p' : 'h';
-        return `Native · ${d.batchIntervalStartTime || '08:00'} mỗi ${d.batchRepeatValue || 2}${unitLabel} · ${days} ngày`;
-      }
-      const cnt = d.batchTimes?.length || 0;
-      return `Native · ${cnt} giờ/ngày · ${days} ngày`;
-    }
-    const clock = d.nativeDateTime?.split('T')[1]?.slice(0, 5) || '';
-    return clock ? `Native · ${clock}` : 'Telegram Native';
-  }
-  if (d.dispatchMode === 'recurring_campaign') {
-    const endTxt = d.recurringEndDaysSpan ? ` (${d.recurringEndDaysSpan} ngày)` : '';
-    if (d.recurringType === 'interval') {
-      const unitLabel = d.recurringIntervalUnit === 'minutes' ? 'p' : 'h';
-      return `Lặp mỗi ${d.recurringIntervalValue || 2}${unitLabel}${endTxt}`;
-    }
-    if (d.recurringType === 'once_multi') return 'Hẹn 1 lần đa nhóm';
-    const prefix = d.recurringType === 'weekly' ? 'Tuần' : 'Hàng ngày';
-    if (d.recurringSlotMode === 'interval_slots') {
-      const unitLabel = d.recurringSlotRepeatUnit === 'minutes' ? 'p' : 'h';
-      return `${prefix} · ${d.recurringSlotStartTime || '08:00'} mỗi ${d.recurringSlotRepeatValue || 2}${unitLabel}${endTxt}`;
-    }
-    if (d.recurringSlotMode === 'multi') {
-      return `${prefix} · ${d.recurringMultiTimes?.length || 0} giờ/ngày${endTxt}`;
-    }
-    return `${prefix} lúc ${d.timeOfDay || '08:30'}${endTxt}`;
-  }
-  return `Đăng ngay · nghỉ ${d.nowDelayMinSec ?? 8}–${d.nowDelayMaxSec ?? 15}s`;
-}
+export const describePostingScriptSchedule = (script: PostingScriptDoc): string =>
+  script.sharedData ? sayWhen(postingScriptDataToDraft(script.sharedData)) : '';

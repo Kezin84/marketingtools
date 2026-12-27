@@ -23,6 +23,7 @@ import { useToastStore } from '@/stores/toast';
 import type { ConversationDoc, MessageDoc, TelegramEntityProfile } from '@/types';
 import { dispatchWorkerCommand } from '@/utils/commands';
 import { renderTelegramHtmlSafe } from '@/utils/telegramFormat';
+import { usePane } from '@/utils/splitPane';
 
 const props = defineProps<{
   open: boolean;
@@ -38,6 +39,7 @@ const emit = defineEmits<{
 }>();
 
 const inboxStore = useInboxStore();
+const pane = usePane();
 const toast = useToastStore();
 
 const loading = ref(false);
@@ -116,6 +118,11 @@ async function handleOpenChat() {
     const convId = res.conversationId || `${props.accountId}__${profile.value.id}`;
     if (res.conversation) {
       inboxStore.upsertLocalConversation(res.conversation);
+    }
+    if (pane) {
+      pane.openTelegram(props.accountId, profile.value.id, res.conversation?.chatTitle || '');
+      emit('close');
+      return;
     }
     inboxStore.selectConversation(convId);
     if (res.messages && res.messages.length > 0) {

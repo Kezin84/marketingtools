@@ -1,8 +1,6 @@
 import type { StoryScheduleDoc, StoryScriptDoc, StoryScriptScheduleConfig } from '@/types';
-import {
-  formatYmdVN,
-  generateDailyIntervalTimes,
-} from '@/utils/composerDraft';
+import { sayMoment } from '@/utils/postCalendar';
+import { formatYmdVN, generateDailyIntervalTimes } from '@/utils/composerDraft';
 
 export function createDefaultStoryScheduleConfig(
   overrides?: Partial<StoryScriptScheduleConfig>
@@ -95,3 +93,55 @@ export function describeStoryScheduleSummary(sc: StoryScheduleDoc): string {
   if (slots.length === 1) return `${prefix} lúc ${slots[0]}${endTxt}`;
   return `${prefix} · ${slots.length} giờ (${slots[0]}–${slots[slots.length - 1]})${endTxt}`;
 }
+
+const DAY_SHORT = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
+interface StoryTimes {
+  mode: StoryScriptScheduleConfig['mode'];
+  slots: string[];
+  days: number[];
+  minutes: number;
+  /** Mốc của lịch chạy một lần */
+  at?: number | null;
+  end?: string | null;
+}
+/** "Hằng ngày lúc 09:00", "T2, T4 lúc 20:00", "Cách 6 giờ", "20:00 hôm nay" */
+function sayTimes(t: StoryTimes): string {
+  if (t.mode === 'once') return t.at ? sayMoment(t.at) : 'Một lần';
+  const end = t.end ? `, tới ${formatYmdVN(t.end)}` : '';
+  if (t.mode === 'interval') {
+    return `Cách ${t.minutes % 60 ? `${t.minutes} phút` : `${t.minutes / 60} giờ`}${end}`;
+  }
+  const days =
+    t.mode === 'daily' || t.days.length === 7
+      ? 'Hằng ngày'
+      : [...t.days]
+          .sort((a, b) => (a || 7) - (b || 7))
+          .map((d) => DAY_SHORT[d])
+          .join(', ');
+  if (!t.slots.length) return `${days}${end}`;
+  return t.slots.length > 3
+    ? `${days}, ${t.slots.length} lần mỗi ngày${end}`
+    : `${days} lúc ${t.slots.join(', ')}${end}`;
+}
+export const sayStoryConfig = (
+  c: StoryScriptScheduleConfig,
+  at?: number | null,
+  end?: string | null
+): string =>
+  sayTimes({
+    mode: c.mode,
+    slots: getStoryEffectiveTimeSlots(c),
+    days: c.daysOfWeek,
+    minutes: getStoryIntervalMinutes(c),
+    at,
+    end,
+  });
+export const sayStorySchedule = (s: StoryScheduleDoc): string =>
+  sayTimes({
+    mode: s.mode,
+    slots: s.timeSlots?.length ? s.timeSlots : s.timeOfDay ? [s.timeOfDay] : [],
+    days: s.daysOfWeek || [],
+    minutes: Math.max(15, Number(s.intervalMinutes || 360)),
+    at: s.nextRunAt,
+    end: s.endDate,
+  });

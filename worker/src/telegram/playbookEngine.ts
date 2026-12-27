@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Api } from 'teleproto';
+import { sendingAs } from '../autoReply/sentBy';
 import { env } from '../config/env';
 import { getDb } from '../db/firebase';
 import { localVault } from '../db/localStore';
@@ -2247,18 +2248,20 @@ async function executeCurrentRunStep(
           const renderedHtml = expandSpintax(itemPost.html || '');
           lastGlobalActionAt = Date.now();
           try {
-            const sendRes = await sendTelegramPost(
-              run.accountId,
-              target.chatId,
-              {
-                html: renderedHtml,
-                attachments: itemPost.attachments || [],
-                linkPreview: itemPost.linkPreview !== false,
-                silent: Boolean(itemPost.silent),
-                invertMedia: Boolean(itemPost.invertMedia),
-                topMsgId: target.topMsgId || undefined,
-              },
-              { groupName: target.chatTitle || target.chatId }
+            const sendRes = await sendingAs('post', () =>
+              sendTelegramPost(
+                run.accountId,
+                target.chatId,
+                {
+                  html: renderedHtml,
+                  attachments: itemPost.attachments || [],
+                  linkPreview: itemPost.linkPreview !== false,
+                  silent: Boolean(itemPost.silent),
+                  invertMedia: Boolean(itemPost.invertMedia),
+                  topMsgId: target.topMsgId || undefined,
+                },
+                { groupName: target.chatTitle || target.chatId }
+              )
             );
             sent++;
             if (!sendRes.scheduled && sendRes.messageIds?.[0]) {

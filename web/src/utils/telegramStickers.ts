@@ -2,6 +2,7 @@ import { fetchWithAuth, getWorkerBaseUrl } from '@/config/firebase';
 import type { MediaAttachment, MessageDoc } from '@/types';
 import { callWorker, qs } from '@/utils/facebookApi';
 import type { MessengerMessage } from '@/utils/messengerApi';
+import { readSavedFile, saveFile } from '@/utils/stickerCache';
 import { zaloHiddenKey } from '@/utils/zaloApi';
 
 /**
@@ -71,6 +72,11 @@ export interface StickerLibrary {
   notice?: string;
 }
 
+export interface PackContent {
+  pack: StickerPack;
+  items: StickerItem[];
+}
+
 export interface PackResult {
   account: string;
   nick: string;
@@ -103,8 +109,7 @@ const SEND_MS = 100_000;
 
 export const stickerApi = {
   library: (account: string) => get<StickerLibrary>(account, 'library'),
-  pack: (account: string, set: string) =>
-    get<{ pack: StickerPack; items: StickerItem[] }>(account, 'pack', { set }),
+  pack: (account: string, set: string) => get<PackContent>(account, 'pack', { set }),
   /** q rỗng = các bộ đang nổi bật, q là đường dẫn của một bộ thì mở đúng bộ đó */
   search: (account: string, kind: PackKind, q: string) =>
     get<StickerPack[]>(account, 'search', { kind, q }),
@@ -141,7 +146,7 @@ export const stickerApi = {
     post<MediaAttachment>(account, 'upload', { item }, SEND_MS),
 };
 
-/* ---------- Tải tệp, giữ trong bộ nhớ để cuộn lại là có ngay ---------- */
+/* ---------- Tải tệp: có sẵn trên trình duyệt thì dùng luôn, chưa có mới hỏi điện thoại ---------- */
 
 export type StickerFileSize = 'thumb' | 'small' | 'full';
 export interface StickerFile {
@@ -152,6 +157,8 @@ export interface StickerFile {
 
 const MAX_FILES = 500;
 const MAX_PARALLEL = 6;
+/** Hình đại diện của bộ có thể được đổi, lâu lâu lấy lại */
+const ICON_MAX_AGE_MS = 30 * 24 * 60 * 60_000;
 const files = new Map<string, Promise<StickerFile>>();
 let running = 0;
 const queue: Array<() => void> = [];
@@ -178,21 +185,35 @@ const kindOf = (type: string): StickerFile['kind'] => {
 /** Worker bản cũ chưa có phần này thì thôi hỏi một lúc, khỏi gọi hụt hàng loạt */
 const missingUntil: Record<string, number> = {};
 
-function load(account: string, name: string): Promise<StickerFile> {
+async function download(account: string, name: string): Promise<Blob> {
   const base = baseOf(account);
-  const path = `${base}/${name}`;
-  const known = files.get(path);
+  if (Date.now() < (missingUntil[base] || 0)) throw new Error('Worker chưa có phần nhãn dán');
+  const res = await fetchWithAuth(`${getWorkerBaseUrl()}/api/${base}/${name}`);
+  if (res.status === 404) missingUntil[base] = Date.now() + 60_000;
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.blob();
+}
+
+/** Trang và Messenger cùng là nhãn dán của Facebook */
+const familyOf = (account: string): string => {
+  const platform = stickerPlatform(account);
+  return platform === 'page' ? 'messenger' : platform;
+};
+
+/** key không có tên nick hay tin nhắn, nên cùng một hình thì mọi nơi dùng chung một bản */
+function load(account: string, name: string, key: string, maxAgeMs?: number): Promise<StickerFile> {
+  const known = files.get(key);
   if (known) return known;
-  const job = inTurn(async () => {
-    if (Date.now() < (missingUntil[base] || 0)) throw new Error('Worker chưa có phần nhãn dán');
-    const res = await fetchWithAuth(`${getWorkerBaseUrl()}/api/${path}`);
-    if (res.status === 404) missingUntil[base] = Date.now() + 60_000;
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const blob = await res.blob();
+  const job = (async (): Promise<StickerFile> => {
+    let blob = await readSavedFile(key, maxAgeMs);
+    if (!blob) {
+      blob = await inTurn(() => download(account, name));
+      void saveFile(key, blob).catch(() => undefined);
+    }
     return { kind: kindOf(blob.type), url: URL.createObjectURL(blob), blob };
-  });
-  files.set(path, job);
-  job.catch(() => files.delete(path));
+  })();
+  files.set(key, job);
+  job.catch(() => files.delete(key));
   if (files.size > MAX_FILES) {
     const [oldest, file] = files.entries().next().value as [string, Promise<StickerFile>];
     files.delete(oldest);
@@ -215,11 +236,23 @@ export const loadSticker = (
       size,
       ...(ref.set ? { set: ref.set } : {}),
       ...(ref.chat && ref.msg ? { chat: ref.chat, msg: String(ref.msg) } : {}),
-    })}`
+    })}`,
+    // Mã của Telegram không trùng nhau, nền tảng khác thì kèm mã bộ cho chắc
+    [
+      familyOf(account),
+      stickerPlatform(account) === 'telegram' ? '' : ref.set || '',
+      ref.id,
+      size,
+    ].join('|')
   );
 
 export const loadPackIcon = (account: string, set: string): Promise<StickerFile> =>
-  load(account, `icon?${qs({ account, set })}`);
+  load(
+    account,
+    `icon?${qs({ account, set })}`,
+    `${familyOf(account)}|icon|${set}`,
+    ICON_MAX_AGE_MS
+  );
 
 /** Nhãn dán động khách gửi, mở thẳng từ tin nhắn */
 export async function loadStickerUrl(url: string): Promise<StickerFile> {

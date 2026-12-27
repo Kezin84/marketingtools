@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { env } from '../config/env';
 import { decryptJson, encryptJson, type EncryptedBlob } from '../crypto/vault';
+import { findLast, lastOwn } from '../inbox/readState';
 import { restoreCall, type ZaloMessage } from './zaloMessage';
 
 /**
@@ -18,6 +19,8 @@ export interface ZaloThread {
   readTs: number;
   /** Người kia đã xem tới mốc này */
   otherReadTs: number;
+  /** Nhóm: ai đã xem tới giờ nào, chỉ giữ người đã xem tin cuối mình gửi */
+  seen?: Record<string, number>;
   /** Mở từ danh bạ khi chưa có tin nào */
   openedAt: number;
   messages: ZaloMessage[];
@@ -145,6 +148,42 @@ export function putMessage(thread: ZaloThread, m: ZaloMessage): boolean {
   while (i > 0 && (list[i - 1].ts > m.ts || (list[i - 1].ts === m.ts && list[i - 1].id > m.id))) i--;
   list.splice(i, 0, m);
   if (list.length > MAX_IN_MEMORY) list.splice(0, list.length - KEEP);
+  return true;
+}
+
+const isNumber = (id: string): boolean => /^\d{10,}$/.test(id);
+
+/**
+ * Giờ của tin vừa được xem. Mã Zalo báo có thể là mã khác của cùng tin đó, hoặc của tin không còn lưu ở đây:
+ * mã của Zalo tăng dần nên biết được tin nào của mình nằm trước nó.
+ */
+function seenUpTo(thread: ZaloThread, ids: string[], sentAt: number): number {
+  const known = findLast(
+    thread.messages,
+    (m) => ids.includes(m.id) || ids.includes(m.raw?.cliMsgId || '')
+  );
+  if (known) return known.ts;
+  if (sentAt > 1e12) return sentAt;
+  const before = findLast(
+    thread.messages,
+    (m) =>
+      m.mine && isNumber(m.id) && ids.some((id) => isNumber(id) && id.length === m.id.length && id >= m.id)
+  );
+  return before?.ts || 0;
+}
+
+/** Những người này đã xem tin. Trả về false nếu đã biết rồi. */
+export function markSeen(thread: ZaloThread, people: string[], ids: string[], sentAt = 0): boolean {
+  const ts = people.length > 0 ? seenUpTo(thread, ids, sentAt) : 0;
+  if (!ts) return false;
+  const further = ts > thread.otherReadTs;
+  if (further) thread.otherReadTs = ts;
+  const own = lastOwn(thread.messages);
+  if (thread.id.startsWith('u') || !own || ts < own.ts) return further;
+  const kept = Object.entries(thread.seen || {}).filter(([, at]) => at >= own.ts);
+  const fresh = people.filter((p) => !kept.some(([uid]) => uid === p));
+  if (fresh.length === 0) return further;
+  thread.seen = Object.fromEntries([...kept, ...fresh.map((p) => [p, ts] as const)]);
   return true;
 }
 

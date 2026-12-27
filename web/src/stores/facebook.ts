@@ -1,7 +1,6 @@
 import { defineStore } from 'pinia';
-import { computed, ref, watch } from 'vue';
+import { computed, effectScope, ref, shallowRef, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { buildUploadedMediaUrl, uploadMediaFiles } from '@/config/firebase';
 import { useAuthStore } from '@/stores/auth';
 import { useFacebookCommentsStore } from '@/stores/facebookComments';
 import { useFacebookPostsStore } from '@/stores/facebookPosts';
@@ -15,15 +14,27 @@ import {
   facebookApi,
   WorkerOutdatedError,
   type FacebookConversation,
+  type FacebookEvents,
   type FacebookFlagPatch,
   type FacebookFlags,
   type FacebookMessage,
   type FacebookModeration,
   type FacebookStatus,
 } from '@/utils/facebookApi';
+import { waitForNews } from '@/utils/eventLine';
 import { announceFacebook } from '@/utils/facebookAlert';
 import { createReadQueue, pageVisible } from '@/utils/readQueue';
-import { createChatCache, createOutbox, createPendingBook, newTempId } from '@/utils/outgoing';
+import {
+  createChatCache,
+  createOutbox,
+  createPendingBook,
+  holdPage,
+  newTempId,
+  sendFileFrom,
+  swapTemp,
+} from '@/utils/outgoing';
+import { timeSend, type SendTimer } from '@/utils/sendNotes';
+import { dropUpload, previewUrl, startUploads, uploaded } from '@/utils/uploads';
 import {
   loadSticker,
   stickerApi,
@@ -38,13 +49,14 @@ const RETRY_FAILED_MS = 60_000;
 const PAGE_ORDER_KEY = 'telehub_facebook_page_order';
 export const MAX_FACEBOOK_FILE_BYTES = 25 * 1024 * 1024;
 const MAX_FILES = 10;
+const NO_TEXT = '[Ảnh, nhãn dán hoặc tệp]';
 const AVATAR_BATCH = 25;
 const AVATAR_RETRY_MS = 10 * 60_000;
 
 /** Một phần của lần bấm gửi: một tệp, hoặc phần chữ */
 interface OutgoingPart {
-  lane: string;
   chat: string;
+  timer: SendTimer;
   conv: FacebookConversation;
   tempId: string;
   text: string;
@@ -83,10 +95,6 @@ export const useFacebookStore = defineStore('facebook', () => {
   const loadingMore = ref(false);
 
   const selectedPageId = ref('all');
-  const activeId = ref<string | null>(null);
-  const messages = ref<FacebookMessage[]>([]);
-  const messagesLoading = ref(false);
-  const messagesError = ref('');
   const pending = createPendingBook<FacebookMessage>(
     (real, temp) =>
       !real.fromCustomer &&
@@ -98,8 +106,6 @@ export const useFacebookStore = defineStore('facebook', () => {
   const drafts = ref<Record<string, string>>({});
   /** Tệp chờ gửi và tin đang trả lời, tách theo từng cuộc trò chuyện */
   const staged = ref<Record<string, MediaAttachment[]>>({});
-  const uploading = ref(false);
-  const replyingTo = ref<FacebookMessage | null>(null);
   const pageOrder = ref<string[]>(loadPageOrder());
 
   const avatars = ref<Record<string, string>>({});
@@ -110,6 +116,11 @@ export const useFacebookStore = defineStore('facebook', () => {
 
   /** Đang đứng ở tab Facebook thì hỏi tin mới dày hơn */
   const viewing = ref(false);
+  /** Trang tin nhắn đứng đầu, sau đó là các ô của trang chia màn hình */
+  const sessions = shallowRef<Session[]>([]);
+  const openIn = (id: string): Session[] =>
+    sessions.value.filter((x) => x.open.activeId.value === id);
+  const isOpen = (id: string): boolean => openIn(id).length > 0;
 
   const enabledPages = computed(() => {
     const rank = new Map(pageOrder.value.map((id, i) => [id, i]));
@@ -176,10 +187,6 @@ export const useFacebookStore = defineStore('facebook', () => {
       ])
     )
   );
-  const activeStaged = computed(() => (activeId.value && staged.value[activeId.value]) || []);
-  const activeConversation = computed(
-    () => allConversations.value.find((c) => c.id === activeId.value) || null
-  );
   const canLoadMore = computed(() =>
     enabledPages.value.some(
       (p) =>
@@ -226,7 +233,7 @@ export const useFacebookStore = defineStore('facebook', () => {
     if (selectedPageId.value !== 'all' && !on.has(selectedPageId.value)) {
       selectedPageId.value = 'all';
     }
-    if (activeId.value && !activeConversation.value) select(null);
+    if (main.open.activeId.value && !main.open.activeConversation.value) select(null);
     void useFacebookCommentsStore().ensure();
     // Vừa đổi Trang thì khỏi chờ hết lượt nghe đang dở
     if (enabledPages.value.map((p) => p.id).join() !== enabledBefore) {
@@ -251,13 +258,59 @@ export const useFacebookStore = defineStore('facebook', () => {
     }
   }
 
+  /** Dòng của khách mình vừa nhắn, hiện ngay chứ không chờ Facebook */
+  interface SentRow {
+    /** Giờ của bản Facebook trả về trước đó, khác đi là đã có bản mới */
+    baseAt: number;
+    /** Gửi lỗi thì trở lại bản này */
+    restore: FacebookConversation;
+    shown: Partial<FacebookConversation>;
+    /** Rỗng = đã gửi xong */
+    tempId: string;
+  }
+  const sentRows = new Map<string, SentRow>();
+  function patchRow(conv: FacebookConversation, patch: Partial<FacebookConversation>): void {
+    byPage.value = {
+      ...byPage.value,
+      [conv.pageId]: (byPage.value[conv.pageId] || []).map((c) =>
+        c.id === conv.id ? { ...c, ...patch } : c
+      ),
+    };
+  }
+  function showInRow(conv: FacebookConversation, tempId: string, text: string): void {
+    const row = (byPage.value[conv.pageId] || []).find((c) => c.id === conv.id);
+    if (!row) return;
+    const shown = {
+      lastText: text || NO_TEXT,
+      lastFromCustomer: false,
+      unanswered: [],
+      updatedAt: Date.now(),
+    };
+    const { baseAt = row.updatedAt, restore = row } = sentRows.get(conv.id) || {};
+    sentRows.set(conv.id, { baseAt, restore, shown, tempId });
+    patchRow(conv, shown);
+  }
+  function withSent(c: FacebookConversation): FacebookConversation {
+    const sent = sentRows.get(c.id);
+    if (!sent) return c;
+    if (c.updatedAt !== sent.baseAt) {
+      // Bản mới là tin mình gửi trước đó, tin sau còn đang đi thì vẫn hiện tin sau
+      if (!sent.tempId || c.lastFromCustomer) {
+        sentRows.delete(c.id);
+        return c;
+      }
+      sentRows.set(c.id, { ...sent, baseAt: c.updatedAt, restore: c });
+    }
+    return { ...c, ...sent.shown };
+  }
+
   function mergePage(pageId: string, fresh: FacebookConversation[]): void {
     const known = byPage.value[pageId];
     if (known) {
       const before = new Map(known.map((c) => [c.id, c]));
       const incoming = fresh.filter((c) => {
-        const old = before.get(c.id);
-        return c.lastFromCustomer && c.updatedAt > (old?.updatedAt ?? newestAt(known));
+        const at = sentRows.get(c.id)?.baseAt ?? before.get(c.id)?.updatedAt;
+        return c.lastFromCustomer && c.updatedAt > (at ?? newestAt(known));
       });
       const audible = incoming.filter((c) => {
         const f = flagsFor(c);
@@ -268,7 +321,7 @@ export const useFacebookStore = defineStore('facebook', () => {
     const freshIds = new Set(fresh.map((c) => c.id));
     byPage.value = {
       ...byPage.value,
-      [pageId]: [...fresh, ...(known || []).filter((c) => !freshIds.has(c.id))],
+      [pageId]: [...fresh.map(withSent), ...(known || []).filter((c) => !freshIds.has(c.id))],
     };
   }
 
@@ -283,7 +336,7 @@ export const useFacebookStore = defineStore('facebook', () => {
         count: c.unanswered?.length || 1,
         at: c.updatedAt,
         url: `/facebook?conv=${encodeURIComponent(c.id)}`,
-        onScreen: viewing.value && activeId.value === c.id,
+        onScreen: openIn(c.id).some((x) => x !== main || viewing.value),
       })),
       openUrl
     );
@@ -327,26 +380,9 @@ export const useFacebookStore = defineStore('facebook', () => {
     setFlags(conv, { doneAt: conv.updatedAt, marked: false }, quiet);
 
   const reads = createReadQueue();
-  // Khách đang mở trên màn hình thì xóa số đỏ, khách không thấy "đã xem"
-  watch(
-    () => {
-      const c = activeConversation.value;
-      return c && viewing.value && pageVisible.value && isUnseen(c) ? c : null;
-    },
-    (c) => {
-      if (!c) return;
-      const seenAt = c.updatedAt;
-      seenHere.value = { ...seenHere.value, [c.id]: seenAt };
-      if (workerForgetsSeen.value) return;
-      reads.add(c.id, String(seenAt), async () =>
-        putFlags(c.id, await facebookApi.setFlags(c.pageId, c.id, { seenAt }))
-      );
-    }
-  );
-
   /** Tự đánh dấu chưa rep. Đang mở thì số bị xóa ngay, nên phải đóng trước. */
   function markWaiting(conv: FacebookConversation): Promise<boolean> {
-    if (activeId.value === conv.id) select(null);
+    for (const x of openIn(conv.id)) x.gone();
     const { [conv.id]: _seen, ...rest } = seenHere.value;
     seenHere.value = rest;
     return setFlags(conv, { doneAt: 0, seenAt: 0, marked: !conv.lastFromCustomer });
@@ -393,7 +429,8 @@ export const useFacebookStore = defineStore('facebook', () => {
 
   async function refreshList(ids = enabledPages.value.map((p) => p.id)): Promise<void> {
     loadingPages.value++;
-    const before = activeConversation.value?.updatedAt;
+    const stampOf = (x: Session): number | undefined => x.open.activeConversation.value?.updatedAt;
+    const before = new Map(sessions.value.map((x) => [x, stampOf(x)]));
     try {
       const queue = [...ids];
       const next = async () => {
@@ -403,7 +440,9 @@ export const useFacebookStore = defineStore('facebook', () => {
     } finally {
       loadingPages.value--;
     }
-    if (activeId.value && activeConversation.value?.updatedAt !== before) void loadMessages(true);
+    for (const x of sessions.value) {
+      if (before.has(x) && stampOf(x) !== before.get(x)) void x.open.loadMessages(true);
+    }
     void loadAvatars();
   }
 
@@ -475,7 +514,7 @@ export const useFacebookStore = defineStore('facebook', () => {
   /** Rê chuột tới thì tải sẵn tin. Mỗi lần là một lượt hỏi Facebook nên không tự tải cả danh sách. */
   async function warm(conv: FacebookConversation): Promise<void> {
     const { id, updatedAt } = conv;
-    if (id === activeId.value || warming.has(id)) return;
+    if (isOpen(id) || warming.has(id)) return;
     if (cache.get(id) && warmedAt.get(id) === updatedAt) return;
     const job = facebookApi.messages(conv.pageId, id).catch(() => undefined);
     warming.set(id, job);
@@ -484,129 +523,79 @@ export const useFacebookStore = defineStore('facebook', () => {
     if (warming.get(id) !== job) return;
     warming.delete(id);
     if (!list?.length) warmedAt.delete(id);
-    else if (id !== activeId.value) cache.put(id, list);
-  }
-
-  async function loadMessages(silent = false): Promise<void> {
-    const conv = activeConversation.value;
-    if (!conv) return;
-    if (!silent) messagesLoading.value = true;
-    try {
-      // Đang tải sẵn dở thì chờ luôn lượt đó, trừ khi giữa chừng đã có tin mới
-      const fresh = !silent && warmedAt.get(conv.id) === conv.updatedAt;
-      const ready = fresh ? await warming.get(conv.id) : undefined;
-      if (activeId.value !== conv.id) return;
-      const list = ready || (await facebookApi.messages(conv.pageId, conv.id));
-      if (activeId.value !== conv.id) return;
-      pending.absorb(conv.id, list);
-      messages.value = [...list, ...pending.of(conv.id)];
-      messagesError.value = '';
-    } catch (err) {
-      if (activeId.value !== conv.id) return;
-      messagesError.value = (err as Error).message;
-    } finally {
-      if (activeId.value === conv.id) messagesLoading.value = false;
-    }
-  }
-
-  function select(id: string | null): void {
-    if (activeId.value === id) return;
-    const leaving = activeId.value;
-    const seen = messages.value.filter((m) => !m.pending);
-    if (leaving && seen.length > 0) {
-      cache.put(leaving, seen);
-      warmedAt.set(leaving, activeConversation.value?.updatedAt || 0);
-    }
-    pending.release();
-    if (id) reads.forget(id);
-    activeId.value = id;
-    messages.value = id ? [...(cache.get(id) || []), ...pending.of(id)] : [];
-    messagesError.value = '';
-    messagesLoading.value = false;
-    replyingTo.value = null;
-    if (id) void loadMessages();
+    else if (!isOpen(id)) cache.put(id, list);
   }
 
   function setStaged(convId: string, list: MediaAttachment[]): void {
     staged.value = { ...staged.value, [convId]: list };
   }
 
-  function stageUploaded(files: MediaAttachment[]): void {
-    const id = activeId.value;
-    if (!id) return;
-    const list = [...(staged.value[id] || []), ...files];
-    if (list.length > MAX_FILES) toast.error(`Mỗi lần gửi tối đa ${MAX_FILES} tệp`);
-    setStaged(id, list.slice(0, MAX_FILES));
-  }
-
-  async function stageFiles(files: File[]): Promise<void> {
-    const id = activeId.value;
-    if (!id || uploading.value || files.length === 0) return;
-    const ok = files.filter((f) => f.size <= MAX_FACEBOOK_FILE_BYTES);
-    if (ok.length < files.length) toast.error('Facebook chỉ nhận tệp tối đa 25 MB');
-    const room = MAX_FILES - (staged.value[id]?.length || 0);
-    if (ok.length > room) toast.error(`Mỗi lần gửi tối đa ${MAX_FILES} tệp`);
-    if (ok.length === 0 || room <= 0) return;
-    uploading.value = true;
-    try {
-      const uploaded = await uploadMediaFiles(ok.slice(0, room));
-      setStaged(id, [...(staged.value[id] || []), ...uploaded]);
-    } catch (err) {
-      toast.error((err as Error).message);
-    } finally {
-      uploading.value = false;
-    }
-  }
-
-  function unstage(fileId: string): void {
-    const id = activeId.value;
-    if (id) setStaged(id, (staged.value[id] || []).filter((f) => f.id !== fileId));
-  }
-
   const post = createOutbox<OutgoingPart>(
-    async ({ conv, tempId, text, file: chosen, sticker, reply }) => {
-      const file = sticker ? await toFile(conv.pageId, sticker) : chosen;
-      const { messageId } = file
-        ? await facebookApi.sendAttachment(conv.pageId, conv.customerId, {
-            filename: file.filename,
-            mimeType: file.mimeType,
-            name: file.originalName,
-          })
-        : await facebookApi.send(conv.pageId, conv.customerId, text, reply?.id);
-      const temp = messages.value.find((m) => m.id === tempId);
+    async ({ conv, timer, tempId, text, file: chosen, sticker, reply }) => {
+      timer.onTurn();
+      const file = sticker
+        ? await toFile(conv.pageId, sticker)
+        : chosen && (await holdPage(uploaded(chosen)));
+      if (file) timer.onUploaded();
+      const sentTo = await (file
+        ? holdPage(
+            sendFileFrom(`page:${conv.pageId}`, () =>
+              facebookApi.sendAttachment(conv.pageId, conv.customerId, {
+                filename: file.filename,
+                mimeType: file.mimeType,
+                name: file.originalName,
+              })
+            )
+          )
+        : facebookApi.send(conv.pageId, conv.customerId, text, reply?.id));
+      timer.done(sentTo, 'Facebook');
+      const { messageId } = sentTo;
+      const open = openIn(conv.id);
+      const temp = open.flatMap((x) => x.open.messages.value).find((m) => m.id === tempId);
       if (temp) {
         const sent = { ...temp, id: messageId, pending: false };
-        messages.value = pending.settle(conv.id, tempId, sent, messages.value);
+        pending.settle(conv.id, tempId, sent);
+        for (const x of open) {
+          x.open.messages.value = swapTemp(x.open.messages.value, tempId, sent);
+        }
       } else pending.take(conv.id, tempId);
-      byPage.value = {
-        ...byPage.value,
-        [conv.pageId]: (byPage.value[conv.pageId] || []).map((c) =>
-          c.id === conv.id
-            ? {
-                ...c,
-                lastText: text || '[Ảnh, nhãn dán hoặc tệp]',
-                lastFromCustomer: false,
-                unanswered: [],
-                updatedAt: Date.now(),
-              }
-            : c
-        ),
-      };
+      // Danh sách vừa được làm mới trước khi có tin này. Khách nhắn chen vào thì giữ tin của khách.
+      const inRow = sentRows.get(conv.id);
+      const row = (byPage.value[conv.pageId] || []).find((c) => c.id === conv.id);
+      if (!inRow && row && !row.lastFromCustomer) showInRow(row, '', text);
+      else if (inRow && row) {
+        const shown = { ...inRow.shown, lastText: text || NO_TEXT };
+        sentRows.set(conv.id, {
+          ...inRow,
+          restore: { ...inRow.restore, ...shown },
+          tempId: inRow.tempId === tempId ? '' : inRow.tempId,
+        });
+      }
       if (flagsFor(conv).marked) void setFlags(conv, { marked: false });
     },
     (parts, err) => {
       const { chat } = parts[0];
+      for (const p of parts) p.timer.drop();
+      const inRow = sentRows.get(chat);
+      if (inRow && parts.some((p) => p.tempId === inRow.tempId)) {
+        sentRows.delete(chat);
+        patchRow(inRow.restore, inRow.restore);
+      }
       // Phần nào đã thấy hiện lên rồi thì coi như đã gửi, không trả lại để khỏi gửi hai lần
       const back = parts.filter((p) => pending.take(chat, p.tempId));
       const gone = new Set(back.map((p) => p.tempId));
-      messages.value = messages.value.filter((m) => !gone.has(m.id));
+      for (const { open } of openIn(chat)) {
+        open.messages.value = open.messages.value.filter((m) => !gone.has(m.id));
+      }
       // Phần nào chưa gửi được thì trả về ô nhập, giữ cả phần vừa gõ thêm
       const files = back.flatMap((p) => p.file || []);
       if (files.length > 0) setStaged(chat, [...files, ...(staged.value[chat] || [])]);
       const texts = [...back.map((p) => p.text), drafts.value[chat] || ''].filter(Boolean);
       drafts.value = { ...drafts.value, [chat]: texts.join('\n') };
       const reply = back.find((p) => p.reply)?.reply;
-      if (reply && activeId.value === chat && !replyingTo.value) replyingTo.value = reply;
+      for (const { open } of openIn(chat)) {
+        if (reply && !open.replyingTo.value) open.replyingTo.value = reply;
+      }
       toast.error(err.message);
     }
   );
@@ -618,127 +607,295 @@ export const useFacebookStore = defineStore('facebook', () => {
         : err;
     });
 
-  /** Gửi nhãn dán hoặc GIF chọn từ bảng, hiện ngay bằng hình đang có trên bảng */
-  async function sendSticker(item: StickerItem, gif: boolean): Promise<void> {
-    const conv = activeConversation.value;
-    if (!conv) return;
-    const sticker: StickerRef = { id: item.id, set: item.set };
-    const file = await loadSticker(
-      stickerAccountOf(conv.pageId),
-      sticker,
-      gif ? 'small' : 'full'
-    ).catch(() => null);
-    const mime = file?.blob.type || 'image/png';
-    const shown: FacebookMessage = {
-      id: newTempId(),
-      text: '',
-      fromCustomer: false,
-      senderName: conv.pageName,
-      createdAt: Date.now(),
-      attachments: file
-        ? [
-            {
-              kind: fileKind(mime),
-              url: URL.createObjectURL(file.blob),
-              name: gif ? `gif.${mime.split('/')[1]}` : STICKER_NAME,
-            },
-          ]
-        : [],
-      pending: true,
-    };
-    const open = activeId.value === conv.id;
-    pending.add(conv.id, [shown], open ? messages.value : []);
-    if (open) messages.value = [...messages.value, shown];
-    post([
-      { lane: conv.pageId, chat: conv.id, conv, tempId: shown.id, text: '', sticker, reply: null },
-    ]);
-  }
+  // ---- Cuộc trò chuyện đang mở. Trang tin nhắn có một, trang chia màn hình mỗi ô có một ----
 
-  /** Hiện tin ngay rồi gửi lần lượt ở dưới nền, gõ và gửi tiếp được luôn */
-  function send(text: string): void {
-    const conv = activeConversation.value;
-    const clean = text.trim();
-    const files = activeStaged.value;
-    if (!conv || (!clean && files.length === 0) || uploading.value) return;
-    const base = { lane: conv.pageId, chat: conv.id, conv };
-    const parts: OutgoingPart[] = files.map((file) => ({
-      ...base,
-      tempId: newTempId(),
-      text: '',
-      file,
-      reply: null,
-    }));
-    if (clean) parts.push({ ...base, tempId: newTempId(), text: clean, reply: replyingTo.value });
-    const now = Date.now();
-    const shown = parts.map(
-      (p): FacebookMessage => ({
-        id: p.tempId,
-        text: p.text,
+  /** saved = khách của một ô, giữ lại vì khách cũ có thể chưa nằm trong danh sách đã tải */
+  function createSession(saved?: FacebookConversation, onGone?: () => void) {
+    /** Đang thật sự đọc, chỉ khi đó tin mới được tính là đã xem */
+    const reading = saved ? ref(false) : viewing;
+    const activeId = ref<string | null>(null);
+    const messages = ref<FacebookMessage[]>([]);
+    const messagesLoading = ref(false);
+    const messagesError = ref('');
+    const replyingTo = ref<FacebookMessage | null>(null);
+
+    const activeStaged = computed(() => (activeId.value && staged.value[activeId.value]) || []);
+    const activeConversation = computed(
+      () => allConversations.value.find((c) => c.id === activeId.value) ||
+        (saved?.id === activeId.value ? saved : null)
+    );
+
+    // Khách đang mở trên màn hình thì xóa số đỏ, khách không thấy "đã xem"
+    watch(
+      () => {
+        const c = activeConversation.value;
+        return c && reading.value && pageVisible.value && isUnseen(c) ? c : null;
+      },
+      (c) => {
+        if (!c) return;
+        const seenAt = c.updatedAt;
+        seenHere.value = { ...seenHere.value, [c.id]: seenAt };
+        if (workerForgetsSeen.value) return;
+        reads.add(c.id, String(seenAt), async () =>
+          putFlags(c.id, await facebookApi.setFlags(c.pageId, c.id, { seenAt }))
+        );
+      }
+    );
+
+    async function loadMessages(silent = false): Promise<void> {
+      const conv = activeConversation.value;
+      if (!conv) return;
+      if (!silent) messagesLoading.value = true;
+      try {
+        // Đang tải sẵn dở thì chờ luôn lượt đó, trừ khi giữa chừng đã có tin mới
+        const fresh = !silent && warmedAt.get(conv.id) === conv.updatedAt;
+        const ready = fresh ? await warming.get(conv.id) : undefined;
+        if (activeId.value !== conv.id) return;
+        const list = ready || (await facebookApi.messages(conv.pageId, conv.id));
+        if (activeId.value !== conv.id) return;
+        pending.absorb(conv.id, list);
+        messages.value = [...list, ...pending.of(conv.id)];
+        messagesError.value = '';
+      } catch (err) {
+        if (activeId.value !== conv.id) return;
+        messagesError.value = (err as Error).message;
+      } finally {
+        if (activeId.value === conv.id) messagesLoading.value = false;
+      }
+    }
+
+    function select(id: string | null): void {
+      if (activeId.value === id) return;
+      const leaving = activeId.value;
+      const seen = messages.value.filter((m) => !m.pending);
+      if (leaving && seen.length > 0) {
+        cache.put(leaving, seen);
+        warmedAt.set(leaving, activeConversation.value?.updatedAt || 0);
+      }
+      if (id) reads.forget(id);
+      activeId.value = id;
+      if (leaving && !isOpen(leaving)) pending.release(leaving);
+      messages.value = id ? [...(cache.get(id) || []), ...pending.of(id)] : [];
+      messagesError.value = '';
+      messagesLoading.value = false;
+      replyingTo.value = null;
+      if (id) void loadMessages();
+    }
+
+    function stageUploaded(files: MediaAttachment[]): void {
+      const id = activeId.value;
+      if (!id) return;
+      const list = [...(staged.value[id] || []), ...files];
+      if (list.length > MAX_FILES) toast.error(`Mỗi lần gửi tối đa ${MAX_FILES} tệp`);
+      setStaged(id, list.slice(0, MAX_FILES));
+    }
+
+    function stageFiles(files: File[]): void {
+      const id = activeId.value;
+      if (!id || files.length === 0) return;
+      const ok = files.filter((f) => f.size <= MAX_FACEBOOK_FILE_BYTES);
+      if (ok.length < files.length) toast.error('Facebook chỉ nhận tệp tối đa 25 MB');
+      const room = MAX_FILES - (staged.value[id]?.length || 0);
+      if (ok.length > room) toast.error(`Mỗi lần gửi tối đa ${MAX_FILES} tệp`);
+      if (ok.length === 0 || room <= 0) return;
+      setStaged(id, [...(staged.value[id] || []), ...startUploads(ok.slice(0, room))]);
+    }
+
+    function unstage(fileId: string): void {
+      dropUpload(fileId);
+      const id = activeId.value;
+      if (id) setStaged(id, (staged.value[id] || []).filter((f) => f.id !== fileId));
+    }
+
+    /** Gửi nhãn dán hoặc GIF chọn từ bảng, hiện ngay bằng hình đang có trên bảng */
+    async function sendSticker(item: StickerItem, gif: boolean): Promise<void> {
+      const conv = activeConversation.value;
+      if (!conv) return;
+      const sticker: StickerRef = { id: item.id, set: item.set };
+      const file = await loadSticker(
+        stickerAccountOf(conv.pageId),
+        sticker,
+        gif ? 'small' : 'full'
+      ).catch(() => null);
+      const mime = file?.blob.type || 'image/png';
+      const shown: FacebookMessage = {
+        id: newTempId(),
+        text: '',
         fromCustomer: false,
         senderName: conv.pageName,
-        createdAt: now,
-        attachments: p.file
+        createdAt: Date.now(),
+        attachments: file
           ? [
               {
-                kind: fileKind(p.file.mimeType),
-                url: buildUploadedMediaUrl(p.file.filename, authStore.idToken || ''),
-                name: p.file.originalName,
+                kind: fileKind(mime),
+                url: URL.createObjectURL(file.blob),
+                name: gif ? `gif.${mime.split('/')[1]}` : STICKER_NAME,
               },
             ]
           : [],
-        replyToId: p.reply?.id,
         pending: true,
-      })
-    );
-    pending.add(conv.id, shown, messages.value);
-    messages.value = [...messages.value, ...shown];
-    drafts.value = { ...drafts.value, [conv.id]: '' };
-    setStaged(conv.id, []);
-    replyingTo.value = null;
-    post(parts);
-  }
-
-  async function react(message: FacebookMessage, emoji: string): Promise<void> {
-    const conv = activeConversation.value;
-    if (!conv || message.pending) return;
-    const before = message.pageReaction || '';
-    const next = before === emoji ? '' : emoji;
-    const patch = (pageReaction: string) => {
-      messages.value = messages.value.map((m) => (m.id === message.id ? { ...m, pageReaction } : m));
-    };
-    patch(next);
-    try {
-      await facebookApi.react(conv.pageId, conv.customerId, message.id, next);
-    } catch (err) {
-      patch(before);
-      toast.error((err as Error).message);
+      };
+      const open = activeId.value === conv.id;
+      pending.add(conv.id, [shown], open ? messages.value : []);
+      showInRow(conv, shown.id, '');
+      if (open) messages.value = [...messages.value, shown];
+      post([
+        {
+          chat: conv.id,
+          timer: timeSend(shown.id),
+          conv,
+          tempId: shown.id,
+          text: '',
+          sticker,
+          reply: null,
+        },
+      ]);
     }
-  }
 
-  async function hideMessage(message: FacebookMessage): Promise<void> {
-    const conv = activeConversation.value;
-    if (!conv) return;
-    try {
-      await facebookApi.hideMessage(conv.pageId, message.id);
-      if (activeId.value === conv.id) {
-        messages.value = messages.value.filter((m) => m.id !== message.id);
-        if (replyingTo.value?.id === message.id) replyingTo.value = null;
+    /** Hiện tin ngay rồi gửi lần lượt ở dưới nền, gõ và gửi tiếp được luôn */
+    function send(text: string): void {
+      const conv = activeConversation.value;
+      const clean = text.trim();
+      const files = activeStaged.value;
+      if (!conv || (!clean && files.length === 0)) return;
+      const part = (file?: MediaAttachment) => {
+        const tempId = newTempId();
+        return {
+          chat: conv.id,
+          conv,
+          tempId,
+          timer: timeSend(tempId, file ? [file.id] : []),
+          file,
+        };
+      };
+      const parts: OutgoingPart[] = files.map((file) => ({
+        ...part(file),
+        text: '',
+        reply: null,
+      }));
+      if (clean) parts.push({ ...part(), text: clean, reply: replyingTo.value });
+      const now = Date.now();
+      const shown = parts.map(
+        (p): FacebookMessage => ({
+          id: p.tempId,
+          text: p.text,
+          fromCustomer: false,
+          senderName: conv.pageName,
+          createdAt: now,
+          attachments: p.file
+            ? [
+                {
+                  kind: fileKind(p.file.mimeType),
+                  url: previewUrl(p.file, authStore.idToken || ''),
+                  name: p.file.originalName,
+                },
+              ]
+            : [],
+          replyToId: p.reply?.id,
+          pending: true,
+        })
+      );
+      pending.add(conv.id, shown, messages.value);
+      const newest = shown[shown.length - 1];
+      showInRow(conv, newest.id, newest.text);
+      messages.value = [...messages.value, ...shown];
+      drafts.value = { ...drafts.value, [conv.id]: '' };
+      setStaged(conv.id, []);
+      replyingTo.value = null;
+      post(parts);
+    }
+
+    async function react(message: FacebookMessage, emoji: string): Promise<void> {
+      const conv = activeConversation.value;
+      if (!conv || message.pending) return;
+      const before = message.pageReaction || '';
+      const next = before === emoji ? '' : emoji;
+      const patch = (pageReaction: string) => {
+        messages.value = messages.value.map((m) => (m.id === message.id ? { ...m, pageReaction } : m));
+      };
+      patch(next);
+      try {
+        await facebookApi.react(conv.pageId, conv.customerId, message.id, next);
+      } catch (err) {
+        patch(before);
+        toast.error((err as Error).message);
       }
-      toast.success('Đã xóa khỏi SUPER SONAI');
-      void refreshPage(conv.pageId);
-    } catch (err) {
-      toast.error((err as Error).message);
     }
-  }
 
-  async function markSeen(conv = activeConversation.value): Promise<void> {
-    if (!conv) return;
-    try {
-      await facebookApi.seen(conv.pageId, conv.customerId);
-      toast.success(`Đã báo "đã xem" cho ${conv.customerName}`);
-    } catch (err) {
-      toast.error((err as Error).message);
+    async function hideMessage(message: FacebookMessage): Promise<void> {
+      const conv = activeConversation.value;
+      if (!conv) return;
+      try {
+        await facebookApi.hideMessage(conv.pageId, message.id);
+        if (activeId.value === conv.id) {
+          messages.value = messages.value.filter((m) => m.id !== message.id);
+          if (replyingTo.value?.id === message.id) replyingTo.value = null;
+        }
+        toast.success('Đã xóa khỏi SUPER SONAI');
+        void refreshPage(conv.pageId);
+      } catch (err) {
+        toast.error((err as Error).message);
+      }
     }
+
+    async function markSeen(conv = activeConversation.value): Promise<void> {
+      if (!conv) return;
+      try {
+        await facebookApi.seen(conv.pageId, conv.customerId);
+        toast.success(`Đã báo "đã xem" cho ${conv.customerName}`);
+      } catch (err) {
+        toast.error((err as Error).message);
+      }
+    }
+
+    return {
+      reading,
+      /** Cuộc này bị đóng từ chỗ khác */
+      gone: onGone || (() => select(null)),
+      open: {
+        activeId,
+        activeConversation,
+        messages,
+        messagesLoading,
+        messagesError,
+        activeStaged,
+        replyingTo,
+        loadMessages,
+        select,
+        send,
+        sendSticker,
+        stageFiles,
+        stageUploaded,
+        unstage,
+        react,
+        hideMessage,
+        markSeen,
+      },
+    };
+  }
+  type Session = ReturnType<typeof createSession>;
+
+  const main = createSession();
+  const { select } = main.open;
+  sessions.value = [main];
+
+  /** Mở thêm một khách cho một ô, không đụng tới trang tin nhắn */
+  function openPane(conv: FacebookConversation, onGone: () => void) {
+    const scope = effectScope(true);
+    const session = scope.run(() => createSession(conv, onGone)) as Session;
+    sessions.value = [...sessions.value, session];
+    session.open.select(conv.id);
+    return {
+      open: session.open,
+      setReading(on: boolean): void {
+        session.reading.value = on;
+      },
+      close(): void {
+        session.open.select(null);
+        sessions.value = sessions.value.filter((x) => x !== session);
+        scope.stop();
+      },
+    };
   }
 
   /** Mỗi lần bật là một lượt nghe riêng, lượt cũ tự dừng */
@@ -791,7 +948,11 @@ export const useFacebookStore = defineStore('facebook', () => {
       const abort = new AbortController();
       listening = abort;
       try {
-        const res = await facebookApi.events(seq, boot, !document.hidden, abort);
+        const res = await waitForNews<FacebookEvents>(
+          'facebook/events',
+          { since: String(seq), boot, active: document.hidden ? '0' : '1' },
+          abort
+        );
         if (run !== listenRun) return;
         boot = res.boot;
         seq = res.seq;
@@ -831,11 +992,14 @@ export const useFacebookStore = defineStore('facebook', () => {
 
   function start(): void {
     document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('online', onVisible);
     void listen();
   }
 
   function stop(): void {
     document.removeEventListener('visibilitychange', onVisible);
+    window.removeEventListener('online', onVisible);
+    sentRows.clear();
     listenRun++;
     listening?.abort();
     wakeUp?.();
@@ -853,7 +1017,7 @@ export const useFacebookStore = defineStore('facebook', () => {
     useFacebookCommentsStore().reset();
     useFacebookPostsStore().reset();
     selectedPageId.value = 'all';
-    select(null);
+    for (const x of sessions.value) x.open.select(null);
     cache.clear();
     warming.clear();
     warmedAt.clear();
@@ -861,6 +1025,8 @@ export const useFacebookStore = defineStore('facebook', () => {
   }
 
   return {
+    ...main.open,
+    openPane,
     status,
     loadState,
     loadError,
@@ -869,17 +1035,9 @@ export const useFacebookStore = defineStore('facebook', () => {
     loadingMore,
     canLoadMore,
     selectedPageId,
-    activeId,
-    activeConversation,
-    messages,
     viewKey: pending.viewKey,
     tempOf: pending.tempOf,
-    messagesLoading,
-    messagesError,
     drafts,
-    activeStaged,
-    uploading,
-    replyingTo,
     waitingByPage,
     avatars,
     avatarIssue,
@@ -907,17 +1065,7 @@ export const useFacebookStore = defineStore('facebook', () => {
     retryAvatars,
     refreshList,
     loadMore,
-    loadMessages,
-    select,
     warm,
-    send,
-    sendSticker,
-    stageFiles,
-    stageUploaded,
-    unstage,
-    react,
-    hideMessage,
-    markSeen,
     movePage,
     setViewing,
     start,

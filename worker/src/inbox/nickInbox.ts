@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
+import { sentByField, trackSent } from '../autoReply/sentBy';
 import { env } from '../config/env';
 import { getNotificationSettings } from '../db/firebase';
 import type { PersonalProxyConfig } from '../facebook/facebookHttp';
@@ -1088,14 +1089,25 @@ export function createNickInbox(opt: NickInboxOptions) {
 
   const inboxChats = (id: string): Promise<unknown> => call(active(id), 'chats');
 
-  function inboxMessages(
+  const scopeOf = (id: string, chat: string): string => `${opt.platform}:${id}:${chat}`;
+
+  async function inboxMessages(
     id: string,
     chat: string,
     before: number,
     beforeId: string
   ): Promise<unknown> {
     if (!isChat(chat)) throw new Error('Thiếu cuộc trò chuyện');
-    return call(active(id), 'messages', { chat, before, beforeId, limit: 40 });
+    const list = await call<InboxMessage[] | null>(active(id), 'messages', {
+      chat,
+      before,
+      beforeId,
+      limit: 40,
+    });
+    return list?.map((m) => ({
+      ...m,
+      ...sentByField(scopeOf(id, chat), { id: m.id, mine: m.mine, text: m.text, at: m.ts }),
+    }));
   }
 
   /** Người trong nhóm, không có chính nick này */
@@ -1130,14 +1142,16 @@ export function createNickInbox(opt: NickInboxOptions) {
     }
     const s = active(id);
     const { file, ...rest } = input;
-    if (!file) return call(s, 'send', rest);
-    const { path: filePath, mime } = await resolveUpload(file, MAX_FILE_MB);
-    return call(s, 'send', {
+    const upload = file && (await resolveUpload(file, MAX_FILE_MB));
+    const track = trackSent(scopeOf(id, input.chat), input.text);
+    const sent = await call<InboxMessage | null>(s, 'send', {
       ...rest,
-      file: filePath,
-      name: file.name || file.filename,
-      mime,
+      ...(file && upload
+        ? { file: upload.path, name: file.name || file.filename, mime: upload.mime }
+        : {}),
     });
+    track(sent?.id || '');
+    return sent;
   }
 
   /** Gửi nhãn dán hoặc GIF đã có sẵn trên điện thoại */

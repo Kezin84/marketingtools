@@ -4,6 +4,7 @@ import { useFacebookStore } from '@/stores/facebook';
 import { useInboxStore } from '@/stores/inbox';
 import { useMessengerStore } from '@/stores/messenger';
 import { useSocialStore } from '@/stores/social';
+import { useSplitStore } from '@/stores/split';
 import { useZaloChatStore } from '@/stores/zaloChat';
 import { closeChatNotifications } from '@/utils/pwa';
 import { SOCIAL_IDS, SOCIALS } from '@/utils/socialApi';
@@ -18,6 +19,7 @@ export function useOpenChatNotifications(): void {
   const fb = useFacebookStore();
   const messenger = useMessengerStore();
   const zalo = useZaloChatStore();
+  const split = useSplitStore();
   const socials = SOCIAL_IDS.map((id) => ({ id, store: useSocialStore(id) }));
 
   const visible = ref(!document.hidden);
@@ -32,6 +34,15 @@ export function useOpenChatNotifications(): void {
   const tag = computed(() => {
     if (!visible.value) return '';
     const { path } = route;
+    if (path === '/split') {
+      const open = split.current;
+      if (!open) return '';
+      if (open.platform === 'telegram') return `${open.account}__${open.chat}`;
+      if (open.platform === 'page') return `fb_${open.chat}`;
+      if (open.platform === 'zalo') return personal('zalo', open);
+      if (open.platform === 'messenger') return personal('fbm', open);
+      return personal(SOCIALS[open.platform].alertTag, open);
+    }
     if (path.startsWith('/inbox')) return inbox.activeConversationId || '';
     if (path === '/zalo/chat') return personal('zalo', zalo.active);
     if (path === '/facebook' || path === '/facebook/messages')

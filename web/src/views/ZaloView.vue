@@ -1,56 +1,90 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue';
-import {
-  CheckCircle2,
-  Copy,
-  Loader2,
-  Pencil,
-  RefreshCw,
-  Trash2,
-  UserPlus,
-  UserRound,
-  XCircle,
-} from 'lucide-vue-next';
-import AccountPicture from '@/components/facebook/FacebookAvatar.vue';
+import { computed, onMounted, ref } from 'vue';
+import { useRouter } from 'vue-router';
+import { Copy, Inbox, KeyRound, Loader2, Pencil, RefreshCw, Trash2 } from 'lucide-vue-next';
+import HowTo from '@/components/nick/HowTo.vue';
+import InfoRow from '@/components/nick/InfoRow.vue';
+import NickBody from '@/components/nick/NickBody.vue';
+import NickCard from '@/components/nick/NickCard.vue';
+import NickPane from '@/components/nick/NickPane.vue';
+import NickPicture from '@/components/nick/NickPicture.vue';
+import PageColumns from '@/components/page/PageColumns.vue';
+import PageGate from '@/components/page/PageGate.vue';
+import PageHead from '@/components/page/PageHead.vue';
+import SegTabs from '@/components/page/SegTabs.vue';
 import ZaloQrLogin from '@/components/zalo/ZaloQrLogin.vue';
 import { useConfirmStore } from '@/stores/confirm';
 import { useToastStore } from '@/stores/toast';
 import { useZaloStore } from '@/stores/zalo';
 import { useZaloChatStore } from '@/stores/zaloChat';
+import type { NickEntry, NickMark } from '@/utils/nickEntry';
+import { usePickedNick } from '@/utils/pickedNick';
+import { formatRelativeTime } from '@/utils/time';
 import type { ZaloAccount } from '@/utils/zaloApi';
-import { formatDateTimeVN, formatRelativeTime } from '@/utils/time';
 
 const zalo = useZaloStore();
 const zaloChat = useZaloChatStore();
 const confirmModal = useConfirmStore();
+const router = useRouter();
 const toast = useToastStore();
 
-const mode = ref<'qr' | 'cookie'>('qr');
-const raw = ref('');
-const note = ref('');
+const STATUS: Record<ZaloAccount['status'], NickMark> = {
+  live: { label: 'Còn đăng nhập', tone: 'good' },
+  expired: { label: 'Hết hạn đăng nhập', tone: 'bad' },
+  error: { label: 'Chưa rõ', tone: 'wait' },
+};
+
+const rows = computed<NickEntry[]>(() =>
+  zalo.accounts.map((a) => ({
+    id: a.id,
+    name: a.name,
+    sub: a.status === 'live' ? a.note || a.phone || 'Còn đăng nhập' : STATUS[a.status].label,
+    subTone: a.status === 'live' ? 'dim' : a.status === 'expired' ? 'bad' : 'wait',
+    live: a.status === 'live',
+    off: a.status === 'expired',
+    src: a.avatarUrl,
+  }))
+);
+const { row, current, adding, open, add, back } = usePickedNick(() => rows.value.map((r) => r.id));
+const acc = computed(() => zalo.accounts.find((a) => a.id === current.value));
+const entry = computed(() => rows.value.find((r) => r.id === current.value));
+
+onMounted(() => void zalo.load());
+
+const mode = ref('qr');
+const MODES = [
+  { id: 'qr', label: 'Quét mã QR' },
+  { id: 'cookie', label: 'Dán cookie' },
+];
 /** Khác null = đang đăng nhập lại nick này thay vì thêm nick */
 const target = ref<ZaloAccount | null>(null);
+const raw = ref('');
+const note = ref('');
 const submitting = ref(false);
 const loginError = ref('');
-const loginCard = ref<HTMLElement | null>(null);
+const loginOpen = computed(() => adding.value || !acc.value);
 
-const checkingId = ref('');
-const editingId = ref('');
-const editNote = ref('');
-
-const unavailable = computed(() => zalo.loadState === 'outdated' || zalo.loadState === 'error');
-
-onMounted(() => {
-  void zalo.load();
-});
-
+function openLogin(a: ZaloAccount | null): void {
+  target.value = a;
+  raw.value = '';
+  loginError.value = '';
+  add();
+}
+function finished(name: string, id = ''): void {
+  toast.success(`Đã đăng nhập ${name}`);
+  raw.value = '';
+  note.value = '';
+  row.value = id;
+  target.value = null;
+  zaloChat.nudge();
+}
 async function submit(): Promise<void> {
   if (submitting.value || !raw.value.trim()) return;
   submitting.value = true;
   loginError.value = '';
   try {
     const res = await zalo.login(raw.value, note.value, target.value?.id);
-    finish(res.name);
+    finished(res.name, target.value?.id || zalo.accounts.find((a) => a.name === res.name)?.id);
   } catch (err) {
     loginError.value = (err as Error).message;
   } finally {
@@ -58,27 +92,11 @@ async function submit(): Promise<void> {
   }
 }
 
-function finish(name: string): void {
-  toast.success(`Đã đăng nhập ${name}`);
-  raw.value = '';
-  note.value = '';
-  target.value = null;
-  zaloChat.nudge();
-}
-
-async function startUpdate(acc: ZaloAccount | null): Promise<void> {
-  target.value = acc;
-  raw.value = '';
-  loginError.value = '';
-  if (!acc) return;
-  await nextTick();
-  loginCard.value?.scrollIntoView({ block: 'start', behavior: 'smooth' });
-}
-
-async function check(acc: ZaloAccount): Promise<void> {
-  checkingId.value = acc.id;
+const checkingId = ref('');
+async function check(a: ZaloAccount): Promise<void> {
+  checkingId.value = a.id;
   try {
-    const res = await zalo.check(acc.id);
+    const res = await zalo.check(a.id);
     if (res.status === 'live') toast.success(`${res.name} còn đăng nhập`);
     else toast.error(res.lastError);
   } catch (err) {
@@ -87,37 +105,43 @@ async function check(acc: ZaloAccount): Promise<void> {
     checkingId.value = '';
   }
 }
-
 async function checkAll(): Promise<void> {
   try {
     await zalo.checkAll();
-    toast.success(`Đã kiểm tra xong: ${zalo.liveCount}/${zalo.accounts.length} nick còn đăng nhập`);
+    toast.success(`Kiểm tra xong: ${zalo.liveCount}/${zalo.accounts.length} nick còn đăng nhập`);
   } catch (err) {
     toast.error((err as Error).message);
   }
 }
 
-async function saveNote(acc: ZaloAccount): Promise<void> {
+/** Mã nick đang sửa ghi chú */
+const editing = ref('');
+const editNote = ref('');
+function startNote(a: ZaloAccount): void {
+  editing.value = a.id;
+  editNote.value = a.note;
+}
+async function saveNote(a: ZaloAccount): Promise<void> {
   try {
-    await zalo.saveNote(acc.id, editNote.value);
-    editingId.value = '';
+    await zalo.saveNote(a.id, editNote.value);
+    editing.value = '';
   } catch (err) {
     toast.error((err as Error).message);
   }
 }
 
-async function remove(acc: ZaloAccount): Promise<void> {
+async function remove(a: ZaloAccount): Promise<void> {
   const ok = await confirmModal.ask({
-    title: `Xóa nick ${acc.name}?`,
-    message: 'Phiên đăng nhập và tin nhắn đã lưu của nick này sẽ bị xóa khỏi SUPER SONAI.',
+    title: `Xoá ${a.name} khỏi app?`,
+    message: 'App sẽ quên phiên đăng nhập và tin nhắn đã lưu của nick này.',
     detail: 'Nick và tin nhắn trên Zalo không bị ảnh hưởng.',
-    confirmText: 'Xóa nick',
+    confirmText: 'Xoá khỏi app',
     variant: 'danger',
   });
   if (!ok) return;
   try {
-    await zalo.remove(acc.id);
-    if (target.value?.id === acc.id) void startUpdate(null);
+    await zalo.remove(a.id);
+    back();
   } catch (err) {
     toast.error((err as Error).message);
   }
@@ -126,340 +150,265 @@ async function remove(acc: ZaloAccount): Promise<void> {
 async function copyUid(uid: string): Promise<void> {
   try {
     await navigator.clipboard.writeText(uid);
-    toast.success('Đã sao chép UID');
+    toast.success('Đã sao chép mã số');
   } catch {
     toast.error('Không sao chép được');
   }
 }
 
-const MODES = [
-  { id: 'qr', label: 'Quét mã QR' },
-  { id: 'cookie', label: 'Dán cookie' },
-] as const;
-
-const STATUS = {
-  live: { label: 'Còn đăng nhập', cls: 'bg-emerald-500/15 text-emerald-300' },
-  expired: { label: 'Hết hạn', cls: 'bg-rose-500/15 text-rose-300' },
-  error: { label: 'Chưa rõ', cls: 'bg-amber-500/15 text-amber-300' },
-};
-
-const card = 'rounded-2xl border border-slate-800 bg-slate-900/70 p-4 lg:p-5';
-const inputCls =
-  'mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-base text-slate-100 outline-none placeholder:text-slate-500 focus:border-blue-500 lg:text-sm';
-const primaryBtn =
-  'inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-500 disabled:opacity-50';
-const secondaryBtn =
-  'inline-flex items-center justify-center gap-2 rounded-xl border border-slate-700 px-3.5 py-2 text-sm font-semibold text-slate-200 transition hover:bg-slate-800 disabled:opacity-50';
+function openInbox(): void {
+  zaloChat.selectedAccount = current.value;
+  void router.push('/zalo/chat');
+}
 </script>
 
 <template>
-  <div class="h-full overflow-y-auto bg-slate-950 p-4 text-sm text-slate-200 lg:p-6">
-    <div class="mx-auto max-w-5xl space-y-5">
-      <header>
-        <h1 class="text-lg font-bold text-white">Nick Zalo</h1>
-        <p class="mt-1 text-slate-400">Đăng nhập nick Zalo cá nhân bằng mã QR hoặc cookie.</p>
-      </header>
+  <PageGate
+    v-if="zalo.loadState === 'outdated' || zalo.loadState === 'error'"
+    :title="
+      zalo.loadState === 'outdated'
+        ? 'Worker trên điện thoại chưa có phần Zalo'
+        : 'Chưa kết nối được worker'
+    "
+    :text="zalo.loadState === 'outdated' ? 'Cài bản worker mới rồi bấm Thử lại.' : zalo.loadError"
+  >
+    <button type="button" class="pbtn is-main" @click="zalo.load()">Thử lại</button>
+  </PageGate>
+  <PageGate v-else-if="zalo.loadState !== 'ready' && !zalo.accounts.length" loading />
+  <PageColumns v-else :open="open">
+    <template #list>
+      <NickPane
+        v-model="row"
+        title="Nick Zalo"
+        :sub="
+          zalo.checkAllProgress
+            ? `Đang kiểm tra ${zalo.checkAllProgress.done}/${zalo.checkAllProgress.total}`
+            : `${zalo.liveCount}/${rows.length} còn đăng nhập`
+        "
+        :rows="rows"
+        @add="openLogin(null)"
+      >
+        <template v-if="rows.length > 1" #actions>
+          <button
+            type="button"
+            class="icon-btn"
+            title="Kiểm tra lần lượt mọi nick"
+            aria-label="Kiểm tra lần lượt mọi nick"
+            :disabled="zalo.checkAllProgress !== null"
+            @click="checkAll"
+          >
+            <RefreshCw class="h-4.5 w-4.5" :class="zalo.checkAllProgress ? 'animate-spin' : ''" />
+          </button>
+        </template>
+      </NickPane>
+    </template>
 
-      <div v-if="unavailable" :class="card">
-        <p class="font-semibold text-white">
-          {{
-            zalo.loadState === 'outdated'
-              ? 'Worker trên điện thoại chưa có phần Zalo'
-              : 'Chưa kết nối được worker'
-          }}
-        </p>
-        <p class="mt-1 text-slate-400">
-          {{
-            zalo.loadState === 'outdated' ? 'Cài bản worker mới rồi bấm Thử lại.' : zalo.loadError
-          }}
-        </p>
-        <button type="button" :class="[secondaryBtn, 'mt-3']" @click="zalo.load()">Thử lại</button>
-      </div>
-
-      <template v-else>
-        <section
-          ref="loginCard"
-          :class="card"
-          class="grid grid-cols-1 gap-5 lg:grid-cols-[1fr_320px]"
-        >
-          <div>
-            <div class="flex flex-wrap items-center justify-between gap-3">
-              <h2 class="font-bold text-white">
-                {{ target ? `Đăng nhập lại ${target.name}` : 'Thêm nick' }}
-              </h2>
-              <div class="flex rounded-xl bg-slate-950 p-1 text-xs font-semibold">
-                <button
-                  v-for="m in MODES"
-                  :key="m.id"
-                  type="button"
-                  :aria-pressed="mode === m.id"
-                  :disabled="submitting"
-                  class="rounded-lg px-3 py-1.5 transition"
-                  :class="
-                    mode === m.id ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-white'
-                  "
-                  @click="mode = m.id"
-                >
-                  {{ m.label }}
-                </button>
-              </div>
-            </div>
-
-            <template v-if="!target">
-              <label class="mt-3 block font-medium" for="zalo-note">Ghi chú (không bắt buộc)</label>
+    <template v-if="loginOpen">
+      <PageHead
+        :title="target ? `Đăng nhập lại ${target.name}` : 'Thêm nick Zalo'"
+        sub="Bằng mã QR hoặc cookie"
+        back
+        @back="back"
+      >
+        <button v-if="acc" type="button" class="pbtn" :disabled="submitting" @click="back">
+          Huỷ
+        </button>
+      </PageHead>
+      <NickBody wide>
+        <div class="grid grid-cols-1 gap-3.5 xl:grid-cols-[1fr_300px]">
+          <section class="pcard space-y-4 self-start">
+            <SegTabs v-model="mode" :tabs="MODES" label="Cách đăng nhập" />
+            <label v-if="!target" class="block text-[13px] text-[#93a3b4]">
+              Ghi chú, bỏ trống cũng được
               <input
-                id="zalo-note"
                 v-model="note"
                 type="text"
                 maxlength="120"
                 placeholder="Ví dụ: nick bán hàng"
-                :class="inputCls"
+                class="field mt-1.5"
               />
-            </template>
-
+            </label>
             <ZaloQrLogin
               v-if="mode === 'qr'"
               :key="target?.id || 'new'"
               :note="note"
               :target="target"
-              @done="finish($event.name)"
+              @done="finished($event.name, $event.id)"
             />
-            <form v-else @submit.prevent="submit">
-              <label class="mt-3 block font-medium" for="zalo-raw">Cookie Zalo</label>
-              <textarea
-                id="zalo-raw"
-                v-model="raw"
-                rows="6"
-                spellcheck="false"
-                autocomplete="off"
-                autocapitalize="off"
-                placeholder="Dán đoạn vừa copy vào đây"
-                :class="[inputCls, 'resize-y font-mono break-all']"
-              />
-              <p class="mt-1.5 text-xs text-slate-400">
+            <form v-else class="space-y-4" autocomplete="off" @submit.prevent="submit">
+              <label class="block text-[13px] text-[#93a3b4]">
+                Cookie Zalo
+                <textarea
+                  v-model="raw"
+                  rows="6"
+                  spellcheck="false"
+                  autocapitalize="off"
+                  placeholder="Dán đoạn vừa copy vào đây"
+                  class="field mt-1.5 resize-y break-all"
+                />
+              </label>
+              <p class="text-[13px] text-[#93a3b4]">
                 Nhận lệnh cURL, JSON của tiện ích Cookie-Editor hoặc J2TEAM, và chuỗi cookie thường.
               </p>
               <p
                 v-if="loginError"
                 role="alert"
-                class="mt-3 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-rose-200"
+                class="rounded-xl bg-[#a03434]/30 px-3 py-2.5 text-[#ffb4a8]"
               >
                 {{ loginError }}
               </p>
               <button
                 type="submit"
+                class="pbtn is-main w-full"
                 :disabled="submitting || !raw.trim()"
-                :class="[primaryBtn, 'mt-4']"
               >
                 <Loader2 v-if="submitting" class="h-4 w-4 animate-spin" />
-                <UserPlus v-else class="h-4 w-4" />
-                {{ submitting ? 'Đang đăng nhập...' : 'Đăng nhập' }}
+                {{ submitting ? 'Đang đăng nhập' : 'Đăng nhập' }}
               </button>
             </form>
+          </section>
 
-            <button
-              v-if="target"
-              type="button"
-              :disabled="submitting"
-              :class="[secondaryBtn, 'mt-3']"
-              @click="startUpdate(null)"
-            >
-              Thôi, không đăng nhập lại
-            </button>
-          </div>
-
-          <aside class="rounded-xl bg-slate-950/70 p-4 text-slate-300">
-            <template v-if="mode === 'qr'">
-              <h3 class="font-semibold text-white">Cách đăng nhập</h3>
-              <ol class="mt-2 list-decimal space-y-1.5 pl-4.5 marker:text-slate-500">
-                <li>
-                  Mở trang này trên máy tính hoặc một máy khác, bấm
-                  <b class="text-white">Hiện mã QR</b>.
-                </li>
-                <li>Trên điện thoại có nick cần thêm, mở Zalo và bấm biểu tượng quét mã QR.</li>
-                <li>Quét mã, rồi bấm <b class="text-white">Đăng nhập</b> trên điện thoại.</li>
-              </ol>
-              <p class="mt-3 text-slate-400">
-                Nếu nick này đang mở Zalo Web ở chỗ khác thì chỗ đó có thể bị đăng xuất.
+          <HowTo v-if="mode === 'qr'" title="Cách đăng nhập">
+            <li>
+              Mở trang này trên máy tính hoặc một máy khác, bấm
+              <b class="text-white">Hiện mã QR</b>.
+            </li>
+            <li>Trên điện thoại có nick cần thêm, mở Zalo và bấm biểu tượng quét mã QR.</li>
+            <li>Quét mã, rồi bấm <b class="text-white">Đăng nhập</b> trên điện thoại.</li>
+            <template #note>
+              <p>Nếu nick này đang mở Zalo Web ở chỗ khác thì chỗ đó có thể bị đăng xuất.</p>
+              <p class="text-[#ffd685]">
+                Zalo không hỗ trợ chính thức cách đăng nhập này và có thể khoá nick. Nên thử bằng
+                nick phụ trước.
               </p>
             </template>
-            <template v-else>
-              <h3 class="font-semibold text-white">Cách lấy cookie trên máy tính</h3>
-              <ol class="mt-2 list-decimal space-y-1.5 pl-4.5 marker:text-slate-500">
-                <li>
-                  Mở
-                  <a
-                    href="https://chat.zalo.me"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    class="text-blue-300 underline"
-                    >chat.zalo.me</a
-                  >
-                  bằng Chrome và đăng nhập nick.
-                </li>
-                <li>Bấm F12, chọn tab Network, rồi tải lại trang.</li>
-                <li>Gõ <b class="text-white">getServerInfo</b> vào ô lọc.</li>
-                <li>
-                  Bấm chuột phải vào dòng hiện ra, chọn Copy, rồi
-                  <b class="text-white">Copy as cURL</b>.
-                </li>
-                <li>Dán vào ô Cookie Zalo.</li>
-              </ol>
-              <p class="mt-3 text-slate-400">
+          </HowTo>
+          <HowTo v-else title="Lấy cookie trên máy tính">
+            <li>
+              Mở
+              <a
+                href="https://chat.zalo.me"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="text-(--chat-tick) underline"
+                >chat.zalo.me</a
+              >
+              bằng Chrome và đăng nhập nick.
+            </li>
+            <li>Bấm F12, chọn tab Network, rồi tải lại trang.</li>
+            <li>Gõ <b class="text-white">getServerInfo</b> vào ô lọc.</li>
+            <li>
+              Bấm chuột phải vào dòng hiện ra, chọn Copy, rồi
+              <b class="text-white">Copy as cURL</b>.
+            </li>
+            <li>Dán vào ô Cookie Zalo.</li>
+            <template #note>
+              <p>
                 Không thấy dòng nào thì dùng cách quét mã QR. Đừng đăng xuất Zalo trong trình duyệt
                 đó, đăng xuất là cookie hỏng.
               </p>
+              <p class="text-[#ffd685]">
+                Zalo không hỗ trợ chính thức cách đăng nhập này và có thể khoá nick. Nên thử bằng
+                nick phụ trước.
+              </p>
             </template>
-            <p class="mt-2 text-amber-200/90">
-              Zalo không hỗ trợ chính thức cách đăng nhập này và có thể khóa nick. Nên thử bằng nick
-              phụ trước.
-            </p>
-          </aside>
-        </section>
+          </HowTo>
+        </div>
+      </NickBody>
+    </template>
 
-        <section class="space-y-3">
-          <div class="flex flex-wrap items-center justify-between gap-3">
-            <h2 class="text-base font-bold text-white">
-              Nick đã thêm
-              <span v-if="zalo.accounts.length" class="font-normal text-slate-400">
-                {{ zalo.liveCount }}/{{ zalo.accounts.length }} còn đăng nhập
-              </span>
-            </h2>
+    <template v-else-if="acc && entry">
+      <PageHead
+        :title="acc.name"
+        :sub="[acc.phone, STATUS[acc.status].label.toLowerCase()].filter(Boolean).join(', ')"
+        back
+        @back="back"
+      >
+        <template #lead><NickPicture :nick="entry" /></template>
+        <button type="button" class="pbtn" @click="openInbox">
+          <Inbox class="h-4 w-4" /> <span class="max-sm:hidden">Mở tin nhắn</span>
+        </button>
+      </PageHead>
+      <NickBody>
+        <NickCard :nick="entry" line="" :marks="[STATUS[acc.status]]">
+          <template #line>
+            <span v-if="acc.phone">{{ acc.phone }} · </span>
             <button
-              v-if="zalo.accounts.length > 1"
               type="button"
-              :disabled="zalo.checkAllProgress !== null"
-              :class="secondaryBtn"
-              @click="checkAll"
+              class="inline-flex cursor-pointer items-center gap-1 hover:text-white"
+              title="Sao chép mã số"
+              @click="copyUid(acc.uid)"
             >
-              <RefreshCw class="h-4 w-4" :class="zalo.checkAllProgress ? 'animate-spin' : ''" />
-              {{
-                zalo.checkAllProgress
-                  ? `Đang kiểm tra ${zalo.checkAllProgress.done}/${zalo.checkAllProgress.total}`
-                  : 'Kiểm tra tất cả'
-              }}
+              Mã số {{ acc.uid }} <Copy class="h-3.5 w-3.5" />
             </button>
-          </div>
-
-          <div
-            v-if="zalo.loadState !== 'ready' && !zalo.accounts.length"
-            :class="card"
-            class="flex items-center justify-center gap-2 text-slate-400"
+          </template>
+          <button
+            type="button"
+            class="pbtn"
+            :class="acc.status === 'expired' ? 'is-main' : ''"
+            @click="openLogin(acc)"
           >
-            <Loader2 class="h-4 w-4 animate-spin" /> Đang tải...
-          </div>
-          <div v-else-if="!zalo.accounts.length" :class="card" class="py-8 text-center">
-            <UserRound class="mx-auto h-8 w-8 text-slate-600" />
-            <p class="mt-2 text-slate-400">Chưa có nick Zalo nào.</p>
-          </div>
-
-          <ul v-else class="grid grid-cols-1 gap-3 md:grid-cols-2">
-            <li
-              v-for="acc in zalo.accounts"
-              :key="acc.id"
-              class="flex flex-col rounded-2xl border border-slate-800 bg-slate-900/80 p-4"
+            <KeyRound class="h-4 w-4" /> Đăng nhập lại
+          </button>
+        </NickCard>
+        <p
+          v-if="acc.lastError"
+          class="rounded-2xl px-4 py-3 break-words"
+          :class="
+            acc.status === 'expired'
+              ? 'bg-[#a03434]/30 text-[#ffb4a8]'
+              : 'bg-[#8a5d10]/30 text-[#ffd685]'
+          "
+        >
+          {{ acc.lastError }}
+        </p>
+        <section class="pcard">
+          <InfoRow
+            title="Kiểm tra đăng nhập"
+            :sub="
+              acc.lastCheckedAt
+                ? `Kiểm tra lần cuối ${formatRelativeTime(acc.lastCheckedAt).toLowerCase()}`
+                : 'Chưa kiểm tra lần nào'
+            "
+          >
+            <button
+              type="button"
+              class="pbtn"
+              :disabled="checkingId !== '' || zalo.checkAllProgress !== null"
+              @click="check(acc)"
             >
-              <div class="flex items-center gap-3">
-                <AccountPicture :src="acc.avatarUrl" :name="acc.name" />
-                <div class="min-w-0 flex-1">
-                  <p class="truncate font-bold text-white" :title="acc.name">
-                    {{ acc.name }}
-                  </p>
-                  <button
-                    type="button"
-                    class="flex max-w-full items-center gap-1 text-xs text-slate-400 hover:text-slate-200"
-                    title="Sao chép UID"
-                    @click="copyUid(acc.uid)"
-                  >
-                    <span class="truncate">UID {{ acc.uid }}</span>
-                    <Copy class="h-3 w-3 shrink-0" />
-                  </button>
-                </div>
-                <span
-                  class="inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold"
-                  :class="STATUS[acc.status].cls"
-                >
-                  <CheckCircle2 v-if="acc.status === 'live'" class="h-3 w-3" />
-                  <XCircle v-else class="h-3 w-3" />
-                  {{ STATUS[acc.status].label }}
-                </span>
-              </div>
-
-              <form
-                v-if="editingId === acc.id"
-                class="mt-3 flex items-center gap-2"
-                @submit.prevent="saveNote(acc)"
-              >
+              <RefreshCw class="h-4 w-4" :class="checkingId === acc.id ? 'animate-spin' : ''" />
+              Kiểm tra
+            </button>
+          </InfoRow>
+          <InfoRow title="Ghi chú" :sub="editing === acc.id ? '' : acc.note || 'Chưa ghi gì'">
+            <button v-if="editing !== acc.id" type="button" class="pbtn" @click="startNote(acc)">
+              <Pencil class="h-4 w-4" /> Sửa
+            </button>
+            <template v-if="editing === acc.id" #more>
+              <form class="mt-1 flex gap-2" @submit.prevent="saveNote(acc)">
                 <input
                   v-model="editNote"
                   type="text"
                   maxlength="120"
                   :aria-label="`Ghi chú của ${acc.name}`"
-                  class="min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-base text-slate-100 outline-none focus:border-blue-500 lg:text-sm"
+                  placeholder="Ví dụ: nick bán hàng"
+                  class="field"
+                  autofocus
                 />
-                <button type="submit" :class="secondaryBtn">Lưu</button>
+                <button type="button" class="pbtn" @click="editing = ''">Huỷ</button>
+                <button type="submit" class="pbtn is-main">Lưu</button>
               </form>
-              <button
-                v-else
-                type="button"
-                class="mt-3 flex items-center gap-1.5 self-start text-left text-slate-300 hover:text-white"
-                @click="
-                  editingId = acc.id;
-                  editNote = acc.note;
-                "
-              >
-                <span :class="acc.note ? '' : 'text-slate-500'">{{
-                  acc.note || 'Thêm ghi chú'
-                }}</span>
-                <Pencil class="h-3 w-3 shrink-0 text-slate-500" />
-              </button>
-
-              <p class="mt-2 text-xs text-slate-400">
-                <span v-if="acc.phone">SĐT {{ acc.phone }} · </span>
-                <span :title="formatDateTimeVN(acc.lastCheckedAt)"
-                  >Kiểm tra {{ formatRelativeTime(acc.lastCheckedAt) }}</span
-                >
-              </p>
-              <p
-                v-if="acc.lastError"
-                class="mt-2 rounded-xl px-3 py-2 text-xs"
-                :class="STATUS[acc.status].cls"
-              >
-                {{ acc.lastError }}
-              </p>
-
-              <div class="mt-auto flex flex-wrap items-center gap-2 pt-3">
-                <button
-                  type="button"
-                  :disabled="checkingId !== '' || zalo.checkAllProgress !== null"
-                  :class="secondaryBtn"
-                  @click="check(acc)"
-                >
-                  <RefreshCw class="h-4 w-4" :class="checkingId === acc.id ? 'animate-spin' : ''" />
-                  Kiểm tra
-                </button>
-                <button
-                  type="button"
-                  :disabled="submitting"
-                  :class="secondaryBtn"
-                  @click="startUpdate(acc)"
-                >
-                  Đăng nhập lại
-                </button>
-                <button
-                  type="button"
-                  class="ml-auto rounded-xl p-2 text-slate-400 hover:bg-rose-500/10 hover:text-rose-300"
-                  :aria-label="`Xóa nick ${acc.name}`"
-                  title="Xóa nick"
-                  @click="remove(acc)"
-                >
-                  <Trash2 class="h-4 w-4" />
-                </button>
-              </div>
-            </li>
-          </ul>
+            </template>
+          </InfoRow>
+          <InfoRow title="Lần đăng nhập gần nhất" :sub="formatRelativeTime(acc.cookieUpdatedAt)" />
         </section>
-      </template>
-    </div>
-  </div>
+        <div class="flex justify-end">
+          <button type="button" class="pbtn is-bad" @click="remove(acc)">
+            <Trash2 class="h-4 w-4" /> Xoá khỏi app
+          </button>
+        </div>
+      </NickBody>
+    </template>
+  </PageColumns>
 </template>

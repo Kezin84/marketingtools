@@ -83,7 +83,7 @@ onBeforeUnmount(drop);
 </script>
 
 <template>
-  <div class="mt-4 flex flex-col items-center gap-3 text-center">
+  <div class="flex flex-col items-center gap-3 text-center">
     <template v-if="active && qr">
       <div class="relative rounded-2xl bg-white p-3">
         <img
@@ -93,28 +93,28 @@ onBeforeUnmount(drop);
           :class="qr.status === 'scanned' ? 'opacity-15' : ''"
         />
       </div>
-      <p v-if="qr.status === 'scanned'" role="status" class="font-semibold text-emerald-300">
+      <p v-if="qr.status === 'scanned'" role="status" class="font-semibold text-[#7ee0a0]">
         {{ qr.scannedBy || 'Đã quét' }}: bấm Đăng nhập trên điện thoại để hoàn tất
       </p>
       <p v-else role="status" class="text-slate-300">
         Mở app Zalo và quét mã này. Còn {{ qr.secondsLeft }} giây.
       </p>
       <button type="button" class="text-slate-400 underline hover:text-white" @click="drop">
-        Hủy
+        Huỷ
       </button>
     </template>
     <template v-else>
       <p
         v-if="problem"
         role="alert"
-        class="w-full rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-rose-200"
+        class="w-full rounded-xl bg-[#a03434]/30 px-3 py-2.5 text-[#ffb4a8]"
       >
         {{ problem }}
       </p>
       <button
         type="button"
         :disabled="loading"
-        class="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-3 font-semibold text-white transition hover:bg-blue-500 disabled:opacity-50 sm:w-auto"
+        class="pbtn is-main w-full sm:w-auto"
         @click="start"
       >
         <Loader2 v-if="loading" class="h-4 w-4 animate-spin" />

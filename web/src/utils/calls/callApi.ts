@@ -1,4 +1,5 @@
 import { getWorkerBaseUrl } from '@/config/firebase';
+import { waitForNews } from '@/utils/eventLine';
 import { callWorker } from '@/utils/facebookApi';
 
 /** Khớp với worker/src/calls/callHub.ts */
@@ -48,10 +49,9 @@ export const CALL_PAGE = crypto.randomUUID();
 
 export const callApi = {
   events: (since: number, boot: string, abort: AbortController) =>
-    callWorker<CallEvents>(
-      `calls/events?${new URLSearchParams({ since: String(since), boot, page: CALL_PAGE })}`,
-      undefined,
-      45_000,
+    waitForNews<CallEvents>(
+      'calls/events',
+      { since: String(since), boot, page: CALL_PAGE },
       abort
     ),
   start: (to: CallTarget, video: boolean) =>

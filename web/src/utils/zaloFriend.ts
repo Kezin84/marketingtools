@@ -23,7 +23,7 @@ export const saveFriendMessage = (account: string, text: string, many = false): 
 
 export const friendError = (err: unknown): string =>
   err instanceof WorkerOutdatedError
-    ? 'Worker trên điện thoại chưa có chức năng này. Cài bản worker mới rồi thử lại.'
+    ? 'Điện thoại chưa có phần này. Cài bản mới trên điện thoại rồi thử lại.'
     : (err as Error).message;
 
 const PHONE = /\+?\d[\d\s.()-]{6,}\d/;

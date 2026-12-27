@@ -460,6 +460,9 @@ func (i *intent) MarkRead(_ context.Context, room id.RoomID, evtID id.EventID, t
 		column = "read_ts"
 	}
 	err := i.db.exec(`UPDATE rooms SET `+column+`=MAX(`+column+`,?) WHERE id=?`, at, string(room))
+	if err == nil && column == "other_read_ts" {
+		err = i.db.markSeen(string(room), string(i.user), at)
+	}
 	i.changed(room)
 	return err
 }
@@ -588,7 +591,7 @@ func (i *intent) DeleteRoom(_ context.Context, room id.RoomID, puppetsOnly bool)
 	if puppetsOnly {
 		return nil
 	}
-	for _, q := range []string{`DELETE FROM messages WHERE room=?`, `DELETE FROM reactions WHERE room=?`, `DELETE FROM members WHERE room=?`, `DELETE FROM rooms WHERE id=?`} {
+	for _, q := range []string{`DELETE FROM messages WHERE room=?`, `DELETE FROM reactions WHERE room=?`, `DELETE FROM members WHERE room=?`, `DELETE FROM seen WHERE room=?`, `DELETE FROM rooms WHERE id=?`} {
 		if err := i.db.exec(q, string(room)); err != nil {
 			return err
 		}

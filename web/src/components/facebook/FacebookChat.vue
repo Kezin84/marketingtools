@@ -7,8 +7,6 @@ import {
   CheckCheck,
   Copy,
   ExternalLink,
-  FileText,
-  Loader2,
   MessageCircle,
   MoreVertical,
   Paperclip,
@@ -27,14 +25,14 @@ import AppleEmoji from '@/components/common/AppleEmoji.vue';
 import ChatAutoBar from '@/components/common/ChatAutoBar.vue';
 import ChatBubble from '@/components/common/ChatBubble.vue';
 import ChatSkeleton from '@/components/common/ChatSkeleton.vue';
+import SendProgress from '@/components/common/SendProgress.vue';
+import StagedFiles from '@/components/common/StagedFiles.vue';
 import CallButtons from '@/components/calls/CallButtons.vue';
 import CustomerButtons from '@/components/crm/CustomerButtons.vue';
 import CustomerPanel from '@/components/crm/CustomerPanel.vue';
 import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
 import FacebookConversationMenu from '@/components/facebook/FacebookConversationMenu.vue';
 import StickerPanel from '@/components/telegram/StickerPanel.vue';
-import { buildUploadedMediaUrl } from '@/config/firebase';
-import { useAuthStore } from '@/stores/auth';
 import { useConfirmStore } from '@/stores/confirm';
 import { STICKER_NAME, stickerAccountOf, useFacebookStore } from '@/stores/facebook';
 import { useInboxStore } from '@/stores/inbox';
@@ -53,6 +51,9 @@ import { facebookInboxUrl, type FacebookMessage } from '@/utils/facebookApi';
 import { renderFacebookText } from '@/utils/facebookText';
 import { clampToScreen } from '@/utils/menuPosition';
 import { extractPlainText } from '@/utils/telegramFormat';
+import PaneMark from '@/components/split/PaneMark.vue';
+import PaneTools from '@/components/split/PaneTools.vue';
+import { usePane, usePaneStore } from '@/utils/splitPane';
 
 const MAX_TEXT = 2000;
 const DAY_MS = 24 * 60 * 60_000;
@@ -63,8 +64,8 @@ const isSticker = (a?: { kind: string; name: string }): boolean =>
   a?.kind === 'image' && (a.name === STICKER_NAME || a.name.startsWith('nhan-dan.'));
 const isGif = (a: { name: string }): boolean => /\.gif$/i.test(a.name) || a.name === 'gif.mp4';
 
-const fb = useFacebookStore();
-const authStore = useAuthStore();
+const fb = usePaneStore(useFacebookStore());
+const pane = usePane();
 const inboxStore = useInboxStore();
 const layoutStore = useLayoutStore();
 const toast = useToastStore();
@@ -121,7 +122,6 @@ const draft = computed({
 const draftLength = computed(() => draft.value.trim().length);
 const canSend = computed(
   () =>
-    !fb.uploading &&
     (draftLength.value > 0 || fb.activeStaged.length > 0) &&
     draftLength.value <= MAX_TEXT
 );
@@ -191,6 +191,7 @@ const entries = computed(() => {
       reactions,
       at: m.createdAt,
       edited: false,
+      sentBy: m.sentBy,
       state: m.fromCustomer ? '' : m.pending ? 'pending' : 'sent',
     };
     return { source: m, key: fb.viewKey(m.id), view };
@@ -355,12 +356,17 @@ async function menuCopy(): Promise<void> {
 }
 
 function onEscape(e: KeyboardEvent): void {
-  if (e.key !== 'Escape') return;
+  if (e.key !== 'Escape' || pane?.selected.value === false) return;
   if (lightboxUrl.value) lightboxUrl.value = '';
   else if (menu.value || emojiOpen.value || quickOpen.value) closePopups();
   else fb.replyingTo = null;
 }
 onMounted(() => window.addEventListener('keydown', onEscape));
+// Sang ô khác thì cất các bảng đang nổi của ô này
+watch(
+  () => pane?.selected.value,
+  (on) => on === false && closePopups()
+);
 onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
 </script>
 
@@ -371,13 +377,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
     class="flex h-full min-h-0 w-full min-w-0 flex-col bg-[#0e1621]"
   >
     <header
-      class="flex shrink-0 items-center gap-2 border-b border-black/25 bg-[#17212b] px-3 py-2.5 lg:gap-3 lg:px-5"
+      class="chat-head flex shrink-0 items-center gap-2 border-b border-black/25 bg-[#17212b] px-3 py-2.5 lg:gap-3 lg:px-5"
     >
       <button
         type="button"
         class="-ml-1 flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl text-slate-300 active:bg-slate-800 lg:hidden"
         aria-label="Quay lại danh sách"
-        @click="fb.select(null)"
+        @click="pane ? pane.back() : fb.select(null)"
       >
         <ArrowLeft class="h-5 w-5" />
       </button>
@@ -385,6 +391,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
         :src="fb.avatars[fb.activeConversation.customerId]"
         :name="fb.activeConversation.customerName"
       />
+      <PaneMark v-if="pane" />
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-1.5 lg:gap-2">
           <h3
@@ -409,6 +416,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
           <b class="font-semibold text-(--chat-tick)">{{ fb.activeConversation.pageName }}</b>
         </p>
       </div>
+      <div class="chat-extra contents">
       <button
         v-if="fb.needsReply(fb.activeConversation)"
         type="button"
@@ -430,8 +438,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
       >
         <MoreVertical class="h-5 w-5" />
       </button>
+      </div>
+      <PaneTools v-if="pane" />
     </header>
     <ChatAutoBar
+      v-if="!pane || pane.showAuto.value"
       platform="page"
       :account="fb.activeConversation.pageId"
       :chat="`${fb.activeConversation.id}:${fb.activeConversation.customerId}`"
@@ -481,6 +492,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
                 size="sm"
               />
             </template>
+            <SendProgress :id="e.key" />
           </ChatBubble>
         </div>
       </div>
@@ -498,7 +510,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
     </div>
 
     <footer
-      class="relative shrink-0 border-t border-black/25 bg-[#17212b] px-2.5 pt-2 lg:px-4 lg:pt-2.5"
+      class="chat-foot relative shrink-0 border-t border-black/25 bg-[#17212b] px-2.5 pt-2 lg:px-4 lg:pt-2.5"
       style="padding-bottom: max(0.625rem, env(safe-area-inset-bottom))"
     >
       <!-- Điện thoại nằm trên ô nhập, máy tính nổi lên -->
@@ -507,7 +519,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
         :key="stickerAccount"
         :account="stickerAccount"
         :nick="fb.activeConversation.pageName"
-        class="z-20 mb-2 lg:absolute lg:right-3 lg:bottom-full lg:w-[440px]"
+        class="chat-float z-20 mb-2 lg:absolute lg:right-3 lg:bottom-full lg:w-[440px]"
         @emoji="insertEmoji"
         @sticker="fb.sendSticker($event, false)"
         @gif="fb.sendSticker($event, true)"
@@ -516,7 +528,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
 
       <div
         v-if="quickReplies.length > 0"
-        class="absolute right-3 bottom-full left-3 z-20 mb-2 max-h-60 overflow-y-auto rounded-2xl border border-slate-700/90 bg-slate-900 p-1.5 shadow-2xl"
+        class="chat-pop absolute right-3 bottom-full left-3 z-20 mb-2 max-h-60 overflow-y-auto rounded-2xl border border-slate-700/90 bg-slate-900 p-1.5 shadow-2xl"
       >
         <p class="flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold text-sky-400">
           <Zap class="h-3 w-3" /> Mẫu trả lời nhanh (chạm để chèn)
@@ -560,31 +572,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
         </button>
       </div>
 
-      <div v-if="fb.activeStaged.length > 0" class="mb-2 flex gap-2 overflow-x-auto pt-1.5 pb-0.5">
-        <div v-for="f in fb.activeStaged" :key="f.id" class="relative shrink-0">
-          <img
-            v-if="f.mimeType.startsWith('image/')"
-            :src="buildUploadedMediaUrl(f.filename, authStore.idToken || '')"
-            :alt="f.originalName"
-            class="h-16 w-16 rounded-xl object-cover ring-1 ring-slate-700"
-          />
-          <div
-            v-else
-            class="flex h-16 w-32 items-center gap-2 rounded-xl bg-slate-900 px-2.5 text-[11px] text-slate-200 ring-1 ring-slate-700"
-          >
-            <FileText class="h-4 w-4 shrink-0 text-sky-300" />
-            <span class="line-clamp-2 min-w-0 break-all">{{ f.originalName }}</span>
-          </div>
-          <button
-            type="button"
-            class="absolute -top-1.5 -right-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-slate-700 text-white ring-2 ring-slate-950 hover:bg-rose-500"
-            :aria-label="`Bỏ tệp ${f.originalName}`"
-            @click="fb.unstage(f.id)"
-          >
-            <X class="h-3 w-3" />
-          </button>
-        </div>
-      </div>
+      <StagedFiles
+        v-if="fb.activeStaged.length"
+        :files="fb.activeStaged"
+        @remove="fb.unstage(fb.activeStaged[$event].id)"
+      />
 
       <p
         v-if="pastWindow"
@@ -601,14 +593,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
           <input ref="fileRef" type="file" multiple class="hidden" @change="pickFiles" />
           <button
             type="button"
-            :disabled="fb.uploading"
             class="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-800/90 hover:text-(--chat-tick) active:scale-95"
             title="Đính kèm ảnh, video, tệp (tối đa 25 MB)"
             aria-label="Đính kèm tệp"
             @click="fileRef?.click()"
           >
-            <Loader2 v-if="fb.uploading" class="h-4.5 w-4.5 animate-spin text-(--chat-tick)" />
-            <Paperclip v-else class="h-4.5 w-4.5" />
+            <Paperclip class="h-4.5 w-4.5" />
           </button>
           <textarea
             ref="inputRef"

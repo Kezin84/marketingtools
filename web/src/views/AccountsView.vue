@@ -1,21 +1,15 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import { useRouter } from 'vue-router';
 import {
-  Archive,
-  Bell,
-  BellOff,
-  CheckCircle2,
-  Crown,
-  FolderSync,
   Globe,
+  Inbox,
   KeyRound,
   Loader2,
   LogOut,
-  Pin,
-  Plus,
   Power,
   RefreshCw,
-  ShieldAlert,
+  ShieldCheck,
   Trash2,
   UserPen,
   Users,
@@ -23,61 +17,118 @@ import {
 import AccountLoginModal from '@/components/accounts/AccountLoginModal.vue';
 import AccountProfileModal from '@/components/accounts/AccountProfileModal.vue';
 import AddAccountModal from '@/components/accounts/AddAccountModal.vue';
-import TelegramAvatar from '@/components/common/TelegramAvatar.vue';
+import MoreMenu from '@/components/layout/MoreMenu.vue';
+import InfoRow from '@/components/nick/InfoRow.vue';
+import NickBody from '@/components/nick/NickBody.vue';
+import NickCard from '@/components/nick/NickCard.vue';
+import NickPane from '@/components/nick/NickPane.vue';
+import NickPicture from '@/components/nick/NickPicture.vue';
+import TelegramDialogs from '@/components/nick/TelegramDialogs.vue';
+import PageColumns from '@/components/page/PageColumns.vue';
+import PageHead from '@/components/page/PageHead.vue';
+import SwitchToggle from '@/components/page/SwitchToggle.vue';
 import { useAccountsStore } from '@/stores/accounts';
 import { useConfirmStore } from '@/stores/confirm';
+import { useMobileAccountStore } from '@/stores/mobileAccount';
 import { useToastStore } from '@/stores/toast';
 import type { AccountDoc } from '@/types';
 import { dispatchWorkerCommand } from '@/utils/commands';
+import type { MoreItem } from '@/utils/moreMenu';
+import type { NickEntry, NickMark } from '@/utils/nickEntry';
+import { usePickedNick } from '@/utils/pickedNick';
 import { formatRelativeTime } from '@/utils/time';
 
-const accountsStore = useAccountsStore();
+const accounts = useAccountsStore();
 const confirmModal = useConfirmStore();
+const mobile = useMobileAccountStore();
+const router = useRouter();
 const toast = useToastStore();
 
-const loginModalAccountId = ref<string | null>(null);
-const loginModalTab = ref<'auth' | 'proxy'>('auth');
-const profileModalAccountId = ref<string | null>(null);
-const syncingAllProfiles = ref(false);
-const showAddModal = ref(false);
-const busyMap = ref<Record<string, string>>({});
-const expandedDialogsAccId = ref<string | null>(null);
-const dialogFilter = ref('');
-const dialogFolderFilter = ref<'all' | 'main' | 'archived'>('all');
+const STATUS: Record<AccountDoc['status'], { label: string; tone: NickMark['tone'] }> = {
+  online: { label: 'Đang chạy', tone: 'good' },
+  connecting: { label: 'Đang kết nối', tone: 'wait' },
+  flood_wait: { label: 'Telegram bắt chờ', tone: 'wait' },
+  error: { label: 'Đang lỗi', tone: 'bad' },
+  offline: { label: 'Đang tắt', tone: 'mute' },
+};
+const SUB_TONE = { good: 'dim', wait: 'wait', bad: 'bad', mute: 'bad', main: 'dim' } as const;
 
-const modalAccount = computed<AccountDoc | null>(() =>
-  loginModalAccountId.value
-    ? accountsStore.getAccountById(loginModalAccountId.value) || null
-    : null
+const rows = computed<NickEntry[]>(() =>
+  accounts.orderedAccounts.map((a) => {
+    const st = STATUS[a.status] || STATUS.offline;
+    const plain = a.proxyEnabled ? 'Có proxy riêng' : 'Chưa có proxy';
+    return {
+      id: a.id,
+      name: a.nick,
+      sub: !a.hasSession ? 'Chưa đăng nhập' : a.status === 'online' ? plain : st.label,
+      subTone: a.hasSession ? SUB_TONE[st.tone] : 'wait',
+      right: a.dialogsCount ? `${a.dialogsCount} nhóm` : '',
+      live: a.status === 'online',
+      off: ['offline', 'error'].includes(a.status),
+      acc: a,
+    };
+  })
 );
+const { row, current, open, back } = usePickedNick(() => rows.value.map((r) => r.id));
+const acc = computed(() => accounts.getAccountById(current.value));
+const entry = computed(() => rows.value.find((r) => r.id === current.value));
+const isOn = (id: string): boolean => {
+  const a = accounts.getAccountById(id);
+  return Boolean(a?.hasSession) && a?.status !== 'offline' && a?.status !== 'error';
+};
 
-const profileModalAccount = computed<AccountDoc | null>(() =>
-  profileModalAccountId.value
-    ? accountsStore.getAccountById(profileModalAccountId.value) || null
-    : null
+/** Trả lời của @SpamBot: chỉ coi là ổn khi nó nói rõ, còn lại để người dùng tự đọc */
+const spamOk = computed(() =>
+  /no limits|good news|không bị (hạn chế|giới hạn)|tin tốt/i.test(acc.value?.spamStatus || '')
 );
+const line = computed(() =>
+  [acc.value?.username && `@${acc.value.username}`, acc.value?.phoneMasked, acc.value?.phoneCountry]
+    .filter(Boolean)
+    .join(' · ')
+);
+const marks = computed<NickMark[]>(() => {
+  const a = acc.value;
+  if (!a) return [];
+  return [
+    a.hasSession ? STATUS[a.status] || STATUS.offline : { label: 'Chưa đăng nhập', tone: 'wait' },
+    a.proxyEnabled
+      ? { label: 'Có proxy riêng', tone: 'main' }
+      : { label: 'Chưa có proxy', tone: 'mute' },
+    ...(a.spamStatus
+      ? [
+          spamOk.value
+            ? ({ label: 'Không bị hạn chế', tone: 'good' } as const)
+            : ({ label: 'Xem kết quả hạn chế', tone: 'wait' } as const),
+        ]
+      : []),
+    ...(a.isPremium ? [{ label: 'Premium', tone: 'main' } as const] : []),
+  ];
+});
 
-async function syncAllAccountProfiles() {
-  syncingAllProfiles.value = true;
+const loginFor = ref('');
+const loginTab = ref<'auth' | 'proxy'>('auth');
+const profileFor = ref('');
+const dialogsFor = ref('');
+const showAdd = ref(false);
+const syncingAll = ref(false);
+/** Mã nick → việc đang chạy */
+const busy = ref<Record<string, string>>({});
+const working = computed(() => busy.value[current.value] || '');
+
+function openLogin(tab: 'auth' | 'proxy'): void {
+  loginTab.value = tab;
+  loginFor.value = current.value;
+}
+
+async function syncAll(): Promise<void> {
+  syncingAll.value = true;
   try {
     const res = await dispatchWorkerCommand<{
       synced?: number;
-      failed?: number;
-      profiles?: Array<{
-        accountId: string;
-        nick?: string;
-        firstName?: string;
-        lastName?: string;
-        username?: string;
-        bio?: string;
-        hasPhoto?: boolean;
-        isPremium?: boolean;
-        avatarUpdatedAt?: number;
-      }>;
+      profiles?: Array<Partial<AccountDoc> & { accountId: string }>;
     }>('sync_all_profiles', {});
-
-    for (const p of res.profiles || []) {
-      accountsStore.patchAccountLocal(p.accountId, {
+    for (const { accountId, ...p } of res.profiles || []) {
+      accounts.patchAccountLocal(accountId, {
         nick: p.nick,
         firstName: p.firstName,
         lastName: p.lastName,
@@ -88,503 +139,293 @@ async function syncAllAccountProfiles() {
         avatarUpdatedAt: p.avatarUpdatedAt ?? Date.now(),
       });
     }
-    toast.success(`Đã đồng bộ tên, @username, gói Thường/Premium & ảnh đại diện thật cho ${res.synced ?? 0} nick!`);
+    toast.success(`Đã cập nhật tên và ảnh của ${res.synced ?? 0} nick`);
   } catch (err) {
     toast.error((err as Error).message);
   } finally {
-    syncingAllProfiles.value = false;
+    syncingAll.value = false;
   }
 }
 
-const expandedDialogs = computed(() => {
-  if (!expandedDialogsAccId.value) return [];
-  const list = accountsStore.dialogsByAccount[expandedDialogsAccId.value] || [];
-  const q = dialogFilter.value.trim().toLowerCase();
-  return list
-    .filter((d) => {
-      if (dialogFolderFilter.value === 'main' && d.archived) return false;
-      if (dialogFolderFilter.value === 'archived' && !d.archived) return false;
-      if (q && !d.title.toLowerCase().includes(q)) return false;
-      return true;
-    })
-    .sort((a, b) => {
-      const pinDiff = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
-      if (pinDiff !== 0) return pinDiff;
-      return (b.lastMessageAt || 0) - (a.lastMessageAt || 0);
-    });
-});
-
-function openLoginModal(acc: AccountDoc, tab: 'auth' | 'proxy' = 'auth') {
-  loginModalTab.value = tab;
-  loginModalAccountId.value = acc.id;
-}
-
-function toggleDialogsDrawer(accId: string) {
-  if (expandedDialogsAccId.value === accId) {
-    expandedDialogsAccId.value = null;
-    return;
-  }
-  expandedDialogsAccId.value = accId;
-  dialogFilter.value = '';
-  accountsStore.watchDialogs(accId);
-}
-
-async function runAction(accId: string, actionName: string, cmdType: string, payload: Record<string, unknown> = {}) {
-  busyMap.value = { ...busyMap.value, [accId]: actionName };
+async function run(id: string, action: string, type: string): Promise<void> {
+  if (busy.value[id]) return;
+  busy.value = { ...busy.value, [id]: action };
+  const name = accounts.getAccountById(id)?.nick || 'nick';
   try {
-    const res = await dispatchWorkerCommand<Record<string, unknown>>(cmdType, payload, accId);
-    if (cmdType === 'sync_dialogs') {
-      const mainC = res.mainCount ?? 0;
-      const archC = res.archivedCount ?? 0;
-      toast.success(`Đã đồng bộ ${res.count ?? 0} nhóm/hội thoại (${mainC} bên ngoài, ${archC} trong Archive).`);
-    } else if (cmdType === 'check_spambot') {
-      toast.info(`@SpamBot: ${String(res.status || '')}`);
-    } else {
-      toast.success('Thực hiện thành công!');
-    }
+    const res = await dispatchWorkerCommand<Record<string, unknown>>(type, {}, id);
+    if (type === 'sync_dialogs') {
+      toast.success(
+        `Đã tải ${res.count ?? 0} nhóm và cuộc trò chuyện, ${res.archivedCount ?? 0} trong lưu trữ`
+      );
+    } else if (type === 'check_spambot')
+      toast.info(`Telegram trả lời: ${String(res.status || '')}`);
+    else if (type === 'connect_account') toast.success(`Đã bật ${name}`);
+    else if (type === 'disconnect_account') toast.success(`Đã tạm tắt ${name}`);
+    else toast.success('Đã làm xong');
   } catch (err) {
     toast.error((err as Error).message);
   } finally {
-    const next = { ...busyMap.value };
-    delete next[accId];
-    busyMap.value = next;
+    const next = { ...busy.value };
+    delete next[id];
+    busy.value = next;
   }
 }
 
-async function handleDeleteAccount(acc: AccountDoc) {
+/** Nút gạt ở danh sách: nick chưa đăng nhập thì mở phần đăng nhập */
+function flip(id: string, on: boolean): void {
+  if (!accounts.getAccountById(id)?.hasSession) {
+    row.value = id;
+    openLogin('auth');
+  } else void run(id, 'power', on ? 'connect_account' : 'disconnect_account');
+}
+
+async function logout(a: AccountDoc): Promise<void> {
   const ok = await confirmModal.ask({
-    title: `Xoá tài khoản "${acc.nick}"`,
-    message: `Bạn có chắc muốn gỡ tài khoản "${acc.nick}" khỏi hệ thống SUPER SONAI?`,
-    detail: 'Session đăng nhập cục bộ của tài khoản này trong Worker sẽ bị xoá (tài khoản Telegram trên điện thoại không bị ảnh hưởng).',
-    confirmText: 'Xoá tài khoản',
+    title: `Đăng xuất ${a.nick}?`,
+    message: 'Muốn dùng lại nick này thì phải nhận mã đăng nhập mới từ Telegram.',
+    confirmText: 'Đăng xuất',
+    variant: 'danger',
+  });
+  if (ok) await run(a.id, 'logout', 'logout_account');
+}
+
+async function remove(a: AccountDoc): Promise<void> {
+  const ok = await confirmModal.ask({
+    title: `Xoá ${a.nick} khỏi app?`,
+    message: 'App sẽ quên phiên đăng nhập của nick này.',
+    detail: 'Tài khoản Telegram trên điện thoại không bị ảnh hưởng.',
+    confirmText: 'Xoá khỏi app',
     variant: 'danger',
   });
   if (!ok) return;
-  await runAction(acc.id, 'delete', 'delete_account');
+  await run(a.id, 'delete', 'delete_account');
+  back();
 }
 
-async function toggleDialogMute(accountId: string, chatId: string, nextMuted: boolean) {
-  try {
-    await dispatchWorkerCommand('mute_chat', { chatId, muted: nextMuted }, accountId);
-    toast.success(nextMuted ? 'Đã tắt thông báo (đồng bộ Telegram).' : 'Đã bật lại thông báo.');
-  } catch (err) {
-    toast.error((err as Error).message);
-  }
+function openInbox(): void {
+  mobile.pickInboxAccount(current.value);
+  void router.push('/inbox');
 }
+
+const menu = computed<MoreItem[]>(() => [
+  { label: 'Xem nhóm và kênh', icon: Users, run: () => (dialogsFor.value = current.value) },
+  { label: 'Đổi proxy', icon: Globe, run: () => openLogin('proxy') },
+  { label: 'Phần đăng nhập', icon: KeyRound, run: () => openLogin('auth') },
+]);
 </script>
 
 <template>
-  <div class="h-full overflow-y-auto bg-slate-950 p-4 lg:p-6">
-    <div class="mx-auto max-w-7xl space-y-6">
-      <!-- Header -->
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 class="text-xl font-bold text-white">Quản lý Tài khoản Telegram ({{ accountsStore.accounts.length }})</h1>
-          <p class="mt-0.5 text-xs text-slate-400">
-            Session & api_hash được mã hoá AES-256-GCM tại Worker local. Đăng nhập tuần tự từng tài khoản để an toàn tối đa.
+  <PageColumns :open="open">
+    <template #list>
+      <NickPane
+        v-model="row"
+        title="Nick Telegram"
+        :sub="`${accounts.onlineAccounts.length}/${rows.length} đang chạy`"
+        :rows="rows"
+        add-label="Thêm nick Telegram"
+        @add="showAdd = true"
+      >
+        <template #actions>
+          <button
+            type="button"
+            class="icon-btn"
+            title="Lấy lại tên và ảnh mới nhất của mọi nick"
+            aria-label="Lấy lại tên và ảnh mới nhất của mọi nick"
+            :disabled="syncingAll || !accounts.onlineAccounts.length"
+            @click="syncAll"
+          >
+            <RefreshCw class="h-4.5 w-4.5" :class="syncingAll ? 'animate-spin' : ''" />
+          </button>
+        </template>
+        <template #before>
+          <p
+            v-if="accounts.firestoreQuotaExceeded"
+            class="mx-1 mb-2 rounded-xl bg-[#a03434]/30 px-3 py-2.5 text-[13px] text-[#ffb4a8]"
+          >
+            Firebase đã hết lượt dùng miễn phí hôm nay, danh sách có thể không cập nhật. 15:00
+            Google cấp lại lượt mới. Muốn chạy ngay thì chuyển Firebase sang gói Blaze.
           </p>
-        </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            :disabled="syncingAllProfiles || accountsStore.onlineAccounts.length === 0"
-            class="flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs font-semibold text-slate-200 transition hover:border-sky-500/40 hover:bg-slate-800 hover:text-sky-300 disabled:opacity-45"
-            title="Cập nhật tên, @username, tiểu sử và ảnh đại diện thật từ Telegram cho tất cả nick đang online"
-            @click="syncAllAccountProfiles"
+          <p
+            v-else-if="!accounts.isWorkerOnline"
+            class="mx-1 mb-2 rounded-xl bg-[#8a5d10]/30 px-3 py-2.5 text-[13px] text-[#ffd685]"
           >
-            <RefreshCw class="h-3.5 w-3.5" :class="syncingAllProfiles ? 'animate-spin text-sky-400' : ''" />
-            <span>Đồng bộ tên & @username</span>
+            Điện thoại chạy worker đang tắt hoặc mất mạng. Mở Termux trên điện thoại rồi chạy
+            <b>telehub restart</b>.
+          </p>
+        </template>
+        <template #end="{ nick }">
+          <Loader2
+            v-if="busy[nick.id] === 'power'"
+            class="mx-3 h-4.5 w-4.5 shrink-0 animate-spin"
+            aria-label="Đang làm"
+          />
+          <SwitchToggle
+            v-else
+            :model-value="isOn(nick.id)"
+            :label="`${isOn(nick.id) ? 'Tạm tắt' : 'Bật'} ${nick.name}`"
+            :disabled="Boolean(busy[nick.id])"
+            @update:model-value="flip(nick.id, $event)"
+          />
+        </template>
+      </NickPane>
+    </template>
+
+    <template v-if="acc && entry">
+      <PageHead
+        :title="acc.nick"
+        :sub="
+          [acc.username && `@${acc.username}`, marks[0].label.toLowerCase()]
+            .filter(Boolean)
+            .join(', ')
+        "
+        back
+        @back="back"
+      >
+        <template #lead><NickPicture :nick="entry" /></template>
+        <button type="button" class="pbtn" @click="openInbox">
+          <Inbox class="h-4 w-4" /> <span class="max-sm:hidden">Mở tin nhắn</span>
+        </button>
+        <MoreMenu :items="menu" />
+      </PageHead>
+      <NickBody>
+        <NickCard :nick="entry" :line="line" :marks="marks" :note="acc.bio">
+          <button
+            v-if="!acc.hasSession"
+            type="button"
+            class="pbtn is-main"
+            @click="openLogin('auth')"
+          >
+            <KeyRound class="h-4 w-4" /> Đăng nhập
           </button>
           <button
+            v-else-if="acc.status === 'online'"
             type="button"
-            class="flex items-center gap-1.5 rounded-xl bg-sky-500 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-400"
-            @click="showAddModal = true"
+            class="pbtn"
+            @click="profileFor = acc.id"
           >
-            <Plus class="h-4 w-4" />
-            <span>Thêm tài khoản</span>
+            <UserPen class="h-4 w-4" /> Sửa tên, ảnh
           </button>
-        </div>
-      </div>
+          <button
+            v-else
+            type="button"
+            class="pbtn is-main"
+            :disabled="Boolean(working)"
+            @click="run(acc.id, 'power', 'connect_account')"
+          >
+            <Loader2 v-if="working === 'power'" class="h-4 w-4 animate-spin" />
+            <Power v-else class="h-4 w-4" /> Bật nick
+          </button>
+        </NickCard>
 
-      <!-- Firestore Quota Exceeded Banner -->
-      <div
-        v-if="accountsStore.firestoreQuotaExceeded"
-        class="rounded-2xl border border-rose-500/40 bg-rose-500/10 p-4 text-xs text-rose-200"
-      >
-        <p class="font-bold">⚠️ Firebase Firestore đã chạm hạn mức miễn phí trong ngày (RESOURCE_EXHAUSTED).</p>
-        <p class="mt-1 leading-relaxed text-rose-200/85">
-          {{ accountsStore.workerHealthOnline ? 'Node.js Worker vẫn đang chạy cục bộ, nhưng ' : '' }}Firebase Spark (miễn phí) chỉ cho 50.000 lượt đọc & 20.000 lượt ghi/ngày. Bạn có thể nâng cấp lên gói <b>Blaze (Pay as you go)</b> trên Firebase Console để mở khóa ngay (vẫn miễn phí 50k đọc + 20k ghi/ngày), hoặc đợi tới <b>15:00 giờ VN</b> để Google tự reset hạn mức.
-        </p>
-      </div>
-
-      <!-- Worker Offline Banner -->
-      <div
-        v-else-if="!accountsStore.isWorkerOnline"
-        class="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 text-xs text-amber-200"
-      >
-        <p class="font-bold">⚠️ Node.js Worker hiện chưa chạy (hoặc mất kết nối Firebase).</p>
-        <p class="mt-1 text-amber-200/80">
-          Hãy đảm bảo bạn đã đặt file <code class="rounded bg-black/30 px-1.5 py-0.5">serviceAccountKey.json</code> vào thư mục <code class="rounded bg-black/30 px-1.5 py-0.5">worker/</code> và chạy lệnh <code class="rounded bg-black/30 px-1.5 py-0.5">yarn dev</code> trong <code class="rounded bg-black/30 px-1.5 py-0.5">C:\marketingtool\worker</code>.
-        </p>
-      </div>
-
-      <!-- Accounts Grid -->
-      <div class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-        <div
-          v-for="acc in accountsStore.accounts"
-          :key="acc.id"
-          class="flex flex-col justify-between rounded-2xl border border-slate-800 bg-slate-900/80 p-4 transition hover:border-slate-700"
+        <p
+          v-if="acc.lastError"
+          class="rounded-2xl bg-[#a03434]/30 px-4 py-3 break-words text-[#ffb4a8]"
         >
-          <div>
-            <!-- Top Row -->
-            <div class="flex items-start justify-between gap-2">
-              <div class="flex min-w-0 items-center gap-3">
-                <TelegramAvatar
-                  :account-id="acc.id"
-                  entity-id="me"
-                  :has-photo="acc.hasPhoto"
-                  :name="acc.nick"
-                  :fallback-color="acc.color"
-                  size="md"
-                  rounded="xl"
-                />
-                <div class="min-w-0">
-                  <div class="flex flex-wrap items-center gap-1.5">
-                    <h3 class="truncate text-sm font-bold text-white">{{ acc.nick }}</h3>
-                    <span
-                      v-if="acc.isPremium"
-                      class="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-300 ring-1 ring-amber-500/35"
-                      title="Tài khoản Telegram Premium — tự động đồng bộ mỗi 4 giờ và khi kết nối"
-                    >
-                      <Crown class="h-2.5 w-2.5" />
-                      Premium
-                    </span>
-                    <span
-                      v-else
-                      class="inline-flex shrink-0 items-center rounded-full bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-slate-300 ring-1 ring-slate-700/80"
-                      title="Tài khoản thường (Non-Premium) — tự động cập nhật khi nâng cấp"
-                    >
-                      Thường
-                    </span>
-                  </div>
-                  <p class="truncate text-xs text-slate-400">
-                    {{ acc.phoneMasked }}
-                    <span class="ml-1 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold text-slate-300">
-                      {{ acc.phoneCountry }}
-                    </span>
-                    <span v-if="acc.username" class="ml-1 text-sky-400">@{{ acc.username }}</span>
-                  </p>
-                </div>
-              </div>
+          {{ acc.lastError }}
+        </p>
 
-              <!-- Connection Pill -->
-              <span
-                class="shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold"
-                :class="{
-                  'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30': acc.status === 'online',
-                  'bg-sky-500/15 text-sky-300 ring-1 ring-sky-500/30': acc.status === 'connecting',
-                  'bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30': acc.status === 'flood_wait',
-                  'bg-rose-500/15 text-rose-300 ring-1 ring-rose-500/30': acc.status === 'error',
-                  'bg-slate-800 text-slate-400': acc.status === 'offline',
-                }"
-              >
-                {{
-                  acc.status === 'online'
-                    ? 'Online'
-                    : acc.status === 'connecting'
-                      ? 'Đang kết nối...'
-                      : acc.status === 'flood_wait'
-                        ? 'FloodWait'
-                        : acc.status === 'error'
-                          ? 'Lỗi'
-                          : 'Offline'
-                }}
-              </span>
-            </div>
-
-            <!-- Metadata Info -->
-            <div class="mt-3 space-y-1.5 rounded-xl bg-slate-950/60 p-3 text-[11px] text-slate-400">
-              <div class="flex items-center justify-between">
-                <span>Thiết bị giả lập:</span>
-                <span class="font-medium text-slate-200">{{ acc.deviceModel }}</span>
-              </div>
-              <div class="flex items-center justify-between">
-                <span>Proxy:</span>
-                <span :class="acc.proxyEnabled ? 'text-emerald-300' : 'text-slate-500'">
-                  {{ acc.proxyEnabled ? acc.proxySummary : 'IP trực tiếp' }}
-                </span>
-              </div>
-              <div class="flex items-center justify-between">
-                <span>Nhóm đã đồng bộ:</span>
-                <span class="font-medium text-slate-200">
-                  {{ acc.dialogsCount ?? 0 }} · {{ formatRelativeTime(acc.lastSyncedAt) }}
-                </span>
-              </div>
-              <div v-if="acc.bio" class="border-t border-slate-800/80 pt-1.5 text-[11px] text-slate-300">
-                <span class="line-clamp-2">{{ acc.bio }}</span>
-              </div>
-            </div>
-
-            <!-- Error / Spam Status -->
-            <p
-              v-if="acc.lastError"
-              class="mt-2.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-200"
-            >
-              {{ acc.lastError }}
-            </p>
-            <p
-              v-if="acc.spamStatus"
-              class="mt-2 rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2 text-[11px] text-slate-300"
-            >
-              <strong class="text-sky-400">@SpamBot:</strong> {{ acc.spamStatus }}
-            </p>
-          </div>
-
-          <!-- Action Buttons -->
-          <div class="mt-4 flex flex-wrap gap-1.5 border-t border-slate-800/80 pt-3 text-xs">
-            <button
-              v-if="!acc.hasSession"
-              type="button"
-              class="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-sky-500 px-3 py-2 font-semibold text-white hover:bg-sky-400"
-              @click="openLoginModal(acc, 'auth')"
-            >
-              <KeyRound class="h-3.5 w-3.5" />
-              <span>Đăng nhập OTP</span>
-            </button>
-
-            <template v-else>
-              <button
-                v-if="acc.status !== 'online'"
-                type="button"
-                class="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
-                :disabled="Boolean(busyMap[acc.id])"
-                @click="runAction(acc.id, 'connect', 'connect_account')"
-              >
-                <Loader2 v-if="busyMap[acc.id] === 'connect'" class="h-3.5 w-3.5 animate-spin" />
-                <Power v-else class="h-3.5 w-3.5" />
-                <span>Kết nối</span>
-              </button>
-
-              <button
-                v-else
-                type="button"
-                class="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-sky-500/15 px-3 py-2 font-semibold text-sky-300 ring-1 ring-sky-500/30 hover:bg-sky-500/25 disabled:opacity-50"
-                :disabled="Boolean(busyMap[acc.id])"
-                @click="runAction(acc.id, 'sync', 'sync_dialogs')"
-              >
-                <Loader2 v-if="busyMap[acc.id] === 'sync'" class="h-3.5 w-3.5 animate-spin" />
-                <FolderSync v-else class="h-3.5 w-3.5" />
-                <span>Đồng bộ nhóm</span>
-              </button>
-            </template>
-
-            <button
-              v-if="acc.status === 'online'"
-              type="button"
-              class="rounded-xl border border-slate-700/80 p-2 text-slate-300 hover:bg-slate-800 hover:text-sky-300"
-              title="Chỉnh sửa tên, @username, bio & ảnh đại diện Telegram"
-              @click="profileModalAccountId = acc.id"
-            >
-              <UserPen class="h-4 w-4" />
-            </button>
-
-            <button
-              type="button"
-              class="rounded-xl border border-slate-700/80 p-2 text-slate-300 hover:bg-slate-800 hover:text-sky-300"
-              title="Danh sách nhóm & bật theo dõi Inbox"
-              @click="toggleDialogsDrawer(acc.id)"
-            >
-              <Users class="h-4 w-4" />
-            </button>
-
-            <button
-              type="button"
-              class="rounded-xl border border-slate-700/80 p-2 text-slate-300 hover:bg-slate-800 hover:text-emerald-300"
-              title="Cấu hình Proxy riêng"
-              @click="openLoginModal(acc, 'proxy')"
-            >
-              <Globe class="h-4 w-4" />
-            </button>
-
-            <button
-              v-if="acc.status === 'online'"
-              type="button"
-              class="rounded-xl border border-slate-700/80 p-2 text-slate-300 hover:bg-slate-800 hover:text-amber-300"
-              title="Kiểm tra hạn chế qua @SpamBot"
-              :disabled="Boolean(busyMap[acc.id])"
-              @click="runAction(acc.id, 'spam', 'check_spambot')"
-            >
-              <ShieldAlert class="h-4 w-4" />
-            </button>
-
-            <button
-              v-if="acc.status === 'online'"
-              type="button"
-              class="rounded-xl border border-slate-700/80 p-2 text-slate-400 hover:bg-slate-800 hover:text-amber-300"
-              title="Ngắt kết nối tạm thời"
-              @click="runAction(acc.id, 'disconnect', 'disconnect_account')"
-            >
-              <Power class="h-4 w-4" />
-            </button>
-
-            <button
-              v-if="acc.hasSession"
-              type="button"
-              class="rounded-xl border border-slate-700/80 p-2 text-slate-400 hover:bg-slate-800 hover:text-rose-400"
-              title="Đăng xuất phiên Telegram (LogOut)"
-              @click="runAction(acc.id, 'logout', 'logout_account')"
-            >
-              <LogOut class="h-4 w-4" />
-            </button>
-
-            <button
-              type="button"
-              class="rounded-xl border border-slate-700/80 p-2 text-slate-500 hover:bg-slate-800 hover:text-rose-400"
-              title="Xoá tài khoản khỏi tool"
-              @click="handleDeleteAccount(acc)"
-            >
-              <Trash2 class="h-4 w-4" />
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <!-- Expanded Dialogs Panel for Watchlist Inbox toggle -->
-      <div
-        v-if="expandedDialogsAccId"
-        class="rounded-2xl border border-sky-500/30 bg-slate-900 p-5"
-      >
-        <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h3 class="text-sm font-bold text-white">
-              Danh sách nhóm/kênh của {{ accountsStore.getAccountById(expandedDialogsAccId)?.nick }}
-            </h3>
-            <p class="text-xs text-slate-400">
-              Bật chuông <b>Theo dõi Inbox</b> cho những nhóm quan trọng bạn muốn mọi tin nhắn đổ trực tiếp vào mục Tin nhắn (mặc định chỉ DM & Reply/Tag mới đổ để tiết kiệm Firestore).
-            </p>
-          </div>
-          <div class="flex flex-wrap items-center gap-2">
-            <div class="flex rounded-xl bg-slate-950 p-0.5 text-[11px] font-semibold">
-              <button
-                v-for="f in [
-                  { id: 'all', label: 'Tất cả' },
-                  { id: 'main', label: 'Bên ngoài' },
-                  { id: 'archived', label: 'Archive' },
-                ]"
-                :key="f.id"
-                type="button"
-                class="rounded-lg px-2.5 py-1 transition"
-                :class="
-                  dialogFolderFilter === f.id
-                    ? 'bg-sky-500 text-white'
-                    : 'text-slate-400 hover:text-slate-200'
-                "
-                @click="dialogFolderFilter = f.id as typeof dialogFolderFilter"
-              >
-                {{ f.label }}
-              </button>
-            </div>
-            <input
-              v-model="dialogFilter"
-              type="text"
-              placeholder="Tìm tên nhóm..."
-              class="rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-100 outline-none focus:border-sky-500"
-            />
-            <button
-              type="button"
-              class="rounded-xl border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
-              @click="expandedDialogsAccId = null"
-            >
-              Đóng
-            </button>
-          </div>
-        </div>
-
-        <div v-if="expandedDialogs.length === 0" class="py-8 text-center text-xs text-slate-500">
-          Chưa có nhóm nào. Hãy đăng nhập và bấm <b>Đồng bộ nhóm</b> trên thẻ tài khoản.
-        </div>
-
-        <div v-else class="grid max-h-96 grid-cols-1 gap-2 overflow-y-auto md:grid-cols-2">
-          <div
-            v-for="dlg in expandedDialogs"
-            :key="dlg.id"
-            class="flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/60 px-3.5 py-2.5 text-xs"
+        <section class="pcard">
+          <InfoRow
+            title="Nhóm và kênh"
+            :sub="
+              acc.lastSyncedAt
+                ? `${acc.dialogsCount ?? 0} nhóm và cuộc trò chuyện, tải ${formatRelativeTime(acc.lastSyncedAt).toLowerCase()}`
+                : 'Chưa tải lần nào'
+            "
           >
-            <div class="flex min-w-0 items-center gap-2.5">
-              <TelegramAvatar
-                :account-id="expandedDialogsAccId!"
-                :entity-id="dlg.id"
-                :has-photo="dlg.hasPhoto !== false"
-                :name="dlg.title"
-                size="sm"
-              />
-              <div class="min-w-0">
-                <p class="flex items-center gap-1 truncate font-semibold text-slate-100">
-                  <Pin v-if="dlg.pinned" class="h-3 w-3 shrink-0 text-sky-400" />
-                  <span class="truncate">{{ dlg.title }}</span>
-                  <span
-                    v-if="dlg.archived"
-                    class="inline-flex shrink-0 items-center gap-0.5 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-slate-300"
-                  >
-                    <Archive class="h-2.5 w-2.5" />
-                    Archive
-                  </span>
-                </p>
-                <p class="text-[11px] text-slate-500">
-                  {{ dlg.type }}
-                  <span v-if="dlg.isForum"> · Forum ({{ dlg.topics.length }} topics)</span>
-                  <span v-if="!dlg.canSendMessages" class="ml-1 text-rose-400">· Chỉ đọc</span>
-                  <span v-else class="ml-1 text-emerald-400">
-                    <CheckCircle2 class="inline h-3 w-3" /> Có thể đăng
-                  </span>
-                </p>
-              </div>
-            </div>
-            <div class="flex shrink-0 items-center gap-1.5">
-              <button
-                type="button"
-                class="flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition"
-                :class="
-                  dlg.muted
-                    ? 'bg-rose-500/15 text-rose-300 ring-1 ring-rose-500/30 hover:bg-rose-500/25'
-                    : 'bg-slate-800 text-slate-300 hover:text-white'
-                "
-                :title="dlg.muted ? 'Bật lại thông báo' : 'Tắt thông báo trên Telegram & Tool'"
-                @click="toggleDialogMute(expandedDialogsAccId!, dlg.id, !dlg.muted)"
-              >
-                <BellOff v-if="dlg.muted" class="h-3.5 w-3.5" />
-                <Bell v-else class="h-3.5 w-3.5" />
-                <span>{{ dlg.muted ? 'Đã tắt TB' : 'Tắt TB' }}</span>
-              </button>
+            <button type="button" class="pbtn" @click="dialogsFor = acc.id">
+              <Users class="h-4 w-4" /> Xem
+            </button>
+            <button
+              type="button"
+              class="pbtn"
+              :disabled="Boolean(working) || acc.status !== 'online'"
+              @click="run(acc.id, 'sync', 'sync_dialogs')"
+            >
+              <RefreshCw class="h-4 w-4" :class="working === 'sync' ? 'animate-spin' : ''" /> Tải
+              lại
+            </button>
+          </InfoRow>
+          <InfoRow
+            title="Proxy"
+            :sub="
+              acc.proxyEnabled
+                ? acc.proxySummary || 'Có địa chỉ mạng riêng'
+                : 'Đang dùng chung mạng của điện thoại chạy worker'
+            "
+          >
+            <button type="button" class="pbtn" @click="openLogin('proxy')">
+              <Globe class="h-4 w-4" /> {{ acc.proxyEnabled ? 'Đổi proxy' : 'Gắn proxy' }}
+            </button>
+          </InfoRow>
+          <InfoRow
+            title="Kiểm tra bị hạn chế"
+            :sub="
+              acc.spamStatus || 'Hỏi @SpamBot của Telegram xem nick có bị hạn chế nhắn tin không'
+            "
+            :tone="acc.spamStatus ? (spamOk ? 'good' : 'wait') : 'dim'"
+          >
+            <button
+              type="button"
+              class="pbtn"
+              :disabled="Boolean(working) || acc.status !== 'online'"
+              @click="run(acc.id, 'spam', 'check_spambot')"
+            >
+              <Loader2 v-if="working === 'spam'" class="h-4 w-4 animate-spin" />
+              <ShieldCheck v-else class="h-4 w-4" /> Kiểm tra
+            </button>
+          </InfoRow>
+          <InfoRow
+            title="Tên thiết bị"
+            :sub="`${acc.deviceModel || 'Chưa đặt'}. Telegram thấy tên này trong mục Thiết bị của nick.`"
+          />
+        </section>
 
-              <button
-                v-if="dlg.type !== 'private'"
-                type="button"
-                class="flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition"
-                :class="
-                  dlg.watchInbox
-                    ? 'bg-sky-500/20 text-sky-300 ring-1 ring-sky-500/40'
-                    : 'bg-slate-800 text-slate-400 hover:text-slate-200'
-                "
-                @click="accountsStore.toggleDialogWatchInbox(expandedDialogsAccId!, dlg.id, !dlg.watchInbox)"
-              >
-                <span>{{ dlg.watchInbox ? 'Đang theo dõi' : 'Theo dõi' }}</span>
-              </button>
-            </div>
-          </div>
+        <div class="flex flex-wrap gap-2.5">
+          <template v-if="acc.hasSession">
+            <button
+              v-if="isOn(acc.id)"
+              type="button"
+              class="pbtn"
+              :disabled="Boolean(working)"
+              @click="run(acc.id, 'power', 'disconnect_account')"
+            >
+              <Loader2 v-if="working === 'power'" class="h-4 w-4 animate-spin" />
+              <Power v-else class="h-4 w-4" /> Tạm tắt nick
+            </button>
+            <button type="button" class="pbtn" :disabled="Boolean(working)" @click="logout(acc)">
+              <LogOut class="h-4 w-4" /> Đăng xuất
+            </button>
+          </template>
+          <button
+            type="button"
+            class="pbtn is-bad ml-auto"
+            :disabled="Boolean(working)"
+            @click="remove(acc)"
+          >
+            <Trash2 class="h-4 w-4" /> Xoá khỏi app
+          </button>
         </div>
-      </div>
+      </NickBody>
+    </template>
+    <div v-else class="flex flex-1 items-center justify-center p-6 text-sm text-[#93a3b4]">
+      Thêm nick Telegram để bắt đầu.
     </div>
 
+    <TelegramDialogs
+      v-if="dialogsFor && accounts.getAccountById(dialogsFor)"
+      :account="accounts.getAccountById(dialogsFor)!"
+      @close="dialogsFor = ''"
+    />
     <AccountLoginModal
-      :account="modalAccount"
-      :initial-tab="loginModalTab"
-      @close="loginModalAccountId = null"
+      :account="accounts.getAccountById(loginFor) || null"
+      :initial-tab="loginTab"
+      @close="loginFor = ''"
     />
     <AccountProfileModal
-      :account="profileModalAccount"
-      @close="profileModalAccountId = null"
+      :account="accounts.getAccountById(profileFor) || null"
+      @close="profileFor = ''"
     />
-    <AddAccountModal :open="showAddModal" @close="showAddModal = false" />
-  </div>
+    <AddAccountModal :open="showAdd" @close="showAdd = false" />
+  </PageColumns>
 </template>

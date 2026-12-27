@@ -142,7 +142,7 @@ const sections = computed<Section[]>(() => {
 
 function onNear(section: Section): void {
   if (section.pack && !section.items) {
-    store.loadPack(props.account, section.pack.set).catch(() => undefined);
+    store.loadPack(props.account, section.pack.set, section.pack.count).catch(() => undefined);
   }
 }
 
@@ -222,7 +222,7 @@ const plain = (s: string): string =>
 watch(words, (w) => {
   if (tab.value !== 'emoji' || !w.trim() || askedKeywords.value) return;
   askedKeywords.value = true;
-  stickerApi.keywords(props.account).then(
+  store.loadKeywords(props.account).then(
     (map) => {
       keywords.value = Object.fromEntries(
         Object.entries(map).map(([k, v]) => [plain(k), v] as const)

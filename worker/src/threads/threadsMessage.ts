@@ -44,6 +44,8 @@ export interface ThreadsChat {
   ts: number;
   unread: number;
   otherReadTs: number;
+  /** Từng người đã xem tới giờ nào */
+  seen: Record<string, number>;
   people: Map<string, Person>;
   messages: ThreadsMessage[];
 }
@@ -256,8 +258,8 @@ export function readChat(
   const mute = num(thread.mute_until_ms);
   const seen = arr(thread.read_receipts)
     .map(obj)
-    .filter((r) => text(r.participant_fbid) !== me)
-    .map((r) => num(r.watermark_timestamp_ms));
+    .map((r) => [text(r.participant_fbid), num(r.watermark_timestamp_ms)] as const)
+    .filter(([person]) => person && person !== me);
   return {
     id,
     name:
@@ -274,7 +276,8 @@ export function readChat(
     request: text(thread.folder) === 'PENDING',
     ts: num(thread.timestamp_ms),
     unread: thread.is_unread ? Math.max(1, num(thread.unread_count)) : 0,
-    otherReadTs: Math.max(0, ...seen),
+    otherReadTs: Math.max(0, ...seen.map(([, ts]) => ts)),
+    seen: Object.fromEntries(seen),
     people,
     messages,
   };

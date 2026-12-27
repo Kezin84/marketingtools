@@ -23,7 +23,7 @@ export interface GuideStep {
 }
 
 /** Bản gói điện thoại mới nhất lúc viết */
-export const GUIDE_PACKAGE = '70';
+export const GUIDE_PACKAGE = '75';
 
 const text = (t: string): GuideBlock => ({ kind: 'text', text: t });
 const title = (t: string): GuideBlock => ({ kind: 'title', text: t });
@@ -293,9 +293,9 @@ export const SETUP_STEPS: GuideStep[] = [
     blocks: [
       steps(
         'Vào [Cài đặt AI](/ai-settings), bấm **Thêm model**, dán lệnh curl của bên cung cấp. App tự lấy địa chỉ, khóa và tên model. Ghi số token được miễn phí để app tự dừng trước khi hết.',
-        'Vào [Phản hồi AI](/ai-reply), ghi **Thông tin shop**: hàng bán, giá, phí giao, giờ làm. AI chỉ trả lời theo phần này.',
+        'Vào [Trả lời tự động, tab AI](/ai-reply), ghi **Thông tin shop**: hàng bán, giá, phí giao, giờ làm. AI chỉ trả lời theo phần này.',
         'Bật AI cho từng nick. Mới dùng thì chọn **Soạn sẵn** để bạn duyệt trước khi gửi, thấy ổn hãy chuyển sang **Tự gửi**.',
-        'Vào [Tự động trả lời](/auto-reply) để đặt lời chào khách mới và menu chọn nhanh. Phần này không tốn token.'
+        'Sang tab [Theo mẫu](/auto-reply) để đặt lời chào khách mới và menu chọn nhanh. Phần này không tốn token.'
       ),
       text(
         'Facebook, Zalo, Instagram, Threads và WhatsApp có trang riêng, chọn nền tảng ở sáu ô đầu cột nick (điện thoại thì bấm nút Nick ở thanh dưới).'
@@ -334,24 +334,24 @@ export const DAILY_STEPS: GuideStep[] = [
             '[Đăng bài](/zalo/posts)',
           ],
           ['**Làm bài cũ nổi lên**', '', '[Up bài](/facebook/bump)', ''],
-          ['**Đăng story**', '[Story](/stories)', '[Story](/facebook/stories)', ''],
+          ['**Đăng story**', '[Đăng Story](/stories)', '[Đăng Story](/facebook/stories)', ''],
           [
-            '**Chào khách mới**',
-            '[Chào khách](/outreach)',
-            '[Chào khách](/facebook/outreach)',
-            '[Chào khách](/zalo/outreach)',
+            '**Nhắn lời chào cho nhiều người**',
+            '[Nhắn hàng loạt](/outreach)',
+            '[Nhắn hàng loạt](/facebook/outreach)',
+            '[Nhắn hàng loạt](/zalo/outreach)',
           ],
           [
             '**Tìm khách**',
-            '[Lọc từ khoá](/monitor)',
+            '[Tìm khách trong nhóm](/monitor)',
             '',
             '[Quét nhóm](/zalo/groups), [Kết bạn](/zalo/friends)',
           ],
           [
             '**Trả lời tự động**',
-            '[Tự động trả lời](/auto-reply)',
-            '[Tự động trả lời](/facebook/auto-reply)',
-            '[Tự động trả lời](/zalo/auto-reply)',
+            '[Trả lời tự động](/auto-reply)',
+            '[Trả lời tự động](/facebook/auto-reply)',
+            '[Trả lời tự động](/zalo/auto-reply)',
           ],
           [
             '**Chăm khách cũ**',
@@ -379,6 +379,28 @@ export const DAILY_STEPS: GuideStep[] = [
       text(
         'Trong nhóm, gõ **@** rồi chọn tên để **tag thành viên**. Có ở Telegram, Facebook cá nhân, Zalo, Instagram và WhatsApp, chưa có ở Threads.'
       ),
+    ],
+  },
+  {
+    id: 'chia-man-hinh',
+    title: 'Chat nhiều khách cùng lúc',
+    goal: 'Mở tới 16 khách của mọi nền tảng trên một màn hình.',
+    blocks: [
+      text(
+        'Vào [Chia màn hình](/split) ở nhóm **Dùng chung**. Chọn số ô ở góc trên bên phải, bấm chọn một ô rồi bấm khách ở cột trái. Kéo khách thả vào ô cũng được.'
+      ),
+      list(
+        '**Ô có viền màu** là ô đang chọn. Chỉ ô này tính là đã xem, ô khác có tin mới thì hiện số đỏ.',
+        '**Chờ trả lời** ở cột trái xếp khách chờ lâu nhất lên đầu, tính tin riêng trong 3 ngày qua. Khách không cần trả lời thì bấm dấu tích để bỏ ra.',
+        '**Khách chờ** (hình người màu vàng) trong ô: bấm là khách chờ lâu nhất hiện ngay ở ô đó. Trả lời xong bấm tiếp để qua khách sau.',
+        '**Nút ba chấm** trong ô: gọi điện, hồ sơ khách, hẹn nhắc, trả lời AI.',
+        '**Dấu cộng** ở góc trên bên trái: thêm màn khác, ví dụ một màn khách sỉ, một màn khách lẻ. Bấm đúp vào tên màn để đổi tên.',
+        '**Kéo vạch giữa hai cột** để đổi độ rộng, bấm đúp để chia đều.'
+      ),
+      text(
+        'Trên điện thoại mỗi lúc xem một khách, các khách đang mở nằm thành hàng ảnh tròn ở trên, bấm vào để chuyển qua lại.'
+      ),
+      text('Cách xếp ô được nhớ riêng trên từng máy, đóng web mở lại vẫn còn.'),
     ],
   },
   {
@@ -491,6 +513,10 @@ export const DAILY_STEPS: GuideStep[] = [
           [
             '**Worker trên điện thoại chưa có phần...**',
             'Web mới hơn điện thoại. Làm mục **Cập nhật bản mới**.',
+          ],
+          [
+            '**Gửi tin, gửi ảnh chậm**',
+            'Vào **Cài đặt**, **Kết nối Worker & Server**, bật **Đi thẳng tới điện thoại** (máy phải mở Tailscale). Tin nào chậm thì dưới tin có ghi chậm ở đâu.',
           ],
           [
             '**Connection timed out** khi chạy lệnh',

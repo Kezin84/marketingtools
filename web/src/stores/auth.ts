@@ -14,6 +14,7 @@ import {
   type User,
 } from 'firebase/auth';
 import { auth } from '@/config/firebase';
+import { clearStickerCache } from '@/utils/stickerCache';
 
 const TOKEN_REFRESH_LEAD_MS = 15 * 60 * 1000; // Refresh proactively when < 15 min remain before 1h expiry
 const TOKEN_CHECK_INTERVAL_MS = 5 * 60 * 1000; // Lightweight check every 5 min (resilient to tab sleep)
@@ -193,6 +194,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   async function logout(): Promise<void> {
     stopKeepAlive();
+    void clearStickerCache();
     await signOut(auth);
   }
 

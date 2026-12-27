@@ -4,6 +4,7 @@ import { Ban, BellOff, CheckCheck, Pin, Users } from 'lucide-vue-next';
 import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
 import ActiveBadge from '@/components/common/ActiveBadge.vue';
 import ReadTicks from '@/components/common/ReadTicks.vue';
+import SeenFaces from '@/components/common/SeenFaces.vue';
 import CustomerChips from '@/components/crm/CustomerChips.vue';
 import { useChatPlatform, type ChatPlatformId } from '@/utils/chatPlatform';
 import { crmConvId } from '@/utils/crmTarget';
@@ -13,6 +14,7 @@ import { timeAgo } from '@/utils/clock';
 import { useHoverIntent } from '@/utils/hoverIntent';
 import { plainName } from '@/utils/plainName';
 import { formatDateTimeVN } from '@/utils/time';
+import { seenOf } from '@/utils/viewers';
 
 const props = withDefaults(
   defineProps<{
@@ -36,8 +38,8 @@ const hover = useHoverIntent<PersonalChatRow>((row) => void messenger.warm(row))
 const hasMenu = props.platform === 'zalo';
 const convId = computed(() => crmConvId(props.platform, props.row.account, props.row.id));
 const nick = computed(() => plainName(props.row.accountName));
-/** Tin cuối là của mình trong chat riêng thì mới có dấu đã gửi, đã xem */
-const sent = computed(() => props.row.dm && props.row.last.mine && props.row.last.kind !== 'notice');
+/** Tin cuối là của mình thì mới có dấu đã gửi, đã xem */
+const sent = computed(() => seenOf(props.row, platform.mediaUrl));
 
 let pressTimer: number | null = null;
 let pressAt = { x: 0, y: 0 };
@@ -127,7 +129,7 @@ onBeforeUnmount(cancelPress);
             class="flex shrink-0 items-center gap-1 text-xs text-(--dim)"
             :class="row.unread ? 'transition lg:group-has-[:focus-visible]:opacity-0 lg:group-hover:opacity-0' : ''"
           >
-            <ReadTicks v-if="sent" :seen="row.otherReadTs >= row.last.ts" />
+            <ReadTicks v-if="sent" :seen="sent.seen" />
             <span :title="formatDateTimeVN(row.last.ts)">{{ timeAgo(row.last.ts) }}</span>
           </span>
         </span>
@@ -144,6 +146,7 @@ onBeforeUnmount(cancelPress);
           </span>
           <!-- Đang xem một nick thì khỏi cần dòng tên nick, bước của khách lên đây -->
           <CustomerChips v-if="hideNick" :conv-id="convId" />
+          <SeenFaces v-if="sent?.viewers.length" :viewers="sent.viewers" :count="sent.count" />
           <span
             v-if="row.unread"
             class="count"

@@ -55,11 +55,10 @@ async function save(): Promise<void> {
   }
 }
 
-const card = 'rounded-2xl border border-slate-800 bg-slate-900/70 p-4 lg:p-5';
+const card = 'rounded-2xl p-4 lg:p-5 bg-[#17212b]';
 const label = 'block text-sm font-semibold text-slate-200';
 const help = 'mt-1 text-xs text-slate-400';
-const inputCls =
-  'mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-base text-slate-100 outline-none placeholder:text-slate-500 focus:border-blue-500 lg:text-sm';
+const inputCls = 'field mt-1.5';
 const KNOWLEDGE_EXAMPLE = `Ví dụ:
 Áo thun đen, 150k, còn size M L XL
 Áo thun trắng, 150k, hết hàng
@@ -68,18 +67,20 @@ Ship 30k toàn quốc, đơn từ 500k miễn ship, giao 2-4 ngày
 </script>
 
 <template>
-  <p v-if="loadError" class="rounded-xl bg-rose-500/10 p-3 text-sm text-rose-200">
+  <p v-if="loadError" class="rounded-xl bg-rose-500/10 p-3 text-sm text-[#ffb4a8]">
     {{ loadError }}
     <button type="button" class="ml-1 font-semibold underline" @click="load">Thử lại</button>
   </p>
   <p v-else-if="!form" class="flex items-center gap-2 py-8 text-sm text-slate-400">
-    <Loader2 class="h-4 w-4 animate-spin text-sky-400" /> Đang tải...
+    <Loader2 class="h-4 w-4 animate-spin text-(--chat-tick)" /> Đang tải...
   </p>
   <div v-else class="grid grid-cols-1 items-start gap-5 lg:grid-cols-[1fr_340px]">
     <form class="space-y-5" @submit.prevent="save">
-      <p class="rounded-xl border border-sky-500/25 bg-sky-500/10 px-3.5 py-2.5 text-xs text-sky-200">
-        Mục này dùng chung cho mọi nền tảng để sửa giá một chỗ là đủ. Nick nào bán khác
-        thì ghi ở lời dặn riêng trong mục Bật tắt, hoặc thêm kịch bản riêng cho nick đó.
+      <p
+        class="rounded-xl border border-sky-500/25 bg-sky-500/10 px-3.5 py-2.5 text-xs text-sky-200"
+      >
+        Mục này dùng chung cho mọi nền tảng để sửa giá một chỗ là đủ. Nick nào bán khác thì ghi ở
+        lời dặn riêng trong mục Bật tắt, hoặc thêm kịch bản riêng cho nick đó.
       </p>
       <section :class="card">
         <label :class="label" for="ai-knowledge">Thông tin shop</label>
@@ -183,12 +184,8 @@ Ship 30k toàn quốc, đơn từ 500k miễn ship, giao 2-4 ngày
       </section>
 
       <div class="flex items-center justify-end gap-3">
-        <span v-if="dirty" class="text-xs text-amber-300">Chưa lưu</span>
-        <button
-          type="submit"
-          :disabled="saving || !dirty"
-          class="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-500 disabled:opacity-50"
-        >
+        <span v-if="dirty" class="text-xs text-[#ffc857]">Chưa lưu</span>
+        <button type="submit" :disabled="saving || !dirty" class="pbtn is-main">
           <Loader2 v-if="saving" class="h-4 w-4 animate-spin" />
           <Save v-else class="h-4 w-4" /> Lưu cài đặt
         </button>
@@ -199,7 +196,13 @@ Ship 30k toàn quốc, đơn từ 500k miễn ship, giao 2-4 ngày
       <AiTester
         :group="group"
         :account="account"
-        :block="dirty ? 'Lưu cài đặt rồi mới thử được' : !ai.state.hasKey ? 'Thêm model ở trang Cài đặt AI trước' : ''"
+        :block="
+          dirty
+            ? 'Lưu cài đặt rồi mới thử được'
+            : !ai.state.hasKey
+              ? 'Thêm model ở trang Cài đặt AI trước'
+              : ''
+        "
         @exchange="emit('exchange', $event)"
       />
       <div :class="card" class="text-xs text-slate-400">
@@ -217,7 +220,7 @@ Ship 30k toàn quốc, đơn từ 500k miễn ship, giao 2-4 ngày
         <RouterLink
           v-if="ai.hasModels"
           :to="aiSettingsPath(route.path)"
-          class="mt-2 inline-block font-semibold text-sky-300 hover:text-sky-200"
+          class="mt-2 inline-block font-semibold text-(--chat-tick) hover:text-sky-200"
           >Model và token còn lại</RouterLink
         >
       </div>

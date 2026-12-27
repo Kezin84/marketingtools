@@ -30,6 +30,7 @@ import { messengerPreview, PHASE_LABEL } from '@/utils/messengerApi';
 import type { MoreItem } from '@/utils/moreMenu';
 import { phaseNickState } from '@/utils/nickState';
 import type { PersonalChatRow } from '@/utils/personalChat';
+import { useRevealChat } from '@/utils/revealChat';
 import { SOCIALS, type SocialId } from '@/utils/socialApi';
 
 const props = defineProps<{ platform: SocialId }>();
@@ -83,6 +84,17 @@ const visible = computed(() => {
       foldText(`${r.name} ${messengerPreview(r.last)} ${crmFilter.text(convId(r))}`).includes(q)
     );
   });
+});
+
+const listBox = ref<HTMLElement | null>(null);
+useRevealChat(listBox, {
+  platforms: [props.platform],
+  show: () => {
+    tab.value = 'all';
+    search.value = '';
+    crmFilter.clear();
+  },
+  ready: (t) => chat.activeKey === `${t.account}|${t.chat}`,
 });
 
 const picked = computed(() => nicks.value.find((n) => n.id === chat.selectedAccount));
@@ -165,7 +177,7 @@ const primaryBtn =
   >
     <template v-if="chat.loadState === 'idle'">
       <Loader2 class="h-6 w-6 animate-spin text-sky-400" />
-      <p class="text-sm text-slate-400">Đang hỏi worker...</p>
+      <p class="text-sm text-slate-400">Đang kết nối điện thoại...</p>
     </template>
     <template v-else-if="chat.loadState === 'ready'">
       <MessageCircle class="h-10 w-10 text-slate-600" />
@@ -229,7 +241,7 @@ const primaryBtn =
           <TagStrip v-if="crmFilter.tagsOpen.value" v-model="crmTag" />
         </ListHead>
 
-        <div class="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+        <div ref="listBox" class="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
           <div
             v-for="t in chat.troubles"
             :key="t.id"

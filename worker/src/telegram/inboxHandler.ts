@@ -22,6 +22,7 @@ import {
 } from './autoReplyEngine';
 import { handleKeywordMonitorIncomingGroupMessage } from './keywordMonitorEngine';
 import { callField, callOf, isChatMessage, textOf } from './callMessage';
+import { applyDialogStateChange, confirmDialogState, isDialogMuted, muteStateOf } from './dialogState';
 import {
   detectMediaKind,
   entityHasPhoto,
@@ -35,11 +36,12 @@ import {
   countsOf,
   forwardField,
   senderNameOf,
+  telegramSentBy,
   toMessageDoc,
 } from './messageDoc';
 import { extractMessageReactions } from './messageSender';
 import { attachPresenceListener, clearTyping } from './presence';
-import { invalidateReadReceiptsCache } from './readReceipts';
+import { invalidateReadReceiptsCache, noteOutboxRead } from './readReceipts';
 import { markSaved } from './savedMessages';
 import { noteRead, noteUnread, onReadElsewhere } from './unreadChats';
 import { isHeard } from '../utils/callInfo';
@@ -178,31 +180,6 @@ export async function fixSavedMessagesTitle(accountId: string): Promise<void> {
     .catch(() => undefined); // Có thể chưa từng đồng bộ dialog này
 }
 
-/** Archive/tắt tiếng ngay trong app Telegram thì áp dụng liền, không phải đợi lần đồng bộ sau. */
-function applyDialogStateChange(
-  accountId: string,
-  chatId: string,
-  patch: { archived?: boolean; muted?: boolean; muteUntil?: number | null }
-): void {
-  setCachedDialogMeta(accountId, chatId, patch, true);
-  if (isFirestoreQuotaExceeded()) return;
-  const data = {
-    ...patch,
-    ...(patch.archived !== undefined ? { folderId: patch.archived ? 1 : 0 } : {}),
-    updatedAt: Date.now(),
-  };
-  const db = getDb();
-  // update() chỉ sửa document đã có, không tạo hội thoại rỗng
-  for (const ref of [
-    db.collection('conversations').doc(`${accountId}__${chatId}`),
-    db.collection('accounts').doc(accountId).collection('dialogs').doc(chatId),
-  ]) {
-    ref.update(data).catch((err) => {
-      if (isQuotaError(err)) markFirestoreQuotaExceeded();
-    });
-  }
-}
-
 function isChatRecentlyOpened(accountId: string, chatId: string): boolean {
   const ts = recentlyOpenedChats.get(`${accountId}__${chatId}`);
   return Boolean(ts && Date.now() - ts < 15 * 60 * 1000);
@@ -266,13 +243,8 @@ export function attachInboxListener(accountId: string, client: TelegramClient): 
         update.peer instanceof Api.NotifyPeer &&
         update.notifySettings instanceof Api.PeerNotifySettings
       ) {
-        const { muteUntil, silent } = update.notifySettings;
-        const until = typeof muteUntil === 'number' ? muteUntil : 0;
-        const muted = Boolean(silent) || until > Math.floor(Date.now() / 1000);
-        applyDialogStateChange(accountId, utils.getPeerId(update.peer.peer).toString(), {
-          muted,
-          muteUntil: muted ? until || 2147483647 : null,
-        });
+        const chatId = utils.getPeerId(update.peer.peer).toString();
+        applyDialogStateChange(accountId, chatId, muteStateOf(update.notifySettings));
       }
     },
     new Raw({ types: [Api.UpdateFolderPeers, Api.UpdateNotifySettings] })
@@ -303,34 +275,7 @@ export function attachInboxListener(accountId: string, client: TelegramClient): 
         if (!event.outbox || !event.chatId || !event.maxId) return;
         const chatId = event.chatId.toString();
         const maxId = Number(event.maxId);
-        if (!Number.isFinite(maxId) || maxId <= 0) return;
-
-        const meta = getCachedDialogMeta(accountId, chatId);
-        // Only track read status for Main (Bên ngoài), skip Archive
-        if (meta?.archived) return;
-
-        const nextMaxId = Math.max(meta?.readOutboxMaxId || 0, maxId);
-        setCachedDialogMeta(accountId, chatId, { readOutboxMaxId: nextMaxId });
-        invalidateReadReceiptsCache(accountId, chatId);
-
-        if (isFirestoreQuotaExceeded()) return;
-        const convId = `${accountId}__${chatId}`;
-        const lastMsgRead =
-          meta?.lastMessageOut && meta?.lastMessageId
-            ? nextMaxId >= meta.lastMessageId
-            : undefined;
-
-        await getDb()
-          .collection('conversations')
-          .doc(convId)
-          .set(
-            {
-              readOutboxMaxId: nextMaxId,
-              ...(lastMsgRead !== undefined ? { lastMessageRead: lastMsgRead } : {}),
-              updatedAt: Date.now(),
-            },
-            { merge: true }
-          );
+        if (Number.isFinite(maxId) && maxId > 0) await noteOutboxRead(accountId, chatId, maxId);
       } catch (err) {
         if (isQuotaError(err)) {
           markFirestoreQuotaExceeded();
@@ -420,12 +365,18 @@ async function handleIncomingMessage(
   const convId = `${accountId}__${chatId}`;
 
   // Use local RAM/disk cache ONLY — NEVER read Firestore on every incoming group message!
-  const meta = getCachedDialogMeta(accountId, chatId);
-  const isArchived = Boolean(meta?.archived);
-  const nowSec = Math.floor(Date.now() / 1000);
-  const isMuted = Boolean(
-    meta?.muted && (!meta.muteUntil || meta.muteUntil > nowSec)
-  );
+  let meta = getCachedDialogMeta(accountId, chatId);
+  let isArchived = Boolean(meta?.archived);
+  let isMuted = isDialogMuted(meta);
+  /** Tin sắp được báo: hỏi lại Telegram xem khách này vừa bị lưu trữ hay tắt thông báo không */
+  const confirmQuiet = async (): Promise<void> => {
+    if (isOutgoing || isArchived || isMuted) return;
+    await confirmDialogState(accountId, _client, chatId);
+    meta = getCachedDialogMeta(accountId, chatId);
+    isArchived = Boolean(meta?.archived);
+    isMuted = isDialogMuted(meta);
+  };
+  if (isPrivate) await confirmQuiet();
 
   // Hook Auto-Reply Engine for Private DMs & Keyword Monitor Engine for Groups/Channels
   // BEFORE archive/muted/quota skips so muted marketing groups are scanned in 0.001ms RAM!
@@ -459,6 +410,8 @@ async function handleIncomingMessage(
       console.warn(`[KeywordMonitor][${accountId}] Lỗi quét từ khoá:`, (err as Error).message);
     });
   }
+
+  if (!isPrivate) await confirmQuiet();
 
   // Immediately skip all incoming junk in Archive (0 RPC calls, 0 Firestore reads/writes)
   if (isArchived && !isOutgoing && !meta?.watchInbox && !isChatRecentlyOpened(accountId, chatId)) {
@@ -709,6 +662,7 @@ async function handleIncomingMessage(
         ...forwardField(msg),
         ...mediaField(msg.media),
         ...callField(msg),
+        ...telegramSentBy(accountId, chatId, msg.id, { mine: isOutgoing, text, at: timestampMs }),
         triggerReason,
         createdAt: timestampMs,
       },
@@ -985,6 +939,7 @@ export async function recordOutgoingMessagesToFirestore(params: {
         replyToMsgId: isPrimary ? params.replyToMsgId ?? null : null,
         replyPreview: isPrimary ? params.replyPreview ?? null : null,
         ...(params.chatMeta?.chatType === 'channel' ? { views: 1 } : {}),
+        ...telegramSentBy(accountId, chatId, msgId),
         triggerReason: 'outgoing',
         createdAt: createdAt + idx,
       },

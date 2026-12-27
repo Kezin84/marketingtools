@@ -1,35 +1,42 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { Layers } from 'lucide-vue-next';
-import AiNickAvatar from '@/components/ai/AiNickAvatar.vue';
+import PageRail from '@/components/page/PageRail.vue';
+import SwitchToggle from '@/components/page/SwitchToggle.vue';
+import { useAccountsStore } from '@/stores/accounts';
 import { useAiReplyStore } from '@/stores/aiReply';
+import { useConfirmStore } from '@/stores/confirm';
 import {
   AI_GROUP_LABEL,
   AI_PLATFORM_LABEL,
   aiGroupOf,
   type AiGroup,
-  type AiMode,
   type AiPlatform,
 } from '@/utils/aiApi';
+import { AI_MODE_LABEL, useAiMode } from '@/utils/aiMode';
+import type { PickRow } from '@/utils/nickPicker';
+import { nickPicture } from '@/utils/nickPicture';
 
-/** Danh sách nick của một nền tảng. PC là cột bên trái, điện thoại là hàng kéo ngang. */
+/** Cột nick của trang AI: nút gạt bật tắt AI, số câu đang chờ duyệt. */
 const props = defineProps<{ group: AiGroup }>();
 /** Mã nick đang xem, rỗng = mọi nick */
 const picked = defineModel<string>({ required: true });
 
-const MODE: Record<AiMode, { label: string; dot: string; text: string }> = {
-  off: { label: 'Đang tắt', dot: 'bg-slate-500', text: 'text-slate-500' },
-  draft: { label: 'Soạn sẵn', dot: 'bg-sky-400', text: 'text-sky-300' },
-  auto: { label: 'Tự gửi', dot: 'bg-emerald-400', text: 'text-emerald-300' },
-};
-
+const ALL = 'all';
 const ai = useAiReplyStore();
-const nicks = computed(() => ai.state.accounts.filter((a) => aiGroupOf(a.platform) === props.group));
-const sections = computed(() =>
-  (Object.keys(AI_PLATFORM_LABEL) as AiPlatform[])
-    .map((platform) => ({ platform, nicks: nicks.value.filter((a) => a.platform === platform) }))
-    .filter((s) => s.nicks.length > 0)
-);
+const accounts = useAccountsStore();
+const confirm = useConfirmStore();
+const { saving, setMode } = useAiMode();
+
+const nicks = computed(() => {
+  const list = ai.state.accounts.filter((a) => aiGroupOf(a.platform) === props.group);
+  if (props.group === 'telegram') {
+    const order = accounts.orderedAccounts.map((a) => a.id);
+    return list.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+  }
+  const order = Object.keys(AI_PLATFORM_LABEL) as AiPlatform[];
+  return list.sort((a, b) => order.indexOf(a.platform) - order.indexOf(b.platform));
+});
 const waiting = computed(() => {
   const map: Record<string, number> = {};
   for (const d of ai.state.drafts) {
@@ -38,68 +45,72 @@ const waiting = computed(() => {
   }
   return map;
 });
-const total = computed(() => nicks.value.reduce((sum, a) => sum + (waiting.value[a.key] || 0), 0));
-const running = computed(() => nicks.value.filter((a) => a.mode !== 'off').length);
+const running = computed(() => nicks.value.filter((a) => a.mode !== 'off'));
+const rows = computed<PickRow[]>(() => {
+  const mixed = new Set(nicks.value.map((a) => a.platform)).size > 1;
+  return nicks.value.map((a) => ({
+    id: a.key,
+    name: a.name,
+    section: mixed ? AI_PLATFORM_LABEL[a.platform] : undefined,
+    live: a.ready,
+    off: !a.ready,
+    sub: !a.ready
+      ? 'Mất kết nối'
+      : waiting.value[a.key]
+        ? `${waiting.value[a.key]} câu chờ duyệt`
+        : AI_MODE_LABEL[a.mode],
+    count: 0,
+    acc: a.platform === 'telegram' ? accounts.getAccountById(a.id) : undefined,
+    src: a.platform === 'telegram' ? undefined : nickPicture(a.platform, a.id),
+  }));
+});
+const top = computed(() => ({
+  id: ALL,
+  name: 'Tất cả nick',
+  short: 'Nick',
+  sub: `${running.value.length} nick bật AI`,
+  icon: Layers,
+}));
 
-const row =
-  'flex shrink-0 cursor-pointer items-center gap-2.5 rounded-xl border px-2.5 py-2 text-left transition lg:w-full';
-const rowCls = (on: boolean): string =>
-  on ? 'border-sky-500/50 bg-sky-500/12' : 'border-transparent hover:bg-slate-800/60';
-const badge =
-  'ml-auto shrink-0 rounded-full bg-red-500 px-1.5 text-[10px] leading-4 font-bold text-white';
+async function flip(id: string): Promise<void> {
+  if (id !== ALL) {
+    const a = nicks.value.find((x) => x.key === id);
+    if (a) await setMode([a], a.mode === 'off' ? 'draft' : 'off');
+    return;
+  }
+  const off = running.value.length > 0;
+  const list = off ? running.value : nicks.value;
+  const ok = await confirm.ask({
+    title: off ? `Tắt AI ở ${list.length} nick?` : `Bật AI cho cả ${list.length} nick?`,
+    message: off
+      ? 'AI ngừng đọc tin và ngừng soạn câu trả lời.'
+      : 'AI soạn sẵn câu trả lời, bạn duyệt rồi mới gửi.',
+    confirmText: off ? 'Tắt AI' : 'Bật AI',
+    variant: off ? 'warning' : 'primary',
+  });
+  if (ok) await setMode(list, off ? 'off' : 'draft');
+}
 </script>
 
 <template>
-  <nav
-    aria-label="Chọn nick"
-    class="flex gap-1 overflow-x-auto rounded-2xl border border-slate-800 bg-slate-900/70 p-1.5 lg:max-h-full lg:flex-col lg:overflow-x-hidden lg:overflow-y-auto"
+  <PageRail
+    :model-value="picked || ALL"
+    :title="group === 'facebook' ? 'Nick và Trang' : `Nick ${AI_GROUP_LABEL[group]}`"
+    :add-to="
+      group === 'telegram' ? '/accounts' : group === 'facebook' ? '/facebook/personal' : `/${group}`
+    "
+    :rows="rows"
+    :top="top"
+    :sortable="group === 'telegram'"
+    @update:model-value="picked = $event === ALL ? '' : $event"
   >
-    <button
-      type="button"
-      :aria-pressed="picked === ''"
-      :class="[row, rowCls(picked === '')]"
-      @click="picked = ''"
-    >
-      <span
-        class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-sky-500 to-indigo-600 text-white"
-        ><Layers class="h-4 w-4"
-      /></span>
-      <span class="min-w-0">
-        <span class="block truncate text-xs font-semibold text-white"
-          >Mọi nick {{ AI_GROUP_LABEL[group] }}</span
-        >
-        <span class="block truncate text-[11px] text-slate-400"
-          >{{ running }}/{{ nicks.length }} nick bật AI</span
-        >
-      </span>
-      <span v-if="total" :class="badge">{{ total }}</span>
-    </button>
-    <template v-for="s in sections" :key="s.platform">
-      <p
-        v-if="sections.length > 1"
-        class="hidden px-2.5 pt-2.5 pb-1 text-[11px] font-bold tracking-wide text-slate-500 uppercase lg:block"
-      >
-        {{ AI_PLATFORM_LABEL[s.platform] }}
-      </p>
-      <button
-        v-for="a in s.nicks"
-        :key="a.key"
-        type="button"
-        :aria-pressed="picked === a.key"
-        :title="a.name"
-        :class="[row, rowCls(picked === a.key)]"
-        @click="picked = a.key"
-      >
-        <AiNickAvatar :id="a.id" :platform="a.platform" :name="a.name" />
-        <span class="max-w-36 min-w-0">
-          <span class="block truncate text-xs font-semibold text-white">{{ a.name }}</span>
-          <span class="flex items-center gap-1.5 text-[11px]" :class="MODE[a.mode].text">
-            <span class="h-1.5 w-1.5 shrink-0 rounded-full" :class="MODE[a.mode].dot" />
-            <span class="truncate">{{ MODE[a.mode].label }}{{ a.ready ? '' : ', mất kết nối' }}</span>
-          </span>
-        </span>
-        <span v-if="waiting[a.key]" :class="badge">{{ waiting[a.key] }}</span>
-      </button>
+    <template #end="{ id }">
+      <SwitchToggle
+        :model-value="id === ALL ? running.length > 0 : running.some((a) => a.key === id)"
+        :label="`AI: ${rows.find((r) => r.id === id)?.name || 'tất cả nick'}`"
+        :disabled="saving || !nicks.length"
+        @update:model-value="flip(id)"
+      />
     </template>
-  </nav>
+  </PageRail>
 </template>

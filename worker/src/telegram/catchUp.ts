@@ -12,6 +12,7 @@ import { localVault } from '../db/localStore';
 import { onWake } from '../utils/wakeWatch';
 import { accountManager, delay } from './accountManager';
 import { isChatMessage, textOf } from './callMessage';
+import { muteStateOf, noteDialogState } from './dialogState';
 import {
   detectMediaKind,
   entityHasPhoto,
@@ -21,6 +22,7 @@ import {
 } from './dialogSync';
 import { buildSnippet, SAVED_MESSAGES_TITLE } from './formatHelper';
 import { chatTitleOf, senderNameOf, toMessageDoc } from './messageDoc';
+import { noteOutboxRead } from './readReceipts';
 import { dropSaved, isSaved } from './savedMessages';
 import { noteUnread, readElsewhere } from './unreadChats';
 
@@ -53,11 +55,8 @@ const typeOf = (entity: unknown): ChatType => {
   return 'group';
 };
 
-const isMutedDialog = (d: Dialog): boolean => {
-  const s = d.dialog instanceof Api.Dialog ? d.dialog.notifySettings : undefined;
-  if (!(s instanceof Api.PeerNotifySettings)) return false;
-  return Boolean(s.silent) || Number(s.muteUntil || 0) > Math.floor(Date.now() / 1000);
-};
+const muteOf = (d: Dialog) =>
+  muteStateOf(d.dialog instanceof Api.Dialog ? d.dialog.notifySettings : undefined);
 
 /** Số tin vừa ghi thêm của một cuộc trò chuyện */
 async function catchUpChat(
@@ -68,7 +67,11 @@ async function catchUpChat(
 ): Promise<number> {
   const top = dialog.message;
   const chatId = dialog.id?.toString();
-  if (!chatId || !isChatMessage(top)) return 0;
+  if (!chatId) return 0;
+  // Lưu trữ, tắt thông báo ở app Telegram lúc worker không nghe được, kể cả khi không có tin mới
+  const mute = muteOf(dialog);
+  noteDialogState(accountId, chatId, { archived, ...mute });
+  if (!isChatMessage(top)) return 0;
   const meta = getCachedDialogMeta(accountId, chatId);
   const done = (): void => {
     setCachedDialogMeta(accountId, chatId, { syncedTo: top.id });
@@ -80,6 +83,11 @@ async function catchUpChat(
   if (!dialog.unreadCount && !flagged && top.id <= (meta?.lastMessageId || top.id)) {
     await readElsewhere(accountId, chatId, 0);
   }
+  // Người kia đã xem lúc worker mất mạng
+  const seenTo = dialog.dialog instanceof Api.Dialog ? dialog.dialog.readOutboxMaxId : 0;
+  if (!archived && top.out && seenTo > (meta?.readOutboxMaxId || 0)) {
+    await noteOutboxRead(accountId, chatId, seenTo);
+  }
   if (syncedTo !== undefined && top.id <= syncedTo) return 0;
   if (Date.now() / 1000 - top.date < TOO_NEW_S) return 0;
 
@@ -87,7 +95,7 @@ async function catchUpChat(
   const type = typeOf(entity);
   const self = accountManager.isSavedMessages(accountId, chatId);
   const out = Boolean(top.out) || self;
-  const muted = isMutedDialog(dialog);
+  const { muted } = mute;
   // Cùng quy tắc với lúc nhận tin trực tiếp: tin trong Archive và nhóm tắt tiếng thì bỏ qua
   const wanted =
     out ||
@@ -165,14 +173,14 @@ async function catchUpChat(
       archived,
       folderId: archived ? 1 : 0,
       pinned: Boolean(dialog.pinned),
-      muted,
+      ...mute,
       hasPhoto: entityHasPhoto(entity),
       lastMessageText: buildSnippet(textOf(top, out), detectMediaKind(top.media)),
       lastMessageSender: senderNameOf(sender, out ? accountNick : chatTitle),
       lastMessageOut: out,
       lastMessageAt: top.date ? top.date * 1000 : Date.now(),
       lastMessageId: top.id,
-      ...(out ? { lastMessageRead: self } : {}),
+      ...(out ? { lastMessageRead: self || seenTo >= top.id } : {}),
       // Đã trả lời hoặc đã đọc ở app Telegram thì các tin trước đó coi như đã đọc
       ...(out || unread === 0
         ? { unreadCount: 0 }
@@ -187,7 +195,7 @@ async function catchUpChat(
   if (!out && unread > 0 && !quiet) noteUnread(accountId, chatId, top.id);
   setCachedDialogMeta(accountId, chatId, {
     archived,
-    muted,
+    ...mute,
     pinned: Boolean(dialog.pinned),
     hasPhoto: entityHasPhoto(entity),
     lastMessageId: Math.max(top.id, getCachedDialogMeta(accountId, chatId)?.lastMessageId || 0),

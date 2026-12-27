@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue';
 import { Loader2, Pencil, Plus, Trash2 } from 'lucide-vue-next';
 import AiNickAvatar from '@/components/ai/AiNickAvatar.vue';
 import AiTester from '@/components/ai/AiTester.vue';
+import SwitchToggle from '@/components/page/SwitchToggle.vue';
 import { useAiReplyStore } from '@/stores/aiReply';
 import { useConfirmStore } from '@/stores/confirm';
 import { useToastStore } from '@/stores/toast';
@@ -44,7 +45,9 @@ const form = ref<AiScript | null>(null);
 const onlySome = ref(false);
 let before = '';
 
-const nicks = computed(() => ai.state.accounts.filter((a) => aiGroupOf(a.platform) === props.group));
+const nicks = computed(() =>
+  ai.state.accounts.filter((a) => aiGroupOf(a.platform) === props.group)
+);
 const nickName = computed(() => nicks.value.find((a) => a.key === props.account)?.name || '');
 const shown = computed(() =>
   (all.value || []).filter(
@@ -136,22 +139,18 @@ async function remove(s: AiScript): Promise<void> {
 }
 
 const label = 'block text-sm font-semibold text-slate-200';
-const inputCls =
-  'mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-base text-slate-100 outline-none placeholder:text-slate-500 focus:border-blue-500 lg:text-sm';
-const chip = 'cursor-pointer rounded-full border px-3 py-1.5 text-xs font-semibold transition';
-const chipCls = (on: boolean): string =>
-  on
-    ? 'border-sky-500/60 bg-sky-500/15 text-sky-200'
-    : 'border-slate-700 text-slate-300 hover:bg-slate-800';
+const inputCls = 'field mt-1.5';
+const chip = 'chip';
+const chipCls = (on: boolean): string => (on ? 'is-on' : '');
 </script>
 
 <template>
-  <p v-if="loadError" class="rounded-xl bg-rose-500/10 p-3 text-sm text-rose-200">
+  <p v-if="loadError" class="rounded-xl bg-rose-500/10 p-3 text-sm text-[#ffb4a8]">
     {{ loadError }}
     <button type="button" class="ml-1 font-semibold underline" @click="load">Thử lại</button>
   </p>
   <p v-else-if="!all" class="flex items-center justify-center gap-2 py-12 text-sm text-slate-400">
-    <Loader2 class="h-4 w-4 animate-spin text-sky-400" /> Đang tải...
+    <Loader2 class="h-4 w-4 animate-spin text-(--chat-tick)" /> Đang tải...
   </p>
   <div v-else class="grid grid-cols-1 items-start gap-5 xl:grid-cols-[1fr_320px]">
     <div class="min-w-0 space-y-3">
@@ -160,11 +159,7 @@ const chipCls = (on: boolean): string =>
           Dặn AI gặp tình huống nào thì trả lời ra sao. Danh sách này chỉ dùng cho
           {{ nickName ? `nick ${nickName}` : AI_GROUP_LABEL[group] }}.
         </p>
-        <button
-          type="button"
-          class="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 text-sm font-semibold text-white transition hover:bg-blue-500"
-          @click="create()"
-        >
+        <button type="button" class="pbtn is-main shrink-0" @click="create()">
           <Plus class="h-4 w-4" /> Thêm kịch bản
         </button>
       </div>
@@ -239,7 +234,7 @@ const chipCls = (on: boolean): string =>
           </div>
           <div
             v-if="onlySome"
-            class="mt-2 grid max-h-64 grid-cols-1 gap-1 overflow-y-auto rounded-xl border border-slate-800 p-1.5 sm:grid-cols-2"
+            class="mt-2 grid max-h-64 grid-cols-1 gap-1 overflow-y-auto rounded-xl border border-black/25 p-1.5 sm:grid-cols-2"
           >
             <label
               v-for="a in nicks"
@@ -250,7 +245,7 @@ const chipCls = (on: boolean): string =>
                 v-model="form.accounts"
                 type="checkbox"
                 :value="a.key"
-                class="h-4.5 w-4.5 shrink-0 accent-blue-500"
+                class="h-4.5 w-4.5 shrink-0 accent-(--chat-main)"
               />
               <AiNickAvatar :id="a.id" :platform="a.platform" :name="a.name" />
               <span class="truncate text-sm">{{ a.name }}</span>
@@ -265,22 +260,14 @@ const chipCls = (on: boolean): string =>
           >
             Hủy
           </button>
-          <button
-            type="submit"
-            :disabled="busy !== ''"
-            class="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-2 text-sm font-semibold text-white transition hover:bg-blue-500 disabled:opacity-50"
-          >
+          <button type="submit" :disabled="busy !== ''" class="pbtn is-main">
             <Loader2 v-if="busy === 'save'" class="h-4 w-4 animate-spin" /> Lưu kịch bản
           </button>
         </div>
       </form>
 
       <ul v-if="shown.length" class="space-y-2.5">
-        <li
-          v-for="s in shown"
-          :key="s.id"
-          class="rounded-2xl border border-slate-800 bg-slate-900/70 p-4"
-        >
+        <li v-for="s in shown" :key="s.id" class="rounded-2xl p-4 bg-[#17212b]">
           <div class="flex items-center gap-1">
             <h3
               class="min-w-0 flex-1 truncate text-sm font-bold"
@@ -290,7 +277,7 @@ const chipCls = (on: boolean): string =>
             </h3>
             <button
               type="button"
-              class="rounded-lg p-2 text-slate-400 transition hover:bg-slate-800 hover:text-white"
+              class="icon-btn"
               :aria-label="`Sửa ${s.name}`"
               title="Sửa"
               @click="open(s)"
@@ -300,28 +287,19 @@ const chipCls = (on: boolean): string =>
             <button
               type="button"
               :disabled="busy !== ''"
-              class="rounded-lg p-2 text-slate-400 transition hover:bg-slate-800 hover:text-rose-300 disabled:opacity-50"
+              class="icon-btn"
               :aria-label="`Xóa ${s.name}`"
               title="Xóa"
               @click="remove(s)"
             >
               <Trash2 class="h-4 w-4" />
             </button>
-            <button
-              type="button"
-              role="switch"
-              :aria-checked="s.enabled"
-              :aria-label="`Dùng kịch bản ${s.name}`"
+            <SwitchToggle
+              :model-value="s.enabled"
+              :label="`Dùng kịch bản ${s.name}`"
               :disabled="busy !== ''"
-              class="relative ml-1 inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors disabled:opacity-60"
-              :class="s.enabled ? 'bg-emerald-500' : 'bg-slate-700'"
-              @click="run(s.id, () => aiApi.saveScript({ ...s, enabled: !s.enabled }))"
-            >
-              <span
-                class="inline-block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform"
-                :class="s.enabled ? 'translate-x-[19px]' : 'translate-x-[3px]'"
-              />
-            </button>
+              @update:model-value="run(s.id, () => aiApi.saveScript({ ...s, enabled: !s.enabled }))"
+            />
           </div>
           <div :class="s.enabled ? '' : 'opacity-60'">
             <p class="text-xs text-violet-300">{{ scopeOf(s) }}</p>
@@ -334,10 +312,7 @@ const chipCls = (on: boolean): string =>
           </div>
         </li>
       </ul>
-      <div
-        v-else-if="!form"
-        class="rounded-2xl border border-slate-800 bg-slate-900/70 px-5 py-8 text-center"
-      >
+      <div v-else-if="!form" class="rounded-2xl px-5 py-8 text-center bg-[#17212b]">
         <p class="text-sm text-slate-400">
           Chưa có kịch bản nào. Bấm Thêm kịch bản, hoặc bắt đầu từ mẫu rồi sửa lại:
         </p>
@@ -357,7 +332,13 @@ const chipCls = (on: boolean): string =>
     <AiTester
       :group="group"
       :account="account"
-      :block="ai.state.hasKey ? (form ? 'Lưu kịch bản rồi mới thử được' : '') : 'Thêm model ở trang Cài đặt AI trước'"
+      :block="
+        ai.state.hasKey
+          ? form
+            ? 'Lưu kịch bản rồi mới thử được'
+            : ''
+          : 'Thêm model ở trang Cài đặt AI trước'
+      "
       class="xl:sticky xl:top-0"
       @exchange="emit('exchange', $event)"
     />

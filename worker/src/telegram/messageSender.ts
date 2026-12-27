@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { Api, errors, utils } from 'teleproto';
+import { trackSent } from '../autoReply/sentBy';
 import { env } from '../config/env';
 import {
   getDb,
@@ -11,6 +12,7 @@ import {
 import { localVault } from '../db/localStore';
 import { invalidateTelegramMediaCache } from '../server/mediaServer';
 import type { MediaAttachment, PostPayload } from '../types';
+import { telegramScope, telegramSentBy } from './messageDoc';
 import { accountManager } from './accountManager';
 import { detectMediaKind } from './dialogSync';
 import {
@@ -99,6 +101,9 @@ export async function sendTelegramPost(
       ? Math.floor(payload.scheduleRepeatPeriod)
       : undefined;
 
+  const scope = telegramScope(accountId, chatId);
+  const track = scheduleUnix ? () => undefined : trackSent(scope, parsed.text);
+  if (attachments.length > 1 && !scheduleUnix) trackSent(scope, '');
   try {
     // Case 1: Text-only message
     if (!hasMedia) {
@@ -116,6 +121,7 @@ export async function sendTelegramPost(
       });
 
       const msgIds = sent?.id ? [sent.id] : [];
+      track(...msgIds);
       const createdAtMs = sent?.date ? sent.date * 1000 : Date.now();
       let sentMessages: Array<Record<string, unknown>> | undefined;
       if (!scheduleUnix && msgIds.length > 0) {
@@ -133,6 +139,7 @@ export async function sendTelegramPost(
             isOutgoing: true,
             text: parsed.text,
             html: syncedHtml,
+            ...telegramSentBy(accountId, chatId, msgIds[0]),
             mediaKind: null,
             hasMedia: false,
             replyToMsgId: payload.replyToMsgId ?? null,
@@ -223,6 +230,7 @@ export async function sendTelegramPost(
       }
     }
 
+    track(...ids);
     let sentMessages: Array<Record<string, unknown>> | undefined;
     if (!scheduleUnix && ids.length > 0) {
       const syncedHtml = entitiesToTelegramHtml(parsed.text, parsed.entities);
@@ -242,6 +250,7 @@ export async function sendTelegramPost(
         isOutgoing: true,
         text: idx === 0 ? parsed.text : '',
         html: idx === 0 ? syncedHtml : '',
+        ...telegramSentBy(accountId, chatId, id),
         mediaKind: mediaKinds[idx] ?? null,
         hasMedia: Boolean(mediaKinds[idx]),
         ...(medias[idx] ? { media: medias[idx] } : {}),

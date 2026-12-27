@@ -1,16 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import {
-  AtSign,
-  Camera,
-  Loader2,
-  RefreshCw,
-  Save,
-  Sparkles,
-  User,
-  X,
-} from 'lucide-vue-next';
+import { Camera, Loader2, RefreshCw } from 'lucide-vue-next';
 import ImageEditModal from '@/components/common/ImageEditModal.vue';
+import PageDialog from '@/components/page/PageDialog.vue';
 import TelegramAvatar from '@/components/common/TelegramAvatar.vue';
 import { uploadMediaFiles } from '@/config/firebase';
 import { useAccountsStore } from '@/stores/accounts';
@@ -191,168 +183,133 @@ async function handleAvatarEditedSave(file: File) {
 </script>
 
 <template>
-  <Teleport to="body">
-    <div
-      v-if="account"
-      class="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-3 backdrop-blur-xs sm:items-center sm:p-4"
-      @click.self="emit('close')"
-    >
-      <div class="w-full max-w-md overflow-hidden rounded-3xl border border-slate-700/90 bg-slate-900 shadow-2xl sm:rounded-2xl">
-        <!-- Header -->
-        <div class="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
-          <div class="flex items-center gap-2">
-            <User class="h-4 w-4 text-sky-400" />
-            <h3 class="text-sm font-bold text-white">Hồ sơ tài khoản Telegram</h3>
-          </div>
-          <div class="flex items-center gap-1">
-            <button
-              type="button"
-              :disabled="syncing || account.status !== 'online'"
-              class="flex items-center gap-1 rounded-lg border border-slate-700/80 px-2.5 py-1 text-[11px] font-medium text-slate-300 transition hover:bg-slate-800 hover:text-sky-300 disabled:opacity-45"
-              title="Đồng bộ tên, @username, tiểu sử, ảnh từ Telegram"
-              @click="handleSyncFromTelegram(false)"
-            >
-              <RefreshCw class="h-3 w-3" :class="syncing ? 'animate-spin text-sky-400' : ''" />
-              <span>Đồng bộ</span>
-            </button>
-            <button
-              type="button"
-              class="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-white"
-              @click="emit('close')"
-            >
-              <X class="h-4 w-4" />
-            </button>
-          </div>
-        </div>
+  <PageDialog
+    v-if="account"
+    title="Sửa tên, ảnh"
+    sub="Đổi ở đây là đổi trên Telegram"
+    @close="!editorOpen && emit('close')"
+  >
+    <template #actions>
+      <button
+        type="button"
+        class="icon-btn"
+        title="Lấy lại từ Telegram"
+        aria-label="Lấy lại từ Telegram"
+        :disabled="syncing || account.status !== 'online'"
+        @click="handleSyncFromTelegram(false)"
+      >
+        <RefreshCw class="h-4.5 w-4.5" :class="syncing ? 'animate-spin' : ''" />
+      </button>
+    </template>
 
-        <!-- Avatar Banner -->
-        <div class="flex items-center gap-4 border-b border-slate-800/80 bg-slate-950/60 px-5 py-4">
-          <div class="relative shrink-0">
-            <TelegramAvatar
-              :account-id="account.id"
-              entity-id="me"
-              :has-photo="account.hasPhoto"
-              :name="account.nick"
-              :fallback-color="account.color"
-              size="lg"
-              class="!h-16 !w-16 ring-2 ring-sky-500/40"
-            />
-            <input
-              ref="avatarInputRef"
-              type="file"
-              accept="image/*"
-              class="hidden"
-              @change="handleAvatarFilePick"
-            />
-            <button
-              type="button"
-              :disabled="uploadingAvatar || account.status !== 'online'"
-              class="absolute -right-1 -bottom-1 flex h-7 w-7 items-center justify-center rounded-full bg-sky-500 text-white shadow ring-2 ring-slate-900 transition hover:bg-sky-400 disabled:opacity-50"
-              title="Đổi ảnh đại diện Telegram"
-              @click="avatarInputRef?.click()"
-            >
-              <Loader2 v-if="uploadingAvatar" class="h-3.5 w-3.5 animate-spin" />
-              <Camera v-else class="h-3.5 w-3.5" />
-            </button>
-          </div>
-
-          <div class="min-w-0 flex-1">
-            <div class="flex items-center gap-1.5">
-              <p class="truncate text-sm font-bold text-white">{{ account.nick }}</p>
-              <Sparkles v-if="account.isPremium" class="h-3.5 w-3.5 shrink-0 text-amber-400" />
-            </div>
-            <p class="mt-0.5 truncate text-xs text-sky-400">
-              {{ account.username ? `@${account.username}` : 'Chưa đặt @username' }}
-            </p>
-            <p class="mt-0.5 text-[11px] text-slate-500">
-              {{ account.phoneMasked }} · ID: {{ account.telegramUserId || '—' }}
-            </p>
-          </div>
-        </div>
-
-        <!-- Profile Form -->
-        <form class="space-y-3.5 p-5 text-xs" @submit.prevent="handleSaveProfile">
-          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <label class="mb-1 block text-[11px] font-medium text-slate-400">
-                Tên (First Name) *
-              </label>
-              <input
-                v-model="firstName"
-                type="text"
-                required
-                maxlength="64"
-                placeholder="VD: MAXIMUS"
-                class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-sky-500"
-              />
-            </div>
-
-            <div>
-              <label class="mb-1 block text-[11px] font-medium text-slate-400">
-                Họ (Last Name)
-              </label>
-              <input
-                v-model="lastName"
-                type="text"
-                maxlength="64"
-                placeholder="Tuỳ chọn"
-                class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-sky-500"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label class="mb-1 block text-[11px] font-medium text-slate-400">
-              Username (công khai trên Telegram)
-            </label>
-            <div class="relative">
-              <AtSign class="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
-              <input
-                v-model="username"
-                type="text"
-                maxlength="32"
-                placeholder="ten_username (5-32 ký tự a-z, 0-9, _)"
-                class="w-full rounded-xl border border-slate-700 bg-slate-950 py-2 pr-3 pl-8 text-slate-100 outline-none focus:border-sky-500"
-              />
-            </div>
-          </div>
-
-          <div>
-            <div class="mb-1 flex items-center justify-between text-[11px]">
-              <label class="font-medium text-slate-400">Tiểu sử (Bio)</label>
-              <span class="font-mono text-slate-500">{{ bio.length }} / {{ maxBioLength }}</span>
-            </div>
-            <textarea
-              data-spin="one"
-              v-model="bio"
-              rows="3"
-              :maxlength="maxBioLength"
-              placeholder="Giới thiệu ngắn về shop / dịch vụ..."
-              class="w-full resize-none rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-sky-500"
-            />
-          </div>
-
-          <div class="flex items-center justify-end gap-2 pt-1">
-            <button
-              type="button"
-              class="rounded-xl border border-slate-700 px-3.5 py-2 font-semibold text-slate-300 hover:bg-slate-800"
-              @click="emit('close')"
-            >
-              Huỷ
-            </button>
-            <button
-              type="submit"
-              :disabled="saving || account.status !== 'online'"
-              class="flex items-center gap-1.5 rounded-xl bg-sky-500 px-4 py-2 font-bold text-white shadow-lg shadow-sky-500/20 hover:bg-sky-400 disabled:opacity-45"
-            >
-              <Loader2 v-if="saving" class="h-3.5 w-3.5 animate-spin" />
-              <Save v-else class="h-3.5 w-3.5" />
-              <span>Lưu lên Telegram</span>
-            </button>
-          </div>
-        </form>
+    <div class="flex items-center gap-4 pb-4" style="--av: 72px">
+      <div class="relative shrink-0">
+        <TelegramAvatar
+          :account-id="account.id"
+          entity-id="me"
+          :has-photo="account.hasPhoto"
+          :name="account.nick"
+          :fallback-color="account.color"
+          size="rail"
+        />
+        <input
+          ref="avatarInputRef"
+          type="file"
+          accept="image/*"
+          class="hidden"
+          @change="handleAvatarFilePick"
+        />
+        <button
+          type="button"
+          :disabled="uploadingAvatar || account.status !== 'online'"
+          class="absolute -right-1 -bottom-1 flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border-[3px] border-[#17212b] bg-(--chat-main) text-white disabled:opacity-60"
+          title="Đổi ảnh đại diện"
+          aria-label="Đổi ảnh đại diện"
+          @click="avatarInputRef?.click()"
+        >
+          <Loader2 v-if="uploadingAvatar" class="h-3.5 w-3.5 animate-spin" />
+          <Camera v-else class="h-3.5 w-3.5" />
+        </button>
+      </div>
+      <div class="min-w-0 flex-1">
+        <p class="truncate text-base font-bold text-white">{{ account.nick }}</p>
+        <p class="truncate text-[13px] text-[#93a3b4]">
+          {{ account.username ? `@${account.username}` : 'Chưa đặt username' }}
+        </p>
+        <p class="truncate text-[13px] text-[#93a3b4]">
+          {{ account.phoneMasked }}, mã số {{ account.telegramUserId || 'chưa có' }}
+        </p>
       </div>
     </div>
+
+    <form class="space-y-3.5" @submit.prevent="handleSaveProfile">
+      <div class="grid grid-cols-2 gap-2.5">
+        <label class="block text-[13px] text-[#93a3b4]">
+          Tên
+          <input
+            v-model="firstName"
+            type="text"
+            required
+            maxlength="64"
+            placeholder="Ví dụ: Shop Hoa Mai"
+            class="field mt-1.5"
+          />
+        </label>
+        <label class="block text-[13px] text-[#93a3b4]">
+          Họ
+          <input
+            v-model="lastName"
+            type="text"
+            maxlength="64"
+            placeholder="Để trống cũng được"
+            class="field mt-1.5"
+          />
+        </label>
+      </div>
+      <label class="block text-[13px] text-[#93a3b4]">
+        Username
+        <span class="relative mt-1.5 block">
+          <span
+            class="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-[#7f8fa0]"
+            >@</span
+          >
+          <input
+            v-model="username"
+            type="text"
+            maxlength="32"
+            autocapitalize="off"
+            spellcheck="false"
+            placeholder="5 đến 32 ký tự: a-z, 0-9, _"
+            class="field !pl-8"
+          />
+        </span>
+      </label>
+      <div>
+        <div class="flex items-center justify-between text-[13px] text-[#93a3b4]">
+          <label for="tg-bio">Giới thiệu</label>
+          <span class="tabular-nums">{{ bio.length }}/{{ maxBioLength }}</span>
+        </div>
+        <textarea
+          id="tg-bio"
+          v-model="bio"
+          data-spin="one"
+          rows="3"
+          :maxlength="maxBioLength"
+          placeholder="Vài chữ về shop"
+          class="field mt-1.5 resize-none"
+        />
+      </div>
+      <div class="flex justify-end gap-2">
+        <button type="button" class="pbtn" @click="emit('close')">Huỷ</button>
+        <button
+          type="submit"
+          class="pbtn is-main"
+          :disabled="saving || account.status !== 'online'"
+        >
+          <Loader2 v-if="saving" class="h-4 w-4 animate-spin" /> Lưu lên Telegram
+        </button>
+      </div>
+    </form>
 
     <ImageEditModal
       :open="editorOpen"
@@ -361,5 +318,5 @@ async function handleAvatarEditedSave(file: File) {
       @close="editorOpen = false"
       @save="handleAvatarEditedSave"
     />
-  </Teleport>
+  </PageDialog>
 </template>

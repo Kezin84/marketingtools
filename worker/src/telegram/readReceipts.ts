@@ -1,5 +1,7 @@
 import bigInt from 'big-integer';
 import { Api, TelegramClient, utils } from 'teleproto';
+import { getDb, isFirestoreQuotaExceeded } from '../db/firebase';
+import { dialogStateOf, noteDialogState } from './dialogState';
 import { accountManager } from './accountManager';
 import {
   entityHasPhoto,
@@ -54,6 +56,34 @@ export function invalidateReadReceiptsCache(accountId: string, chatId: string): 
       readersCache.delete(key);
     }
   }
+}
+
+/** Người kia đã xem tới tin này. Báo trực tiếp và lấy bù lúc nối lại mạng đều đi qua đây. */
+export async function noteOutboxRead(
+  accountId: string,
+  chatId: string,
+  maxId: number
+): Promise<void> {
+  const meta = getCachedDialogMeta(accountId, chatId);
+  // Tin trong Archive thì không theo dõi
+  if (meta?.archived || isFirestoreQuotaExceeded()) return;
+  const readOutboxMaxId = Math.max(meta?.readOutboxMaxId || 0, maxId);
+  invalidateReadReceiptsCache(accountId, chatId);
+  await getDb()
+    .collection('conversations')
+    .doc(`${accountId}__${chatId}`)
+    .set(
+      {
+        readOutboxMaxId,
+        ...(meta?.lastMessageOut && meta.lastMessageId
+          ? { lastMessageRead: readOutboxMaxId >= meta.lastMessageId }
+          : {}),
+        updatedAt: Date.now(),
+      },
+      { merge: true }
+    );
+  // Ghi hỏng thì chưa tính, để lượt lấy bù sau ghi lại
+  setCachedDialogMeta(accountId, chatId, { readOutboxMaxId });
 }
 
 function userToReaderInfo(user: Api.User, readAt: number | null = null): MessageReaderInfo {
@@ -439,6 +469,7 @@ export async function getBatchMainOutboxStatus(
         for (const d of res.dialogs || []) {
           if (!(d instanceof Api.Dialog) || !d.peer) continue;
           const cid = utils.getPeerId(d.peer).toString();
+          noteDialogState(accountId, cid, dialogStateOf(d));
           const topMsg = messagesByPeer.get(cid);
           const readOutboxMaxId = d.readOutboxMaxId || 0;
           const topMessageId = d.topMessage || topMsg?.id || null;

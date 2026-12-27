@@ -5,6 +5,7 @@ import { useCrmStore } from '@/stores/crm';
 import { useLayoutStore } from '@/stores/layout';
 import { crmPlatformOf, type CrmTarget } from '@/utils/crmTarget';
 import type { CustomerLine } from '@/utils/customerText';
+import { usePane } from '@/utils/splitPane';
 
 /** Hồ sơ khách: máy tính là cột bên phải khung chat, điện thoại là bảng kéo từ dưới lên. */
 const props = defineProps<{ target: CrmTarget; lines: CustomerLine[] }>();
@@ -14,6 +15,9 @@ const MIN_PANE = 620;
 
 const crm = useCrmStore();
 const layout = useLayoutStore();
+/** Nhiều ô thì hồ sơ của ô đang chọn nằm ở mép phải trang */
+const pane = usePane();
+const shown = computed(() => crm.panelOpen && (!pane || pane.selected.value));
 const mark = ref<HTMLElement | null>(null);
 const narrow = ref(false);
 const platform = computed(() => crmPlatformOf(props.target.convId));
@@ -44,8 +48,18 @@ const close = (): void => {
 
 <template>
   <span ref="mark" class="hidden" />
+  <Teleport v-if="pane && layout.isDesktop" defer to="#split-side">
+    <aside
+      v-if="shown"
+      :data-chat="platform"
+      aria-label="Hồ sơ khách"
+      class="h-full w-[308px] shrink-0 overflow-y-auto border-l border-black/30 bg-[#17212b]"
+    >
+      <CustomerProfile :key="target.convId" :target="target" :lines="lines" @close="close" />
+    </aside>
+  </Teleport>
   <aside
-    v-if="layout.isDesktop && crm.panelOpen"
+    v-else-if="layout.isDesktop && shown"
     :data-chat="platform"
     aria-label="Hồ sơ khách"
     class="z-20 h-full w-[308px] shrink-0 overflow-y-auto border-l border-black/30 bg-[#17212b]"
@@ -53,7 +67,7 @@ const close = (): void => {
   >
     <CustomerProfile :key="target.convId" :target="target" :lines="lines" @close="close" />
   </aside>
-  <Teleport v-else-if="crm.panelOpen" to="body">
+  <Teleport v-else-if="shown" to="body">
     <div class="fixed inset-0 z-40 flex items-end bg-black/65" @click.self="close">
       <div
         role="dialog"

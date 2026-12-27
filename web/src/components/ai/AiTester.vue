@@ -62,17 +62,16 @@ async function test(): Promise<void> {
 </script>
 
 <template>
-  <form
-    class="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 lg:p-5"
-    @submit.prevent="test"
-  >
+  <form class="rounded-2xl p-4 lg:p-5 bg-[#17212b]" @submit.prevent="test">
     <h2 class="flex items-center gap-2 text-sm font-bold text-white">
-      <FlaskConical class="h-4 w-4 text-sky-400" /> Thử hỏi AI
+      <FlaskConical class="h-4 w-4 text-(--chat-tick)" /> Thử hỏi AI
     </h2>
     <p class="mt-1 text-xs text-slate-400">
       Đóng vai khách hỏi
-      <b v-if="nick" class="text-slate-200">{{ aiNickLabel(nick.platform, nick.name) }}</b
-      ><template v-else>shop</template>. Không gửi cho ai cả.
+      <b v-if="nick" class="text-slate-200">{{ aiNickLabel(nick.platform, nick.name) }}</b><template
+        v-else
+        >shop</template
+      >. Không gửi cho ai cả.
     </p>
     <div
       v-if="nicks.length > 1"
@@ -89,7 +88,7 @@ async function test(): Promise<void> {
         :class="
           nick?.key === a.key
             ? 'border-sky-500/60 bg-sky-500/15 text-sky-200'
-            : 'border-slate-700 text-slate-300 hover:bg-slate-800'
+            : 'border-black/25 text-slate-300 hover:bg-slate-800'
         "
         @click="picked = a.key"
       >
@@ -103,17 +102,17 @@ async function test(): Promise<void> {
       maxlength="1500"
       aria-label="Câu khách hỏi thử"
       placeholder="Áo đen còn size L không shop?"
-      class="mt-3 w-full resize-none rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-base text-slate-100 outline-none placeholder:text-slate-500 focus:border-blue-500 lg:text-sm"
+      class="field mt-3 resize-none"
     />
     <button
       type="submit"
       :disabled="testing || !question.trim() || Boolean(block)"
-      class="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-200 transition hover:bg-slate-800 disabled:opacity-50"
+      class="pbtn mt-2 w-full"
     >
       <Loader2 v-if="testing" class="h-4 w-4 animate-spin" />
       {{ block || (testing ? 'AI đang trả lời...' : 'Hỏi thử') }}
     </button>
-    <p v-if="error" role="alert" class="mt-3 text-xs text-rose-300">{{ error }}</p>
+    <p v-if="error" role="alert" class="mt-3 text-xs text-[#ffb4a8]">{{ error }}</p>
     <div v-if="result" class="mt-3 space-y-2" aria-live="polite">
       <span
         class="inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold"
@@ -137,7 +136,7 @@ async function test(): Promise<void> {
       <button
         v-if="result.exchange"
         type="button"
-        class="text-xs font-semibold text-sky-300 hover:underline"
+        class="text-xs font-semibold text-(--chat-tick) hover:underline"
         @click="emit('exchange', result.exchange)"
       >
         Xem đã gửi gì và nhận gì

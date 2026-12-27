@@ -8,7 +8,10 @@ import { useChatPlatform } from '@/utils/chatPlatform';
 import { facebookPagePicture } from '@/utils/facebookApi';
 
 /** Ảnh đại diện của một nick, nền tảng nào cũng được. */
-const props = defineProps<{ platform: AiPlatform; id: string; name: string }>();
+const props = withDefaults(
+  defineProps<{ platform: AiPlatform; id: string; name: string; size?: 'sm' | 'rail' }>(),
+  { size: 'sm' }
+);
 
 const accounts = useAccountsStore();
 const telegram = computed(() => accounts.getAccountById(props.id));
@@ -22,12 +25,12 @@ const telegram = computed(() => accounts.getAccountById(props.id));
     :has-photo="telegram?.hasPhoto !== false"
     :name="name"
     :fallback-color="telegram?.color"
-    size="sm"
+    :size="size"
   />
   <AccountPicture
     v-else
     :src="platform === 'page' ? facebookPagePicture(id) : useChatPlatform(platform).nickAvatar(id)"
     :name="name"
-    size="sm"
+    :size="size"
   />
 </template>

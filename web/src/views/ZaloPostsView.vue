@@ -228,7 +228,7 @@ const number =
       </header>
 
       <p v-if="store.loadState === 'idle'" class="flex items-center justify-center gap-2 py-16 text-slate-400">
-        <Loader2 class="h-4 w-4 animate-spin text-sky-400" /> Đang hỏi worker...
+        <Loader2 class="h-4 w-4 animate-spin text-sky-400" /> Đang kết nối điện thoại...
       </p>
       <div v-else-if="store.loadState !== 'ready'" :class="card">
         <p class="font-semibold text-white">

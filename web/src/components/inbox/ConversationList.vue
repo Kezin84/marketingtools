@@ -40,13 +40,13 @@ import AccountSelectDropdown from '@/components/common/AccountSelectDropdown.vue
 import CustomerChips from '@/components/crm/CustomerChips.vue';
 import ChatTypeIcon from '@/components/common/ChatTypeIcon.vue';
 import ReadTicks from '@/components/common/ReadTicks.vue';
+import SeenFaces from '@/components/common/SeenFaces.vue';
 import TelegramAvatar from '@/components/common/TelegramAvatar.vue';
 import ListChips from '@/components/inbox/ListChips.vue';
 import ListHead from '@/components/inbox/ListHead.vue';
 import TagStrip from '@/components/inbox/TagStrip.vue';
 import TagBroadcastModal from '@/components/inbox/TagBroadcastModal.vue';
 import TelegramProfileModal from '@/components/inbox/TelegramProfileModal.vue';
-import { fetchBatchOutboxReadStatus } from '@/config/firebase';
 import { useAccountsStore } from '@/stores/accounts';
 import { useConfirmStore } from '@/stores/confirm';
 import { useCrmStore } from '@/stores/crm';
@@ -54,7 +54,8 @@ import { useInboxStore } from '@/stores/inbox';
 import { useLayoutStore } from '@/stores/layout';
 import { useTelegramPresenceStore } from '@/stores/telegramPresence';
 import { useToastStore } from '@/stores/toast';
-import type { ConversationDoc, CrmReminderDoc, MessageReaderItem, OutboxReadStatusItem } from '@/types';
+import { useTelegramReads, useTelegramReadsStore } from '@/stores/telegramReads';
+import type { ConversationDoc, CrmReminderDoc } from '@/types';
 import { crmPlatformOf } from '@/utils/crmTarget';
 import { dispatchWorkerCommand } from '@/utils/commands';
 import { parseSingleTargetInput } from '@/utils/targetParser';
@@ -63,6 +64,7 @@ import type { ListChip } from '@/utils/listChips';
 import type { MoreItem } from '@/utils/moreMenu';
 import { telegramNickState } from '@/utils/nickState';
 import { plainName } from '@/utils/plainName';
+import { useRevealChat } from '@/utils/revealChat';
 import { formatDateTimeVN } from '@/utils/time';
 
 const props = withDefaults(
@@ -698,11 +700,6 @@ async function handleConvMenuAction(
   }
 }
 
-// Live outbox "Đã xem" + reader avatars cache for Main (Bên ngoài) outgoing chats
-const outboxStatusMap = ref<Record<string, OutboxReadStatusItem>>({});
-let outboxDebounceTimer: number | null = null;
-let outboxPollTimer: number | null = null;
-
 watch(
   () => props.selectedAccountId,
   (accId) => {
@@ -838,6 +835,34 @@ watch(
   }
 );
 
+useRevealChat(convListScrollRef, {
+  platforms: ['telegram'],
+  show: (t) => {
+    const conv = [...inboxStore.conversations, ...inboxStore.unreadConversations].find(
+      (c) => c.accountId === t.account && c.chatId === t.chat
+    );
+    folderView.value = conv?.archived ? 'archived' : 'main';
+    activeTab.value = 'all';
+    activeTagFilter.value = 'all';
+    showTagFilterBar.value = false;
+    search.value = '';
+  },
+  ready: (t) =>
+    ['all', t.account].includes(props.selectedAccountId) &&
+    filteredConversations.value.some(
+      (c) =>
+        c.accountId === t.account &&
+        c.chatId === t.chat &&
+        c.id === inboxStore.activeConversationId
+    ),
+  grow: (t) => {
+    const at = filteredConversations.value.findIndex(
+      (c) => c.accountId === t.account && c.chatId === t.chat
+    );
+    visibleConvLimit.value = Math.max(visibleConvLimit.value, at + 10);
+  },
+});
+
 const lastPinnedIndex = computed(() => {
   let idx = -1;
   const list = displayedConversations.value;
@@ -848,125 +873,24 @@ const lastPinnedIndex = computed(() => {
   return idx;
 });
 
-// Outgoing conversations in Main (Bên ngoài) eligible for live read-receipts + reader avatars
-const visibleMainOutgoingConvs = computed(() =>
-  filteredConversations.value
-    .filter((c) => !c.archived && c.lastMessageOut)
-    .slice(0, 25)
-);
-
-const visibleMainOutgoingKey = computed(() =>
-  visibleMainOutgoingConvs.value
-    .map((c) => `${c.id}:${c.lastMessageId || c.lastMessageAt}`)
-    .join('|')
-);
-
-async function refreshMainOutboxReadStatus() {
-  if (folderView.value === 'archived') return;
-  const targets = visibleMainOutgoingConvs.value;
-  if (targets.length === 0) return;
-
-  const statuses = await fetchBatchOutboxReadStatus(
-    targets.map((c) => ({
-      accountId: c.accountId,
-      chatId: c.chatId,
-      lastMessageId: c.lastMessageId ?? null,
-      chatType: c.chatType,
-    }))
-  );
-  if (Object.keys(statuses).length > 0) {
-    outboxStatusMap.value = {
-      ...outboxStatusMap.value,
-      ...statuses,
-    };
-  }
-}
-
-watch(
-  [visibleMainOutgoingKey, folderView],
-  () => {
-    if (outboxDebounceTimer) window.clearTimeout(outboxDebounceTimer);
-    if (folderView.value === 'archived') return;
-    outboxDebounceTimer = window.setTimeout(() => {
-      void refreshMainOutboxReadStatus();
-    }, 250);
-  },
-  { immediate: true }
-);
-
-outboxPollTimer = window.setInterval(() => {
-  if (!document.hidden && folderView.value !== 'archived') {
-    void refreshMainOutboxReadStatus();
-  }
-}, 25_000);
+const reads = useTelegramReadsStore();
+useTelegramReads(() => (folderView.value === 'archived' ? [] : filteredConversations.value));
 
 onMounted(() => {
   window.addEventListener('keydown', handleConvMenuKeydown);
 });
 
 onBeforeUnmount(() => {
-  if (outboxDebounceTimer) window.clearTimeout(outboxDebounceTimer);
-  if (outboxPollTimer) window.clearInterval(outboxPollTimer);
   cancelRowLongPress();
   window.removeEventListener('keydown', handleConvMenuKeydown);
 });
 
-function getMainReadState(conv: ConversationDoc): {
-  show: boolean;
-  isRead: boolean;
-  readers: MessageReaderItem[];
-  tooltip: string;
-} {
-  if (conv.archived || !conv.lastMessageOut) {
-    return { show: false, isRead: false, readers: [], tooltip: '' };
-  }
-  const live = outboxStatusMap.value[conv.id];
-  const isRead =
-    live !== undefined
-      ? live.isRead
-      : Boolean(
-          conv.lastMessageRead ||
-            (conv.lastMessageId &&
-              conv.readOutboxMaxId &&
-              conv.readOutboxMaxId >= conv.lastMessageId)
-        );
-
-  let readers: MessageReaderItem[] = [];
-  if (isRead) {
-    if (live && live.readers.length > 0) {
-      readers = live.readers;
-    } else if (conv.chatType === 'private') {
-      readers = [
-        {
-          id: conv.chatId,
-          name: conv.chatTitle,
-          username: conv.chatUsername || null,
-          hasPhoto: conv.hasPhoto !== false,
-          readAt: null,
-        },
-      ];
-    }
-  }
-
-  const tooltip = isRead
-    ? readers.length > 0
-      ? `Đã xem bởi: ${readers.map((r) => r.name).join(', ')}`
-      : 'Đã xem'
-    : 'Đã gửi (chưa xem)';
-
-  return { show: true, isRead, readers, tooltip };
-}
-
 const nickOf = (conv: ConversationDoc): string =>
   plainName(accountsStore.getAccountById(conv.accountId)?.nick || conv.accountNick);
-/** Chat riêng chỉ có một người xem, hai dấu tick là đủ */
-const groupReaders = (conv: ConversationDoc): MessageReaderItem[] =>
-  conv.chatType === 'private' ? [] : getMainReadState(conv).readers;
 const hasFooter = (conv: ConversationDoc): boolean =>
   props.selectedAccountId === 'all' ||
   Boolean(conv.archived && folderView.value !== 'archived') ||
-  conv.category === 'mention_reply' ||
-  groupReaders(conv).length > 0;
+  conv.category === 'mention_reply';
 
 const pickerDialogs = computed(() => {
   if (!pickerAccountId.value) return [];
@@ -1330,9 +1254,8 @@ async function openDirectTargetInInbox() {
                 :class="activeMenuConv?.id === conv.id ? 'lg:opacity-0' : ''"
               >
                 <ReadTicks
-                  v-if="getMainReadState(conv).show"
-                  :seen="getMainReadState(conv).isRead"
-                  :title="getMainReadState(conv).tooltip"
+                  v-if="reads.seenOf(conv)"
+                  :seen="reads.seenOf(conv)!.seen"
                 />
                 <span :title="formatDateTimeVN(conv.lastMessageAt)">{{ timeAgo(conv.lastMessageAt) }}</span>
               </span>
@@ -1365,6 +1288,10 @@ async function openDirectTargetInInbox() {
             </p>
             <!-- Đang xem một nick thì khỏi cần dòng tên nick, bước của khách lên đây -->
             <CustomerChips v-if="selectedAccountId !== 'all'" :conv-id="conv.id" />
+            <SeenFaces
+              v-if="reads.seenOf(conv)?.viewers.length"
+              :viewers="reads.seenOf(conv)!.viewers"
+            />
             <span
               v-if="conv.unreadMentionsCount && inboxStore.shouldCountUnread(conv)"
               class="count"
@@ -1433,29 +1360,6 @@ async function openDirectTargetInInbox() {
                 {{ crmStore.getConvDueCount(conv.id) > 0 ? 'Đến hẹn' : 'Có hẹn' }}
               </span>
             </template>
-            <span
-              v-if="groupReaders(conv).length > 0"
-              class="ml-auto flex shrink-0 items-center -space-x-1"
-              :title="getMainReadState(conv).tooltip"
-            >
-              <TelegramAvatar
-                v-for="reader in groupReaders(conv).slice(0, 4)"
-                :key="reader.id"
-                :account-id="conv.accountId"
-                :entity-id="reader.id"
-                :has-photo="reader.hasPhoto"
-                :name="reader.name"
-                fallback-color="#334155"
-                size="xxs"
-                class="ring-1 ring-(--row-bg)"
-              />
-              <span
-                v-if="groupReaders(conv).length > 4"
-                class="pl-1.5 text-[11px] font-semibold"
-              >
-                +{{ groupReaders(conv).length - 4 }}
-              </span>
-            </span>
           </div>
         </div>
       </div>

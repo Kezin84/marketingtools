@@ -14,11 +14,9 @@ export const newTempId = (): string => `${TEMP_PREFIX}${Date.now()}-${Math.rando
  * Sổ các tin đang gửi. Tin thật về tới thì thay tin tạm mà vẫn giữ khóa hiển thị cũ,
  * nhờ vậy bong bóng tin không bị vẽ lại.
  */
-export function createPendingBook<M extends { id: string }>(
-  isEcho: (real: M, temp: M) => boolean
-) {
+export function createPendingBook<M extends { id: string }>(isEcho: (real: M, temp: M) => boolean) {
   const waiting = new Map<string, Pending<M>[]>();
-  const temps = new Map<string, M>();
+  const temps = new Map<string, { chat: string; message: M }>();
 
   function take(chat: string, tempId: string): M | undefined {
     const list = waiting.get(chat) || [];
@@ -53,25 +51,24 @@ export function createPendingBook<M extends { id: string }>(
       );
       if (!real) continue;
       used.add(real.id);
-      temps.set(real.id, message);
+      temps.set(real.id, { chat, message });
       take(chat, message.id);
     }
   }
 
-  /** Lệnh gửi xong. Trả về danh sách sau khi thay tin tạm bằng tin thật. */
-  function settle(chat: string, tempId: string, real: M, list: M[]): M[] {
-    const temp = take(chat, tempId);
-    if (!temp) return list;
-    temps.set(real.id, temp);
-    return list.some((m) => m.id === real.id)
-      ? list.filter((m) => m.id !== tempId)
-      : list.map((m) => (m.id === tempId ? real : m));
+  /** Lệnh gửi xong. Danh sách đang hiện thì thay bằng swapTemp. */
+  function settle(chat: string, tempId: string, real: M): void {
+    const message = take(chat, tempId);
+    if (message) temps.set(real.id, { chat, message });
   }
 
   /** Bản tạm của một tin vừa gửi, còn giữ ảnh có sẵn trên máy */
-  const tempOf = (id: string): M | undefined => temps.get(id);
-  const viewKey = (id: string): string => temps.get(id)?.id || id;
-  const release = (): void => temps.clear();
+  const tempOf = (id: string): M | undefined => temps.get(id)?.message;
+  const viewKey = (id: string): string => temps.get(id)?.message.id || id;
+  /** Không còn chỗ nào mở cuộc này */
+  function release(chat: string): void {
+    for (const [id, temp] of temps) if (temp.chat === chat) temps.delete(id);
+  }
   function clear(): void {
     waiting.clear();
     temps.clear();
@@ -80,35 +77,105 @@ export function createPendingBook<M extends { id: string }>(
   return { add, of, take, absorb, settle, tempOf, viewKey, release, clear };
 }
 
-/** Gửi lần lượt theo từng nick. Một tin lỗi thì trả lại luôn các tin sau của cùng cuộc trò chuyện. */
-export function createOutbox<P extends { lane: string; chat: string }>(
+/** Thay tin tạm trong danh sách đang hiện bằng tin thật */
+export function swapTemp<M extends { id: string }>(list: M[], tempId: string, real: M): M[] {
+  return list.some((m) => m.id === real.id)
+    ? list.filter((m) => m.id !== tempId)
+    : list.map((m) => (m.id === tempId ? real : m));
+}
+
+/** Chạy tối đa max việc cùng lúc, còn lại chờ tới lượt */
+export function createLimiter(max: number) {
+  const waiting: Array<() => void> = [];
+  let running = 0;
+  return async <T>(job: () => Promise<T>): Promise<T> => {
+    if (running >= max) await new Promise<void>((go) => waiting.push(go));
+    else running++;
+    try {
+      return await job();
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else running--;
+    }
+  };
+}
+
+/** Mỗi nick chỉ gửi vài tệp một lúc cho khỏi nghẽn mạng, tin chữ thì không giới hạn */
+const FILES_PER_NICK = 3;
+const nickSlots = new Map<string, ReturnType<typeof createLimiter>>();
+export function sendFileFrom<T>(nick: string, job: () => Promise<T>): Promise<T> {
+  const slot = nickSlots.get(nick) || createLimiter(FILES_PER_NICK);
+  nickSlots.set(nick, slot);
+  return slot(job);
+}
+
+let filesOnTheWay = 0;
+function askBeforeLeaving(e: BeforeUnloadEvent): void {
+  e.preventDefault();
+}
+/** Tệp chưa đi xong mà tắt trang thì trình duyệt hỏi lại */
+export async function holdPage<T>(job: Promise<T>): Promise<T> {
+  if (filesOnTheWay++ === 0) window.addEventListener('beforeunload', askBeforeLeaving);
+  try {
+    return await job;
+  } finally {
+    if (--filesOnTheWay === 0) window.removeEventListener('beforeunload', askBeforeLeaving);
+  }
+}
+
+const fileSends = new Map<string, Promise<unknown>>();
+/**
+ * Dành cho Telegram: tin chữ đi song song, nhưng tin bấm sau một tệp chưa đi xong thì chờ tệp đó,
+ * để khách nhận đúng thứ tự.
+ */
+export function sendAfterFiles<T>(
+  chat: string,
+  hasFile: boolean,
+  job: () => Promise<T>
+): Promise<T> {
+  const before = fileSends.get(chat);
+  const run = before ? before.then(job) : job();
+  if (!hasFile) return run;
+  const settled = holdPage(run)
+    .catch(() => undefined)
+    .then(() => {
+      if (fileSends.get(chat) === settled) fileSends.delete(chat);
+    });
+  fileSends.set(chat, settled);
+  return run;
+}
+
+/**
+ * Tin của cùng một khách gửi lần lượt cho đúng thứ tự, khách khác nhau thì không chờ nhau.
+ * Một tin lỗi thì trả lại luôn các tin sau của khách đó.
+ */
+export function createOutbox<P extends { chat: string }>(
   deliver: (part: P) => Promise<void>,
   giveBack: (parts: P[], error: Error) => void
 ) {
-  const lanes = new Map<string, P[]>();
+  const queues = new Map<string, P[]>();
 
-  async function drain(queue: P[]): Promise<void> {
+  async function drain(chat: string, queue: P[]): Promise<void> {
     while (queue.length > 0) {
-      const part = queue[0];
       try {
-        await deliver(part);
+        await deliver(queue[0]);
         queue.shift();
       } catch (err) {
-        const back = queue.filter((p) => p.chat === part.chat);
-        queue.splice(0, queue.length, ...queue.filter((p) => p.chat !== part.chat));
-        giveBack(back, err as Error);
+        giveBack(queue.splice(0), err as Error);
       }
     }
+    queues.delete(chat);
   }
 
   return (parts: P[]): void => {
     if (parts.length === 0) return;
-    const { lane } = parts[0];
-    const queue = lanes.get(lane) || [];
-    lanes.set(lane, queue);
-    const idle = queue.length === 0;
-    queue.push(...parts);
-    if (idle) void drain(queue);
+    const { chat } = parts[0];
+    const queue = queues.get(chat);
+    if (queue) return void queue.push(...parts);
+    const mine = [...parts];
+    queues.set(chat, mine);
+    void drain(chat, mine);
   };
 }
 

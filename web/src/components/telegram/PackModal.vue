@@ -5,7 +5,6 @@ import TgSticker from '@/components/telegram/TgSticker.vue';
 import { useAccountsStore } from '@/stores/accounts';
 import { useTelegramStickersStore } from '@/stores/telegramStickers';
 import {
-  stickerApi,
   stickerPlatform,
   stickerPlatformInfo,
   type StickerItem,
@@ -41,10 +40,12 @@ async function load(): Promise<void> {
   // Mở từ tin nhắn thì có thể chưa biết nick đã có những bộ nào
   if (!store.libraries[props.account]) void store.open(props.account);
   try {
-    const res = await stickerApi.pack(props.account, props.set);
-    pack.value = res.pack;
-    items.value = res.items;
-    picked.value = res.items.find((i) => i.id === props.pickedId) || null;
+    await store.viewPack(props.account, props.set, (res) => {
+      pack.value = res.pack;
+      items.value = res.items;
+      const id = picked.value?.id || props.pickedId;
+      picked.value = res.items.find((i) => i.id === id) || null;
+    });
   } catch (err) {
     error.value = (err as Error).message;
   }

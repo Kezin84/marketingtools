@@ -1,27 +1,30 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue';
-import {
-  AlertTriangle,
-  CheckCircle2,
-  Globe,
-  Loader2,
-  RotateCcw,
-  Trash2,
-  UserPlus,
-  UserRound,
-  X,
-} from 'lucide-vue-next';
-import AccountPicture from '@/components/facebook/FacebookAvatar.vue';
+import { computed, onMounted, ref } from 'vue';
+import { useRouter } from 'vue-router';
+import { Globe, Inbox, KeyRound, Loader2, Pencil, RotateCcw, Trash2 } from 'lucide-vue-next';
 import ProxyFields from '@/components/common/ProxyFields.vue';
+import HowTo from '@/components/nick/HowTo.vue';
+import InfoRow from '@/components/nick/InfoRow.vue';
+import NickBody from '@/components/nick/NickBody.vue';
+import NickCard from '@/components/nick/NickCard.vue';
+import NickNoteDialog from '@/components/nick/NickNoteDialog.vue';
+import NickPane from '@/components/nick/NickPane.vue';
+import NickPicture from '@/components/nick/NickPicture.vue';
+import PageColumns from '@/components/page/PageColumns.vue';
+import PageGate from '@/components/page/PageGate.vue';
+import PageHead from '@/components/page/PageHead.vue';
 import SocialLinkLogin from '@/components/social/SocialLinkLogin.vue';
 import { useConfirmStore } from '@/stores/confirm';
 import { useSocialStore } from '@/stores/social';
 import { useToastStore } from '@/stores/toast';
 import { useChatPlatform } from '@/utils/chatPlatform';
+import type { FacebookPersonalProxyInput } from '@/utils/facebookApi';
 import type { MessengerPhase } from '@/utils/messengerApi';
+import type { NickEntry, NickMark } from '@/utils/nickEntry';
+import { usePickedNick } from '@/utils/pickedNick';
+import { proxyFormFrom, proxyInput, proxyProblem } from '@/utils/proxyForm';
 import { socialHandle, SOCIALS, type SocialAccount, type SocialId } from '@/utils/socialApi';
-import { proxyFormFrom, proxyInput, proxyProblem, proxyUntouched } from '@/utils/proxyForm';
-import { formatDateTimeVN, formatRelativeTime } from '@/utils/time';
+import { formatRelativeTime } from '@/utils/time';
 
 const props = defineProps<{ platform: SocialId }>();
 
@@ -29,49 +32,90 @@ const info = SOCIALS[props.platform];
 const store = useSocialStore(props.platform);
 const platform = useChatPlatform(props.platform);
 const confirmModal = useConfirmStore();
+const router = useRouter();
 const toast = useToastStore();
 
+const STATUS: Record<MessengerPhase, NickMark> = {
+  connected: { label: 'Đang chạy', tone: 'good' },
+  starting: { label: 'Đang nối', tone: 'wait' },
+  connecting: { label: 'Đang nối', tone: 'wait' },
+  logged_out: { label: 'Hết hạn đăng nhập', tone: 'bad' },
+  error: { label: 'Đang lỗi', tone: 'bad' },
+};
+const phaseOf = (id: string): MessengerPhase => store.states[id]?.phase || 'starting';
+
+const rows = computed<NickEntry[]>(() =>
+  store.accounts.map((a) => {
+    const phase = phaseOf(a.id);
+    const st = STATUS[phase];
+    return {
+      id: a.id,
+      name: a.name,
+      sub:
+        phase === 'connected'
+          ? a.note || (a.proxySummary ? 'Có proxy riêng' : 'Chưa có proxy')
+          : st.label,
+      subTone: st.tone === 'good' ? 'dim' : st.tone === 'wait' ? 'wait' : 'bad',
+      right: '',
+      live: phase === 'connected',
+      off: st.tone === 'bad',
+      src: platform.nickAvatar(a.id),
+    };
+  })
+);
+const { row, current, adding, open, add, back } = usePickedNick(() => rows.value.map((r) => r.id));
+const acc = computed(() => store.accounts.find((a) => a.id === current.value));
+const entry = computed(() => rows.value.find((r) => r.id === current.value));
+const marks = computed<NickMark[]>(() =>
+  acc.value
+    ? [
+        STATUS[phaseOf(acc.value.id)],
+        acc.value.proxySummary
+          ? { label: 'Có proxy riêng', tone: 'main' }
+          : { label: 'Chưa có proxy', tone: 'mute' },
+      ]
+    : []
+);
+
+onMounted(() => void store.loadAccounts());
+
+/** Khác null = đang đăng nhập lại nick này thay vì thêm nick */
+const target = ref<SocialAccount | null>(null);
 const cookie = ref('');
 const note = ref('');
 const proxy = ref(proxyFormFrom());
 const proxyError = computed(() => (target.value ? '' : proxyProblem(proxy.value)));
-/** Khác null = đang đăng nhập lại nick này thay vì thêm nick */
-const target = ref<SocialAccount | null>(null);
 const submitting = ref(false);
 const loginError = ref('');
-const loginCard = ref<HTMLElement | null>(null);
+const editing = ref(false);
+/** Chưa có nick nào thì phần chính là chỗ đăng nhập luôn */
+const loginOpen = computed(() => adding.value || !acc.value);
 
-/** Nick đang sửa ghi chú và proxy */
-const editing = ref<SocialAccount | null>(null);
-const editNote = ref('');
-const editProxy = ref(proxyFormFrom());
-const saving = ref(false);
-
-const unavailable = computed(() => ['outdated', 'error'].includes(store.accountsState));
-const phaseOf = (id: string): MessengerPhase => store.states[id]?.phase || 'starting';
-const runningCount = computed(
-  () => store.accounts.filter((a) => phaseOf(a.id) === 'connected').length
-);
-
-onMounted(() => {
-  void store.loadAccounts();
-});
-
+function openLogin(a: SocialAccount | null): void {
+  target.value = a;
+  cookie.value = '';
+  loginError.value = '';
+  add();
+}
+function finished(a: SocialAccount): void {
+  toast.success(`Đã đăng nhập xong ${a.name}, tin nhắn đang tải về`);
+  target.value = null;
+  row.value = a.id;
+}
 async function submit(): Promise<void> {
   if (submitting.value || !cookie.value.trim() || proxyError.value) return;
   submitting.value = true;
   loginError.value = '';
   try {
-    const acc = await store.login({
+    const a = await store.login({
       id: target.value?.id || '',
       cookie: cookie.value,
       ...(target.value ? {} : { note: note.value, proxy: proxyInput(proxy.value) }),
     });
-    toast.success(`Đã đăng nhập xong${acc.username ? ` ${acc.name}` : ''}, tin nhắn đang tải về`);
     cookie.value = '';
     note.value = '';
     proxy.value = proxyFormFrom();
-    target.value = null;
+    finished(a);
   } catch (err) {
     loginError.value = (err as Error).message;
   } finally {
@@ -79,426 +123,256 @@ async function submit(): Promise<void> {
   }
 }
 
-function linked(acc: SocialAccount): void {
-  toast.success(`Đã đăng nhập xong ${acc.name}, tin nhắn đang tải về`);
-  target.value = null;
+async function save(patch: {
+  note: string;
+  proxy?: FacebookPersonalProxyInput | null;
+}): Promise<void> {
+  const a = acc.value;
+  if (!a) return;
+  await store.update(a.id, patch);
+  toast.success(`Đã lưu ${a.name}`);
 }
 
-async function startUpdate(acc: SocialAccount | null): Promise<void> {
-  target.value = acc;
-  cookie.value = '';
-  loginError.value = '';
-  if (!acc) return;
-  await nextTick();
-  loginCard.value?.scrollIntoView({ block: 'start', behavior: 'smooth' });
-}
-
-function startEdit(acc: SocialAccount): void {
-  editing.value = acc;
-  editNote.value = acc.note;
-  editProxy.value = proxyFormFrom(acc.proxySummary);
-}
-
-async function saveEdit(): Promise<void> {
-  const acc = editing.value;
-  if (!acc || saving.value || proxyProblem(editProxy.value)) return;
-  saving.value = true;
+async function reconnect(a: SocialAccount): Promise<void> {
   try {
-    await store.update(acc.id, {
-      note: editNote.value,
-      // Đổi proxy là worker nối lại nick, nên không sửa thì không gửi
-      ...(proxyUntouched(editProxy.value) ? {} : { proxy: proxyInput(editProxy.value) }),
-    });
-    editing.value = null;
-    toast.success(`Đã lưu cấu hình ${acc.name}`);
-  } catch (err) {
-    toast.error((err as Error).message);
-  } finally {
-    saving.value = false;
-  }
-}
-
-async function reconnect(acc: SocialAccount): Promise<void> {
-  try {
-    await store.reconnect(acc.id);
-    toast.success(`Đang nối lại ${acc.name}`);
+    await store.reconnect(a.id);
+    toast.success(`Đang nối lại ${a.name}`);
   } catch (err) {
     toast.error((err as Error).message);
   }
 }
 
-async function remove(acc: SocialAccount): Promise<void> {
+async function remove(a: SocialAccount): Promise<void> {
   const ok = await confirmModal.ask({
-    title: `Xóa nick ${acc.name}?`,
-    message: 'Phiên đăng nhập và tin nhắn đã lưu của nick này sẽ bị xóa khỏi SUPER SONAI.',
+    title: `Xoá ${a.name} khỏi app?`,
+    message: 'App sẽ quên phiên đăng nhập và tin nhắn đã lưu của nick này.',
     detail: info.linked
       ? `Điện thoại sẽ tự gỡ SUPER SONAI khỏi Thiết bị đã liên kết. Tin nhắn trên ${info.name} vẫn còn.`
       : `Nick và tin nhắn trên ${info.name} không bị ảnh hưởng.`,
-    confirmText: 'Xóa nick',
+    confirmText: 'Xoá khỏi app',
     variant: 'danger',
   });
   if (!ok) return;
   try {
-    await store.removeAccount(acc.id);
-    if (target.value?.id === acc.id) void startUpdate(null);
+    await store.removeAccount(a.id);
+    back();
   } catch (err) {
     toast.error((err as Error).message);
   }
 }
 
-const STATUS: Record<MessengerPhase, { label: string; cls: string }> = {
-  connected: { label: 'Đang chạy', cls: 'bg-emerald-500/15 text-emerald-300' },
-  starting: { label: 'Đang nối', cls: 'bg-sky-500/15 text-sky-300' },
-  connecting: { label: 'Đang nối', cls: 'bg-sky-500/15 text-sky-300' },
-  logged_out: { label: 'Hết hạn', cls: 'bg-rose-500/15 text-rose-300' },
-  error: { label: 'Đang lỗi', cls: 'bg-amber-500/15 text-amber-300' },
-};
-
-const card = 'rounded-2xl border border-slate-800 bg-slate-900/70 p-4 lg:p-5';
-const inputCls =
-  'mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-base text-slate-100 outline-none placeholder:text-slate-500 focus:border-blue-500 lg:text-sm';
-const primaryBtn =
-  'inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-500 disabled:cursor-default disabled:opacity-50';
-const secondaryBtn =
-  'inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-slate-700 px-3.5 py-2 text-sm font-semibold text-slate-200 transition hover:bg-slate-800 disabled:cursor-default disabled:opacity-50';
+function openInbox(): void {
+  store.selectedAccount = current.value;
+  void router.push(`/${props.platform}/chat`);
+}
 </script>
 
 <template>
-  <div class="h-full overflow-y-auto bg-slate-950 p-4 text-sm text-slate-200 lg:p-6">
-    <div class="mx-auto max-w-5xl space-y-5">
-      <header>
-        <h1 class="text-lg font-bold text-white">Nick {{ info.name }}</h1>
-        <p class="mt-1 text-slate-400">
-          {{ info.linked ? 'Quét mã QR giống WhatsApp Web' : 'Đăng nhập bằng cookie' }}. Xong là tin
-          nhắn của nick tự chạy về trang Tin nhắn.
-        </p>
-      </header>
+  <PageGate
+    v-if="store.accountsState === 'outdated' || store.accountsState === 'error'"
+    :title="
+      store.accountsState === 'outdated'
+        ? `Worker trên điện thoại chưa có phần ${info.name}`
+        : 'Chưa kết nối được worker'
+    "
+    :text="
+      store.accountsState === 'outdated'
+        ? 'Cài bản worker mới rồi bấm Thử lại.'
+        : store.accountsError
+    "
+  >
+    <button type="button" class="pbtn is-main" @click="store.loadAccounts()">Thử lại</button>
+  </PageGate>
+  <PageGate v-else-if="store.accountsState !== 'ready' && !store.accounts.length" loading />
+  <PageColumns v-else :open="open">
+    <template #list>
+      <NickPane
+        v-model="row"
+        :title="`Nick ${info.name}`"
+        :sub="`${rows.filter((r) => r.live).length}/${rows.length} đang chạy`"
+        :rows="rows"
+        @add="openLogin(null)"
+      />
+    </template>
 
-      <div v-if="unavailable" :class="card">
-        <p class="font-semibold text-white">
-          {{
-            store.accountsState === 'outdated'
-              ? `Worker trên điện thoại chưa có phần ${info.name}`
-              : 'Chưa kết nối được worker'
-          }}
-        </p>
-        <p class="mt-1 text-slate-400">
-          {{
-            store.accountsState === 'outdated'
-              ? 'Cài bản worker mới rồi bấm Thử lại.'
-              : store.accountsError
-          }}
-        </p>
-        <button type="button" :class="[secondaryBtn, 'mt-3']" @click="store.loadAccounts()">
-          Thử lại
+    <template v-if="loginOpen">
+      <PageHead
+        :title="target ? `Đăng nhập lại ${target.name}` : `Thêm nick ${info.name}`"
+        :sub="info.linked ? 'Quét mã QR giống WhatsApp Web' : 'Đăng nhập bằng cookie'"
+        back
+        @back="back"
+      >
+        <button v-if="acc" type="button" class="pbtn" :disabled="submitting" @click="back">
+          Huỷ
         </button>
-      </div>
-
-      <template v-else>
-        <div v-if="info.linked" ref="loginCard">
-          <SocialLinkLogin
-            :key="target?.id || 'new'"
-            :platform="props.platform"
-            :target="target"
-            @done="linked"
-            @cancel="startUpdate(null)"
-          />
-        </div>
-        <section
-          v-else
-          ref="loginCard"
-          :class="card"
-          class="grid grid-cols-1 gap-5 lg:grid-cols-[1fr_320px]"
-        >
-          <form @submit.prevent="submit">
-            <h2 class="font-bold text-white">
-              {{ target ? `Đăng nhập lại ${target.name}` : 'Thêm nick' }}
-            </h2>
-            <label class="mt-3 block font-medium" for="social-cookie">Cookie {{ info.name }}</label>
-            <textarea
-              id="social-cookie"
-              v-model="cookie"
-              rows="6"
-              spellcheck="false"
-              autocomplete="off"
-              autocapitalize="off"
-              placeholder="Dán đoạn vừa copy vào đây"
-              :class="[inputCls, 'resize-y font-mono break-all']"
-            />
-            <template v-if="!target">
-              <label class="mt-3 block font-medium" for="social-note"
-                >Ghi chú (không bắt buộc)</label
-              >
-              <input
-                id="social-note"
-                v-model="note"
-                type="text"
-                maxlength="120"
-                placeholder="Ví dụ: nick bán hàng"
-                :class="inputCls"
+      </PageHead>
+      <NickBody wide>
+        <SocialLinkLogin
+          v-if="info.linked"
+          :key="target?.id || 'new'"
+          :platform="props.platform"
+          :target="target"
+          @done="finished"
+        />
+        <div v-else class="grid grid-cols-1 gap-3.5 xl:grid-cols-[1fr_300px]">
+          <form class="pcard space-y-4 self-start" autocomplete="off" @submit.prevent="submit">
+            <label class="block text-[13px] text-[#93a3b4]">
+              Cookie {{ info.name }}
+              <textarea
+                v-model="cookie"
+                rows="6"
+                spellcheck="false"
+                autocapitalize="off"
+                placeholder="Dán đoạn vừa copy vào đây"
+                class="field mt-1.5 resize-y break-all"
               />
-              <ProxyFields v-model="proxy" :disabled="submitting" class="mt-4" />
+            </label>
+            <template v-if="!target">
+              <label class="block text-[13px] text-[#93a3b4]">
+                Ghi chú, bỏ trống cũng được
+                <input
+                  v-model="note"
+                  type="text"
+                  maxlength="120"
+                  placeholder="Ví dụ: nick bán hàng"
+                  class="field mt-1.5"
+                />
+              </label>
+              <ProxyFields v-model="proxy" :disabled="submitting" />
             </template>
-
             <p
               v-if="loginError"
               role="alert"
-              class="mt-3 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-rose-200"
+              class="rounded-xl bg-[#a03434]/30 px-3 py-2.5 text-[#ffb4a8]"
             >
               {{ loginError }}
             </p>
-            <div class="mt-4 flex flex-wrap gap-2">
-              <button
-                type="submit"
-                :disabled="submitting || !cookie.trim() || Boolean(proxyError)"
-                :class="primaryBtn"
-              >
-                <Loader2 v-if="submitting" class="h-4 w-4 animate-spin" />
-                <UserPlus v-else class="h-4 w-4" />
-                {{ submitting ? 'Đang đăng nhập...' : 'Đăng nhập' }}
-              </button>
-              <button
-                v-if="target"
-                type="button"
-                :disabled="submitting"
-                :class="secondaryBtn"
-                @click="startUpdate(null)"
-              >
-                Thôi, không đăng nhập lại
-              </button>
-            </div>
-          </form>
-
-          <aside class="rounded-xl bg-slate-950/70 p-4 text-slate-300">
-            <h3 class="font-semibold text-white">Cách lấy cookie trên máy tính</h3>
-            <ol class="mt-2 list-decimal space-y-1.5 pl-4.5 marker:text-slate-500">
-              <li>
-                Mở
-                <a
-                  :href="`https://www.${info.site}`"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="text-blue-300 underline"
-                  >{{ info.site }}</a
-                >
-                bằng Chrome và đăng nhập nick.
-              </li>
-              <li>Cài tiện ích <b class="text-white">Cookie-Editor</b> cho Chrome.</li>
-              <li>
-                Đứng ở trang {{ info.site }}, bấm biểu tượng Cookie-Editor, chọn
-                <b class="text-white">Export</b> rồi <b class="text-white">JSON</b>.
-              </li>
-              <li>Dán vào ô Cookie {{ info.name }}.</li>
-            </ol>
-            <p class="mt-3 text-slate-400">
-              Lấy xong thì đóng trang, đừng bấm đăng xuất. Đăng xuất là cookie hỏng.
-            </p>
-            <p class="mt-2 text-amber-200/90">
-              {{ info.name }} không hỗ trợ chính thức cách đăng nhập này và có thể khóa nick. Nên
-              thử bằng nick phụ trước.
-            </p>
-          </aside>
-        </section>
-
-        <section class="space-y-3">
-          <h2 class="text-base font-bold text-white">
-            Nick đã thêm
-            <span v-if="store.accounts.length" class="font-normal text-slate-400">
-              {{ runningCount }}/{{ store.accounts.length }} đang chạy
-            </span>
-          </h2>
-
-          <div
-            v-if="store.accountsState !== 'ready' && !store.accounts.length"
-            :class="card"
-            class="flex items-center justify-center gap-2 text-slate-400"
-          >
-            <Loader2 class="h-4 w-4 animate-spin" /> Đang tải...
-          </div>
-          <div v-else-if="!store.accounts.length" :class="card" class="py-8 text-center">
-            <UserRound class="mx-auto h-8 w-8 text-slate-600" />
-            <p class="mt-2 text-slate-400">Chưa có nick {{ info.name }} nào.</p>
-          </div>
-
-          <ul v-else class="grid grid-cols-1 gap-3 md:grid-cols-2">
-            <li
-              v-for="acc in store.accounts"
-              :key="acc.id"
-              class="flex flex-col rounded-2xl border border-slate-800 bg-slate-900/80 p-4"
+            <button
+              type="submit"
+              class="pbtn is-main w-full"
+              :disabled="submitting || !cookie.trim() || Boolean(proxyError)"
             >
-              <div class="flex items-center gap-3">
-                <AccountPicture :src="platform.nickAvatar(acc.id)" :name="acc.name" />
-                <div class="min-w-0 flex-1">
-                  <p class="truncate font-bold text-white" :title="acc.name">{{ acc.name }}</p>
-                  <p class="truncate text-xs text-slate-400">
-                    {{ socialHandle(props.platform, acc.username) || `UID ${acc.uid}` }}
-                  </p>
-                </div>
-                <span
-                  class="inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold"
-                  :class="STATUS[phaseOf(acc.id)].cls"
-                >
-                  <CheckCircle2 v-if="phaseOf(acc.id) === 'connected'" class="h-3 w-3" />
-                  <Loader2
-                    v-else-if="['starting', 'connecting'].includes(phaseOf(acc.id))"
-                    class="h-3 w-3 animate-spin"
-                  />
-                  <AlertTriangle v-else class="h-3 w-3" />
-                  {{ STATUS[phaseOf(acc.id)].label }}
-                </span>
-              </div>
-
-              <p
-                v-if="acc.note"
-                class="mt-2.5 rounded-xl bg-blue-500/10 px-3 py-1.5 text-xs font-medium break-words text-blue-200 ring-1 ring-blue-500/20"
+              <Loader2 v-if="submitting" class="h-4 w-4 animate-spin" />
+              {{ submitting ? 'Đang đăng nhập' : 'Đăng nhập' }}
+            </button>
+          </form>
+          <HowTo title="Lấy cookie trên máy tính">
+            <li>
+              Mở
+              <a
+                :href="`https://www.${info.site}`"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="text-(--chat-tick) underline"
+                >{{ info.site }}</a
               >
-                {{ acc.note }}
-              </p>
-
-              <div class="mt-3 space-y-2 rounded-xl bg-slate-950/70 p-3 text-xs">
-                <div class="flex items-center justify-between gap-2">
-                  <span class="flex shrink-0 items-center gap-1.5 text-slate-400">
-                    <Globe class="h-3.5 w-3.5 text-emerald-400" />
-                    Proxy
-                  </span>
-                  <span
-                    class="truncate font-mono text-[11px]"
-                    :class="acc.proxySummary ? 'text-emerald-300' : 'text-slate-500'"
-                    :title="acc.proxySummary || 'Đang dùng IP trực tiếp của máy chạy Worker'"
-                  >
-                    {{ acc.proxySummary || 'IP trực tiếp (Worker)' }}
-                  </span>
-                </div>
-                <div
-                  class="flex items-center justify-between gap-2 border-t border-slate-800/80 pt-2 text-[11px] text-slate-500"
-                >
-                  <span>Đăng nhập:</span>
-                  <span :title="formatDateTimeVN(acc.cookieUpdatedAt)">
-                    {{ formatRelativeTime(acc.cookieUpdatedAt) }}
-                  </span>
-                </div>
-              </div>
-              <p
-                v-if="store.states[acc.id]?.error"
-                class="mt-2 rounded-xl px-3 py-2 text-xs"
-                :class="STATUS[phaseOf(acc.id) === 'connected' ? 'error' : phaseOf(acc.id)].cls"
-              >
-                {{ store.states[acc.id].error }}
-              </p>
-
-              <div class="mt-auto flex flex-wrap items-center gap-2 pt-3">
-                <button
-                  type="button"
-                  :disabled="store.reconnecting !== '' || submitting"
-                  :class="secondaryBtn"
-                  @click="reconnect(acc)"
-                >
-                  <Loader2 v-if="store.reconnecting === acc.id" class="h-4 w-4 animate-spin" />
-                  <RotateCcw v-else class="h-4 w-4" />
-                  Nối lại
-                </button>
-                <button
-                  type="button"
-                  :disabled="submitting"
-                  :class="secondaryBtn"
-                  @click="startUpdate(acc)"
-                >
-                  Đăng nhập lại
-                </button>
-                <button
-                  type="button"
-                  class="cursor-pointer rounded-xl border border-slate-700 p-2.5 transition hover:bg-slate-800"
-                  :class="
-                    acc.proxySummary
-                      ? 'text-emerald-300 hover:text-emerald-200'
-                      : 'text-slate-300 hover:text-emerald-300'
-                  "
-                  title="Cấu hình Proxy riêng & ghi chú"
-                  :aria-label="`Cấu hình Proxy và ghi chú của ${acc.name}`"
-                  @click="startEdit(acc)"
-                >
-                  <Globe class="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  class="ml-auto cursor-pointer rounded-xl p-2 text-slate-400 hover:bg-rose-500/10 hover:text-rose-300"
-                  :aria-label="`Xóa nick ${acc.name}`"
-                  title="Xóa nick"
-                  @click="remove(acc)"
-                >
-                  <Trash2 class="h-4 w-4" />
-                </button>
-              </div>
+              bằng Chrome và đăng nhập nick.
             </li>
-          </ul>
-        </section>
-      </template>
-    </div>
-
-    <Teleport to="body">
-      <div
-        v-if="editing"
-        class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 text-sm text-slate-200 backdrop-blur-xs"
-        @click.self="editing = null"
-      >
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="social-edit-title"
-          class="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-700/80 bg-slate-900 p-5 shadow-2xl"
-        >
-          <div class="flex items-start justify-between gap-3">
-            <div class="min-w-0">
-              <h3 id="social-edit-title" class="truncate text-base font-bold text-white">
-                Cấu hình nick · {{ editing.name }}
-              </h3>
-              <p class="mt-0.5 font-mono text-xs text-slate-400">
-                {{ socialHandle(props.platform, editing.username) || `UID ${editing.uid}` }}
+            <li>Cài tiện ích <b class="text-white">Cookie-Editor</b> cho Chrome.</li>
+            <li>
+              Đứng ở trang {{ info.site }}, bấm biểu tượng Cookie-Editor, chọn
+              <b class="text-white">Export</b> rồi <b class="text-white">JSON</b>.
+            </li>
+            <li>Dán vào ô Cookie {{ info.name }}.</li>
+            <template #note>
+              <p>Lấy xong thì đóng trang, đừng bấm đăng xuất. Đăng xuất là cookie hỏng.</p>
+              <p class="text-[#ffd685]">
+                {{ info.name }} không hỗ trợ chính thức cách đăng nhập này và có thể khoá nick. Nên
+                thử bằng nick phụ trước.
               </p>
-            </div>
+            </template>
+          </HowTo>
+        </div>
+      </NickBody>
+    </template>
+
+    <template v-else-if="acc && entry">
+      <PageHead
+        :title="acc.name"
+        :sub="
+          [socialHandle(props.platform, acc.username), marks[0].label.toLowerCase()]
+            .filter(Boolean)
+            .join(', ')
+        "
+        back
+        @back="back"
+      >
+        <template #lead><NickPicture :nick="entry" /></template>
+        <button type="button" class="pbtn" @click="openInbox">
+          <Inbox class="h-4 w-4" /> <span class="max-sm:hidden">Mở tin nhắn</span>
+        </button>
+      </PageHead>
+      <NickBody>
+        <NickCard
+          :nick="entry"
+          :line="socialHandle(props.platform, acc.username) || `Mã số ${acc.uid}`"
+          :marks="marks"
+        >
+          <button
+            type="button"
+            class="pbtn"
+            :class="phaseOf(acc.id) === 'logged_out' ? 'is-main' : ''"
+            @click="openLogin(acc)"
+          >
+            <KeyRound class="h-4 w-4" /> Đăng nhập lại
+          </button>
+        </NickCard>
+        <p
+          v-if="store.states[acc.id]?.error"
+          class="rounded-2xl px-4 py-3 break-words"
+          :class="entry.off ? 'bg-[#a03434]/30 text-[#ffb4a8]' : 'bg-[#8a5d10]/30 text-[#ffd685]'"
+        >
+          {{ store.states[acc.id].error }}
+        </p>
+        <section class="pcard">
+          <InfoRow
+            title="Kết nối"
+            :sub="
+              entry.live
+                ? 'Đang nhận tin bình thường'
+                : 'Bấm Nối lại, vẫn không được thì đăng nhập lại'
+            "
+          >
             <button
               type="button"
-              aria-label="Đóng"
-              class="cursor-pointer rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
-              @click="editing = null"
+              class="pbtn"
+              :disabled="store.reconnecting !== ''"
+              @click="reconnect(acc)"
             >
-              <X class="h-4 w-4" />
+              <Loader2 v-if="store.reconnecting === acc.id" class="h-4 w-4 animate-spin" />
+              <RotateCcw v-else class="h-4 w-4" /> Nối lại
             </button>
-          </div>
-
-          <form class="mt-4 space-y-4" autocomplete="off" @submit.prevent="saveEdit">
-            <ProxyFields
-              v-model="editProxy"
-              :disabled="saving"
-              label="Bật Proxy riêng cho nick này"
-            />
-            <div>
-              <label class="block text-xs font-medium text-slate-300" for="social-edit-note"
-                >Ghi chú / Tên gợi nhớ</label
-              >
-              <input
-                id="social-edit-note"
-                v-model="editNote"
-                type="text"
-                maxlength="120"
-                placeholder="VD: Nick chính, Nick bán hàng..."
-                :class="inputCls"
-              />
-            </div>
-            <div class="flex justify-end gap-2 pt-2">
-              <button type="button" :class="secondaryBtn" @click="editing = null">Huỷ</button>
-              <button
-                type="submit"
-                :disabled="saving || Boolean(proxyProblem(editProxy))"
-                :class="primaryBtn"
-              >
-                <Loader2 v-if="saving" class="h-4 w-4 animate-spin" />
-                Lưu thay đổi
-              </button>
-            </div>
-          </form>
+          </InfoRow>
+          <InfoRow
+            title="Proxy"
+            :sub="acc.proxySummary || 'Đang dùng chung mạng của điện thoại chạy worker'"
+          >
+            <button type="button" class="pbtn" @click="editing = true">
+              <Globe class="h-4 w-4" /> {{ acc.proxySummary ? 'Đổi proxy' : 'Gắn proxy' }}
+            </button>
+          </InfoRow>
+          <InfoRow title="Ghi chú" :sub="acc.note || 'Chưa ghi gì'">
+            <button type="button" class="pbtn" @click="editing = true">
+              <Pencil class="h-4 w-4" /> Sửa
+            </button>
+          </InfoRow>
+          <InfoRow title="Lần đăng nhập gần nhất" :sub="formatRelativeTime(acc.cookieUpdatedAt)" />
+        </section>
+        <div class="flex justify-end">
+          <button type="button" class="pbtn is-bad" @click="remove(acc)">
+            <Trash2 class="h-4 w-4" /> Xoá khỏi app
+          </button>
         </div>
-      </div>
-    </Teleport>
-  </div>
+      </NickBody>
+      <NickNoteDialog
+        v-if="editing"
+        :key="acc.id"
+        :name="acc.name"
+        :note="acc.note"
+        :proxy-summary="acc.proxySummary"
+        :save="save"
+        @close="editing = false"
+      />
+    </template>
+  </PageColumns>
 </template>

@@ -165,6 +165,8 @@ export interface MessageDoc {
   /** Có = tin chuyển tiếp, giá trị là tên người gửi gốc, rỗng = không rõ */
   forwardFrom?: string;
   triggerReason?: string | null;
+  /** Tin do AI hoặc phần tự động gửi */
+  sentBy?: string;
   editedAt?: number | null;
   createdAt: number;
   /** Client-only optimistic UI state while sending */

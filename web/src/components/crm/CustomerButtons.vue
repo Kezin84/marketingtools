@@ -4,6 +4,7 @@ import { AlarmClock, Tag } from 'lucide-vue-next';
 import ReminderModal from '@/components/inbox/ReminderModal.vue';
 import { useCrmStore } from '@/stores/crm';
 import type { CrmTarget } from '@/utils/crmTarget';
+import { usePane } from '@/utils/splitPane';
 
 /** Hai nút Hồ sơ khách và Hẹn nhắc trên đầu khung chat. */
 const props = defineProps<{
@@ -13,11 +14,19 @@ const props = defineProps<{
 }>();
 
 const crm = useCrmStore();
+const pane = usePane();
 const reminding = ref(false);
 
 const labels = computed(() => crm.getCustomerTags(props.target.convId));
 const reminders = computed(() => crm.getConvReminders(props.target.convId));
 const due = computed(() => crm.getConvDueCount(props.target.convId));
+/** Nhiều ô thì hồ sơ chỉ hiện của ô đang chọn */
+const shown = computed(() => crm.panelOpen && (!pane || pane.selected.value));
+function toggle(): void {
+  // Bấm từ ô khác sang: bảng đang mở thì đổi sang khách này, đừng đóng
+  if (crm.panelOpen && pane?.justPicked()) return;
+  crm.panelOpen = !crm.panelOpen;
+}
 const known = computed(() => Boolean(crm.getCustomer(props.target.convId)));
 
 const button =
@@ -33,7 +42,7 @@ const quiet = 'text-slate-400 hover:bg-slate-800 hover:text-white';
     :class="[
       button,
       phone === 'profile' ? 'flex' : 'hidden lg:flex',
-      crm.panelOpen
+      shown
         ? 'bg-(--chat-accent)/25 text-(--chat-tick)'
         : known
           ? 'text-(--chat-tick) hover:bg-slate-800'
@@ -41,8 +50,8 @@ const quiet = 'text-slate-400 hover:bg-slate-800 hover:text-white';
     ]"
     title="Hồ sơ khách: bước, nhãn, số điện thoại, địa chỉ, đơn hàng"
     aria-label="Hồ sơ khách"
-    :aria-expanded="crm.panelOpen"
-    @click="crm.panelOpen = !crm.panelOpen"
+    :aria-expanded="shown"
+    @click="toggle"
   >
     <Tag class="h-4.5 w-4.5" />
     <span v-if="labels.length" :class="[badge, 'bg-(--chat-accent)']">{{ labels.length }}</span>

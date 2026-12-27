@@ -510,6 +510,66 @@ func TestGroupPeople(t *testing.T) {
 	}
 }
 
+func TestSeenBy(t *testing.T) {
+	db, err := openStore(filepath.Join(t.TempDir(), "x.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.db.Close()
+	defer func(old string) { self = old }(self)
+	self = "100"
+	user := func(n string) string { return ghostPrefix + n + ":" + domain }
+	_ = db.exec("INSERT INTO rooms (id,name,dm) VALUES ('!g','Nhóm',0), ('!d','Lan',1)")
+	for id, name := range map[string]string{"1": "Lan", "2": "Minh", "3": "An"} {
+		_ = db.exec("INSERT INTO profiles (user,name,avatar) VALUES (?,?,?)", user(id), name, "mxc://local/"+id)
+	}
+	put := func(id, room, sender string, ts int64, x extra) {
+		_ = db.putMessage(&message{ID: id, Room: room, TS: ts, Kind: "text", Body: id, Sender: user(sender), Mine: sender == self, extra: x})
+	}
+	look := func(room string) *chat {
+		list, err := db.chats(0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range list {
+			if c.ID == room {
+				return c
+			}
+		}
+		return nil
+	}
+	h := &hub{db: db, emit: func(any) {}}
+	read := func(who, room, msg string) {
+		_ = (&intent{h, id.UserID(user(who))}).MarkRead(context.Background(), id.RoomID(room), id.EventID(msg), time.UnixMilli(99))
+	}
+	put("a", "!g", "1", 5, extra{})
+	put("b", "!g", "100", 10, extra{})
+	if c := look("!g"); c.SeenBy != nil || c.OtherReadTS >= 10 {
+		t.Fatal("chưa ai xem", c)
+	}
+	read("100", "!g", "b")
+	read("1", "!g", "a")
+	if c := look("!g"); c.SeenBy != nil {
+		t.Fatal("mình xem hoặc xem tin cũ hơn thì không tính", c.SeenBy)
+	}
+	read("1", "!g", "b")
+	put("c", "!g", "2", 12, extra{})
+	read("2", "!g", "c")
+	put("k", "!g", "3", 13, extra{Call: &call{}})
+	if c := look("!g"); c.SeenBy == nil || c.SeenBy.ID != "b" || c.SeenBy.Count != 2 || len(c.SeenBy.People) != 2 || c.SeenBy.People[0].Name == "" || !strings.HasPrefix(c.SeenBy.People[0].Avatar, "mxc://local/") || c.OtherReadTS != 12 {
+		t.Fatal("Lan xem, Minh trả lời, An chỉ gọi", c.SeenBy, c.OtherReadTS)
+	}
+	put("e", "!g", "100", 20, extra{})
+	if c := look("!g"); c.SeenBy != nil {
+		t.Fatal("tin mới thì tính lại", c.SeenBy)
+	}
+	put("x", "!d", "100", 10, extra{})
+	put("y", "!d", "1", 11, extra{})
+	if c := look("!d"); c.SeenBy != nil || c.OtherReadTS != 11 {
+		t.Fatal("tin riêng: trả lời là đã xem", c.SeenBy, c.OtherReadTS)
+	}
+}
+
 func TestSameMillisecond(t *testing.T) {
 	db, err := openStore(filepath.Join(t.TempDir(), "x.db"))
 	if err != nil {

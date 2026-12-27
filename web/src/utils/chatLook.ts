@@ -86,6 +86,8 @@ export interface BubbleView {
   reactions: Array<{ emoji: string; count: number; title: string; mine: boolean }>;
   at: number;
   edited: boolean;
+  /** Tin do AI hoặc phần tự động gửi */
+  sentBy?: string;
   state: '' | 'pending' | 'failed' | 'sent' | 'read';
 }
 

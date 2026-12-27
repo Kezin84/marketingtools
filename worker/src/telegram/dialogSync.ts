@@ -153,7 +153,8 @@ export async function syncAccountDialogs(
     const id = d.id?.toString();
     if (!id || seenIds.has(id)) continue;
     seenIds.add(id);
-    combined.push({ dialog: d, archived: Boolean(d.archived) });
+    // d.archived của thư viện là true cả khi vừa được đưa ra ngoài (folderId = 0)
+    combined.push({ dialog: d, archived: d.folderId === 1 });
   }
   for (const d of archivedDialogs) {
     const id = d.id?.toString();

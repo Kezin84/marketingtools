@@ -33,8 +33,8 @@ const picked = computed(() => picker.value.rows.find((r) => r.id === picker.valu
 const elsewhere = computed(() => totalUnread.value - active.value.unread);
 const tabs = computed(() => [
   { ...main.value[0], short: 'Tin nhắn' },
-  { ...shared.value[0], short: 'Khách' },
-  { ...shared.value[1], short: 'Đơn' },
+  { ...shared.value[1], short: 'Khách' },
+  { ...shared.value[2], short: 'Đơn' },
 ]);
 const own = computed<NavItem[]>(() => [
   ...main.value.slice(1),
@@ -42,7 +42,7 @@ const own = computed<NavItem[]>(() => [
 ]);
 const sections = computed(() => [
   { title: `Riêng ${active.value.label}`, items: own.value },
-  { title: 'Dùng chung', items: system.value },
+  { title: 'Dùng chung', items: [shared.value[0], ...system.value] },
 ]);
 const moreActive = computed(() => sections.value.some((s) => s.items.some((i) => isActive(i.to))));
 /** Có việc cần làm nằm trong bảng Thêm */
@@ -69,7 +69,7 @@ const TAB =
       <button
         type="button"
         :class="[TAB, picked ? 'text-white' : 'text-[#93a3b4]']"
-        :aria-label="`Đổi nền tảng hoặc nick, đang chọn ${active.label}, ${picked?.name || picker.top.name}`"
+        :aria-label="`Đổi nền tảng hoặc nick, đang chọn ${active.label}, ${picked?.name || picker.top?.name || 'chưa chọn nick'}`"
         aria-haspopup="dialog"
         @click="mobileAcc.sheetOpen = true"
       >
@@ -101,7 +101,7 @@ const TAB =
             >{{ num(elsewhere) }}</span
           >
         </span>
-        <span class="max-w-full truncate px-1">{{ picked ? plainName(picked.name) : picker.top.short }}</span>
+        <span class="max-w-full truncate px-1">{{ picked ? plainName(picked.name) : picker.top?.short || 'Nick' }}</span>
       </button>
       <RouterLink
         v-for="t in tabs"
@@ -173,6 +173,7 @@ const TAB =
   >
     <PlatformTabs class="pt-2 pb-3" />
     <button
+      v-if="picker.top"
       type="button"
       class="side-row flex w-full items-center gap-3 px-2.5 py-2"
       :class="picked ? '' : 'is-on'"
@@ -188,9 +189,14 @@ const TAB =
       <span v-if="picker.top.count" class="count">{{ num(picker.top.count) }}</span>
       <Check v-if="!picked" class="h-4.5 w-4.5 shrink-0" />
     </button>
+    <template v-for="(r, i) in picker.rows" :key="r.id">
+    <p
+      v-if="r.section && r.section !== picker.rows[i - 1]?.section"
+      class="px-2.5 pt-3 pb-1 text-[13px] font-semibold text-[#93a3b4]"
+    >
+      {{ r.section }}
+    </p>
     <button
-      v-for="r in picker.rows"
-      :key="r.id"
       type="button"
       class="side-row flex w-full items-center gap-3 px-2.5 py-2"
       :class="r.id === picker.picked ? 'is-on' : ''"
@@ -227,6 +233,7 @@ const TAB =
       <span v-if="r.count" class="count">{{ num(r.count) }}</span>
       <Check v-if="r.id === picker.picked" class="h-4.5 w-4.5 shrink-0" />
     </button>
+    </template>
     <RouterLink
       :to="picker.addTo"
       class="side-row flex w-full items-center gap-3 px-2.5 py-2"

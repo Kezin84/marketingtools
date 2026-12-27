@@ -37,6 +37,7 @@ import { phaseNickState } from '@/utils/nickState';
 import { timeAgo } from '@/utils/clock';
 import { useHoverIntent } from '@/utils/hoverIntent';
 import { plainName } from '@/utils/plainName';
+import { useRevealChat } from '@/utils/revealChat';
 import { formatDateTimeVN } from '@/utils/time';
 
 const emit = defineEmits<{ manage: [] }>();
@@ -226,6 +227,23 @@ const visible = computed(() => {
     : rows.sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.at - a.at);
 });
 
+const listBox = ref<HTMLElement | null>(null);
+useRevealChat(listBox, {
+  platforms: ['page', 'messenger'],
+  show: (t) => {
+    const conv = t.platform === 'page' && fb.allConversations.find((c) => c.id === t.chat);
+    folder.value = conv && fb.flagsFor(conv).archived ? 'archived' : 'main';
+    tab.value = 'all';
+    period.value = 'any';
+    search.value = '';
+    crmFilter.clear();
+  },
+  ready: (t) =>
+    t.platform === 'page'
+      ? fb.activeId === t.chat
+      : messenger.activeKey === `${t.account}|${t.chat}`,
+});
+
 const head = computed(() => {
   const n = waitingInFolder.value;
   const sub = n ? `${n} cuộc chưa trả lời` : 'Đã trả lời hết';
@@ -407,7 +425,7 @@ const errorRows = computed(() =>
       <TagStrip v-if="crmFilter.tagsOpen.value" v-model="crmTag" />
     </ListHead>
 
-    <div class="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+    <div ref="listBox" class="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
       <p
         v-if="fb.workerOutdated"
         class="mb-2 rounded-xl bg-sky-500/12 p-2.5 text-xs text-sky-200"

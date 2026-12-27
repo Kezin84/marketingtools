@@ -6,7 +6,7 @@
 
 html,
 body {
-  background-color: #0f172a;
+  background-color: #0e1621;
 }
 
 body {
@@ -333,41 +333,136 @@ tg-cemoji.is-shown > :not(.tg-sticker-layer) {
 
 /* Nền khung chat Telegram, hoa văn chìm */
 /* Màu tin của mình, dấu đã xem, nút bấm trong khung chat. Mặc định là Telegram */
-:root {
+:root,
+[data-chat='telegram'] {
   --chat-own: #2b5278;
+  --chat-main: #3f76b0;
   --chat-tick: #8fd0ff;
   --chat-accent: #5288c1;
 }
 [data-chat='page'] {
   --chat-own: #28478f;
+  --chat-main: #1b66cf;
   --chat-tick: #a9c4ff;
   --chat-accent: #1877f2;
 }
 [data-chat='messenger'] {
   --chat-own: #55409f;
+  --chat-main: #7450d8;
   --chat-tick: #cdbdff;
   --chat-accent: #8b5cf6;
 }
 [data-chat='zalo'] {
   --chat-own: #0b559f;
+  --chat-main: #0f65c8;
   --chat-tick: #a9d2ff;
   --chat-accent: #0a7cff;
 }
 [data-chat='instagram'] {
   --chat-own: #7b3590;
+  --chat-main: #b52d74;
   --chat-tick: #f6c6ec;
   --chat-accent: #d62f7f;
 }
 [data-chat='threads'] {
   --chat-own: #3d444e;
+  --chat-main: #5b6675;
   --chat-tick: #dbe1e8;
   --chat-accent: #6b7684;
 }
 [data-chat='whatsapp'] {
   --chat-own: #005c4b;
+  --chat-main: #187a45;
   --chat-tick: #8fe3c5;
   --chat-accent: #1b9e52;
 }
+/*
+ * Bảng màu chung: mọi trang dùng đúng nền và màu nhấn của trang tin nhắn.
+ * Các lớp slate-*, sky-*... của Tailwind lấy màu từ đây nên không trang nào phải tự ghi mã màu.
+ */
+:root {
+  --color-slate-950: #0e1621;
+  --color-slate-900: #17212b;
+  --color-slate-800: #22303d;
+  --color-slate-700: #33434f;
+  --color-slate-600: #4b5c6b;
+  --color-slate-500: #8899a9;
+  --color-slate-400: #a3b2c1;
+  --color-slate-300: #c3cfda;
+  --color-slate-200: #dde5ec;
+  --color-slate-100: #eef3f7;
+}
+:root,
+[data-chat] {
+  --color-sky-100: color-mix(in srgb, var(--chat-tick) 45%, #fff);
+  --color-sky-200: color-mix(in srgb, var(--chat-tick) 75%, #fff);
+  --color-sky-300: var(--chat-tick);
+  --color-sky-400: color-mix(in srgb, var(--chat-tick) 78%, var(--chat-accent));
+  --color-sky-500: var(--chat-main);
+  --color-sky-600: var(--chat-main);
+  --color-sky-700: var(--chat-own);
+  --color-sky-800: var(--chat-own);
+  --color-blue-100: color-mix(in srgb, var(--chat-tick) 45%, #fff);
+  --color-blue-200: color-mix(in srgb, var(--chat-tick) 75%, #fff);
+  --color-blue-300: var(--chat-tick);
+  --color-blue-400: color-mix(in srgb, var(--chat-tick) 78%, var(--chat-accent));
+  --color-blue-500: var(--chat-main);
+  --color-blue-600: var(--chat-main);
+  --color-blue-700: var(--chat-own);
+  --color-blue-800: var(--chat-own);
+  --color-indigo-100: color-mix(in srgb, var(--chat-tick) 45%, #fff);
+  --color-indigo-200: color-mix(in srgb, var(--chat-tick) 75%, #fff);
+  --color-indigo-300: var(--chat-tick);
+  --color-indigo-400: color-mix(in srgb, var(--chat-tick) 78%, var(--chat-accent));
+  --color-indigo-500: var(--chat-main);
+  --color-indigo-600: var(--chat-main);
+  --color-indigo-700: var(--chat-own);
+  --color-indigo-800: var(--chat-own);
+  --color-violet-100: color-mix(in srgb, var(--chat-tick) 45%, #fff);
+  --color-violet-200: color-mix(in srgb, var(--chat-tick) 75%, #fff);
+  --color-violet-300: var(--chat-tick);
+  --color-violet-400: color-mix(in srgb, var(--chat-tick) 78%, var(--chat-accent));
+  --color-violet-500: var(--chat-main);
+  --color-violet-600: var(--chat-main);
+  --color-violet-700: var(--chat-own);
+  --color-violet-800: var(--chat-own);
+  --color-purple-100: color-mix(in srgb, var(--chat-tick) 45%, #fff);
+  --color-purple-200: color-mix(in srgb, var(--chat-tick) 75%, #fff);
+  --color-purple-300: var(--chat-tick);
+  --color-purple-400: color-mix(in srgb, var(--chat-tick) 78%, var(--chat-accent));
+  --color-purple-500: var(--chat-main);
+  --color-purple-600: var(--chat-main);
+  --color-purple-700: var(--chat-own);
+  --color-purple-800: var(--chat-own);
+  --color-fuchsia-100: color-mix(in srgb, var(--chat-tick) 45%, #fff);
+  --color-fuchsia-200: color-mix(in srgb, var(--chat-tick) 75%, #fff);
+  --color-fuchsia-300: var(--chat-tick);
+  --color-fuchsia-400: color-mix(in srgb, var(--chat-tick) 78%, var(--chat-accent));
+  --color-fuchsia-500: var(--chat-main);
+  --color-fuchsia-600: var(--chat-main);
+  --color-fuchsia-700: var(--chat-own);
+  --color-fuchsia-800: var(--chat-own);
+  --color-cyan-100: color-mix(in srgb, var(--chat-tick) 45%, #fff);
+  --color-cyan-200: color-mix(in srgb, var(--chat-tick) 75%, #fff);
+  --color-cyan-300: var(--chat-tick);
+  --color-cyan-400: color-mix(in srgb, var(--chat-tick) 78%, var(--chat-accent));
+  --color-cyan-500: var(--chat-main);
+  --color-cyan-600: var(--chat-main);
+  --color-cyan-700: var(--chat-own);
+  --color-cyan-800: var(--chat-own);
+}
+/* Nút màu nhấn chữ trắng: rê chuột thì sáng lên một chút, chữ vẫn đọc được */
+@media (hover: hover) {
+  .hover\:bg-sky-400:hover,
+  .hover\:bg-blue-500:hover,
+  .hover\:bg-blue-400:hover,
+  .hover\:bg-violet-400:hover,
+  .hover\:bg-indigo-400:hover,
+  .hover\:bg-fuchsia-400:hover {
+    background-color: color-mix(in srgb, var(--chat-main) 86%, #fff);
+  }
+}
+
 /* Cột nick, danh sách tin nhắn và menu trái: cùng nền, cùng màu với khung chat */
 @layer components {
   .side-row {
@@ -558,10 +653,84 @@ tg-cemoji.is-shown > :not(.tg-sticker-layer) {
     color: #fff;
   }
   .chip.is-on {
-    background-color: var(--chat-accent);
+    background-color: var(--chat-main);
     color: #fff;
   }
+  .chip:disabled {
+    opacity: 0.45;
+    pointer-events: none;
+  }
+  /* Nút chữ của các trang: thường, nút chính, nút xoá */
+  .pbtn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    flex: none;
+    min-height: 38px;
+    padding: 0 14px;
+    border-radius: 12px;
+    background-color: rgb(255 255 255 / 0.07);
+    color: #e8edf3;
+    font-size: 13.5px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 0.15s;
+  }
+  .pbtn:hover {
+    background-color: rgb(255 255 255 / 0.13);
+  }
+  .pbtn.is-main {
+    background-color: var(--chat-main);
+    color: #fff;
+  }
+  .pbtn.is-main:hover {
+    background-color: color-mix(in srgb, var(--chat-main) 86%, #fff);
+  }
+  .pbtn.is-bad {
+    background-color: rgb(220 47 47 / 0.2);
+    color: #ffb4a8;
+  }
+  .pbtn.is-bad:hover {
+    background-color: rgb(220 47 47 / 0.34);
+  }
+  .pbtn:disabled {
+    opacity: 0.45;
+    cursor: default;
+    pointer-events: none;
+  }
+  .pbtn:focus-visible {
+    outline: 2px solid var(--chat-tick);
+    outline-offset: 2px;
+  }
+  /* Ô nhập của các trang */
+  .field {
+    width: 100%;
+    min-width: 0;
+    padding: 9px 13px;
+    border-radius: 12px;
+    background-color: #0e1621;
+    color: #eef3f7;
+    font-size: 14px;
+    outline: none;
+  }
+  .field::placeholder {
+    color: #7f8fa0;
+  }
+  .field:focus {
+    box-shadow: 0 0 0 1px var(--chat-accent);
+  }
+  /* Khối trên nền tối của các trang */
+  .pcard {
+    border-radius: 16px;
+    background-color: #17212b;
+    padding: 16px;
+  }
   @media (max-width: 1023px) {
+    .field {
+      font-size: 16px;
+    }
     .chip {
       height: 36px;
       border-radius: 18px;
@@ -580,4 +749,100 @@ tg-cemoji.is-shown > :not(.tg-sticker-layer) {
   display: inline-block;
   width: var(--meta-w, 0);
   height: 1px;
+}
+
+/* Khung chat nằm trong một ô của trang Chia màn hình. Không nằm trong lớp nào để đè được lớp tiện ích. */
+.split-pane::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 25;
+  pointer-events: none;
+  border: 2px solid transparent;
+}
+.split-pane.is-on:not(.is-single)::after {
+  border-color: var(--chat-accent);
+}
+.split-pane.is-over::after {
+  border-color: #38bdf8;
+  background-color: rgb(56 189 248 / 0.12);
+}
+.split-pane .chat-head {
+  gap: 8px;
+  padding: 6px 6px 6px 10px;
+}
+.split-pane .chat-who {
+  gap: 8px;
+}
+.split-pane .chat-foot {
+  padding: 6px 8px !important;
+}
+.split-pane .tg-chat-bg {
+  padding: 10px 12px;
+}
+/* Ô hẹp: gọi, hồ sơ khách, trả lời AI cất vào nút ba chấm, bấm thì mở thành hàng riêng */
+.split-pane:not(.is-narrow) .pane-more {
+  display: none;
+}
+.split-pane.is-narrow .chat-extra,
+.split-pane.is-narrow .pane-next-text {
+  display: none;
+}
+.split-pane.is-narrow.is-more .chat-head {
+  flex-wrap: wrap;
+}
+.split-pane.is-narrow.is-more .chat-extra {
+  display: flex;
+  order: 1;
+  flex-basis: 100%;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.split-pane.is-narrow .icon-btn {
+  width: 30px;
+  height: 30px;
+}
+/* Ô rất nhỏ: chừa chỗ cho tên khách, số khách chờ đã có ở cột trái */
+.split-pane.is-tiny .pane-next {
+  width: 30px;
+  height: 30px;
+  margin: 0;
+  padding: 0;
+  justify-content: center;
+}
+.split-pane.is-tiny .pane-next-count {
+  display: none;
+}
+.split-pane.is-tiny .icon-btn {
+  width: 27px;
+}
+/* Từ 6 ô: ô không chọn chỉ còn tên, tin và ô gõ mỏng */
+.split-pane.is-slim:not(.is-on) .chat-extra,
+.split-pane.is-slim:not(.is-on) .pane-more,
+.split-pane.is-slim:not(.is-on) .pane-zoom,
+.split-pane.is-slim:not(.is-on) .chat-foot button {
+  display: none;
+}
+.split-pane.is-slim:not(.is-on) .chat-foot textarea {
+  padding-left: 8px;
+}
+@media (min-width: 1024px) {
+  /* Các bảng nổi to hơn ô thì thoát ra ngoài, vị trí do SplitSlot đo */
+  .split-pane .chat-float {
+    position: fixed;
+    right: clamp(8px, calc(var(--pane-right) + 12px), calc(100vw - 448px));
+    bottom: clamp(8px, calc(var(--pane-bottom) + 58px), calc(100dvh - min(430px, 52vh) - 8px));
+    z-index: 40;
+    margin: 0;
+  }
+  .split-pane .chat-menu {
+    position: fixed;
+    top: min(calc(var(--pane-top) + 48px), calc(100dvh - 500px));
+    right: calc(var(--pane-right) + 8px);
+    max-height: 490px;
+  }
+}
+.split-pane .chat-pop {
+  max-height: calc(var(--pane-h) - 110px);
 }

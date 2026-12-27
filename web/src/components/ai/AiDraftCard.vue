@@ -1,25 +1,32 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import {
-  BellOff,
   ArrowLeftRight,
+  BellOff,
   ExternalLink,
   Loader2,
+  Pencil,
   RefreshCw,
   Send,
-  Trash2,
   TriangleAlert,
 } from 'lucide-vue-next';
-import AiNickAvatar from '@/components/ai/AiNickAvatar.vue';
+import AccountPicture from '@/components/facebook/FacebookAvatar.vue';
+import MoreMenu from '@/components/layout/MoreMenu.vue';
+import StageBubble from '@/components/page/StageBubble.vue';
 import { useAiReplyStore } from '@/stores/aiReply';
 import { useConfirmStore } from '@/stores/confirm';
 import { useToastStore } from '@/stores/toast';
-import { aiApi, aiNickLabel, type AiDraft } from '@/utils/aiApi';
+import type { MoreItem } from '@/utils/moreMenu';
+import { aiApi, type AiDraft } from '@/utils/aiApi';
 import { formatRelativeTime } from '@/utils/time';
 
 /** Một câu AI soạn sẵn, sửa được trước khi gửi. */
 const props = defineProps<{ draft: AiDraft; nick: string }>();
-const emit = defineEmits<{ exchange: [id: string] }>();
+const emit = defineEmits<{
+  exchange: [id: string];
+  /** Chữ đang có trong ô, để nút Gửi hết gửi đúng câu đã sửa */
+  text: [text: string];
+}>();
 
 const ai = useAiReplyStore();
 const confirm = useConfirmStore();
@@ -32,6 +39,9 @@ const busy = ref<'' | 'send' | 'redo' | 'drop' | 'mute'>('');
 /** Câu AI soạn mà ô nhập đang dựa vào */
 const base = ref(props.draft.text);
 const edited = computed(() => text.value !== base.value);
+/** Đang mở ô sửa. AI chưa có câu nào thì mở sẵn */
+const editing = ref(!props.draft.text);
+watch(text, (t) => emit('text', t));
 const newer = computed(() => edited.value && props.draft.text !== base.value);
 
 // Khách nhắn thêm thì AI soạn câu mới, nhưng không đè lên chữ đang sửa dở
@@ -74,6 +84,7 @@ async function redo(): Promise<void> {
   if (!ok) return;
   hint.value = '';
   redoing.value = false;
+  editing.value = !text.value;
 }
 async function mute(): Promise<void> {
   const { platform, account, chat, name } = props.draft;
@@ -86,111 +97,121 @@ async function mute(): Promise<void> {
   if (ok) await run('mute', () => aiApi.mute({ platform, account, chat, name }, true));
 }
 
-const smallBtn =
-  'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold text-slate-300 transition hover:bg-slate-800 hover:text-white disabled:opacity-50';
+const menu = computed<MoreItem[]>(() => [
+  {
+    label: 'Bảo AI soạn lại',
+    icon: RefreshCw,
+    disabled: busy.value !== '',
+    run: () => (redoing.value = !redoing.value),
+  },
+  ...(props.draft.url
+    ? [{ label: 'Mở cuộc trò chuyện', icon: ExternalLink, to: props.draft.url }]
+    : []),
+  ...(props.draft.exchange
+    ? [
+        {
+          label: 'Xem AI đã đọc gì',
+          icon: ArrowLeftRight,
+          run: () => emit('exchange', props.draft.exchange!),
+        },
+      ]
+    : []),
+  {
+    label: 'Không cho AI trả lời người này',
+    icon: BellOff,
+    disabled: busy.value !== '',
+    run: mute,
+  },
+]);
 </script>
 
 <template>
-  <article class="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
-    <header class="flex items-center gap-3">
-      <AiNickAvatar :id="draft.account" :platform="draft.platform" :name="nick" />
+  <article class="flex flex-col rounded-2xl bg-[#17212b] p-3.5 lg:p-4">
+    <header class="flex items-center gap-2.5" style="--av: 40px">
+      <AccountPicture src="" :name="draft.name" size="rail" />
       <div class="min-w-0 flex-1">
         <h3 class="truncate text-sm font-bold text-white">{{ draft.name }}</h3>
-        <p class="truncate text-xs text-slate-400">
-          {{ aiNickLabel(draft.platform, nick) }} ·
-          {{ formatRelativeTime(draft.createdAt) }}
-        </p>
+        <p class="truncate text-[13px] text-slate-400">Nhắn cho {{ nick }}</p>
       </div>
-      <RouterLink v-if="draft.url" :to="draft.url" :class="smallBtn" title="Mở cuộc trò chuyện">
-        <ExternalLink class="h-4 w-4" /><span class="hidden sm:inline">Mở chat</span>
-      </RouterLink>
+      <span class="shrink-0 text-xs text-slate-400">{{ formatRelativeTime(draft.createdAt) }}</span>
+      <MoreMenu :items="menu" label="Tuỳ chọn khác" />
     </header>
 
-    <p
-      class="mt-3 max-h-40 w-fit max-w-full overflow-y-auto rounded-2xl rounded-tl-md bg-slate-800 px-3.5 py-2 text-sm break-words whitespace-pre-line text-slate-100"
-    >
-      {{ draft.question || '[Không đọc được tin của khách]' }}
-    </p>
+    <div class="tg-chat-bg mt-3 flex-1 space-y-2.5 rounded-2xl p-3">
+      <StageBubble side="other">
+        <p class="max-h-40 overflow-y-auto break-words whitespace-pre-line">
+          {{ draft.question || '[Không đọc được tin của khách]' }}
+        </p>
+      </StageBubble>
+      <StageBubble v-if="!editing" press title="Bấm để sửa" @click="editing = true">
+        <p class="text-[13px] font-bold text-(--chat-tick)">
+          {{ edited ? 'Bạn đã sửa' : 'AI soạn' }}{{ draft.script ? ` · ${draft.script}` : '' }}
+        </p>
+        <p class="max-h-72 overflow-y-auto break-words whitespace-pre-line">{{ text }}</p>
+      </StageBubble>
+      <textarea
+        v-else
+        v-model="text"
+        data-spin="one"
+        rows="3"
+        maxlength="4000"
+        :aria-label="`Câu trả lời cho ${draft.name}`"
+        placeholder="AI chưa có câu gợi ý, gõ câu trả lời vào đây"
+        class="field field-sizing-content max-h-72 min-h-20 resize-none ring-1 ring-white/10"
+      />
+    </div>
+
     <p
       v-if="draft.human || draft.reason"
-      class="mt-2 flex items-start gap-2 rounded-xl bg-amber-500/10 px-3 py-2 text-xs text-amber-200"
+      class="mt-2.5 flex items-start gap-2 text-[13px] text-[#ffc857]"
     >
-      <TriangleAlert class="mt-px h-3.5 w-3.5 shrink-0" />
+      <TriangleAlert class="mt-0.5 h-4 w-4 shrink-0" />
       <span class="min-w-0 break-words">{{ draft.reason || 'AI thấy câu này cần bạn xem.' }}</span>
     </p>
-    <p v-if="draft.script" class="mt-2 truncate text-xs text-violet-300">
-      Theo kịch bản: {{ draft.script }}
-    </p>
-    <p v-if="newer" class="mt-2 text-xs text-sky-300">
+    <p v-if="newer" class="mt-2.5 text-[13px] text-(--chat-tick)">
       Khách nhắn thêm, AI đã soạn câu mới.
-      <button type="button" class="font-semibold underline" @click="useNew">Dùng câu mới</button>
+      <button type="button" class="cursor-pointer font-semibold underline" @click="useNew">
+        Dùng câu mới
+      </button>
     </p>
 
-    <textarea
-      data-spin="one"
-      v-model="text"
-      rows="3"
-      maxlength="4000"
-      :aria-label="`Câu trả lời cho ${draft.name}`"
-      placeholder="AI chưa có câu gợi ý, gõ câu trả lời vào đây"
-      class="mt-3 field-sizing-content max-h-72 min-h-20 w-full resize-none rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-base text-slate-100 outline-none placeholder:text-slate-500 focus:border-blue-500 lg:text-sm"
-    />
-
-    <form v-if="redoing" class="mt-2 flex gap-2" @submit.prevent="redo">
+    <form v-if="redoing" class="mt-3 flex gap-2" @submit.prevent="redo">
       <input
         v-model="hint"
         type="text"
         maxlength="500"
         placeholder="Dặn thêm, ví dụ: giảm cho khách 10k"
         aria-label="Dặn AI soạn lại"
-        class="min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-base text-slate-100 outline-none placeholder:text-slate-500 focus:border-blue-500 lg:text-sm"
+        class="field flex-1"
       />
-      <button
-        type="submit"
-        :disabled="busy !== ''"
-        class="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-slate-700 px-3 text-xs font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-50"
-      >
-        <Loader2 v-if="busy === 'redo'" class="h-4 w-4 animate-spin" /> Soạn
+      <button type="submit" :disabled="busy !== ''" class="pbtn">
+        <Loader2 v-if="busy === 'redo'" class="h-4 w-4 animate-spin" /> Soạn lại
       </button>
     </form>
 
-    <footer class="mt-2 flex flex-wrap items-center gap-1">
-      <button type="button" :disabled="busy !== ''" :class="smallBtn" @click="redoing = !redoing">
-        <RefreshCw class="h-4 w-4" /> Soạn lại
-      </button>
+    <footer class="mt-3 flex items-center gap-2">
       <button
         type="button"
         :disabled="busy !== ''"
-        :class="smallBtn"
+        class="pbtn is-bad"
         title="Không gửi câu này"
         @click="run('drop', () => aiApi.drop(draft.id))"
       >
-        <Trash2 class="h-4 w-4" /> Bỏ
+        Bỏ
       </button>
       <button
         type="button"
-        :disabled="busy !== ''"
-        :class="smallBtn"
-        title="AI không trả lời người này nữa"
-        :aria-label="`Không cho AI trả lời ${draft.name}`"
-        @click="mute"
+        class="pbtn"
+        :aria-pressed="editing"
+        :disabled="!text"
+        @click="editing = !editing"
       >
-        <BellOff class="h-4 w-4" />
-      </button>
-      <button
-        v-if="draft.exchange"
-        type="button"
-        :class="smallBtn"
-        title="Xem đã gửi gì cho AI và AI trả về gì"
-        aria-label="Xem đã gửi gì cho AI và AI trả về gì"
-        @click="emit('exchange', draft.exchange)"
-      >
-        <ArrowLeftRight class="h-4 w-4" />
+        <Pencil class="h-4 w-4" /> {{ editing ? 'Xem lại' : 'Sửa' }}
       </button>
       <button
         type="button"
         :disabled="busy !== '' || !text.trim()"
-        class="ml-auto inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-500 disabled:opacity-50"
+        class="pbtn is-main ml-auto"
         @click="send"
       >
         <Loader2 v-if="busy === 'send'" class="h-4 w-4 animate-spin" />

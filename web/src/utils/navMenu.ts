@@ -2,14 +2,13 @@ import { computed, type Component } from 'vue';
 import { useRoute } from 'vue-router';
 import {
   BookOpen,
-  Bot,
-  CalendarClock,
   ClipboardList,
   Contact,
   Flag,
   GalleryVerticalEnd,
   Heart,
   Inbox,
+  LayoutGrid,
   MessageCircle,
   MessageSquareHeart,
   PenSquare,
@@ -42,8 +41,8 @@ import { useSocialStore } from '@/stores/social';
 import { useStoriesStore } from '@/stores/stories';
 import { useZaloStore } from '@/stores/zalo';
 import { useZaloChatStore } from '@/stores/zaloChat';
+import { pageTabs, tabPath } from '@/utils/pageTabs';
 import {
-  aiReplyPath,
   aiSettingsPath,
   currentPlatform,
   platformBase,
@@ -127,39 +126,35 @@ export function useNavMenu() {
     const base = platformBase(id);
     const tele = id === 'telegram';
     const on = tele ? inbox.autoReplyEnabledCount : 0;
+    const drafts = aiReply.draftCount(id);
     return [
       item(
         `${base}/outreach`,
-        'Chào khách',
+        'Nhắn hàng loạt',
         Send,
-        'Nhắn lời chào cho cả danh sách',
+        'Gửi lời chào cho cả danh sách',
         tele ? bulkDm.runningCount : 0,
         'run'
       ),
       item(
-        `${base}/auto-reply`,
-        'Tự động trả lời',
+        tabPath('reply', id),
+        'Trả lời tự động',
         MessageSquareHeart,
-        on
-          ? `Đang bật ${on}/${accounts.accounts.length} nick`
-          : 'Chào khách mới, trả lời ngoài giờ',
-        on,
-        'info'
-      ),
-      item(
-        aiReplyPath(id),
-        'Phản hồi AI',
-        Bot,
-        'AI soạn hoặc tự trả lời khách',
-        aiReply.draftCount(id)
+        drafts
+          ? `${drafts} tin AI soạn chờ duyệt`
+          : on
+            ? `Mẫu đang bật ${on}/${accounts.accounts.length} nick`
+            : 'Trả lời theo mẫu hoặc bằng AI',
+        drafts || on,
+        drafts ? 'todo' : 'info'
       ),
       ...(tele
         ? [
             item(
               '/monitor',
-              'Lọc từ khoá',
+              'Tìm khách trong nhóm',
               Radar,
-              'Bắt khách tìm sản phẩm trong nhóm',
+              'Báo khi có người nhắc từ khoá của mình',
               monitor.unreadCount
             ),
           ]
@@ -180,7 +175,7 @@ export function useNavMenu() {
     if (at.value === 'facebook') {
       return [
         item('/facebook/posts', 'Đăng bài', PenSquare, 'Đăng lên Trang và nick'),
-        item('/facebook/stories', 'Story', GalleryVerticalEnd, 'Đăng Story và Reel'),
+        item('/facebook/stories', 'Đăng Story', GalleryVerticalEnd, 'Đăng Story và Reel'),
         item('/facebook/groups', 'Share vào nhóm', Share2, 'Đưa bài của Trang vào nhóm'),
         item(
           '/facebook/bump',
@@ -193,29 +188,28 @@ export function useNavMenu() {
     }
     if (at.value !== 'telegram') return [];
     return [
-      item('/composer', 'Đăng bài', PenSquare, 'Đăng đồng loạt vào nhiều nhóm'),
-      item('/scheduler', 'Lịch hẹn bài', CalendarClock, 'Lịch đăng tự động lặp lại'),
+      item(tabPath('post', 'telegram'), 'Đăng bài', PenSquare, 'Đăng ngay hoặc hẹn lịch vào nhóm'),
       item(
         '/stories',
-        'Story',
+        'Đăng Story',
         GalleryVerticalEnd,
-        'Đăng Story cho nhiều nick',
+        'Một Story cho nhiều nick',
         stories.runningCount,
         'run'
       ),
       item(
         '/seeding',
-        'Tương tác link',
+        'Thả tim, bình luận',
         Heart,
-        'Thả cảm xúc, bình luận vào link',
+        'Cho nhiều nick vào một bài viết',
         seeding.runningCount,
         'run'
       ),
       item(
         '/playbooks',
-        'Kịch bản',
+        'Chuỗi việc tự động',
         Workflow,
-        'Chuỗi việc chạy tự động',
+        'Làm lần lượt nhiều việc đã xếp sẵn',
         playbooks.attentionCount,
         playbooks.awaitingApprovalCount > 0 ? 'wait' : 'run'
       ),
@@ -262,14 +256,15 @@ export function useNavMenu() {
   /** Phần riêng của nền tảng đang xem */
   const groups = computed<NavGroup[]>(() =>
     [
-      { title: 'Chăm khách', items: care.value },
-      { title: 'Đăng bài', items: posting.value },
+      { title: 'Tìm và trả lời khách', items: care.value },
+      { title: 'Đăng bài và tương tác', items: posting.value },
       { title: 'Nick', items: nicks.value },
     ].filter((g) => g.items.length > 0)
   );
 
   /** Khách và đơn của mọi nền tảng */
   const shared = computed<NavItem[]>(() => [
+    item('/split', 'Chia màn hình', LayoutGrid, 'Nhắn nhiều khách cùng lúc, mọi nền tảng'),
     item(
       sharedPath(route.path, 'customers'),
       'Khách hàng',
@@ -298,7 +293,10 @@ export function useNavMenu() {
 
   /** Trang nick của Zalo, Instagram... và tin nhắn Facebook là đường dẫn gốc nên phải khớp hẳn */
   const isActive = (to: string): boolean =>
-    route.path === to || (to !== platformBase(at.value) && route.path.startsWith(`${to}/`));
+    route.path === to ||
+    // Hai tab cùng một mục menu
+    pageTabs(route.path)?.tabs.some((t) => t.to === to) ||
+    (to !== platformBase(at.value) && route.path.startsWith(`${to}/`));
 
   return { at, main, groups, shared, system, isActive };
 }

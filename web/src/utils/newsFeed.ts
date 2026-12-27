@@ -12,6 +12,7 @@ import { useFacebookInbox } from '@/utils/facebookInbox';
 import { messengerPreview } from '@/utils/messengerApi';
 import { plainName } from '@/utils/plainName';
 import type { PlatformTab } from '@/utils/platform';
+import { revealChat } from '@/utils/revealChat';
 import { SOCIAL_IDS } from '@/utils/socialApi';
 
 /** Một cuộc trò chuyện trong bảng tin mới, nền tảng nào cũng quy về dạng này */
@@ -144,27 +145,34 @@ export function useNewsFeed(tab: () => NewsTab) {
     } as Record<PlatformTab, NewsRow[]>;
   });
 
-  /** Mở đúng cuộc trò chuyện. Đang lọc nick khác thì trả về tất cả nick, không thì danh sách không có dòng này */
+  /**
+   * Mở đúng cuộc trò chuyện, cột nick và cột tin nhắn nhảy tới theo.
+   * Không có cột nick (điện thoại, hoặc đã ẩn) thì đang lọc nick khác mới trả về tất cả nick.
+   */
   function open(r: NewsRow): void {
     layout.boardOpen = false;
+    const railShown = layout.isDesktop && !layout.accountRailHidden;
+    const pick = (now: string, own: string): string => (railShown || now === own ? own : 'all');
+    revealChat(r);
     if (r.platform === 'telegram') {
-      if (![r.account, 'all'].includes(mobile.inboxAccountId || 'all'))
-        mobile.pickInboxAccount('all');
+      const nick = pick(mobile.inboxAccountId, r.account);
+      if (nick !== mobile.inboxAccountId) mobile.pickInboxAccount(nick);
       inbox.selectConversation(r.id);
       void router.push({ path: '/inbox', query: { conv: r.id } });
       return;
     }
     if (r.platform === 'page') {
-      if (scope.value !== `page:${r.account}`) scope.value = 'all';
+      scope.value = pick(scope.value, `page:${r.account}`);
+      chats.messenger.store.select(null);
       fb.select(r.chat);
       void router.push('/facebook');
       return;
     }
     if (r.platform === 'messenger') {
-      if (scope.value !== `nick:${r.account}`) scope.value = 'all';
+      scope.value = pick(scope.value, `nick:${r.account}`);
     } else {
       const { store } = chats[r.platform];
-      if (store.selectedAccount !== r.account) store.selectedAccount = 'all';
+      store.selectedAccount = pick(store.selectedAccount, r.account);
     }
     void router.push(crmChatRoute({ convId: r.id, accountId: r.account, chatId: r.chat }));
   }

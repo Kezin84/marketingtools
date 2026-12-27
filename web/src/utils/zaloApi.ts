@@ -1,6 +1,7 @@
 import type { AutoReplySettingsDoc } from '@/types';
 import type { AutoReplyStatus } from '@/utils/autoReplyMenu';
 import type { ChatMember, MentionMark } from '@/utils/chatMentions';
+import { waitForNews } from '@/utils/eventLine';
 import { callWorker, qs, type UploadedFile } from '@/utils/facebookApi';
 import type { MessengerChat, MessengerMessage } from '@/utils/messengerApi';
 import type {
@@ -253,10 +254,9 @@ export const zaloChatApi = {
   },
   /** wait = worker giữ yêu cầu tới khi có thay đổi, tối đa khoảng 25 giây */
   events: (since: number, boot: string, abort: AbortController, wait: boolean) =>
-    callWorker<PersonalChatEvents<ZaloChatState>>(
-      `zalo/chat/events?${qs({ since: String(since), boot, wait: wait ? '1' : '0' })}`,
-      undefined,
-      45_000,
+    waitForNews<PersonalChatEvents<ZaloChatState>>(
+      'zalo/chat/events',
+      { since: String(since), boot, wait: wait ? '1' : '0' },
       abort
     ),
   chats: (id: string) => callWorker<MessengerChat[]>(`zalo/chat/chats?${qs({ id, ...keyOf(id) })}`),

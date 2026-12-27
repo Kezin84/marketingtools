@@ -1,5 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router';
+import { setupPageLoading } from '@/router/pageLoading';
 import { useAuthStore } from '@/stores/auth';
+import { rememberPageTab } from '@/utils/pageTabs';
 import { rememberPlatformPath } from '@/utils/platform';
 import { SOCIAL_IDS } from '@/utils/socialApi';
 
@@ -20,6 +22,11 @@ const router = createRouter({
       path: '/inbox',
       name: 'inbox',
       component: () => import('@/views/InboxView.vue'),
+    },
+    {
+      path: '/split',
+      name: 'split',
+      component: () => import('@/views/SplitView.vue'),
     },
     {
       path: '/monitor',
@@ -218,6 +225,10 @@ router.beforeEach(async (to) => {
   return true;
 });
 
-router.afterEach((to) => rememberPlatformPath(to.path));
+router.afterEach((to) => {
+  rememberPlatformPath(to.path);
+  rememberPageTab(to.path);
+});
+setupPageLoading(router);
 
 export default router;

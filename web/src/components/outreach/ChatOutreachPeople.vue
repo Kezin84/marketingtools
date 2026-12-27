@@ -72,7 +72,7 @@ function toggleAll(): void {
   <div class="space-y-2">
     <div class="flex items-center gap-2">
       <label
-        class="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-3 focus-within:border-blue-500"
+        class="flex h-[38px] min-w-0 flex-1 items-center gap-2 rounded-full bg-[#0e1621] px-3.5 ring-(--chat-accent) focus-within:ring-1"
       >
         <Search class="h-4 w-4 shrink-0 text-slate-500" />
         <input
@@ -80,13 +80,13 @@ function toggleAll(): void {
           type="search"
           placeholder="Tìm theo tên"
           aria-label="Tìm theo tên"
-          class="w-full min-w-0 bg-transparent py-2 text-base text-slate-100 outline-none placeholder:text-slate-500 lg:text-sm"
+          class="w-full min-w-0 bg-transparent text-base text-slate-100 outline-none placeholder:text-slate-500 lg:text-sm"
         />
       </label>
       <button
         type="button"
         :disabled="loading"
-        class="shrink-0 cursor-pointer rounded-xl border border-slate-700 p-2.5 text-slate-300 hover:bg-slate-800 disabled:opacity-60"
+        class="icon-btn"
         title="Tải lại danh sách"
         aria-label="Tải lại danh sách"
         @click="load"
@@ -127,7 +127,7 @@ function toggleAll(): void {
         <input type="checkbox" class="accent-sky-500" :checked="allOn" @change="toggleAll" />
         Chọn tất cả {{ matched.length }} người
       </label>
-      <ul class="max-h-72 overflow-y-auto">
+      <ul>
         <li v-for="p in matched.slice(0, MAX_SHOWN)" :key="p.to">
           <label
             class="flex cursor-pointer items-center gap-3 rounded-lg px-1 py-1.5 hover:bg-slate-800/60"

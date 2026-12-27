@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, useId, watch } from 'vue';
 import { Globe, Loader2 } from 'lucide-vue-next';
+import SwitchToggle from '@/components/page/SwitchToggle.vue';
 import { facebookApi, type FacebookPersonalProxyTestResult } from '@/utils/facebookApi';
 import {
   parseQuickProxy,
@@ -11,9 +12,15 @@ import {
 } from '@/utils/proxyForm';
 
 /** Khối gắn Proxy riêng cho nick, cùng kiểu với trang nick Facebook. */
-withDefaults(defineProps<{ label?: string; disabled?: boolean }>(), {
-  label: 'Gắn Proxy riêng cho nick này (chống nhảy IP)',
-});
+const props = withDefaults(
+  defineProps<{
+    label?: string;
+    disabled?: boolean;
+    /** Nick Facebook: worker tự lấy mật khẩu đã lưu nên thử lại được mà không cần gõ */
+    saved?: { id: string; username: string };
+  }>(),
+  { label: 'Dùng proxy riêng cho nick này', saved: undefined }
+);
 const form = defineModel<ProxyForm>({ required: true });
 
 const id = useId();
@@ -23,6 +30,7 @@ const result = ref<FacebookPersonalProxyTestResult | null>(null);
 const error = ref('');
 const problem = computed(() => proxyProblem(form.value));
 const authHidden = computed(() => proxyAuthHidden(form.value));
+const mustRetype = computed(() => authHidden.value && !props.saved);
 
 // Sửa một ô, hoặc mở nick khác: kết quả kiểm tra cũ không còn đúng
 watch(
@@ -49,7 +57,10 @@ async function test(): Promise<void> {
   result.value = null;
   error.value = '';
   try {
-    const res = await facebookApi.personalTestProxy(input);
+    const res = await facebookApi.personalTestProxy(
+      authHidden.value ? { ...input, username: props.saved?.username } : input,
+      props.saved?.id
+    );
     if (current()) result.value = res;
   } catch (err) {
     if (current()) error.value = (err as Error).message;
@@ -58,34 +69,20 @@ async function test(): Promise<void> {
   }
 }
 
-const labelCls = 'block text-[11px] font-medium text-slate-400';
-const inputCls =
-  'mt-1 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 font-mono text-base text-slate-100 outline-none placeholder:text-slate-500 focus:border-blue-500 lg:text-xs';
+const labelCls = 'block text-[13px] text-[#93a3b4]';
+const inputCls = 'field mt-1.5';
 </script>
 
 <template>
-  <fieldset
-    :disabled="disabled"
-    class="min-w-0 rounded-xl border border-slate-800 bg-slate-950/60 p-3.5 disabled:opacity-50"
-  >
-    <div class="flex flex-wrap items-center justify-between gap-2">
-      <label class="flex cursor-pointer items-center gap-2.5 text-xs font-semibold text-slate-200">
-        <input
-          v-model="form.enabled"
-          type="checkbox"
-          class="h-4 w-4 cursor-pointer accent-blue-600"
-        />
-        <Globe class="h-4 w-4 shrink-0 text-emerald-400" />
-        <span>{{ label }}</span>
-      </label>
-      <span class="text-[11px] text-slate-500">HTTP / HTTPS / SOCKS5</span>
+  <fieldset :disabled="disabled" class="min-w-0 disabled:opacity-50">
+    <div class="flex items-center justify-between gap-3">
+      <span class="text-sm font-semibold text-white">{{ label }}</span>
+      <SwitchToggle v-model="form.enabled" :label="label" :disabled="disabled" />
     </div>
 
-    <div v-if="form.enabled" class="mt-3 space-y-3 border-t border-slate-800/80 pt-3">
+    <div v-if="form.enabled" class="mt-3 space-y-3">
       <div>
-        <label :class="labelCls" :for="`${id}-quick`"
-          >Dán nhanh chuỗi Proxy (tự điền các ô bên dưới)</label
-        >
+        <label :class="labelCls" :for="`${id}-quick`">Dán nhanh cả chuỗi, các ô dưới tự điền</label>
         <input
           :id="`${id}-quick`"
           v-model="quick"
@@ -93,7 +90,7 @@ const inputCls =
           spellcheck="false"
           autocomplete="off"
           autocapitalize="off"
-          placeholder="VD: 103.12.34.56:8080:user:pass  hoặc  socks5://user:pass@103.12.34.56:1080"
+          placeholder="103.12.34.56:8080:user:pass"
           :class="inputCls"
           @input="applyQuick"
         />
@@ -109,7 +106,7 @@ const inputCls =
           </select>
         </div>
         <div class="sm:col-span-6">
-          <label :class="labelCls" :for="`${id}-host`">Host / IP</label>
+          <label :class="labelCls" :for="`${id}-host`">Địa chỉ</label>
           <input
             :id="`${id}-host`"
             v-model="form.host"
@@ -122,7 +119,7 @@ const inputCls =
           />
         </div>
         <div class="sm:col-span-3">
-          <label :class="labelCls" :for="`${id}-port`">Port</label>
+          <label :class="labelCls" :for="`${id}-port`">Cổng</label>
           <input
             :id="`${id}-port`"
             v-model="form.port"
@@ -137,9 +134,7 @@ const inputCls =
 
       <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
         <div>
-          <label :class="labelCls" :for="`${id}-user`"
-            >Username <span class="text-slate-500">(nếu có)</span></label
-          >
+          <label :class="labelCls" :for="`${id}-user`">Tên (nếu có)</label>
           <input
             :id="`${id}-user`"
             v-model="form.username"
@@ -147,14 +142,12 @@ const inputCls =
             spellcheck="false"
             autocomplete="off"
             autocapitalize="off"
-            :placeholder="authHidden ? 'Đã lưu' : 'proxy_user'"
+            :placeholder="authHidden ? 'Đã lưu' : ''"
             :class="inputCls"
           />
         </div>
         <div>
-          <label :class="labelCls" :for="`${id}-pass`"
-            >Password <span class="text-slate-500">(nếu có)</span></label
-          >
+          <label :class="labelCls" :for="`${id}-pass`">Mật khẩu (nếu có)</label>
           <input
             :id="`${id}-pass`"
             v-model="form.password"
@@ -166,25 +159,25 @@ const inputCls =
         </div>
       </div>
 
-      <div class="flex flex-wrap items-center gap-2.5 text-xs">
+      <div class="flex flex-wrap items-center gap-2.5 text-[13px]">
         <button
           type="button"
-          :disabled="testing || Boolean(problem) || authHidden"
-          class="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 font-semibold text-emerald-300 transition hover:bg-emerald-500/20 disabled:cursor-default disabled:opacity-50"
+          :disabled="testing || Boolean(problem) || mustRetype"
+          class="pbtn"
           @click="test"
         >
-          <Loader2 v-if="testing" class="h-3.5 w-3.5 animate-spin" />
-          <Globe v-else class="h-3.5 w-3.5" />
-          Kiểm tra Proxy
+          <Loader2 v-if="testing" class="h-4 w-4 animate-spin" />
+          <Globe v-else class="h-4 w-4" />
+          Thử proxy
         </button>
-        <span v-if="result" class="text-emerald-300" role="status">
+        <span v-if="result" class="text-[#7ee0a0]" role="status">
           ✓ IP {{ result.ip }}<template v-if="result.country"> · {{ result.country }}</template> ·
           {{ result.latencyMs }}ms
         </span>
-        <span v-else-if="error" class="text-rose-300" role="alert">{{ error }}</span>
-        <span v-else-if="problem" class="text-amber-300">{{ problem }}</span>
-        <span v-else-if="authHidden" class="text-slate-400"
-          >Muốn kiểm tra thì nhập lại Username và Password.</span
+        <span v-else-if="error" class="text-[#ffb4a8]" role="alert">{{ error }}</span>
+        <span v-else-if="problem" class="text-[#ffc857]">{{ problem }}</span>
+        <span v-else-if="mustRetype" class="text-slate-400"
+          >Muốn thử thì nhập lại tên và mật khẩu.</span
         >
       </div>
     </div>

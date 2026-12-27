@@ -1,5 +1,6 @@
 import type { InjectionKey } from 'vue';
 import type {
+  AccountDoc,
   AutoReplyActivityItem,
   AutoReplyAskAnswer,
   AutoReplyAskSet,
@@ -32,6 +33,11 @@ export interface AutoReplyAccount {
   name: string;
   channel: AutoReplyChannel;
   group?: string;
+  /** Ảnh đại diện: nick Telegram lấy theo tài khoản, còn lại là đường dẫn */
+  acc?: AccountDoc;
+  src?: string;
+  /** false = đang mất kết nối */
+  live?: boolean;
 }
 
 export interface AutoReplyStatus {
