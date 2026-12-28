@@ -387,6 +387,9 @@ export function startMediaServer(): void {
   // Nhãn dán và GIF của Zalo, Messenger, Instagram, WhatsApp và Trang
   app.use('/api/chat-stickers', requireFirebaseAuth, createChatStickerRouter());
 
+  // Web hỏi trước khi gửi tin thoại, bản cũ không có thì web không gửi nhầm thành tệp
+  app.get('/api/voice/ready', requireFirebaseAuth, (_req, res) => void res.json({ result: true }));
+
   // Phản hồi khách bằng AI, dùng chung cho mọi nền tảng
   app.use('/api/ai', requireFirebaseAuth, createAiRouter());
 

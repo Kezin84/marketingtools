@@ -6,6 +6,7 @@ import { env } from '../config/env';
 import { localVault } from '../db/localStore';
 import { invalidateTelegramMediaCache } from '../server/mediaServer';
 import type { MediaAttachment, PostPayload } from '../types';
+import { readVoice, voiceBars } from '../utils/voice';
 import { telegramScope, telegramSentBy } from './messageDoc';
 import { accountManager } from './accountManager';
 import { convIdOf, dropMessages, putMessage } from './chatBook';
@@ -182,6 +183,7 @@ export async function sendTelegramPost(
 
     // Case 2: Single media or Album (up to 10 items)
     const isAlbum = filePaths.length > 1;
+    const voice = isAlbum ? undefined : readVoice(attachments[0]?.voice);
     const result = await client.sendFile(peer, {
       file: isAlbum ? filePaths : filePaths[0],
       caption: isAlbum
@@ -192,8 +194,19 @@ export async function sendTelegramPost(
       invertMedia: Boolean(payload.invertMedia),
       spoiler: Boolean(attachments[0]?.spoiler),
       supportsStreaming: true,
-      forceDocument:
-        !isAlbum && attachments[0]?.kind === 'document',
+      forceDocument: !voice && !isAlbum && attachments[0]?.kind === 'document',
+      ...(voice
+        ? {
+            voiceNote: true,
+            attributes: [
+              new Api.DocumentAttributeAudio({
+                voice: true,
+                duration: Math.max(1, Math.round(voice.ms / 1000)),
+                ...(voice.wave ? { waveform: utils.encodeWaveform(voiceBars(voice)) } : {}),
+              }),
+            ],
+          }
+        : {}),
       replyTo: payload.replyToMsgId || undefined,
       quoteText: payload.quoteText || undefined,
       topMsgId: payload.topMsgId || undefined,
@@ -230,7 +243,9 @@ export async function sendTelegramPost(
     if (!scheduleUnix && ids.length > 0) {
       const syncedHtml = entitiesToTelegramHtml(parsed.text, parsed.entities);
       const accountNick = localVault.getById(accountId)?.nick || accountId;
-      const mediaKinds = attachments.slice(0, ids.length).map((a) => a.kind);
+      const mediaKinds = attachments
+        .slice(0, ids.length)
+        .map((a) => (voice ? 'voice' : a.kind));
       const medias = (Array.isArray(result) ? result : [result]).map((m) =>
         m instanceof Api.Message ? (describeMedia(m.media) ?? undefined) : undefined
       );
@@ -319,6 +334,15 @@ export function normalizeTelegramError(
       'PAYMENT_REQUIRED',
       'Người nhận bật thu phí Telegram Stars / yêu cầu Premium mới cho nhắn tin.'
     );
+  }
+  if (msg.includes('VOICE_MESSAGES_FORBIDDEN')) {
+    return createSendError(
+      'PRIVACY_RESTRICTED',
+      'Người này chỉ nhận tin thoại từ người trong danh bạ của họ. Hãy gửi bằng chữ.'
+    );
+  }
+  if (msg.includes('CHAT_SEND_VOICES_FORBIDDEN')) {
+    return createSendError('FORBIDDEN', 'Nhóm này không cho gửi tin thoại.');
   }
   if (msg.includes('USER_PRIVACY_RESTRICTED')) {
     return createSendError(

@@ -1,6 +1,7 @@
 import type { Request, Response, Router } from 'express';
 import type { PersonalProxyConfig } from '../facebook/facebookHttp';
 import type { UploadedFile } from '../facebook/facebookService';
+import { readVoice } from '../utils/voice';
 import type { InboxMention, NickInbox } from './nickInbox';
 
 /** Đường dẫn tin nhắn dùng chung cho Messenger và Instagram. */
@@ -9,11 +10,13 @@ export const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '
 
 export const readFile = (v: unknown): UploadedFile => {
   const f = (v || {}) as Record<string, unknown>;
+  const voice = readVoice(f.voice);
   return {
     filename: str(f.filename),
     mimeType: str(f.mimeType),
     name: str(f.name).slice(0, 200),
     ...(f.alt ? { alt: str(f.alt).slice(0, 1000) } : {}),
+    ...(voice ? { voice } : {}),
   };
 };
 

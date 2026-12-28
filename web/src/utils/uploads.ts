@@ -4,6 +4,7 @@ import type { MediaAttachment } from '@/types';
 import { directBroken, viaDirect } from '@/utils/direct';
 import { createLimiter } from '@/utils/outgoing';
 import { canShrink, shrinkPhoto } from '@/utils/shrinkPhoto';
+import type { VoiceClip } from '@/utils/voice/clip';
 
 /** Tải tệp lên điện thoại ở dưới nền, bắt đầu ngay lúc chọn tệp. */
 export interface UploadState {
@@ -141,12 +142,17 @@ export function startUploads(files: File[]): MediaAttachment[] {
   });
 }
 
+export const startVoice = ({ file, ms, wave }: VoiceClip): MediaAttachment => ({
+  ...startUploads([file])[0],
+  voice: { ms, wave },
+});
+
 /** Chờ tệp tải xong. Lần trước lỗi thì tải lại. */
 export async function uploaded(att: MediaAttachment): Promise<MediaAttachment> {
   const job = jobs.get(att.id);
   if (!job) return att;
   const done = await (uploads.get(att.id)?.phase === 'failed' ? begin(att.id) : job.done);
-  return { ...done, spoiler: att.spoiler };
+  return { ...done, spoiler: att.spoiler, ...(att.voice ? { voice: att.voice } : {}) };
 }
 
 export const retryUpload = (id: string): void => void begin(id).catch(() => undefined);

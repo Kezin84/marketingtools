@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { Loader2, Pause, Play } from 'lucide-vue-next';
 import { durationText } from '@/utils/chatLook';
 
@@ -10,6 +10,7 @@ const props = defineProps<{
   /** Sóng âm: mỗi ký tự là một cột, cao 0 tới 31 viết theo hệ 32 */
   wave?: string;
   name?: string;
+  autoplay?: boolean;
 }>();
 
 const audio = ref<HTMLAudioElement | null>(null);
@@ -51,7 +52,8 @@ async function toggle(): Promise<void> {
   try {
     await el.play();
   } catch (err) {
-    if ((err as Error).name !== 'AbortError') {
+    // NotAllowedError: trình duyệt không cho tự phát, bấm nút là nghe được
+    if (!['AbortError', 'NotAllowedError'].includes((err as Error).name)) {
       failed.value = true;
       opened.value = false;
     }
@@ -59,6 +61,8 @@ async function toggle(): Promise<void> {
     waiting.value = false;
   }
 }
+
+onMounted(() => props.autoplay && void toggle());
 
 function seek(e: MouseEvent): void {
   const el = audio.value;

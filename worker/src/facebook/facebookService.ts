@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { sentByField, trackSent } from '../autoReply/sentBy';
 import { env } from '../config/env';
+import type { VoiceInfo } from '../utils/voice';
 import { FacebookError, GRAPH_VERSION, graph } from './graphClient';
 import {
   isCommentKey,
@@ -761,6 +762,8 @@ export interface UploadedFile {
   name: string;
   /** Mô tả ảnh cho người khiếm thị */
   alt?: string;
+  /** Có thì gửi như tin thoại, không phải tệp đính kèm */
+  voice?: VoiceInfo;
 }
 
 /** Tệp đã tải lên worker qua /api/media/upload. */

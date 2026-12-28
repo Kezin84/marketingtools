@@ -3,7 +3,7 @@ import { useRouter } from 'vue-router';
 import { useAuthStore } from '@/stores/auth';
 import { MAX_FACEBOOK_FILE_BYTES } from '@/stores/facebook';
 import { useToastStore } from '@/stores/toast';
-import type { MediaAttachment } from '@/types';
+import type { MediaAttachment, VoiceInfo } from '@/types';
 import { findMarks, type ChatMember, type MentionMark } from '@/utils/chatMentions';
 import { announceFacebook } from '@/utils/facebookAlert';
 import { WorkerOutdatedError, type UploadedFile } from '@/utils/facebookApi';
@@ -25,7 +25,8 @@ import {
   swapTemp,
 } from '@/utils/outgoing';
 import { timeSend, type SendTimer } from '@/utils/sendNotes';
-import { dropUpload, previewUrl, startUploads, uploaded } from '@/utils/uploads';
+import { dropUpload, previewUrl, startUploads, startVoice, uploaded } from '@/utils/uploads';
+import type { VoiceClip } from '@/utils/voice/clip';
 import { timeAgoAt } from '@/utils/clock';
 import { createReadQueue, pageVisible } from '@/utils/readQueue';
 import {
@@ -518,6 +519,7 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
                     filename: ready.filename,
                     mimeType: ready.mimeType,
                     name: ready.originalName,
+                    ...(ready.voice ? { voice: ready.voice } : {}),
                   },
                 })
               )
@@ -575,6 +577,8 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
     m.localUrl || pending.tempOf(m.id)?.localUrl || '';
   /** Loại tệp thật đang hiện: bản có sẵn trên máy có thể khác bản máy chủ trả về */
   const mimeOf = (m: MessengerMessage): string => pending.tempOf(m.id)?.mime || m.mime || '';
+  const voiceOf = (m: MessengerMessage): VoiceInfo | undefined =>
+    m.voice || pending.tempOf(m.id)?.voice;
 
   // ---- Cuộc trò chuyện đang mở. Trang tin nhắn có một, trang chia màn hình mỗi ô có một ----
 
@@ -768,11 +772,24 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
 
     /** Hiện tin ngay rồi gửi lần lượt ở dưới nền, gõ và gửi tiếp được luôn */
     function send(text: string): void {
+      const files = activeStaged.value;
+      if (!active.value || (!text.trim() && files.length === 0)) return;
+      const chat = activeKey.value;
+      push(text.trim(), files);
+      drafts.value = { ...drafts.value, [chat]: '' };
+      setStaged(chat, []);
+      replyingTo.value = null;
+    }
+    /** Tin thoại đi riêng, tệp và chữ đang soạn vẫn để đó. usedText = đọc từ chính chữ đang soạn */
+    function sendVoice(clip: VoiceClip, usedText: boolean): void {
+      if (!active.value) return;
+      push('', [startVoice(clip)]);
+      if (usedText) drafts.value = { ...drafts.value, [activeKey.value]: '' };
+    }
+    function push(clean: string, files: MediaAttachment[]): void {
       const target = active.value;
       const chat = activeKey.value;
-      const clean = text.trim();
-      const files = activeStaged.value;
-      if (!target || (!clean && files.length === 0)) return;
+      if (!target) return;
       const part = (file?: MediaAttachment) => {
         const tempId = newTempId();
         return { chat, target, tempId, timer: timeSend(tempId, file ? [file.id] : []), file };
@@ -798,14 +815,12 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
         status: 'sending',
         ...(p.file ? { fileName: p.file.originalName } : {}),
         ...(p.file ? { localUrl: previewUrl(p.file, authStore.idToken || '') } : {}),
+        ...(p.file?.voice ? { voice: p.file.voice } : {}),
         ...(p.reply ? { replyTo: p.reply.id } : {}),
       }));
       pending.add(chat, shown, messages.value);
       showInRow(target, shown[shown.length - 1]);
       messages.value = [...messages.value, ...shown];
-      drafts.value = { ...drafts.value, [chat]: '' };
-      setStaged(chat, []);
-      replyingTo.value = null;
       post(parts);
     }
 
@@ -940,6 +955,7 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
         tag,
         send,
         sendSticker,
+        sendVoice,
         react,
         remove,
       },
@@ -1193,6 +1209,7 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
     viewKey: pending.viewKey,
     localUrlOf,
     mimeOf,
+    voiceOf,
     stickerAccount,
     drafts,
     isOnline,

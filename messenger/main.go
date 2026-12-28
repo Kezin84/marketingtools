@@ -288,6 +288,12 @@ func (h *hub) pruneMedia() error {
 	return err
 }
 
+// Ghi âm: dài bao nhiêu mili giây, và độ cao từng cột sóng âm từ 0 tới 255
+type voice struct {
+	MS   int   `json:"ms"`
+	Wave []int `json:"wave"`
+}
+
 type params struct {
 	Cookies map[string]string `json:"cookies"`
 	PIN     string            `json:"pin"`
@@ -313,6 +319,8 @@ type params struct {
 	URL     string   `json:"url"`
 	Sticker *sticker `json:"sticker"`
 	GIF     bool     `json:"gif"`
+	// Có thì gửi như tin thoại, không phải tệp đính kèm
+	Voice   *voice   `json:"voice"`
 	Width   int      `json:"width"`
 	Height  int      `json:"height"`
 	// Liên kết WhatsApp
@@ -561,6 +569,11 @@ func (a *app) send(ctx context.Context, p *params) (any, error) {
 			content.MsgType = event.MsgAudio
 		default:
 			content.MsgType = event.MsgFile
+		}
+		if p.Voice != nil && content.MsgType == event.MsgAudio {
+			content.Info.Duration = p.Voice.MS
+			content.MSC3245Voice = &event.MSC3245Voice{}
+			content.MSC1767Audio = &event.MSC1767Audio{Duration: p.Voice.MS, Waveform: p.Voice.Wave}
 		}
 		if current.linked {
 			content.MsgType = whatsappKind(content.MsgType, p.Mime, text != "")

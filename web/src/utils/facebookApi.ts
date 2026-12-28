@@ -1,4 +1,4 @@
-import type { AutoReplySettingsDoc } from '@/types';
+import type { AutoReplySettingsDoc, VoiceInfo } from '@/types';
 import type { AutoReplyStatus } from '@/utils/autoReplyMenu';
 import { fetchWithAuth, getWorkerBaseUrl } from '@/config/firebase';
 import { rememberTook } from '@/utils/sendNotes';
@@ -81,7 +81,13 @@ export interface FacebookMessage {
   fromCustomer: boolean;
   senderName: string;
   createdAt: number;
-  attachments: Array<{ kind: 'image' | 'video' | 'file'; url: string; name: string }>;
+  attachments: Array<{
+    kind: 'image' | 'video' | 'file';
+    url: string;
+    name: string;
+    /** Chỉ có trên web: tin thoại vừa gửi */
+    voice?: VoiceInfo;
+  }>;
   replyToId?: string;
   pageReaction?: string;
   customerReaction?: string;
@@ -226,6 +232,8 @@ export interface UploadedFile {
   name: string;
   /** Mô tả ảnh cho người khiếm thị */
   alt?: string;
+  /** Có thì gửi như tin thoại, không phải tệp đính kèm */
+  voice?: VoiceInfo;
 }
 
 /** Bài đăng lên tường nick cá nhân */

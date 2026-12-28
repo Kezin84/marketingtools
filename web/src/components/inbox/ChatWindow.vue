@@ -1,5 +1,13 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import {
+  computed,
+  defineAsyncComponent,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+} from 'vue';
 import { useRouter } from 'vue-router';
 import {
   Archive,
@@ -31,6 +39,7 @@ import {
   MoreHorizontal,
   MoreVertical,
   PanelLeftOpen,
+  Mic,
   Paperclip,
   Pencil,
   Pin,
@@ -120,8 +129,9 @@ import { paneDrafts, paneFetchedAt, usePane, usePaneStore } from '@/utils/splitP
 import { holdPage, sendAfterFiles } from '@/utils/outgoing';
 import { sentByTag } from '@/utils/sentBy';
 import { timeSend } from '@/utils/sendNotes';
-import { dropUpload, previewUrl, startUploads, uploaded } from '@/utils/uploads';
+import { dropUpload, previewUrl, startUploads, startVoice, uploaded } from '@/utils/uploads';
 import { telegramViewers, type Viewer } from '@/utils/viewers';
+import type { VoiceClip } from '@/utils/voice/clip';
 
 const router = useRouter();
 const accountsStore = useAccountsStore();
@@ -176,6 +186,8 @@ let readPollTimer: number | null = null;
 // Telegram Reaction picker state
 const reactingMsgId = ref<number | null>(null);
 const emojiPickerOpen = ref(false);
+const voiceOpen = ref(false);
+const VoicePanel = defineAsyncComponent(() => import('@/components/voice/VoicePanel.vue'));
 const quickReplyManualOpen = ref(false);
 
 function insertComposerEmoji(emoji: string) {
@@ -1399,6 +1411,7 @@ watch(
     closeMessageMenu();
     exitSelectionMode();
     emojiPickerOpen.value = false;
+    voiceOpen.value = false;
     packView.value = null;
     quickReplyManualOpen.value = false;
     formatBarOpen.value = false;
@@ -1583,6 +1596,7 @@ watch(
   (on) => {
     if (on !== false) return;
     emojiPickerOpen.value = false;
+    voiceOpen.value = false;
     headerMenuOpen.value = false;
     mentionOpen.value = false;
   }
@@ -2134,7 +2148,10 @@ function dispatchOptimisticSend(params: {
           isOutgoing: true,
           text: idx === 0 ? params.plainText : '',
           html: idx === 0 ? params.html : '',
-          mediaKind: att.kind,
+          mediaKind: att.voice ? 'voice' : att.kind,
+          ...(att.voice
+            ? { media: { kind: 'voice' as const, duration: att.voice.ms / 1000, wave: att.voice.wave } }
+            : {}),
           hasMedia: true,
           groupedId: optGroupId,
           replyToMsgId: idx === 0 ? params.replyToMsgId : null,
@@ -2172,7 +2189,9 @@ function dispatchOptimisticSend(params: {
     (atts.length > 1
       ? `[Album ${atts.length} ảnh/video]`
       : atts[0]
-        ? `[${atts[0].kind}]`
+        ? atts[0].voice
+          ? '🎤 [Tin nhắn thoại]'
+          : `[${atts[0].kind}]`
         : '');
 
   // 1. Instant 0ms local bubble + crisp scroll to bottom
@@ -2446,6 +2465,30 @@ async function sendReply() {
     attachments: attsToSend,
     replyToMsgId,
     replyPreview,
+  });
+}
+
+/** Tin thoại đi riêng, tệp và chữ đang soạn vẫn để đó. usedText = đọc từ chính chữ đang soạn */
+function sendVoice(clip: VoiceClip, usedText: boolean) {
+  if (!conv.value) return;
+  const replyTo = replyingTo.value;
+  voiceOpen.value = false;
+  replyingTo.value = null;
+  if (usedText) {
+    richInputRef.value?.clearAndFocus();
+    draft.value = '';
+  }
+  dispatchOptimisticSend({
+    convId: conv.value.id,
+    accountId: conv.value.accountId,
+    accountNick: activeAccountNick.value || conv.value.accountNick,
+    chatId: conv.value.chatId,
+    isMain: isMainChat.value,
+    html: '',
+    plainText: '',
+    attachments: [startVoice(clip)],
+    replyToMsgId: replyTo?.telegramMsgId || null,
+    replyPreview: replyTo ? replyTo.text || mediaLabel(replyTo) : null,
   });
 }
 
@@ -3805,6 +3848,19 @@ async function deleteOrLeaveActiveChat() {
           @close="emojiPickerOpen = false"
         />
 
+        <VoicePanel
+          v-if="voiceOpen && !editingMessage"
+          :key="conv.id"
+          :text="draftPlainText"
+          format="ogg"
+          :nick="conv.accountId"
+          :nick-name="activeAccountNick || conv.accountNick"
+          class="chat-float z-20 mb-2 lg:absolute lg:right-3 lg:bottom-full lg:w-[440px]"
+          @click.stop
+          @send="sendVoice"
+          @close="voiceOpen = false"
+        />
+
         <!-- Editing Message Banner (supports editing caption + editing/replacing photo/media!) -->
         <div
           v-if="editingMessage"
@@ -3999,9 +4055,25 @@ async function deleteOrLeaveActiveChat() {
                 "
                 title="Biểu cảm, nhãn dán, GIF"
                 aria-label="Biểu cảm, nhãn dán, GIF"
-                @click.stop="quickReplyManualOpen = false; formatBarOpen = false; emojiPickerOpen = !emojiPickerOpen"
+                @click.stop="quickReplyManualOpen = false; formatBarOpen = false; voiceOpen = false; emojiPickerOpen = !emojiPickerOpen"
               >
                 <Smile class="h-4.5 w-4.5" />
+              </button>
+              <button
+                v-if="!editingMessage"
+                type="button"
+                class="voice-open flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full transition active:scale-95"
+                :class="
+                  voiceOpen
+                    ? 'bg-(--chat-accent)/25 text-(--chat-tick)'
+                    : 'text-slate-400 hover:bg-slate-800/90 hover:text-(--chat-tick)'
+                "
+                title="Gửi ghi âm: giọng AI đọc hoặc tự nói"
+                aria-label="Gửi ghi âm"
+                :aria-expanded="voiceOpen"
+                @click="quickReplyManualOpen = false; formatBarOpen = false; emojiPickerOpen = false; voiceOpen = !voiceOpen"
+              >
+                <Mic class="h-4.5 w-4.5" />
               </button>
             </div>
           </div>

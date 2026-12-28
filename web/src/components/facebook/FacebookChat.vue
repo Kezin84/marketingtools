@@ -1,5 +1,13 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import {
+  computed,
+  defineAsyncComponent,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+} from 'vue';
 import {
   ArrowDown,
   ArrowLeft,
@@ -9,6 +17,7 @@ import {
   ExternalLink,
   MessageCircle,
   MoreVertical,
+  Mic,
   Paperclip,
   Pin,
   Plus,
@@ -54,6 +63,7 @@ import { extractPlainText } from '@/utils/telegramFormat';
 import PaneMark from '@/components/split/PaneMark.vue';
 import PaneTools from '@/components/split/PaneTools.vue';
 import { usePane, usePaneStore } from '@/utils/splitPane';
+import type { VoiceClip } from '@/utils/voice/clip';
 
 const MAX_TEXT = 2000;
 const DAY_MS = 24 * 60 * 60_000;
@@ -74,6 +84,8 @@ const inputRef = ref<HTMLTextAreaElement | null>(null);
 const fileRef = ref<HTMLInputElement | null>(null);
 /** Bảng Biểu cảm, Nhãn dán, GIF */
 const emojiOpen = ref(false);
+const voiceOpen = ref(false);
+const VoicePanel = defineAsyncComponent(() => import('@/components/voice/VoicePanel.vue'));
 const stickerStore = useTelegramStickersStore();
 const stickerAccount = computed(() => stickerAccountOf(fb.activeConversation?.pageId || ''));
 const quickOpen = ref(false);
@@ -183,6 +195,7 @@ const entries = computed(() => {
           : [{ kind: a.kind, url: a.url, name: a.name, gif: isGif(a) }]
       ),
       voice: voice?.url || '',
+      voiceInfo: voice?.voice,
       files: files.filter((a) => a !== voice).map((a) => ({ url: a.url, name: a.name })),
       html: m.text ? renderFacebookText(m.text) : '',
       bigEmoji:
@@ -225,10 +238,15 @@ watch([draft, inputRef], () => void nextTick(fitInput));
 
 function closePopups(): void {
   emojiOpen.value = false;
+  voiceOpen.value = false;
   quickOpen.value = false;
   menu.value = null;
 }
 
+function sendVoice(clip: VoiceClip, usedText: boolean): void {
+  fb.sendVoice(clip, usedText);
+  voiceOpen.value = false;
+}
 function submit(): void {
   if (!canSend.value) return;
   closePopups();
@@ -358,7 +376,7 @@ async function menuCopy(): Promise<void> {
 function onEscape(e: KeyboardEvent): void {
   if (e.key !== 'Escape' || pane?.selected.value === false) return;
   if (lightboxUrl.value) lightboxUrl.value = '';
-  else if (menu.value || emojiOpen.value || quickOpen.value) closePopups();
+  else if (menu.value || emojiOpen.value || quickOpen.value || voiceOpen.value) closePopups();
   else fb.replyingTo = null;
 }
 onMounted(() => window.addEventListener('keydown', onEscape));
@@ -525,6 +543,17 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
         @gif="fb.sendSticker($event, true)"
         @close="emojiOpen = false"
       />
+      <VoicePanel
+        v-if="voiceOpen"
+        :key="fb.activeConversation.id"
+        :text="draft"
+        format="m4a"
+        :nick="stickerAccount"
+        :nick-name="fb.activeConversation.pageName"
+        class="chat-float z-20 mb-2 lg:absolute lg:right-3 lg:bottom-full lg:w-[440px]"
+        @send="sendVoice"
+        @close="voiceOpen = false"
+      />
 
       <div
         v-if="quickReplies.length > 0"
@@ -641,9 +670,24 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
             title="Biểu cảm, nhãn dán, GIF"
             aria-label="Biểu cảm, nhãn dán, GIF"
             :aria-expanded="emojiOpen"
-            @click="quickOpen = false; emojiOpen = !emojiOpen"
+            @click="quickOpen = false; voiceOpen = false; emojiOpen = !emojiOpen"
           >
             <Smile class="h-4.5 w-4.5" />
+          </button>
+          <button
+            type="button"
+            class="voice-open flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full transition active:scale-95"
+            :class="
+              voiceOpen
+                ? 'bg-(--chat-accent)/25 text-(--chat-tick)'
+                : 'text-slate-400 hover:bg-slate-800/90 hover:text-(--chat-tick)'
+            "
+            title="Gửi ghi âm: giọng AI đọc hoặc tự nói"
+            aria-label="Gửi ghi âm"
+            :aria-expanded="voiceOpen"
+            @click="quickOpen = false; emojiOpen = false; voiceOpen = !voiceOpen"
+          >
+            <Mic class="h-4.5 w-4.5" />
           </button>
         </div>
         <button

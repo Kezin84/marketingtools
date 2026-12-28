@@ -1510,7 +1510,39 @@ export async function sendZalo(id: string, input: ZaloText & { file?: UploadedFi
   if (!input.file) return sendZaloContent(id, input);
   const { path: filePath, mime } = await resolveUpload(input.file, MAX_FILE_MB);
   const data = await fs.promises.readFile(filePath);
+  if (input.file.voice) return sendZaloVoice(id, input.chat, data);
   return sendZaloContent(id, input, { data, name: input.file.name || input.file.filename, mime });
+}
+
+/** Tin thoại: tải tệp lên kho của Zalo trước, rồi gửi địa chỉ của nó thành tin thoại */
+async function sendZaloVoice(id: string, chat: string, data: Buffer) {
+  const live = requireLive(id);
+  const { threadId, type } = parseChatId(chat);
+  const thread = getThread(id, chat);
+  const startedAt = Date.now();
+  const track = trackSent(scopeOf(id, chat), '');
+  const [up] = await askZalo(
+    live.api.uploadAttachment(
+      { data, filename: `ghi-am-${startedAt}.m4a`, metadata: { totalSize: data.length } },
+      threadId,
+      type
+    )
+  );
+  const media = up && 'fileUrl' in up ? up.fileUrl : '';
+  if (!media) throw new Error('Zalo chưa nhận được ghi âm, hãy gửi lại');
+  const res = await askZalo(live.api.sendVoice({ voiceUrl: media }, threadId, type));
+  const msgId = String(res?.msgId || '');
+  track(msgId);
+  return settleSent(id, thread, {
+    id: msgId || `tam-${startedAt}`,
+    ts: startedAt,
+    sender: '',
+    senderName: '',
+    mine: true,
+    kind: 'audio',
+    text: '',
+    media,
+  });
 }
 
 export async function sendZaloContent(

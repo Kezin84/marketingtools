@@ -10,6 +10,7 @@ import type { PersonalProxyConfig } from '../facebook/facebookHttp';
 import { resolveUpload, type UploadedFile } from '../facebook/facebookService';
 import type { CallInfo } from '../utils/callInfo';
 import { pushChat, type ChatPush } from '../utils/chatPush';
+import { voiceBars } from '../utils/voice';
 
 /**
  * Tin nhắn của nick Messenger, Instagram, WhatsApp và Threads. Trừ Threads, phần nói chuyện
@@ -1147,7 +1148,14 @@ export function createNickInbox(opt: NickInboxOptions) {
     const sent = await call<InboxMessage | null>(s, 'send', {
       ...rest,
       ...(file && upload
-        ? { file: upload.path, name: file.name || file.filename, mime: upload.mime }
+        ? {
+            file: upload.path,
+            name: file.name || file.filename,
+            mime: upload.mime,
+            ...(file.voice
+              ? { voice: { ms: file.voice.ms, wave: voiceBars(file.voice).map((h) => h * 8) } }
+              : {}),
+          }
         : {}),
     });
     track(sent?.id || '');

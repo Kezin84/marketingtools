@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, ref, watch, type Component } from 'vue';
+import { computed, defineAsyncComponent, ref, watch, type Component } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
   BellRing,
   LogOut,
   MessageSquareMore,
+  Mic,
   Music,
   Palette,
   Plus,
@@ -36,6 +37,9 @@ import { useToastStore } from '@/stores/toast';
 import { foldText } from '@/utils/listChips';
 import { useNoPlatformBar } from '@/utils/noPlatformBar';
 import { usePwaState } from '@/utils/pwa';
+import { korva, korvaReady } from '@/utils/voice/korva';
+
+const SettingsVoice = defineAsyncComponent(() => import('@/components/settings/SettingsVoice.vue'));
 
 const accounts = useAccountsStore();
 const auth = useAuthStore();
@@ -111,6 +115,14 @@ const sections = computed<Section[]>(() => {
       note: 'Gõ / trong khung chat để chèn',
       icon: Zap,
       find: 'mẫu gõ tắt quick reply',
+    },
+    {
+      id: 'voice',
+      title: 'Giọng nói',
+      sub: korvaReady.value ? `${korva.voices.length} giọng AI trên máy này` : 'Gửi ghi âm bằng giọng AI',
+      note: 'Bộ giọng AI Korva, chỉ cài trên máy này',
+      icon: Mic,
+      find: 'ghi âm tin thoại korva tts đọc chữ micro voice',
     },
     {
       id: 'connect',
@@ -236,6 +248,7 @@ async function signOut(): Promise<void> {
       <NotificationFormatPanel v-else-if="picked === 'look'" />
       <RingtonePicker v-else-if="picked === 'sound'" />
       <SettingsQuickReplies v-else-if="picked === 'quick'" ref="quick" />
+      <SettingsVoice v-else-if="picked === 'voice'" />
       <SettingsConnection v-else-if="picked === 'connect'" />
 
       <section v-else-if="picked === 'layout'" class="pcard">

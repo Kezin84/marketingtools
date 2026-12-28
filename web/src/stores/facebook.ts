@@ -34,7 +34,8 @@ import {
   swapTemp,
 } from '@/utils/outgoing';
 import { timeSend, type SendTimer } from '@/utils/sendNotes';
-import { dropUpload, previewUrl, startUploads, uploaded } from '@/utils/uploads';
+import { dropUpload, previewUrl, startUploads, startVoice, uploaded } from '@/utils/uploads';
+import type { VoiceClip } from '@/utils/voice/clip';
 import {
   loadSticker,
   stickerApi,
@@ -755,9 +756,23 @@ export const useFacebookStore = defineStore('facebook', () => {
     /** Hiện tin ngay rồi gửi lần lượt ở dưới nền, gõ và gửi tiếp được luôn */
     function send(text: string): void {
       const conv = activeConversation.value;
-      const clean = text.trim();
       const files = activeStaged.value;
-      if (!conv || (!clean && files.length === 0)) return;
+      if (!conv || (!text.trim() && files.length === 0)) return;
+      push(text.trim(), files);
+      drafts.value = { ...drafts.value, [conv.id]: '' };
+      setStaged(conv.id, []);
+      replyingTo.value = null;
+    }
+    /** Tin thoại đi riêng, tệp và chữ đang soạn vẫn để đó. usedText = đọc từ chính chữ đang soạn */
+    function sendVoice(clip: VoiceClip, usedText: boolean): void {
+      const conv = activeConversation.value;
+      if (!conv) return;
+      push('', [startVoice(clip)]);
+      if (usedText) drafts.value = { ...drafts.value, [conv.id]: '' };
+    }
+    function push(clean: string, files: MediaAttachment[]): void {
+      const conv = activeConversation.value;
+      if (!conv) return;
       const part = (file?: MediaAttachment) => {
         const tempId = newTempId();
         return {
@@ -788,6 +803,7 @@ export const useFacebookStore = defineStore('facebook', () => {
                   kind: fileKind(p.file.mimeType),
                   url: previewUrl(p.file, authStore.idToken || ''),
                   name: p.file.originalName,
+                  ...(p.file.voice ? { voice: p.file.voice } : {}),
                 },
               ]
             : [],
@@ -799,9 +815,6 @@ export const useFacebookStore = defineStore('facebook', () => {
       const newest = shown[shown.length - 1];
       showInRow(conv, newest.id, newest.text);
       messages.value = [...messages.value, ...shown];
-      drafts.value = { ...drafts.value, [conv.id]: '' };
-      setStaged(conv.id, []);
-      replyingTo.value = null;
       post(parts);
     }
 
@@ -864,6 +877,7 @@ export const useFacebookStore = defineStore('facebook', () => {
         select,
         send,
         sendSticker,
+        sendVoice,
         stageFiles,
         stageUploaded,
         unstage,

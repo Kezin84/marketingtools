@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { FileText, RotateCcw, SlidersHorizontal, X } from 'lucide-vue-next';
+import { FileText, Mic, RotateCcw, SlidersHorizontal, X } from 'lucide-vue-next';
 import { useAuthStore } from '@/stores/auth';
 import type { MediaAttachment } from '@/types';
+import { durationText } from '@/utils/chatLook';
 import { previewUrl, retryUpload, setOriginal, uploads } from '@/utils/uploads';
 
 /** Các tệp đã chọn, chờ bấm gửi. Tệp tải lên ngay từ lúc chọn. */
@@ -25,8 +26,13 @@ const percent = (id: string): string => `${Math.floor((uploads.get(id)?.sent || 
         v-else
         class="flex h-16 w-32 items-center gap-2 rounded-xl bg-[#1d2935] px-2.5 text-[11px] text-slate-200 ring-1 ring-slate-700"
       >
-        <FileText class="h-4 w-4 shrink-0 text-(--chat-tick)" />
-        <span class="line-clamp-2 min-w-0 break-all">{{ f.originalName }}</span>
+        <component
+          :is="f.voice ? Mic : FileText"
+          class="h-4 w-4 shrink-0 text-(--chat-tick)"
+        />
+        <span class="line-clamp-2 min-w-0 break-all">
+          {{ f.voice ? `Ghi âm ${durationText(f.voice.ms / 1000)}` : f.originalName }}
+        </span>
       </div>
       <span
         v-if="uploads.get(f.id)?.phase === 'up'"

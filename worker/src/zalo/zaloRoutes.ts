@@ -1,5 +1,5 @@
 import { Router, type Request, type Response } from 'express';
-import { readMentions } from '../inbox/inboxRoutes';
+import { readFile, readMentions } from '../inbox/inboxRoutes';
 import {
   checkZaloAccount,
   listZaloAccounts,
@@ -270,7 +270,6 @@ export function createZaloRouter(): Router {
   router.post(
     '/chat/send',
     onChat((req) => {
-      const file = req.body?.file;
       const text = String(req.body?.text ?? '');
       const mentions = readMentions(req.body?.mentions, text).filter((m) => /^\d+$/.test(m.id));
       return sendZalo(str(req.body?.id), {
@@ -278,15 +277,7 @@ export function createZaloRouter(): Router {
         text,
         replyTo: str(req.body?.replyTo),
         ...(mentions.length ? { mentions } : {}),
-        ...(file
-          ? {
-              file: {
-                filename: str(file.filename),
-                mimeType: str(file.mimeType),
-                name: str(file.name).slice(0, 200),
-              },
-            }
-          : {}),
+        ...(req.body?.file ? { file: readFile(req.body.file) } : {}),
       });
     })
   );

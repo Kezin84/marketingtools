@@ -1,4 +1,4 @@
-import type { CallInfo, MessageDoc } from '@/types';
+import type { CallInfo, MessageDoc, VoiceInfo } from '@/types';
 
 /** Cách nhìn của các khung chat: gộp tin, chia ngày, màu tên, giờ. */
 
@@ -76,6 +76,8 @@ export interface BubbleView {
     gif?: boolean;
   }>;
   voice: string;
+  /** Chỉ biết với tin thoại vừa gửi từ đây */
+  voiceInfo?: VoiceInfo;
   call?: CallInfo;
   files: Array<{ url: string; name?: string; size?: number }>;
   /** Đã khử HTML của người gửi */

@@ -1,5 +1,13 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import {
+  computed,
+  defineAsyncComponent,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+} from 'vue';
 import {
   ArrowDown,
   ArrowLeft,
@@ -13,6 +21,7 @@ import {
   Loader2,
   MessageCircle,
   MoreVertical,
+  Mic,
   Paperclip,
   Pin,
   Reply,
@@ -61,6 +70,7 @@ import PaneMark from '@/components/split/PaneMark.vue';
 import PaneTools from '@/components/split/PaneTools.vue';
 import { usePane, usePaneStore } from '@/utils/splitPane';
 import { groupViewers, partnerViewer, seenText } from '@/utils/viewers';
+import type { VoiceClip } from '@/utils/voice/clip';
 
 const props = withDefaults(
   defineProps<{
@@ -93,6 +103,9 @@ const lightboxUrl = ref('');
 const stickerStore = useTelegramStickersStore();
 /** Bảng Biểu cảm, Nhãn dán, GIF */
 const panelOpen = ref(false);
+const voiceOpen = ref(false);
+const VoicePanel = defineAsyncComponent(() => import('@/components/voice/VoicePanel.vue'));
+const voiceFormat = props.platform === 'whatsapp' ? 'ogg' : 'm4a';
 const packView = ref<{ set: string; id?: string } | null>(null);
 
 const row = computed(() => messenger.activeRow);
@@ -228,6 +241,7 @@ const entries = computed(() => {
             ]
           : [],
       voice: kind === 'audio' ? url : '',
+      voiceInfo: messenger.voiceOf(m),
       call,
       files: url && (kind === 'file' || kind === 'text') ? [{ url, name: m.fileName, size: m.size }] : [],
       html,
@@ -267,6 +281,7 @@ watch(
   () => {
     menu.value = null;
     panelOpen.value = false;
+    voiceOpen.value = false;
     packView.value = null;
   }
 );
@@ -301,6 +316,10 @@ const mentions = useMentions({
 function submit(): void {
   if (canSend.value) void messenger.send(draft.value);
   mentions.hide();
+}
+function sendVoice(clip: VoiceClip, usedText: boolean): void {
+  messenger.sendVoice(clip, usedText);
+  voiceOpen.value = false;
 }
 function onKeydown(e: KeyboardEvent): void {
   if (mentions.onKey(e)) return;
@@ -465,14 +484,14 @@ function onEscape(e: KeyboardEvent): void {
   if (e.key !== 'Escape' || pane?.selected.value === false) return;
   if (lightboxUrl.value) lightboxUrl.value = '';
   else if (menu.value) menu.value = null;
-  else if (panelOpen.value) panelOpen.value = false;
+  else if (panelOpen.value || voiceOpen.value) panelOpen.value = voiceOpen.value = false;
   else messenger.replyingTo = null;
 }
 onMounted(() => window.addEventListener('keydown', onEscape));
-// Sang ô khác thì cất bảng nhãn dán của ô này
+// Sang ô khác thì cất các bảng của ô này
 watch(
   () => pane?.selected.value,
-  (on) => on === false && (panelOpen.value = false)
+  (on) => on === false && (panelOpen.value = voiceOpen.value = false)
 );
 onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
 </script>
@@ -676,6 +695,17 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
         @gif="messenger.sendSticker($event, true)"
         @close="panelOpen = false"
       />
+      <VoicePanel
+        v-if="voiceOpen"
+        :key="messenger.activeKey"
+        :text="draft"
+        :format="voiceFormat"
+        :nick="stickerAccount"
+        :nick-name="row.accountName"
+        class="chat-float z-20 mb-2 lg:absolute lg:right-3 lg:bottom-full lg:w-[440px]"
+        @send="sendVoice"
+        @close="voiceOpen = false"
+      />
       <MentionPicker
         v-if="mentions.open.value"
         :list="mentions.list.value"
@@ -760,9 +790,25 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
             :title="hasStickers ? 'Biểu cảm, nhãn dán, GIF' : 'Biểu cảm'"
             :aria-label="hasStickers ? 'Biểu cảm, nhãn dán, GIF' : 'Biểu cảm'"
             :aria-expanded="panelOpen"
-            @click="panelOpen = !panelOpen"
+            @click="voiceOpen = false; panelOpen = !panelOpen"
           >
             <Smile class="h-4.5 w-4.5" />
+          </button>
+          <button
+            v-if="platform.accept !== null"
+            type="button"
+            class="voice-open flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full transition active:scale-95"
+            :class="
+              voiceOpen
+                ? 'bg-(--chat-accent)/25 text-(--chat-tick)'
+                : 'text-slate-400 hover:bg-slate-800/90 hover:text-(--chat-tick)'
+            "
+            title="Gửi ghi âm: giọng AI đọc hoặc tự nói"
+            aria-label="Gửi ghi âm"
+            :aria-expanded="voiceOpen"
+            @click="panelOpen = false; voiceOpen = !voiceOpen"
+          >
+            <Mic class="h-4.5 w-4.5" />
           </button>
         </div>
         <button

@@ -1,3 +1,4 @@
+import type { VoiceInfo } from './utils/voice';
 export interface ProxyConfig {
   enabled: boolean;
   type: 'socks5' | 'socks4' | 'http';
@@ -108,6 +109,8 @@ export interface MediaAttachment {
   size: number;
   kind: 'photo' | 'video' | 'document';
   spoiler?: boolean;
+  /** Có thì gửi như tin thoại, không phải tệp đính kèm */
+  voice?: VoiceInfo;
 }
 
 export interface PostPayload {

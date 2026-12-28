@@ -249,7 +249,13 @@ const meta = computed(() => ({
         </div>
 
         <CallBubble v-if="view.call" :call="view.call" :mine="view.mine" :spaced="!view.reactions.length" />
-        <VoiceBubble v-if="view.voice" :src="view.voice" class="py-0.5" />
+        <VoiceBubble
+          v-if="view.voice"
+          :src="view.voice"
+          :duration="view.voiceInfo && view.voiceInfo.ms / 1000"
+          :wave="view.voiceInfo?.wave"
+          class="py-0.5"
+        />
         <FileBubble
           v-for="(f, i) in view.files"
           :key="i"

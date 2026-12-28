@@ -233,6 +233,12 @@ export interface OutboxReadStatusItem {
   checkedMsgId: number | null;
 }
 
+/** Tin thoại dài bao lâu, và sóng âm: mỗi ký tự là một cột, cao 0 tới 31 viết theo hệ 32 */
+export interface VoiceInfo {
+  ms: number;
+  wave: string;
+}
+
 export interface MediaAttachment {
   id: string;
   filename: string;
@@ -241,6 +247,8 @@ export interface MediaAttachment {
   size: number;
   kind: 'photo' | 'video' | 'document';
   spoiler?: boolean;
+  /** Có thì gửi như tin thoại, không phải tệp đính kèm */
+  voice?: VoiceInfo;
 }
 
 export interface NativeScheduledItem {

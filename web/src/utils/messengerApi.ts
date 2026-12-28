@@ -1,5 +1,5 @@
 import { getWorkerBaseUrl } from '@/config/firebase';
-import type { CallInfo } from '@/types';
+import type { CallInfo, VoiceInfo } from '@/types';
 import type { ChatMember, MentionMark } from '@/utils/chatMentions';
 import { waitForNews } from '@/utils/eventLine';
 import { callWorker, qs, type UploadedFile } from '@/utils/facebookApi';
@@ -47,6 +47,8 @@ export interface MessengerMessage {
   replyText?: string;
   /** Chỉ có trên web: tệp vừa gửi, mở từ bản đã tải lên worker */
   localUrl?: string;
+  /** Chỉ có trên web: tin thoại vừa gửi */
+  voice?: VoiceInfo;
   status?: 'sending' | 'sent' | 'delivered' | 'failed';
   error?: string;
   edited?: boolean;
