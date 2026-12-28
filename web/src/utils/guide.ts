@@ -23,7 +23,7 @@ export interface GuideStep {
 }
 
 /** Bản gói điện thoại mới nhất lúc viết */
-export const GUIDE_PACKAGE = '77';
+export const GUIDE_PACKAGE = '79';
 
 const text = (t: string): GuideBlock => ({ kind: 'text', text: t });
 const title = (t: string): GuideBlock => ({ kind: 'title', text: t });
@@ -401,6 +401,55 @@ export const DAILY_STEPS: GuideStep[] = [
         'Trên điện thoại mỗi lúc xem một khách, các khách đang mở nằm thành hàng ảnh tròn ở trên, bấm vào để chuyển qua lại.'
       ),
       text('Cách xếp ô được nhớ riêng trên từng máy, đóng web mở lại vẫn còn.'),
+    ],
+  },
+  {
+    id: 'kho-noi-dung',
+    title: 'Soạn sẵn nội dung để gửi nhanh',
+    goal: 'Số tài khoản, bảng giá, ảnh hàng chỉ soạn một lần, lúc chat bấm là có.',
+    blocks: [
+      text(
+        'Trong khung chat của nền tảng nào cũng vậy, bấm hình **thư mục** ở góc trên để mở **Kho nội dung** bên phải (điện thoại thì nút này nằm trong ô nhắn tin). Bấm một mục là chữ và ảnh vào ô nhắn, xem lại rồi mới gửi.'
+      ),
+      list(
+        '**Mỗi nick có kho riêng**, thêm một phần **Chung** nick nào cũng thấy.',
+        '**Xem kho nick khác**: bấm vào tên nick ở đầu cột rồi chọn. Khi lấy nội dung của nick khác, trên ô nhắn có dòng vàng để nhắc.',
+        '**Gửi nhiều ảnh**: bấm lần lượt từng ảnh, số trên ảnh là thứ tự gửi. Bấm lại để bỏ.',
+        '**Gõ tắt**: đặt chữ gõ tắt cho mục, ví dụ stk. Lúc chat gõ **/stk** rồi Enter.',
+        '**Lưu từ tin nhắn**: bấm chuột phải vào tin (điện thoại bấm nút ba chấm), chọn **Lưu vào kho**.',
+        '**Sửa, xoá, chép sang nick khác**: bấm nút ba chấm cạnh mục đó.'
+      ),
+      text(
+        'Muốn xem hết kho của mọi nick thì vào [Cài đặt, Kho nội dung](/settings?muc=quick). Threads chỉ gửi được chữ nên ảnh và ghi âm trong kho bị mờ.'
+      ),
+    ],
+  },
+  {
+    id: 'mo-link',
+    title: 'Bấm link là mở ngay trong app',
+    goal: 'Khách gửi link người, nhóm hay kênh thì xem và nhắn luôn, không bị đẩy ra web khác.',
+    blocks: [
+      text(
+        'Bấm link trong tin nhắn, app tự mở cuộc trò chuyện đó. Link cùng nền tảng thì mở bằng nick đang chat, link của nền tảng khác thì app hỏi mở bằng nick nào.'
+      ),
+      {
+        kind: 'table',
+        head: ['Nền tảng', 'Link mở được'],
+        rows: [
+          [
+            '**Telegram**',
+            'Người, bot, nhóm, kênh, đúng bài trong kênh, link mời vào nhóm, bộ nhãn dán.',
+          ],
+          ['**Zalo**', 'Link số điện thoại và link mời vào nhóm.'],
+          ['**Facebook, Instagram, Threads**', 'Trang cá nhân và link nhắn tin.'],
+          ['**WhatsApp**', 'Link số điện thoại và link mời vào nhóm.'],
+        ],
+      },
+      list(
+        '**Link mời vào nhóm** chỉ hiện tên nhóm và số thành viên trước. Bạn bấm **Vào nhóm** thì nick mới vào.',
+        '**Bài viết, video, trang web khác** vẫn mở ra tab mới như thường.',
+        'Muốn mở ra ngoài thì giữ phím **Ctrl** rồi bấm link.'
+      ),
     ],
   },
   {

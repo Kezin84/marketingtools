@@ -14,6 +14,8 @@ import { startZaloAutoReply } from '../zalo/zaloAutoReply';
 import { startZaloChats } from '../zalo/zaloChat';
 import { startFriendQueue } from '../zalo/zaloFriendQueue';
 import { startZaloPosts } from '../zalo/zaloPosts';
+import { handle as handleJson, str } from '../inbox/inboxRoutes';
+import { openLink } from '../links/openLink';
 import { createZaloRouter } from '../zalo/zaloRoutes';
 import { createAiRouter } from '../ai/aiRoutes';
 import { createCallRouter } from '../calls/callRoutes';
@@ -386,6 +388,21 @@ export function startMediaServer(): void {
   app.use('/api/telegram/stickers', requireFirebaseAuth, createStickerRouter());
   // Nhãn dán và GIF của Zalo, Messenger, Instagram, WhatsApp và Trang
   app.use('/api/chat-stickers', requireFirebaseAuth, createChatStickerRouter());
+
+  // Bấm link của nền tảng trong tin nhắn thì mở ngay trong SUPER SONAI
+  app.post(
+    '/api/open-link',
+    requireFirebaseAuth,
+    handleJson((req) =>
+      openLink({
+        platform: str(req.body?.platform),
+        account: str(req.body?.account),
+        kind: str(req.body?.kind),
+        to: str(req.body?.to).slice(0, 200),
+        join: req.body?.join === true,
+      })
+    )
+  );
 
   // Web hỏi trước khi gửi tin thoại, bản cũ không có thì web không gửi nhầm thành tệp
   app.get('/api/voice/ready', requireFirebaseAuth, (_req, res) => void res.json({ result: true }));

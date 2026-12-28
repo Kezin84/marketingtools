@@ -29,8 +29,8 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  FolderPlus,
   Forward,
-  Image as ImageIcon,
   ImagePlus,
   Info,
   Loader2,
@@ -59,11 +59,14 @@ import {
   User,
   Users,
   X,
-  Zap,
 } from 'lucide-vue-next';
 import AppleEmoji from '@/components/common/AppleEmoji.vue';
 import CustomerButtons from '@/components/crm/CustomerButtons.vue';
 import CustomerPanel from '@/components/crm/CustomerPanel.vue';
+import KhoButton from '@/components/kho/KhoButton.vue';
+import KhoNote from '@/components/kho/KhoNote.vue';
+import KhoSide from '@/components/kho/KhoSide.vue';
+import KhoSuggest from '@/components/kho/KhoSuggest.vue';
 import ChatAutoBar from '@/components/common/ChatAutoBar.vue';
 import ImageEditModal from '@/components/common/ImageEditModal.vue';
 import SeenMark from '@/components/common/SeenMark.vue';
@@ -107,7 +110,6 @@ import type {
   MessageReactionItem,
   MessageReaderItem,
   OutboxReadStatusItem,
-  QuickReplyDoc,
 } from '@/types';
 import { fadeIn, glideUp, useArrivals } from '@/utils/chatMotion';
 import { dayKey, dayLabel, isBigEmoji, mediaWidth, nameColor, sameRun } from '@/utils/chatLook';
@@ -117,6 +119,9 @@ import { provideCallBack } from '@/utils/calls/callBack';
 import type { CrmTarget } from '@/utils/crmTarget';
 import type { CustomerLine } from '@/utils/customerText';
 import { WorkerOutdatedError } from '@/utils/facebookApi';
+import { escapeHtml } from '@/utils/kho';
+import { useKhoComposer } from '@/utils/khoComposer';
+import type { ChatFile } from '@/utils/khoSave';
 import { stickerApi, type StickerItem } from '@/utils/telegramStickers';
 import { extractPlainText, renderTelegramHtmlSafe } from '@/utils/telegramFormat';
 import { MORE_REACTIONS, QUICK_REACTIONS } from '@/utils/composerEmojis';
@@ -125,6 +130,7 @@ import { formatDateTimeVN } from '@/utils/time';
 import '@/utils/stickerPlayer';
 import PaneMark from '@/components/split/PaneMark.vue';
 import PaneTools from '@/components/split/PaneTools.vue';
+import { telegramDrafts } from '@/utils/openChat';
 import { paneDrafts, paneFetchedAt, usePane, usePaneStore } from '@/utils/splitPane';
 import { holdPage, sendAfterFiles } from '@/utils/outgoing';
 import { sentByTag } from '@/utils/sentBy';
@@ -188,7 +194,6 @@ const reactingMsgId = ref<number | null>(null);
 const emojiPickerOpen = ref(false);
 const voiceOpen = ref(false);
 const VoicePanel = defineAsyncComponent(() => import('@/components/voice/VoicePanel.vue'));
-const quickReplyManualOpen = ref(false);
 
 function insertComposerEmoji(emoji: string) {
   richInputRef.value?.insertEmoji(emoji);
@@ -660,7 +665,6 @@ function openMessageMenu(
   menuExpandedReactions.value = false;
   headerMenuOpen.value = false;
   emojiPickerOpen.value = false;
-  quickReplyManualOpen.value = false;
 
   if (forceSheet || isMobile) {
     menuMode.value = 'sheet';
@@ -958,6 +962,32 @@ function handleMenuReaction(emoji: string) {
   }
 }
 
+const KEPT_KINDS: Record<string, ChatFile['kind']> = {
+  photo: 'image',
+  video: 'video',
+  gif: 'video',
+  voice: 'audio',
+  audio: 'file',
+  file: 'file',
+  document: 'file',
+};
+const keptKind = (m: MessageDoc): ChatFile['kind'] | undefined =>
+  m.hasMedia ? KEPT_KINDS[m.media?.kind || m.mediaKind || ''] : undefined;
+const canKeep = (m: MessageDoc): boolean =>
+  !m.pending && Boolean(getMessagePlainText(m).trim() || keptKind(m));
+
+/** Cất tin nhắn vào Kho nội dung. Đang bôi đen thì chỉ lấy đoạn đó */
+function keepInKho(list: MessageDoc[], selected: string) {
+  if (selected) return kho.saveMessage(escapeHtml(selected), []);
+  const said = list.find((m) => m.text?.trim());
+  const files = list.flatMap((m) => {
+    const kind = keptKind(m);
+    if (!kind) return [];
+    return [{ kind, url: telegramMediaSrc(m), name: m.media?.name || '', size: m.media?.size }];
+  });
+  kho.saveMessage(said ? said.html || escapeHtml(said.text) : '', files);
+}
+
 function handleMenuAction(
   action:
     | 'reply'
@@ -970,6 +1000,7 @@ function handleMenuAction(
     | 'delete'
     | 'pack'
     | 'gif'
+    | 'keep'
 ) {
   const msg = activeMenuMsg.value;
   const groupMsgs = activeMenuGroup.value.length > 0 ? [...activeMenuGroup.value] : msg ? [msg] : [];
@@ -991,6 +1022,8 @@ function handleMenuAction(
     forwardingMessages.value = groupMsgs;
   } else if (action === 'copy') {
     void copyMessageText(msg, selSnippet);
+  } else if (action === 'keep') {
+    keepInKho(groupMsgs, selSnippet);
   } else if (action === 'pack') {
     openStickerPack(msg);
   } else if (action === 'gif' && msg.media?.docId) {
@@ -1337,13 +1370,6 @@ const mentionCandidates = computed<GroupMemberItem[]>(() => {
     .slice(0, 20);
 });
 
-const allConvQuickReplies = computed(() => {
-  if (!conv.value) return [];
-  return inboxStore.quickReplies.filter(
-    (q) => q.accountId === 'all' || q.accountId === conv.value!.accountId
-  );
-});
-
 const draftPlainText = computed(() => extractPlainText(draft.value || ''));
 /** Định dạng, mẫu nhanh, tag chỉ hiện khi đang gõ. Lúc chưa bấm vào ô thì CSS focus-within lo */
 const composerInUse = computed(() =>
@@ -1351,34 +1377,46 @@ const composerInUse = computed(() =>
     draftPlainText.value.trim() ||
       editingMessage.value ||
       formatBarOpen.value ||
-      quickReplyManualOpen.value ||
       mentionOpen.value
   )
 );
 const composerPlaceholder = computed(() => {
   if (editingMessage.value) return 'Chỉnh sửa tin nhắn...';
   const tips = [
-    allConvQuickReplies.value.length > 0 && '/ để lấy mẫu',
+    '/ để lấy mẫu',
     isGroupChat.value && '@ để tag',
   ].filter(Boolean);
   return layoutStore.isDesktop && tips.length ? `Nhắn tin, gõ ${tips.join(', ')}` : 'Nhắn tin...';
 });
 
-const availableQuickReplies = computed(() => {
-  if (!conv.value) return [];
-  const plain = draftPlainText.value;
-  if (plain.startsWith('/')) {
-    const needle = plain.slice(1).trim().toLowerCase();
-    return allConvQuickReplies.value.filter(
-      (q) =>
-        q.shortcut.toLowerCase().includes(needle) ||
-        q.title.toLowerCase().includes(needle)
-    );
-  }
-  if (quickReplyManualOpen.value) {
-    return allConvQuickReplies.value;
-  }
-  return [];
+const kho = useKhoComposer({
+  chat: () => conv.value?.id || '',
+  nick: () => conv.value?.accountId || '',
+  platform: 'Telegram',
+  accept: '',
+  voice: 'ogg',
+  text: () => draftPlainText.value,
+  write: (item, replace) => {
+    const before = draft.value;
+    draft.value = replace || !before ? item.content : `${before}${/\s$/.test(before) ? '' : '\n'}${item.content}`;
+  },
+  staged: () => attachments.value,
+  stage: (files) => {
+    // Đang sửa tin thì mỗi tin chỉ thay được một ảnh hoặc tệp
+    if (editingMessage.value) {
+      dropAttachments();
+      attachments.value = files.slice(0, 1);
+      return;
+    }
+    const list = [...attachments.value, ...files];
+    if (list.length > MAX_ATTACHMENTS) toast.error(`Mỗi lần gửi tối đa ${MAX_ATTACHMENTS} tệp`);
+    attachments.value = list.slice(0, MAX_ATTACHMENTS);
+  },
+  unstage: (id) => {
+    attachments.value = attachments.value.filter((a) => a.id !== id);
+  },
+  sendVoice: (clip) => sendVoice(clip, false),
+  focus: () => void nextTick(() => richInputRef.value?.focus()),
 });
 
 watch(
@@ -1413,7 +1451,6 @@ watch(
     emojiPickerOpen.value = false;
     voiceOpen.value = false;
     packView.value = null;
-    quickReplyManualOpen.value = false;
     formatBarOpen.value = false;
 
     if (!newId || !conv.value) return;
@@ -1489,6 +1526,19 @@ if (pane) {
     } else paneDrafts.delete(draftOf);
   });
 }
+
+// Link có kèm chữ điền sẵn, ví dụ t.me/bot?start=abc
+watch(
+  () => (conv.value && telegramDrafts.get(conv.value.id)) || '',
+  async (text) => {
+    if (!text || !conv.value) return;
+    telegramDrafts.delete(conv.value.id);
+    // Chờ phần xoá ô soạn khi đổi cuộc trò chuyện chạy xong
+    await nextTick();
+    if (!draftPlainText.value.trim()) draft.value = escapeHtml(text);
+  },
+  { immediate: true }
+);
 
 onMounted(() => (inboxStore.chatShown = true));
 onBeforeUnmount(() => (inboxStore.chatShown = false));
@@ -1838,40 +1888,6 @@ function uploadPreviewSrc(att: MediaAttachment): string {
   return previewUrl(att, authStore.idToken || '');
 }
 
-function escapePlainToHtml(text: string): string {
-  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
-
-function applyQuickReply(qr: QuickReplyDoc) {
-  const plain = draftPlainText.value;
-  const replacingDraft = !plain.trim() || plain.startsWith('/');
-  if (qr.content) {
-    if (replacingDraft) {
-      draft.value = qr.content;
-    } else {
-      const sep = plain.endsWith(' ') || plain.endsWith('\n') ? '' : ' ';
-      draft.value = `${draft.value}${sep}${qr.content}`;
-    }
-  } else if (replacingDraft) {
-    draft.value = '';
-  }
-
-  if (qr.attachments && qr.attachments.length > 0 && !editingMessage.value) {
-    if (replacingDraft || attachments.value.length === 0) {
-      attachments.value = qr.attachments.slice(0, 10).map((a) => ({ ...a }));
-    } else {
-      const existingIds = new Set(attachments.value.map((a) => a.id));
-      const extras = qr.attachments.filter((a) => !existingIds.has(a.id)).map((a) => ({ ...a }));
-      attachments.value = [...attachments.value, ...extras].slice(0, 10);
-    }
-  }
-
-  quickReplyManualOpen.value = false;
-  void nextTick(() => {
-    richInputRef.value?.focus();
-  });
-}
-
 function handleMentionChange(payload: { open: boolean; query: string }) {
   if (!isGroupChat.value || !conv.value || !payload.open) {
     mentionOpen.value = false;
@@ -1970,7 +1986,7 @@ function startEditMessage(msg: MessageDoc) {
   replyingTo.value = null;
   attachments.value = [];
   editingMessage.value = msg;
-  draft.value = msg.html || (msg.text ? escapePlainToHtml(msg.text) : '');
+  draft.value = msg.html || (msg.text ? escapeHtml(msg.text) : '');
   void nextTick(() => {
     richInputRef.value?.focus();
   });
@@ -2374,6 +2390,13 @@ function dismissFailedEntry(entry: DisplayChatEntry) {
   );
 }
 
+/** Đang gõ /stk thì Enter là lấy mẫu đầu tiên, không gửi chữ đó cho khách */
+function onEnter() {
+  const first = !editingMessage.value && kho.suggestions.value[0];
+  if (first) kho.use(first);
+  else void sendReply();
+}
+
 async function sendReply() {
   if (!conv.value) return;
   const hasText = Boolean(draftPlainText.value.trim());
@@ -2452,7 +2475,6 @@ async function sendReply() {
   replyingTo.value = null;
   formatBarOpen.value = false;
   emojiPickerOpen.value = false;
-  quickReplyManualOpen.value = false;
 
   dispatchOptimisticSend({
     convId: targetConv.id,
@@ -2828,7 +2850,10 @@ async function deleteOrLeaveActiveChat() {
 </script>
 
 <template>
-  <div class="flex h-full w-full min-w-0 flex-1 flex-col overflow-hidden bg-[#0e1621]">
+  <div
+    class="flex h-full w-full min-w-0 flex-1 flex-col overflow-hidden bg-[#0e1621]"
+    :data-link-nick="conv?.accountId"
+  >
     <!-- Empty State -->
     <div
       v-if="!conv"
@@ -3003,6 +3028,7 @@ async function deleteOrLeaveActiveChat() {
         <div class="chat-extra relative flex shrink-0 items-center gap-0.5">
           <CallButtons v-if="callTarget" :target="callTarget" />
           <CustomerButtons v-if="crmTarget" :target="crmTarget" phone="reminder" />
+          <KhoButton />
           <button
             type="button"
             class="relative h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full transition flex"
@@ -3212,7 +3238,7 @@ async function deleteOrLeaveActiveChat() {
           class="tg-chat-bg h-full overflow-x-hidden overflow-y-auto px-2.5 py-3 lg:px-5 lg:py-4"
           :data-tg-account="conv.accountId"
           @scroll="handleMessagesScroll"
-          @click="closeMessageMenu(); headerMenuOpen = false; emojiPickerOpen = false; quickReplyManualOpen = false; formatBarOpen = false"
+          @click="closeMessageMenu(); headerMenuOpen = false; emojiPickerOpen = false; formatBarOpen = false"
         >
         <div ref="messagesRef">
         <div
@@ -3787,50 +3813,7 @@ async function deleteOrLeaveActiveChat() {
           </button>
         </div>
 
-        <!-- Quick Replies Popover (when typing / or tapping Quick Reply icon) -->
-        <div
-          v-if="availableQuickReplies.length > 0"
-          class="chat-pop absolute right-3 bottom-full left-3 z-20 mb-2 max-h-60 overflow-y-auto rounded-2xl border border-slate-700/90 bg-slate-900/95 p-1.5 shadow-2xl backdrop-blur"
-        >
-          <div class="flex items-center justify-between px-2.5 py-1 text-[11px] font-semibold text-sky-400">
-            <span class="flex items-center gap-1.5">
-              <Zap class="h-3 w-3" />
-              <span>Mẫu trả lời nhanh (chạm để chèn)</span>
-            </span>
-            <button
-              v-if="quickReplyManualOpen"
-              type="button"
-              class="rounded-md p-0.5 text-slate-400 hover:text-white"
-              @click="quickReplyManualOpen = false"
-            >
-              <X class="h-3.5 w-3.5" />
-            </button>
-          </div>
-          <button
-            v-for="qr in availableQuickReplies"
-            :key="qr.id"
-            type="button"
-            class="flex w-full items-start justify-between gap-3 rounded-xl px-2.5 py-2 text-left text-xs transition hover:bg-slate-800"
-            @click="applyQuickReply(qr)"
-          >
-            <div class="min-w-0 flex-1">
-              <div class="flex flex-wrap items-center gap-1.5">
-                <span class="font-mono font-bold text-sky-300">/{{ qr.shortcut }}</span>
-                <span class="font-medium text-slate-200">{{ qr.title }}</span>
-                <span
-                  v-if="qr.attachments && qr.attachments.length > 0"
-                  class="inline-flex items-center gap-0.5 rounded-full bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300"
-                >
-                  <ImageIcon class="h-2.5 w-2.5" />
-                  {{ qr.attachments.length }}
-                </span>
-              </div>
-              <p class="mt-0.5 truncate text-[11px] text-slate-400">
-                {{ extractPlainText(qr.content) || (qr.attachments?.length ? `Album ${qr.attachments.length} ảnh/tệp` : '') }}
-              </p>
-            </div>
-          </button>
-        </div>
+        <KhoSuggest v-if="!editingMessage" :items="kho.suggestions.value" @pick="kho.use" />
 
         <!-- Bảng Biểu cảm, Nhãn dán, GIF: điện thoại nằm trên ô nhập, máy tính nổi lên -->
         <StickerPanel
@@ -3858,6 +3841,7 @@ async function deleteOrLeaveActiveChat() {
           class="chat-float z-20 mb-2 lg:absolute lg:right-3 lg:bottom-full lg:w-[440px]"
           @click.stop
           @send="sendVoice"
+          @keep="kho.saveVoice"
           @close="voiceOpen = false"
         />
 
@@ -3938,6 +3922,8 @@ async function deleteOrLeaveActiveChat() {
           </button>
         </div>
 
+        <KhoNote :nicks="kho.borrowed.value" />
+
         <!-- Pending Attachments Preview -->
         <div v-if="attachments.length > 0" class="flex min-w-0 items-center gap-2 *:min-w-0">
           <span
@@ -3984,7 +3970,7 @@ async function deleteOrLeaveActiveChat() {
               v-model:format-bar-open="formatBarOpen"
               :mention-open="mentionOpen && isGroupChat && mentionCandidates.length > 0"
               :placeholder="composerPlaceholder"
-              @submit="sendReply"
+              @submit="onEnter"
               @escape="editingMessage && cancelEditMessage()"
               @paste-files="uploadFiles"
               @mention-change="handleMentionChange"
@@ -4007,25 +3993,9 @@ async function deleteOrLeaveActiveChat() {
                   "
                   title="Định dạng chữ: đậm, nghiêng, gạch chân, trích dẫn, link (hoặc bôi đen chữ)"
                   @mousedown.prevent
-                  @click.stop="emojiPickerOpen = false; quickReplyManualOpen = false; formatBarOpen = !formatBarOpen"
+                  @click.stop="emojiPickerOpen = false; formatBarOpen = !formatBarOpen"
                 >
                   <Type class="h-4 w-4" />
-                </button>
-
-                <button
-                  v-if="allConvQuickReplies.length > 0"
-                  type="button"
-                  class="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full transition active:scale-95"
-                  :class="
-                    quickReplyManualOpen || draftPlainText.startsWith('/')
-                      ? 'bg-sky-500/20 text-sky-300'
-                      : 'text-slate-400 hover:bg-slate-800/90 hover:text-amber-300'
-                  "
-                  title="Mẫu trả lời nhanh (/)"
-                  @mousedown.prevent
-                  @click.stop="emojiPickerOpen = false; formatBarOpen = false; quickReplyManualOpen = !quickReplyManualOpen"
-                >
-                  <Zap class="h-4 w-4" />
                 </button>
 
                 <button
@@ -4045,6 +4015,7 @@ async function deleteOrLeaveActiveChat() {
                 </button>
               </div>
 
+              <KhoButton v-if="!editingMessage && !draftPlainText.trim()" foot />
               <button
                 type="button"
                 class="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full transition active:scale-95"
@@ -4055,7 +4026,7 @@ async function deleteOrLeaveActiveChat() {
                 "
                 title="Biểu cảm, nhãn dán, GIF"
                 aria-label="Biểu cảm, nhãn dán, GIF"
-                @click.stop="quickReplyManualOpen = false; formatBarOpen = false; voiceOpen = false; emojiPickerOpen = !emojiPickerOpen"
+                @click.stop="formatBarOpen = false; voiceOpen = false; emojiPickerOpen = !emojiPickerOpen"
               >
                 <Smile class="h-4.5 w-4.5" />
               </button>
@@ -4071,7 +4042,7 @@ async function deleteOrLeaveActiveChat() {
                 title="Gửi ghi âm: giọng AI đọc hoặc tự nói"
                 aria-label="Gửi ghi âm"
                 :aria-expanded="voiceOpen"
-                @click="quickReplyManualOpen = false; formatBarOpen = false; emojiPickerOpen = false; voiceOpen = !voiceOpen"
+                @click="formatBarOpen = false; emojiPickerOpen = false; voiceOpen = !voiceOpen"
               >
                 <Mic class="h-4.5 w-4.5" />
               </button>
@@ -4211,6 +4182,16 @@ async function deleteOrLeaveActiveChat() {
             >
               <Copy class="h-4 w-4 text-slate-300" />
               <span>{{ capturedSelectionText ? 'Sao chép đoạn đã bôi đen' : 'Sao chép văn bản' }}</span>
+            </button>
+
+            <button
+              v-if="canKeep(activeMenuMsg)"
+              type="button"
+              class="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-slate-100 transition hover:bg-slate-800"
+              @click="handleMenuAction('keep')"
+            >
+              <FolderPlus class="h-4 w-4 text-amber-300" />
+              <span>Lưu vào kho</span>
             </button>
 
             <button
@@ -4386,6 +4367,16 @@ async function deleteOrLeaveActiveChat() {
             >
               <Copy class="h-4 w-4 text-slate-300" />
               <span>Sao chép văn bản</span>
+            </button>
+
+            <button
+              v-if="canKeep(activeMenuMsg)"
+              type="button"
+              class="flex w-full items-center gap-3 px-4 py-3 text-left text-slate-100 active:bg-slate-800"
+              @click="handleMenuAction('keep')"
+            >
+              <FolderPlus class="h-4 w-4 text-amber-300" />
+              <span>Lưu vào kho</span>
             </button>
 
             <button
@@ -4692,4 +4683,5 @@ async function deleteOrLeaveActiveChat() {
 
   </div>
   <CustomerPanel v-if="crmTarget" :target="crmTarget" :lines="customerLines" />
+  <KhoSide v-if="conv" :composer="kho" :conv-id="conv.id" />
 </template>

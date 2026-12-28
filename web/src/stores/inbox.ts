@@ -24,6 +24,7 @@ import type {
   AutoReplyRuleConfig,
   AutoReplySettingsDoc,
   ConversationDoc,
+  MediaAttachment,
   MessageDoc,
   NotificationDisplaySettings,
   NotificationSettingsDoc,
@@ -168,7 +169,12 @@ export const useInboxStore = defineStore('inbox', () => {
   /** Số tin chưa đọc của các hội thoại đã mở mà chưa báo đã xem */
   const keptUnread = ref<Record<string, number>>({});
   const messageCache = createChatCache<MessageDoc[]>();
-  const quickReplies = ref<QuickReplyDoc[]>([]);
+  /** Mọi mục trong Kho nội dung, của phần chung và của từng nick */
+  const library = ref<QuickReplyDoc[]>([]);
+  /** Mục có chữ gõ tắt, dùng cho những chỗ chọn mẫu. Ghi âm chỉ gửi được trong khung chat */
+  const quickReplies = computed(() =>
+    library.value.filter((q) => q.shortcut && !q.attachments?.[0]?.voice)
+  );
 
   // Unified global conversation list: ALWAYS includes ALL pinned conversations + top 150 recent
   const reads = createReadQueue();
@@ -970,10 +976,10 @@ export const useInboxStore = defineStore('inbox', () => {
       unsubQuickReplies = onSnapshot(
         query(collection(db, 'quick_replies'), orderBy('shortcut', 'asc')),
         (snap) => {
-          quickReplies.value = snap.docs.map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<QuickReplyDoc, 'id'>),
-          }));
+          library.value = snap.docs.map((d) => {
+            const data = d.data() as Omit<QuickReplyDoc, 'id'>;
+            return { ...data, id: d.id, shortcut: data.shortcut || '', title: data.title || '' };
+          });
         }
       );
     }
@@ -1558,7 +1564,8 @@ export const useInboxStore = defineStore('inbox', () => {
       title: data.title.trim(),
       accountId: data.accountId || 'all',
       content: data.content,
-      attachments: Array.isArray(data.attachments) ? data.attachments : [],
+      // Firestore không nhận giá trị undefined
+      attachments: JSON.parse(JSON.stringify(data.attachments || [])) as MediaAttachment[],
       updatedAt: Date.now(),
     };
     if (id) {
@@ -1586,6 +1593,7 @@ export const useInboxStore = defineStore('inbox', () => {
     conversationsByAccount,
     stealthRead,
     keptUnread,
+    library,
     quickReplies,
     notifSettings,
     autoReplySettings,

@@ -195,7 +195,7 @@ async function handleStartBroadcast() {
     return;
   }
   if (!messageText.value.trim() && attachments.value.length === 0) {
-    toast.error('Hãy nhập nội dung tin nhắn hoặc chọn mẫu trả lời nhanh.');
+    toast.error('Hãy nhập nội dung tin nhắn hoặc lấy một mục trong kho.');
     return;
   }
 

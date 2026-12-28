@@ -1,18 +1,15 @@
 import { computed } from 'vue';
-import { useRouter } from 'vue-router';
 import { useFacebookStore } from '@/stores/facebook';
 import { useFacebookCommentsStore } from '@/stores/facebookComments';
 import { useInboxStore } from '@/stores/inbox';
 import { useLayoutStore } from '@/stores/layout';
-import { useMobileAccountStore } from '@/stores/mobileAccount';
 import { useChatPlatform, type ChatPlatformId } from '@/utils/chatPlatform';
 import { dispatchWorkerCommand } from '@/utils/commands';
-import { crmChatRoute, crmConvId, type CrmPlatform } from '@/utils/crmTarget';
-import { useFacebookInbox } from '@/utils/facebookInbox';
+import { crmConvId, type CrmPlatform } from '@/utils/crmTarget';
 import { messengerPreview } from '@/utils/messengerApi';
+import { useOpenChat } from '@/utils/openChat';
 import { plainName } from '@/utils/plainName';
 import type { PlatformTab } from '@/utils/platform';
-import { revealChat } from '@/utils/revealChat';
 import { SOCIAL_IDS } from '@/utils/socialApi';
 
 /** Một cuộc trò chuyện trong bảng tin mới, nền tảng nào cũng quy về dạng này */
@@ -43,13 +40,11 @@ const num = (n: number): string => (n > 99 ? '99+' : n > 0 ? String(n) : '');
 
 /** Gom tin mới của mọi nền tảng, lấy từ dữ liệu app đang tải sẵn. Nhóm đã tắt thông báo thì bỏ qua. */
 export function useNewsFeed(tab: () => NewsTab) {
-  const router = useRouter();
   const comments = useFacebookCommentsStore();
   const fb = useFacebookStore();
   const inbox = useInboxStore();
   const layout = useLayoutStore();
-  const mobile = useMobileAccountStore();
-  const { scope } = useFacebookInbox();
+  const open = useOpenChat();
   const chats = Object.fromEntries(
     (['messenger', 'zalo', ...SOCIAL_IDS] as ChatPlatformId[]).map((id) => [
       id,
@@ -144,38 +139,6 @@ export function useNewsFeed(tab: () => NewsTab) {
       ...Object.fromEntries(SOCIAL_IDS.map((id) => [id, top(personal(id))])),
     } as Record<PlatformTab, NewsRow[]>;
   });
-
-  /**
-   * Mở đúng cuộc trò chuyện, cột nick và cột tin nhắn nhảy tới theo.
-   * Không có cột nick (điện thoại, hoặc đã ẩn) thì đang lọc nick khác mới trả về tất cả nick.
-   */
-  function open(r: NewsRow): void {
-    layout.boardOpen = false;
-    const railShown = layout.isDesktop && !layout.accountRailHidden;
-    const pick = (now: string, own: string): string => (railShown || now === own ? own : 'all');
-    revealChat(r);
-    if (r.platform === 'telegram') {
-      const nick = pick(mobile.inboxAccountId, r.account);
-      if (nick !== mobile.inboxAccountId) mobile.pickInboxAccount(nick);
-      inbox.selectConversation(r.id);
-      void router.push({ path: '/inbox', query: { conv: r.id } });
-      return;
-    }
-    if (r.platform === 'page') {
-      scope.value = pick(scope.value, `page:${r.account}`);
-      chats.messenger.store.select(null);
-      fb.select(r.chat);
-      void router.push('/facebook');
-      return;
-    }
-    if (r.platform === 'messenger') {
-      scope.value = pick(scope.value, `nick:${r.account}`);
-    } else {
-      const { store } = chats[r.platform];
-      store.selectedAccount = pick(store.selectedAccount, r.account);
-    }
-    void router.push(crmChatRoute({ convId: r.id, accountId: r.account, chatId: r.chat }));
-  }
 
   /** Chỉ xoá số trên SUPER SONAI, không báo "đã xem" cho ai. Trả về số chỗ chưa xoá được */
   async function clearAll(): Promise<number> {

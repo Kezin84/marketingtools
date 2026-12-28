@@ -39,6 +39,7 @@ import { acceptZaloFriend, addZaloFriend, findZaloPerson } from './zaloFriends';
 import { zaloGroupMembers, zaloGroups, zaloTagList } from './zaloGroups';
 import {
   controlZaloPost,
+  keepMessageFile,
   listZaloPosts,
   readZaloPost,
   saveZaloPost,
@@ -280,6 +281,17 @@ export function createZaloRouter(): Router {
         ...(req.body?.file ? { file: readFile(req.body.file) } : {}),
       });
     })
+  );
+  // Cất tệp của tin vào Kho nội dung
+  router.post(
+    '/chat/keep',
+    onChat((req) =>
+      keepMessageFile({
+        id: str(req.body?.id),
+        chat: str(req.body?.chat),
+        message: str(req.body?.message),
+      })
+    )
   );
   router.post(
     '/chat/react',

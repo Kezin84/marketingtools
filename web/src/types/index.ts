@@ -409,11 +409,14 @@ export interface PostingScriptDoc {
   updatedAt: number;
 }
 
+/** Một mục trong Kho nội dung, xem utils/kho.ts */
 export interface QuickReplyDoc {
   id: string;
-  shortcut: string; // e.g. "menu", "stk", "ship"
+  /** Ví dụ "stk". Rỗng = không gõ tắt được, chỉ chọn trong kho */
+  shortcut: string;
   title: string;
-  accountId: string; // "all" or specific accountId
+  /** "all" = phần chung, còn lại là mã nick */
+  accountId: string;
   content: string;
   attachments?: MediaAttachment[];
   updatedAt: number;

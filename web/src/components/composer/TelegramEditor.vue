@@ -60,6 +60,8 @@ const props = withDefaults(
     compact?: boolean;
     /** Ô soạn ở chân khung chat: một ô bo tròn, nút định dạng ẩn sau nút Aa */
     bar?: boolean;
+    /** Giấu nút chèn tên nhóm và ngày, dùng khi chỗ gửi không tự điền được */
+    noTokens?: boolean;
     placeholder?: string;
     /** Spin AI: many = lúc gửi hiểu {câu 1|câu 2}, one = chỉ thay bằng một câu */
     spin?: 'many' | 'one';
@@ -1039,7 +1041,7 @@ defineExpose({ insertToken });
 
       <!-- Quick variables -->
       <button
-        v-if="!plainText"
+        v-if="!plainText && !noTokens"
         type="button"
         class="rounded-lg border border-slate-800 bg-slate-950/70 px-2 py-1 text-[11px] font-medium text-sky-300 transition hover:border-sky-500/40 hover:bg-sky-500/10"
         title="Tự điền tên nhóm khi gửi"
@@ -1049,6 +1051,7 @@ defineExpose({ insertToken });
         + {group_name}
       </button>
       <button
+        v-if="!noTokens"
         type="button"
         class="rounded-lg border border-slate-800 bg-slate-950/70 px-2 py-1 text-[11px] font-medium text-sky-300 transition hover:border-sky-500/40 hover:bg-sky-500/10"
         title="Tự điền ngày hiện tại"

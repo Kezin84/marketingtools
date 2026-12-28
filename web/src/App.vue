@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, watch } from 'vue';
+import { computed, defineAsyncComponent, onMounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import CallCenter from '@/components/calls/CallCenter.vue';
 import SpinAssist from '@/components/ai/SpinAssist.vue';
+import LinkOpener from '@/components/common/LinkOpener.vue';
 import AppSidebar from '@/components/layout/AppSidebar.vue';
 import ConfirmModal from '@/components/layout/ConfirmModal.vue';
 import MessagePopupBanner from '@/components/layout/MessagePopupBanner.vue';
@@ -22,6 +23,7 @@ import { useFacebookCommentsStore } from '@/stores/facebookComments';
 import { useFacebookPersonalStore } from '@/stores/facebookPersonal';
 import { useMessengerStore } from '@/stores/messenger';
 import { useInboxStore } from '@/stores/inbox';
+import { useKhoStore } from '@/stores/kho';
 import { useLayoutStore } from '@/stores/layout';
 import { useMonitorStore } from '@/stores/monitor';
 import { useOrdersStore } from '@/stores/orders';
@@ -43,6 +45,8 @@ import { SOCIAL_IDS } from '@/utils/socialApi';
 import { initPwaListeners, syncAppBadge } from '@/utils/pwa';
 import { initAudioUnlock } from '@/utils/sound';
 
+const KhoEditor = defineAsyncComponent(() => import('@/components/kho/KhoEditor.vue'));
+
 const route = useRoute();
 const router = useRouter();
 const authStore = useAuthStore();
@@ -56,6 +60,7 @@ const facebookComments = useFacebookCommentsStore();
 const facebookPersonal = useFacebookPersonalStore();
 const messengerStore = useMessengerStore();
 const inboxStore = useInboxStore();
+const khoStore = useKhoStore();
 const layoutStore = useLayoutStore();
 const monitorStore = useMonitorStore();
 const ordersStore = useOrdersStore();
@@ -213,6 +218,8 @@ onMounted(() => {
     </main>
     <MobileBottomNav v-if="!hideMobileNav" />
     <ConfirmModal />
+    <KhoEditor v-if="khoStore.draft" />
+    <LinkOpener />
     <SpinAssist />
     <CallCenter />
     <MessagePopupBanner />

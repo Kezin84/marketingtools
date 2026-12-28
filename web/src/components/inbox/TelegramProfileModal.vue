@@ -95,6 +95,8 @@ async function copyText(val: string, label: string) {
 }
 
 function handleBioClick(ev: MouseEvent) {
+  // Link mở cuộc trò chuyện khác trong SUPER SONAI thì cất bảng này đi
+  if ((ev.target as HTMLElement | null)?.closest('a[data-in-app]')) return emit('close');
   const mentionBtn = (ev.target as HTMLElement | null)?.closest('.tg-mention') as HTMLElement | null;
   if (!mentionBtn) return;
   ev.preventDefault();
@@ -370,6 +372,7 @@ function handleTagUser() {
               </p>
               <div
                 class="tg-html max-h-28 overflow-y-auto text-xs leading-relaxed text-slate-200"
+                :data-link-nick="accountId"
                 @click="handleBioClick"
                 v-html="renderTelegramHtmlSafe(profile.bio)"
               />

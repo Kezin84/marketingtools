@@ -375,7 +375,7 @@ async function send(): Promise<void> {
 
   <PickDialog
     v-if="picking"
-    title="Mẫu trả lời nhanh"
+    title="Lấy từ kho nội dung"
     :rows="
       quick.map((q) => ({
         id: q.id,

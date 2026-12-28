@@ -89,6 +89,14 @@ export async function makeClip(sound: Sound, format: VoiceFormat): Promise<Voice
   };
 }
 
+/** Đọc một tệp âm thanh có sẵn */
+export async function readSound(file: Blob): Promise<Sound> {
+  const ctx = new OfflineAudioContext(1, 1, 48_000);
+  const got = await ctx.decodeAudioData(await file.arrayBuffer()).catch(() => null);
+  if (!got) throw new Error('Trình duyệt này không đọc được ghi âm này');
+  return { pcm: got.getChannelData(0).slice(), rate: got.sampleRate };
+}
+
 /** Đang ghi âm bằng micro */
 export interface Recording {
   /** Độ to lúc này, 0 tới 1 */

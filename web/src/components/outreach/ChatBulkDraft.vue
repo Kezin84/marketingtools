@@ -190,7 +190,7 @@ async function start(): Promise<void> {
     :hint="hint"
     :menu="
       quickReplies.length
-        ? [{ label: 'Lấy từ mẫu trả lời nhanh', icon: Zap, run: () => (quick = true) }]
+        ? [{ label: 'Lấy từ kho nội dung', icon: Zap, run: () => (quick = true) }]
         : []
     "
     :filled="Boolean(current.text.trim() || current.files.length)"
@@ -312,7 +312,7 @@ async function start(): Promise<void> {
   </BulkDraft>
   <PickDialog
     v-if="quick"
-    title="Chọn mẫu trả lời nhanh"
+    title="Lấy từ kho nội dung"
     :rows="
       quickReplies.map((q) => ({
         id: q.id,

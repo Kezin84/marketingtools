@@ -15,6 +15,7 @@ import {
   Copy,
   Eye,
   EyeOff,
+  FolderPlus,
   Forward,
   Image as ImageIcon,
   Library,
@@ -45,6 +46,10 @@ import MentionPicker from '@/components/common/MentionPicker.vue';
 import SeenMark from '@/components/common/SeenMark.vue';
 import CustomerButtons from '@/components/crm/CustomerButtons.vue';
 import CustomerPanel from '@/components/crm/CustomerPanel.vue';
+import KhoButton from '@/components/kho/KhoButton.vue';
+import KhoNote from '@/components/kho/KhoNote.vue';
+import KhoSide from '@/components/kho/KhoSide.vue';
+import KhoSuggest from '@/components/kho/KhoSuggest.vue';
 import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
 import PackModal from '@/components/telegram/PackModal.vue';
 import StickerPanel from '@/components/telegram/StickerPanel.vue';
@@ -62,6 +67,9 @@ import { useChatPlatform, type ChatPlatformId } from '@/utils/chatPlatform';
 import { crmConvId, type CrmTarget } from '@/utils/crmTarget';
 import type { CustomerLine } from '@/utils/customerText';
 import { renderFacebookText } from '@/utils/facebookText';
+import { escapeHtml, khoKey, khoText } from '@/utils/kho';
+import { useKhoComposer } from '@/utils/khoComposer';
+import type { ChatFile } from '@/utils/khoSave';
 import { clampToScreen } from '@/utils/menuPosition';
 import { messengerPreview, type MessengerMessage } from '@/utils/messengerApi';
 import type { PersonalChatRow, RemoveScope } from '@/utils/personalChat';
@@ -321,13 +329,32 @@ function sendVoice(clip: VoiceClip, usedText: boolean): void {
   messenger.sendVoice(clip, usedText);
   voiceOpen.value = false;
 }
+const kho = useKhoComposer({
+  chat: () => `${props.platform} ${messenger.activeKey}`,
+  nick: () => khoKey(props.platform, row.value?.account || ''),
+  platform: platform.name,
+  accept: platform.accept,
+  voice: voiceFormat,
+  text: () => draft.value,
+  write: (item, replace) => {
+    draft.value = replace ? khoText(item) : `${draft.value.trimEnd()}\n${khoText(item)}`;
+  },
+  staged: () => messenger.activeStaged,
+  stage: messenger.stageUploaded,
+  unstage: messenger.unstage,
+  sendVoice: (clip) => sendVoice(clip, false),
+  focus: () => void nextTick(() => inputRef.value?.focus()),
+});
 function onKeydown(e: KeyboardEvent): void {
   if (mentions.onKey(e)) return;
   // isComposing: đang gõ dở dấu tiếng Việt thì Enter không gửi
   if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
   if (window.matchMedia('(pointer: coarse)').matches) return;
   e.preventDefault();
-  submit();
+  // Đang gõ /stk thì Enter là lấy mẫu đầu tiên, không gửi chữ đó cho khách
+  const first = kho.suggestions.value[0];
+  if (first) kho.use(first);
+  else submit();
 }
 function insertEmoji(emoji: string): void {
   const el = inputRef.value;
@@ -431,6 +458,31 @@ function menuShare(): void {
   }
   menu.value = null;
 }
+const KEPT_KINDS = ['image', 'video', 'audio', 'file'];
+const canKeep = (m: MessengerMessage): boolean =>
+  !m.deleted &&
+  !m.call &&
+  m.status !== 'failed' &&
+  (Boolean(m.text) || (KEPT_KINDS.includes(m.kind) && Boolean(mediaUrl(m))));
+/** Cất tin nhắn vào Kho nội dung. Đang bôi đen thì chỉ lấy đoạn đó */
+function menuKeep(): void {
+  const m = menu.value?.message;
+  const selected = window.getSelection()?.toString().trim() || '';
+  menu.value = null;
+  if (!m || !row.value) return;
+  const url = KEPT_KINDS.includes(m.kind) ? mediaUrl(m) : '';
+  const file: ChatFile = {
+    url,
+    name: m.fileName || '',
+    kind: m.kind as ChatFile['kind'],
+    size: m.size,
+    // Ảnh của Zalo nằm trên máy chủ Zalo, trình duyệt không tự lấy về được
+    ...(isZalo && {
+      phone: ['zalo/chat/keep', { id: row.value.account, chat: row.value.id, message: m.id }],
+    }),
+  };
+  kho.saveMessage(escapeHtml(selected || m.text), selected || !url ? [] : [file]);
+}
 function menuReply(): void {
   messenger.replyingTo = menu.value?.message || null;
   menu.value = null;
@@ -500,6 +552,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
   <section
     v-if="row"
     :data-chat="props.platform"
+    :data-link-nick="khoKey(props.platform, row.account)"
     class="flex h-full min-h-0 w-full min-w-0 flex-col bg-[#0e1621]"
   >
     <header
@@ -552,6 +605,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
         :nick="row.accountName"
       />
       <CustomerButtons v-if="crmTarget" :target="crmTarget" phone="profile" />
+      <KhoButton />
       <!-- Zalo có mục này trong nút ba chấm rồi -->
       <button
         v-if="!isZalo"
@@ -704,8 +758,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
         :nick-name="row.accountName"
         class="chat-float z-20 mb-2 lg:absolute lg:right-3 lg:bottom-full lg:w-[440px]"
         @send="sendVoice"
+        @keep="kho.saveVoice"
         @close="voiceOpen = false"
       />
+      <KhoSuggest :items="kho.suggestions.value" @pick="kho.use" />
       <MentionPicker
         v-if="mentions.open.value"
         :list="mentions.list.value"
@@ -738,6 +794,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
           <X class="h-4 w-4" />
         </button>
       </div>
+      <KhoNote :nicks="kho.borrowed.value" />
       <StagedFiles
         v-if="messenger.activeStaged.length"
         :files="messenger.activeStaged"
@@ -765,8 +822,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
             rows="1"
             :placeholder="
               layoutStore.isDesktop && messenger.canTag && !row.dm
-                ? 'Nhắn tin, gõ @ để tag'
-                : 'Nhắn tin...'
+                ? 'Nhắn tin, gõ / để lấy mẫu, @ để tag'
+                : layoutStore.isDesktop
+                  ? 'Nhắn tin, gõ / để lấy mẫu'
+                  : 'Nhắn tin...'
             "
             aria-label="Nhắn tin"
             :class="platform.accept === null && 'pl-2'"
@@ -779,6 +838,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
             @blur="mentions.hide"
             @paste="onPaste"
           />
+          <KhoButton v-if="!draft.trim()" foot />
           <button
             type="button"
             class="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full transition active:scale-95"
@@ -898,6 +958,17 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
           >
             <Copy class="h-4 w-4 text-slate-300" /> Sao chép văn bản
           </button>
+          <button
+            v-if="canKeep(menu.message)"
+            type="button"
+            role="menuitem"
+            class="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-3 text-left font-medium text-slate-100 transition hover:bg-slate-800"
+            :class="menu.sheet ? 'py-3 text-sm' : 'py-2 text-xs'"
+            @mousedown.prevent
+            @click="menuKeep"
+          >
+            <FolderPlus class="h-4 w-4 text-amber-300" /> Lưu vào kho
+          </button>
           <template v-if="hasStickers && !menu.message.deleted">
             <button
               v-if="hasPack(menu.message)"
@@ -1002,4 +1073,5 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
     </p>
   </section>
   <CustomerPanel v-if="crmTarget" :target="crmTarget" :lines="customerLines" />
+  <KhoSide v-if="crmTarget" :composer="kho" :conv-id="crmTarget.convId" />
 </template>

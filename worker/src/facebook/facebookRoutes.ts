@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { Router, type Request, type Response } from 'express';
 import { env } from '../config/env';
 import {
@@ -88,6 +89,7 @@ import {
   markPersonalPostDone,
 } from './personalPosts';
 import { checkPageRole, readJoinedGroups, readPageGroups } from './personalGroups';
+import { keepRemoteFile } from '../utils/keepFile';
 import { findPages, readExtras } from './postExtras';
 import {
   createStories,
@@ -96,6 +98,23 @@ import {
   markStoryDone,
   retryStories,
 } from './storyQueue';
+
+/** Chỉ tải từ máy chủ tệp của Facebook */
+function keepPageFile(raw: string, name: string) {
+  const url = URL.canParse(raw) ? new URL(raw) : null;
+  if (url?.protocol !== 'https:' || !/\.(fbcdn\.net|fbsbx\.com)$/.test(url.hostname)) {
+    throw new Error('Tệp này không nằm trên Facebook');
+  }
+  const type = path.extname(name || url.pathname).toLowerCase();
+  const kind = /^\.(jpe?g|png|webp|gif)$/.test(type)
+    ? 'image'
+    : type === '.mp4'
+      ? 'video'
+      : /^\.(mp3|m4a|aac|ogg|opus|wav)$/.test(type)
+        ? 'audio'
+        : 'file';
+  return keepRemoteFile({ url, kind, name, from: 'Facebook', noRedirect: true });
+}
 
 function readPostPatch(body: Record<string, unknown> | undefined): PostPatch {
   return {
@@ -146,6 +165,8 @@ export function createFacebookRouter(): Router {
     };
 
   router.get('/status', handle(() => facebookStatus()));
+  // Cất tệp khách gửi cho Trang vào Kho nội dung
+  router.post('/keep', handle((req) => keepPageFile(str(req.body?.url), str(req.body?.name))));
   router.post(
     '/config',
     handle((req) => {

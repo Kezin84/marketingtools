@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { Loader2, Mic, Play, RotateCcw, Send, Square, X } from 'lucide-vue-next';
+import { FolderPlus, Loader2, Mic, Play, RotateCcw, Send, Square, X } from 'lucide-vue-next';
 import VoiceBubble from '@/components/telegram/VoiceBubble.vue';
 import KorvaSetup from '@/components/voice/KorvaSetup.vue';
 import VoiceChoice from '@/components/voice/VoiceChoice.vue';
@@ -31,7 +31,12 @@ const props = defineProps<{
   nick: string;
   nickName: string;
 }>();
-const emit = defineEmits<{ send: [clip: VoiceClip, usedText: boolean]; close: [] }>();
+const emit = defineEmits<{
+  send: [clip: VoiceClip, usedText: boolean];
+  /** Cất vào Kho nội dung */
+  keep: [clip: VoiceClip];
+  close: [];
+}>();
 
 const MAX_TEXT = 1500;
 const MAX_RECORD_MS = 10 * 60_000;
@@ -248,7 +253,7 @@ onBeforeUnmount(() => {
 
       <div
         v-if="clip"
-        class="voice-preview mt-2 flex justify-center rounded-xl bg-black/20 px-3 py-2.5"
+        class="voice-preview mt-2 flex items-center justify-center gap-2 rounded-xl bg-black/20 px-3 py-2.5"
       >
         <VoiceBubble
           :key="clip.url"
@@ -257,6 +262,15 @@ onBeforeUnmount(() => {
           :wave="clip.clip.wave"
           :autoplay="tab === 'ai' && busy !== 'send'"
         />
+        <button
+          type="button"
+          class="icon-btn"
+          title="Lưu ghi âm này vào kho để dùng lại"
+          aria-label="Lưu ghi âm vào kho"
+          @click="emit('keep', clip.clip)"
+        >
+          <FolderPlus class="h-4.5 w-4.5" />
+        </button>
       </div>
       <p v-if="tab === 'ai' && korvaReady && !said" class="mt-2.5 text-sm text-amber-200">
         Gõ nội dung vào ô nhắn tin bên dưới, giọng AI sẽ đọc đúng chữ đó.

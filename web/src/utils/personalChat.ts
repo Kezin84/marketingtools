@@ -432,10 +432,16 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
     }
   }
 
-  /** Mở cuộc trò chuyện riêng với một người, kể cả khi hai bên chưa nhắn gì */
+  /** Mở cuộc trò chuyện với một người hoặc một nhóm, kể cả khi hai bên chưa nhắn gì */
   async function openNew(
     account: string,
-    { chat, name, avatar }: { chat: string; name: string; avatar: string }
+    {
+      chat,
+      name,
+      avatar = '',
+      dm = true,
+      text = '',
+    }: { chat: string; name: string; avatar?: string; dm?: boolean; text?: string }
   ): Promise<void> {
     await loadChats(account);
     fresh.value = {
@@ -444,7 +450,7 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
         id: chat,
         name,
         avatar,
-        dm: true,
+        dm,
         muted: false,
         unread: 0,
         otherReadTs: 0,
@@ -458,6 +464,9 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
         },
       },
     };
+    // Chữ điền sẵn trong link, đang soạn dở thì giữ nguyên
+    const key = keyOf(account, chat);
+    if (text && !drafts.value[key]) drafts.value = { ...drafts.value, [key]: text };
     select({ account, chat });
   }
 
@@ -731,6 +740,17 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
       }
     }
 
+    /** Thêm tệp đã có sẵn trên điện thoại, lấy từ Kho nội dung */
+    function stageUploaded(files: MediaAttachment[]): void {
+      const key = activeKey.value;
+      if (!key) return;
+      const ok = files.filter((f) => f.size <= MAX_FACEBOOK_FILE_BYTES);
+      if (ok.length < files.length) toast.error(options.tooBig);
+      const list = [...(staged.value[key] || []), ...ok];
+      if (list.length > MAX_FILES) toast.error(`Mỗi lần gửi tối đa ${MAX_FILES} tệp`);
+      setStaged(key, list.slice(0, MAX_FILES));
+    }
+
     function stageFiles(files: File[]): void {
       const key = activeKey.value;
       if (!key || files.length === 0) return;
@@ -949,6 +969,7 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
         select,
         markSeen,
         stageFiles,
+        stageUploaded,
         unstage,
         loadMembers,
         taggedHere,

@@ -208,6 +208,7 @@ async function test(): Promise<void> {
             </button>
             <a
               :href="`https://t.me/${botName}`"
+              data-in-app
               target="_blank"
               rel="noopener noreferrer"
               class="pbtn"

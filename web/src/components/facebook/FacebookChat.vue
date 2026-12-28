@@ -15,6 +15,7 @@ import {
   CheckCheck,
   Copy,
   ExternalLink,
+  FolderPlus,
   MessageCircle,
   MoreVertical,
   Mic,
@@ -28,7 +29,6 @@ import {
   Trash2,
   Undo2,
   X,
-  Zap,
 } from 'lucide-vue-next';
 import AppleEmoji from '@/components/common/AppleEmoji.vue';
 import ChatAutoBar from '@/components/common/ChatAutoBar.vue';
@@ -39,16 +39,18 @@ import StagedFiles from '@/components/common/StagedFiles.vue';
 import CallButtons from '@/components/calls/CallButtons.vue';
 import CustomerButtons from '@/components/crm/CustomerButtons.vue';
 import CustomerPanel from '@/components/crm/CustomerPanel.vue';
+import KhoButton from '@/components/kho/KhoButton.vue';
+import KhoNote from '@/components/kho/KhoNote.vue';
+import KhoSide from '@/components/kho/KhoSide.vue';
+import KhoSuggest from '@/components/kho/KhoSuggest.vue';
 import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
 import FacebookConversationMenu from '@/components/facebook/FacebookConversationMenu.vue';
 import StickerPanel from '@/components/telegram/StickerPanel.vue';
 import { useConfirmStore } from '@/stores/confirm';
 import { STICKER_NAME, stickerAccountOf, useFacebookStore } from '@/stores/facebook';
-import { useInboxStore } from '@/stores/inbox';
 import { useLayoutStore } from '@/stores/layout';
 import { useTelegramStickersStore } from '@/stores/telegramStickers';
 import { useToastStore } from '@/stores/toast';
-import type { QuickReplyDoc } from '@/types';
 import type { CallTarget } from '@/utils/calls/callApi';
 import { provideCallBack } from '@/utils/calls/callBack';
 import { isBigEmoji, placeInRuns, type BubbleView } from '@/utils/chatLook';
@@ -59,7 +61,9 @@ import type { CustomerLine } from '@/utils/customerText';
 import { facebookInboxUrl, type FacebookMessage } from '@/utils/facebookApi';
 import { renderFacebookText } from '@/utils/facebookText';
 import { clampToScreen } from '@/utils/menuPosition';
-import { extractPlainText } from '@/utils/telegramFormat';
+import { escapeHtml, khoKey, khoText } from '@/utils/kho';
+import { useKhoComposer } from '@/utils/khoComposer';
+import type { ChatFile } from '@/utils/khoSave';
 import PaneMark from '@/components/split/PaneMark.vue';
 import PaneTools from '@/components/split/PaneTools.vue';
 import { usePane, usePaneStore } from '@/utils/splitPane';
@@ -76,7 +80,6 @@ const isGif = (a: { name: string }): boolean => /\.gif$/i.test(a.name) || a.name
 
 const fb = usePaneStore(useFacebookStore());
 const pane = usePane();
-const inboxStore = useInboxStore();
 const layoutStore = useLayoutStore();
 const toast = useToastStore();
 const confirm = useConfirmStore();
@@ -88,7 +91,6 @@ const voiceOpen = ref(false);
 const VoicePanel = defineAsyncComponent(() => import('@/components/voice/VoicePanel.vue'));
 const stickerStore = useTelegramStickersStore();
 const stickerAccount = computed(() => stickerAccountOf(fb.activeConversation?.pageId || ''));
-const quickOpen = ref(false);
 const menu = ref<{ message: FacebookMessage; x: number; y: number; sheet: boolean } | null>(null);
 const menuPanel = ref<HTMLElement | null>(null);
 const moreReactions = ref(false);
@@ -140,20 +142,6 @@ const canSend = computed(
 
 const previewOf = (m?: FacebookMessage | null): string =>
   m?.text || (m?.attachments.length ? '[Ảnh hoặc tệp]' : '');
-
-// Mẫu trả lời nhanh dùng chung với Telegram, chỉ lấy mẫu áp dụng cho mọi nick
-const quickReplies = computed(() => {
-  const all = inboxStore.quickReplies.filter((q) => q.accountId === 'all');
-  const text = draft.value.trimStart();
-  if (text.startsWith('/')) {
-    const needle = text.slice(1).trim().toLowerCase();
-    return all.filter(
-      (q) => q.shortcut.toLowerCase().includes(needle) || q.title.toLowerCase().includes(needle)
-    );
-  }
-  return quickOpen.value ? all : [];
-});
-const hasQuickReplies = computed(() => inboxStore.quickReplies.some((q) => q.accountId === 'all'));
 
 const entries = computed(() => {
   const byId = new Map(fb.messages.map((m) => [m.id, m]));
@@ -239,7 +227,6 @@ watch([draft, inputRef], () => void nextTick(fitInput));
 function closePopups(): void {
   emojiOpen.value = false;
   voiceOpen.value = false;
-  quickOpen.value = false;
   menu.value = null;
 }
 
@@ -259,10 +246,8 @@ function onKeydown(e: KeyboardEvent): void {
   if (window.matchMedia('(pointer: coarse)').matches) return;
   e.preventDefault();
   // Đang gõ /tên-mẫu thì Enter là chọn mẫu, không gửi nhầm chữ đó cho khách
-  if (draft.value.trimStart().startsWith('/') && quickReplies.value[0]) {
-    useQuickReply(quickReplies.value[0]);
-    return;
-  }
+  const first = kho.suggestions.value[0];
+  if (first) return kho.use(first);
   submit();
 }
 
@@ -294,12 +279,22 @@ function onDropFiles(e: DragEvent): void {
   void fb.stageFiles(Array.from(e.dataTransfer?.files || []));
 }
 
-function useQuickReply(q: QuickReplyDoc): void {
-  draft.value = extractPlainText(q.content);
-  if (q.attachments?.length) fb.stageUploaded(q.attachments);
-  quickOpen.value = false;
-  void nextTick(() => inputRef.value?.focus());
-}
+const kho = useKhoComposer({
+  chat: () => fb.activeId || '',
+  nick: () => khoKey('page', fb.activeConversation?.pageId || ''),
+  platform: 'Trang Facebook',
+  accept: '',
+  voice: 'm4a',
+  text: () => draft.value,
+  write: (item, replace) => {
+    draft.value = replace ? khoText(item) : `${draft.value.trimEnd()}\n${khoText(item)}`;
+  },
+  staged: () => fb.activeStaged,
+  stage: fb.stageUploaded,
+  unstage: fb.unstage,
+  sendVoice: (clip) => sendVoice(clip, false),
+  focus: () => void nextTick(() => inputRef.value?.focus()),
+});
 
 const MENU_WIDTH = 304;
 const ATTACHMENT_LABEL = { image: 'ảnh', video: 'video', file: 'tệp' };
@@ -343,6 +338,21 @@ function menuSave(url: string, gif: boolean): void {
   else void stickerStore.faveMessage(stickerAccount.value, { id: '', url });
 }
 
+/** Cất tin nhắn vào Kho nội dung. Đang bôi đen thì chỉ lấy đoạn đó */
+function menuKeep(): void {
+  const m = menu.value?.message;
+  const selected = window.getSelection()?.toString().trim() || '';
+  menu.value = null;
+  if (!m) return;
+  const files = m.attachments.map((a): ChatFile => ({
+    url: a.url,
+    name: a.name,
+    kind: a.kind === 'file' && AUDIO_FILE.test(a.name) ? 'audio' : a.kind,
+    phone: ['facebook/keep', { url: a.url, name: a.name }],
+  }));
+  kho.saveMessage(escapeHtml(selected || m.text || ''), selected ? [] : files);
+}
+
 function menuReply(): void {
   fb.replyingTo = menu.value?.message || null;
   menu.value = null;
@@ -376,7 +386,7 @@ async function menuCopy(): Promise<void> {
 function onEscape(e: KeyboardEvent): void {
   if (e.key !== 'Escape' || pane?.selected.value === false) return;
   if (lightboxUrl.value) lightboxUrl.value = '';
-  else if (menu.value || emojiOpen.value || quickOpen.value || voiceOpen.value) closePopups();
+  else if (menu.value || emojiOpen.value || voiceOpen.value) closePopups();
   else fb.replyingTo = null;
 }
 onMounted(() => window.addEventListener('keydown', onEscape));
@@ -447,6 +457,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
       </button>
       <CallButtons v-if="callTarget" :target="callTarget" />
       <CustomerButtons v-if="crmTarget" :target="crmTarget" phone="profile" />
+      <KhoButton />
       <button
         type="button"
         class="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-800 hover:text-white"
@@ -552,33 +563,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
         :nick-name="fb.activeConversation.pageName"
         class="chat-float z-20 mb-2 lg:absolute lg:right-3 lg:bottom-full lg:w-[440px]"
         @send="sendVoice"
+        @keep="kho.saveVoice"
         @close="voiceOpen = false"
       />
 
-      <div
-        v-if="quickReplies.length > 0"
-        class="chat-pop absolute right-3 bottom-full left-3 z-20 mb-2 max-h-60 overflow-y-auto rounded-2xl border border-slate-700/90 bg-slate-900 p-1.5 shadow-2xl"
-      >
-        <p class="flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold text-sky-400">
-          <Zap class="h-3 w-3" /> Mẫu trả lời nhanh (chạm để chèn)
-        </p>
-        <button
-          v-for="q in quickReplies"
-          :key="q.id"
-          type="button"
-          class="block w-full rounded-xl px-2.5 py-2 text-left text-xs transition hover:bg-slate-800"
-          @click="useQuickReply(q)"
-        >
-          <span class="font-mono font-bold text-sky-300">/{{ q.shortcut }}</span>
-          <span class="ml-1.5 font-medium text-slate-200">{{ q.title }}</span>
-          <span v-if="q.attachments?.length" class="ml-1.5 text-[10px] text-sky-300">
-            {{ q.attachments.length }} tệp
-          </span>
-          <span class="mt-0.5 block truncate text-[11px] text-slate-400">
-            {{ extractPlainText(q.content) }}
-          </span>
-        </button>
-      </div>
+      <KhoSuggest :items="kho.suggestions.value" @pick="kho.use" />
 
       <div
         v-if="fb.replyingTo"
@@ -601,6 +590,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
         </button>
       </div>
 
+      <KhoNote :nicks="kho.borrowed.value" />
       <StagedFiles
         v-if="fb.activeStaged.length"
         :files="fb.activeStaged"
@@ -635,30 +625,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
             v-model="draft"
             rows="1"
             :placeholder="
-              layoutStore.isDesktop && hasQuickReplies ? 'Nhắn tin, gõ / để lấy mẫu' : 'Nhắn tin...'
+              layoutStore.isDesktop ? 'Nhắn tin, gõ / để lấy mẫu' : 'Nhắn tin...'
             "
             aria-label="Câu trả lời"
             class="max-h-40 min-h-9 min-w-0 flex-1 resize-none bg-transparent py-1.5 text-base leading-6 text-slate-100 outline-none placeholder:text-slate-500 lg:text-sm lg:leading-6"
             @keydown="onKeydown"
             @paste="onPaste"
           />
-          <button
-            v-if="hasQuickReplies"
-            type="button"
-            class="h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full opacity-100 transition group-focus-within/composer:flex active:scale-95 starting:opacity-0"
-            :class="[
-              quickOpen || draft.trim() ? 'flex' : 'hidden',
-              quickOpen
-                ? 'bg-sky-500/20 text-sky-300'
-                : 'text-slate-400 hover:bg-slate-800/90 hover:text-amber-300',
-            ]"
-            title="Mẫu trả lời nhanh (/)"
-            aria-label="Mẫu trả lời nhanh"
-            @mousedown.prevent
-            @click="emojiOpen = false; quickOpen = !quickOpen"
-          >
-            <Zap class="h-4 w-4" />
-          </button>
+          <KhoButton v-if="!draft.trim()" foot />
           <button
             type="button"
             class="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full transition active:scale-95"
@@ -670,7 +644,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
             title="Biểu cảm, nhãn dán, GIF"
             aria-label="Biểu cảm, nhãn dán, GIF"
             :aria-expanded="emojiOpen"
-            @click="quickOpen = false; voiceOpen = false; emojiOpen = !emojiOpen"
+            @click="voiceOpen = false; emojiOpen = !emojiOpen"
           >
             <Smile class="h-4.5 w-4.5" />
           </button>
@@ -685,7 +659,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
             title="Gửi ghi âm: giọng AI đọc hoặc tự nói"
             aria-label="Gửi ghi âm"
             :aria-expanded="voiceOpen"
-            @click="quickOpen = false; emojiOpen = false; voiceOpen = !voiceOpen"
+            @click="emojiOpen = false; voiceOpen = !voiceOpen"
           >
             <Mic class="h-4.5 w-4.5" />
           </button>
@@ -780,6 +754,17 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
             <Copy class="h-4 w-4 text-slate-300" />
             Sao chép văn bản
           </button>
+          <button
+            v-if="menu.message.text || !isSticker(menu.message.attachments[0])"
+            type="button"
+            role="menuitem"
+            class="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-3 text-left font-medium text-slate-100 transition hover:bg-slate-800"
+            :class="menu.sheet ? 'py-3 text-sm' : 'py-2 text-xs'"
+            @mousedown.prevent
+            @click="menuKeep"
+          >
+            <FolderPlus class="h-4 w-4 text-amber-300" /> Lưu vào kho
+          </button>
           <template v-for="a in menu.message.attachments" :key="a.url">
             <button
               v-if="isSticker(a) || isGif(a)"
@@ -870,4 +855,5 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
     <p class="max-w-sm text-xs text-slate-500">Mở xem ở đây không gửi "đã xem" cho khách.</p>
   </section>
   <CustomerPanel v-if="crmTarget" :target="crmTarget" :lines="customerLines" />
+  <KhoSide v-if="crmTarget" :composer="kho" :conv-id="crmTarget.convId" />
 </template>

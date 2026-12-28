@@ -333,6 +333,8 @@ type params struct {
 	Action string `json:"action"`
 	Video  bool   `json:"video"`
 	On     bool   `json:"on"`
+	// Link mời vào nhóm WhatsApp
+	Join bool `json:"join"`
 }
 
 func (a *app) handle(ctx context.Context, req *request) (result any, err error) {
@@ -379,6 +381,8 @@ func (a *app) handle(ctx context.Context, req *request) (result any, err error) 
 		return a.search(ctx, p.Query)
 	case "open":
 		return a.open(ctx, p.User)
+	case "group":
+		return a.groupLink(ctx, p.Query, p.Join)
 	case "send":
 		return a.send(ctx, &p)
 	case "react":

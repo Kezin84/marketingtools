@@ -30,6 +30,7 @@ import {
   type OrderDoc,
 } from '@/stores/orders';
 import { useToastStore } from '@/stores/toast';
+import { readChatLink } from '@/utils/chatLink';
 import { CRM_PLATFORM_NAMES, crmChatRoute, crmTabOf } from '@/utils/crmTarget';
 import type { MoreItem } from '@/utils/moreMenu';
 import { ORDER_STATUS, orderState } from '@/utils/orderStatus';
@@ -416,6 +417,7 @@ const menu = computed<MoreItem[]>(() => [
             <a
               v-if="supplier.link"
               :href="supplier.link"
+              :data-in-app="readChatLink(supplier.link) ? '' : undefined"
               target="_blank"
               rel="noopener noreferrer"
               class="pbtn is-main"

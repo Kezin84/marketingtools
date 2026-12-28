@@ -1,5 +1,6 @@
 import { longestSpin } from '@/utils/spintax';
 import { replaceEmojisWithAppleImg } from '@/utils/appleEmoji';
+import { chatLinkAttr, withScheme } from '@/utils/chatLink';
 
 const ALLOWED_TAGS = new Set([
   'b',
@@ -116,8 +117,10 @@ function sanitizeNode(node: Node, insideInteractiveOrCode = false): string {
       const uid = userIdMatch[1];
       return `<button type="button" class="tg-mention" data-tg-user-id="${escapeAttr(uid)}" title="Xem hồ sơ người dùng">@${childrenHtml}</button>`;
     }
-    const safeHref = /^(https?:|mailto:|tg:)/i.test(rawHref) ? rawHref : '#';
-    return `<a href="${escapeAttr(safeHref)}" target="_blank" rel="noopener noreferrer">${childrenHtml}</a>`;
+    // Telegram để nguyên link viết tắt như t.me/abc
+    const href = /^[\w-]+(\.[\w-]+)+([/?#:]|$)/.test(rawHref) ? withScheme(rawHref) : rawHref;
+    const safeHref = /^(https?:|mailto:|tg:)/i.test(href) ? href : '#';
+    return `<a href="${escapeAttr(safeHref)}"${chatLinkAttr(safeHref)} target="_blank" rel="noopener noreferrer">${childrenHtml}</a>`;
   }
   if (tag === 'pre') {
     return `<pre>${childrenHtml}</pre>`;

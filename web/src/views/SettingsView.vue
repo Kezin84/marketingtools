@@ -11,7 +11,7 @@ import {
   Plus,
   Server,
   Smartphone,
-  Zap,
+  FolderOpen,
 } from 'lucide-vue-next';
 import NewsBell from '@/components/layout/NewsBell.vue';
 import InfoRow from '@/components/nick/InfoRow.vue';
@@ -25,12 +25,13 @@ import NotificationFormatPanel from '@/components/settings/NotificationFormatPan
 import RingtonePicker from '@/components/settings/RingtonePicker.vue';
 import SettingsConnection from '@/components/settings/SettingsConnection.vue';
 import SettingsDevice from '@/components/settings/SettingsDevice.vue';
-import SettingsQuickReplies from '@/components/settings/SettingsQuickReplies.vue';
+import SettingsKho from '@/components/settings/SettingsKho.vue';
 import SettingsRules from '@/components/settings/SettingsRules.vue';
 import { useAccountsStore } from '@/stores/accounts';
 import { useAuthStore } from '@/stores/auth';
 import { useConfirmStore } from '@/stores/confirm';
 import { useInboxStore } from '@/stores/inbox';
+import { useKhoStore } from '@/stores/kho';
 import { useLayoutStore } from '@/stores/layout';
 import { useRingtonesStore } from '@/stores/ringtones';
 import { useToastStore } from '@/stores/toast';
@@ -45,6 +46,7 @@ const accounts = useAccountsStore();
 const auth = useAuthStore();
 const confirm = useConfirmStore();
 const inbox = useInboxStore();
+const kho = useKhoStore();
 const layout = useLayoutStore();
 const ringtones = useRingtonesStore();
 const toast = useToastStore();
@@ -108,13 +110,11 @@ const sections = computed<Section[]>(() => {
     },
     {
       id: 'quick',
-      title: 'Tin trả lời nhanh',
-      sub: inbox.quickReplies.length
-        ? `${inbox.quickReplies.length} mẫu gõ tắt`
-        : 'Chưa có mẫu nào',
-      note: 'Gõ / trong khung chat để chèn',
-      icon: Zap,
-      find: 'mẫu gõ tắt quick reply',
+      title: 'Kho nội dung',
+      sub: inbox.library.length ? `${inbox.library.length} mục soạn sẵn` : 'Chưa có mục nào',
+      note: 'Phần chung và riêng của từng nick, mọi nền tảng',
+      icon: FolderOpen,
+      find: 'tin trả lời nhanh mẫu gõ tắt quick reply ảnh video tệp kho lưu trữ',
     },
     {
       id: 'voice',
@@ -183,8 +183,6 @@ const current = computed(
 );
 const go = (id: string) => router.replace({ query: id ? { muc: id } : {} });
 
-const quick = ref<InstanceType<typeof SettingsQuickReplies> | null>(null);
-
 function resetLayout(): void {
   layout.resetAll();
   toast.success('Các cột đã về như ban đầu');
@@ -237,8 +235,8 @@ async function signOut(): Promise<void> {
           <component :is="current.icon" class="h-5 w-5" />
         </span>
       </template>
-      <button v-if="picked === 'quick'" type="button" class="pbtn is-main" @click="quick?.add()">
-        <Plus class="h-4 w-4" /> Thêm mẫu
+      <button v-if="picked === 'quick'" type="button" class="pbtn is-main" @click="kho.add()">
+        <Plus class="h-4 w-4" /> Thêm vào kho
       </button>
     </PageHead>
 
@@ -247,7 +245,7 @@ async function signOut(): Promise<void> {
       <SettingsRules v-else-if="picked === 'rules'" />
       <NotificationFormatPanel v-else-if="picked === 'look'" />
       <RingtonePicker v-else-if="picked === 'sound'" />
-      <SettingsQuickReplies v-else-if="picked === 'quick'" ref="quick" />
+      <SettingsKho v-else-if="picked === 'quick'" />
       <SettingsVoice v-else-if="picked === 'voice'" />
       <SettingsConnection v-else-if="picked === 'connect'" />
 

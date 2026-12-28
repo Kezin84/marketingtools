@@ -162,7 +162,10 @@ const effectiveAccountIds = computed<string[]>(() => {
 });
 
 const activeQuickReplies = computed<QuickReplyDoc[]>(() => {
-  if (isMultiMode.value || !activeAccount.value) return inboxStore.quickReplies;
+  // Mã có dấu hai chấm là nick của nền tảng khác
+  if (isMultiMode.value || !activeAccount.value) {
+    return inboxStore.quickReplies.filter((q) => !q.accountId.includes(':'));
+  }
   return inboxStore.quickReplies.filter(
     (q) => q.accountId === 'all' || q.accountId === activeAccount.value!.id
   );
@@ -291,7 +294,7 @@ const draftMenu = computed<MoreItem[]>(() => [
     ? [{ label: 'Lấy từ bài mẫu', icon: FileText, run: () => (picking.value = 'template') }]
     : []),
   ...(activeQuickReplies.value.length
-    ? [{ label: 'Lấy từ mẫu trả lời nhanh', icon: Zap, run: () => (picking.value = 'quick') }]
+    ? [{ label: 'Lấy từ kho nội dung', icon: Zap, run: () => (picking.value = 'quick') }]
     : []),
   ...otherDraftsWithContent.value.slice(0, 5).map((src) => ({
     label: `Chép từ ${src.label}`,
@@ -751,7 +754,7 @@ async function handleStartCampaign() {
   </PageColumns>
   <PickDialog
     v-if="picking"
-    :title="picking === 'template' ? 'Chọn bài mẫu' : 'Chọn mẫu trả lời nhanh'"
+    :title="picking === 'template' ? 'Chọn bài mẫu' : 'Lấy từ kho nội dung'"
     :rows="pickRows"
     @close="picking = ''"
     @pick="usePicked"

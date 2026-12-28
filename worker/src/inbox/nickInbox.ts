@@ -125,6 +125,13 @@ export interface LinkEvent {
   uid?: string;
   error?: string;
 }
+/** Kết quả mở link mời: chat = đã ở trong nhóm, invite = chưa vào, waiting = chờ trưởng nhóm duyệt */
+export interface GroupLink {
+  chat?: string;
+  name?: string;
+  waiting?: boolean;
+  invite?: { name: string; about: string; members: number; approval: boolean };
+}
 export interface LinkRequest {
   ref: string;
   phone: string;
@@ -1125,6 +1132,10 @@ export function createNickInbox(opt: NickInboxOptions) {
   const inboxOpen = (id: string, user: string): Promise<{ chat: string; name: string }> =>
     call(active(id), 'open', { user });
 
+  /** Nhóm trong link mời. Chưa ở trong nhóm mà join = false thì chỉ trả về thông tin nhóm */
+  const inboxGroupLink = (id: string, query: string, join: boolean): Promise<GroupLink> =>
+    call(active(id), 'group', { query, join });
+
   async function inboxSend(
     id: string,
     input: {
@@ -1337,6 +1348,7 @@ export function createNickInbox(opt: NickInboxOptions) {
     inboxMembers,
     inboxSearch,
     inboxOpen,
+    inboxGroupLink,
     inboxSend,
     inboxSendMedia,
     inboxMessage,

@@ -1,5 +1,4 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs';
 import path from 'node:path';
 import { readEncrypted, writeEncrypted } from '../autoReply/plainSend';
 import { sendingAs } from '../autoReply/sentBy';
@@ -7,6 +6,8 @@ import { env } from '../config/env';
 import { dispatchPushNotification } from '../db/firebase';
 import { resolveUpload, type UploadedFile } from '../facebook/facebookService';
 import { applyVariables } from '../telegram/formatHelper';
+import type { MediaAttachment } from '../types';
+import { keepRemoteFile, type RemoteFile } from '../utils/keepFile';
 import { expandSpin, longestSpin } from '../utils/spintax';
 import { listZaloAccounts } from './zaloAccounts';
 import { isZaloLocked, postZalo, requireLive, zaloMessageFile } from './zaloChat';
@@ -167,43 +168,26 @@ export const readZaloPost = (id: string) => ({ ...toView(find(id)), targets: fin
 
 // ---- Soạn ----
 
-const EXTENSIONS: Record<string, string> = {
-  'image/jpeg': '.jpg',
-  'image/png': '.png',
-  'image/webp': '.webp',
-  'image/gif': '.gif',
-  'video/mp4': '.mp4',
-};
-
-/** Tải ảnh, video, tệp của tin về worker để gửi lại như tin mới */
-async function copyMessageFile(from: NonNullable<NewZaloPost['from']>): Promise<UploadedFile | null> {
+/** Tải tệp của tin về điện thoại. Tin chỉ có chữ thì trả về null */
+export async function keepMessageFile(
+  from: NonNullable<NewZaloPost['from']>,
+  kinds = ['image', 'video', 'file', 'audio']
+): Promise<MediaAttachment | null> {
   const m = zaloMessageFile(from.id, from.chat, from.message);
   if (m.deleted) throw new Error('Tin này đã bị thu hồi');
   if (m.kind === 'text') return null;
-  if (!['image', 'video', 'file'].includes(m.kind)) throw new Error('Loại tin này chưa chia sẻ được');
+  if (!kinds.includes(m.kind)) throw new Error('Loại tin này chưa chia sẻ được');
   const url = URL.canParse(m.media || '') ? new URL(m.media!) : null;
   if (url?.protocol !== 'https:' || !/\.[a-z]+$/i.test(url.hostname)) {
     throw new Error('Tin này chưa có tệp để chia sẻ, chờ vài giây rồi thử lại');
   }
-  const res = await fetch(url, { signal: AbortSignal.timeout(90_000) }).catch(() => null);
-  if (!res?.ok) throw new Error('Không tải được tệp của tin này, có thể Zalo đã xóa');
-  const tooBig = `Chỉ chia sẻ được tệp tối đa ${MAX_FILE_MB} MB`;
-  if (Number(res.headers.get('content-length')) > MAX_FILE_MB * 1024 * 1024) throw new Error(tooBig);
-  const data = Buffer.from(await res.arrayBuffer());
-  if (data.length > MAX_FILE_MB * 1024 * 1024) throw new Error(tooBig);
-  const type = (res.headers.get('content-type') || '').split(';')[0];
-  const mimeType =
-    m.kind === 'video'
-      ? 'video/mp4'
-      : m.kind === 'image'
-        ? type.startsWith('image/')
-          ? type
-          : 'image/jpeg'
-        : 'application/octet-stream';
-  const ext = EXTENSIONS[mimeType] || path.extname(m.fileName || '').replace(/[^\w.]/g, '').slice(0, 12);
-  const filename = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}${ext}`;
-  await fs.promises.writeFile(path.join(env.uploadsDir, filename), data);
-  return { filename, mimeType, name: m.fileName || `${m.kind === 'video' ? 'video' : 'anh'}${ext}` };
+  return keepRemoteFile({ url, kind: m.kind as RemoteFile['kind'], name: m.fileName, from: 'Zalo' });
+}
+
+/** Để gửi lại như tin mới */
+async function copyMessageFile(from: NonNullable<NewZaloPost['from']>): Promise<UploadedFile | null> {
+  const f = await keepMessageFile(from, ['image', 'video', 'file']);
+  return f && { filename: f.filename, mimeType: f.mimeType, name: f.originalName };
 }
 
 function readRepeat(raw: ZaloRepeat | undefined): ZaloRepeat {

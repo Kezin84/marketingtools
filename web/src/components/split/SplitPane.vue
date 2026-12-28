@@ -20,6 +20,7 @@ import { useInboxStore } from '@/stores/inbox';
 import { paneKey, useSplitStore, type PaneChat } from '@/stores/split';
 import { useChatPlatform, type ChatPlatformId } from '@/utils/chatPlatform';
 import type { PersonalChatRow } from '@/utils/personalChat';
+import { paneJumps } from '@/utils/openChat';
 import { overlayStore, PANE } from '@/utils/splitPane';
 
 /** Khung chat trong một ô, dùng lại đúng khung chat của từng nền tảng. Đổi khách là tạo khung mới. */
@@ -51,7 +52,17 @@ const LOADING = 'Đang mở...';
 
 function openTelegram(): Opened {
   const inbox = useInboxStore();
-  const pane = inbox.openPane(`${account}__${chat}`, gone);
+  const conv = `${account}__${chat}`;
+  const pane = inbox.openPane(conv, gone);
+  watch(
+    () => paneJumps.get(conv) || 0,
+    (message) => {
+      if (!message) return;
+      paneJumps.delete(conv);
+      pane.open.pendingJumpMsgId.value = message;
+    },
+    { immediate: true }
+  );
   const view = overlayStore(inbox, reactive(pane.open));
   return {
     component: ChatWindow,
