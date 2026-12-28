@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia';
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useAccountsStore } from '@/stores/accounts';
 import { useConfirmStore } from '@/stores/confirm';
 import { useCrmStore } from '@/stores/crm';
@@ -89,6 +89,9 @@ export const useTodosStore = defineStore('todos', () => {
   const now = ref(Date.now());
   let timer: number | null = null;
   let clock: number | null = null;
+  let unwatch: (() => void) | null = null;
+  /** Đã hỏi cả việc lẫn đơn ít nhất một lần */
+  const ready = ref(false);
   /** Lần tải bắt đầu trước khi mình vừa sửa thì kết quả đã cũ, bỏ đi */
   let revision = 0;
 
@@ -121,6 +124,12 @@ export const useTodosStore = defineStore('todos', () => {
     }
   }
 
+  /** Việc và đơn giao cho cái chuông và menu. Hẹn nhắc thì crm tự tải */
+  async function refresh(): Promise<void> {
+    if (ready.value && !accounts.workerHealthOnline) return;
+    await Promise.all([load(), orders.load()]);
+    ready.value = true;
+  }
   function poll(): void {
     // Điện thoại không gọi trực tiếp được thì lệnh đi vòng qua Firestore, hỏi đều đặn sẽ tốn hạn mức
     if (!document.hidden && accounts.workerHealthOnline && !oldPackage.value) void load();
@@ -130,11 +139,22 @@ export const useTodosStore = defineStore('todos', () => {
     timer = window.setInterval(poll, POLL_MS);
     clock = window.setInterval(() => (now.value = Date.now()), 30_000);
     document.addEventListener('visibilitychange', poll);
+    // Có số ngay khi nối được điện thoại, khỏi đợi nhịp hỏi đầu tiên
+    unwatch = watch(
+      () => accounts.workerHealthOnline,
+      (on) => {
+        if (on && !ready.value) void refresh();
+      },
+      { immediate: true }
+    );
   }
   function stop(): void {
     if (timer !== null) window.clearInterval(timer);
     if (clock !== null) window.clearInterval(clock);
     timer = clock = null;
+    unwatch?.();
+    unwatch = null;
+    ready.value = false;
     document.removeEventListener('visibilitychange', poll);
     todos.value = [];
     doing.value = [];
@@ -221,10 +241,11 @@ export const useTodosStore = defineStore('todos', () => {
       );
   });
   /** Việc trễ và việc phải xong trong hôm nay */
-  const todayCount = computed(() => {
+  const today = computed(() => {
     const end = dayStart(now.value, 1);
-    return items.value.filter((i) => i.column !== 'done' && i.dueAt && i.dueAt < end).length;
+    return items.value.filter((i) => i.column !== 'done' && i.dueAt && i.dueAt < end);
   });
+  const todayCount = computed(() => today.value.length);
 
   async function save(todo: TodoInput): Promise<TodoDoc> {
     try {
@@ -343,13 +364,16 @@ export const useTodosStore = defineStore('todos', () => {
     now,
     loading,
     loaded,
+    ready,
     loadError,
+    today,
     todayCount,
     moving,
     openKey,
     opened,
     draft,
     load,
+    refresh,
     start,
     stop,
     save,

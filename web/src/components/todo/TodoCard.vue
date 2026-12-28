@@ -4,8 +4,8 @@ import { Check, Flag, Layers, Repeat } from 'lucide-vue-next';
 import PlatformIcon from '@/components/common/PlatformIcon.vue';
 import TodoKindTag from '@/components/todo/TodoKindTag.vue';
 import { useTodosStore, type TodoItem } from '@/stores/todos';
-import { CRM_PLATFORM_NAMES, platformTabOf } from '@/utils/crmTarget';
-import { isTodoLate, todoTime } from '@/utils/todoLook';
+import { platformTabOf } from '@/utils/crmTarget';
+import { isTodoLate, todoPlace, todoTime } from '@/utils/todoLook';
 
 const props = defineProps<{ item: TodoItem }>();
 const store = useTodosStore();
@@ -15,12 +15,6 @@ const late = computed(() => isTodoLate(props.item, store.now));
 const when = computed(() => todoTime(done.value ? props.item.doneAt : props.item.dueAt, store.now));
 const steps = computed(() => props.item.todo?.steps || []);
 const ticked = computed(() => steps.value.filter((s) => s.done).length);
-/** Hẹn nhắc và đơn đã có tên khách ở tiêu đề */
-const where = computed(() => {
-  const { kind, whoName, nick, platform } = props.item;
-  const place = nick || (platform ? `Mọi nick ${CRM_PLATFORM_NAMES[platform]}` : 'Chung');
-  return kind === 'viec' && whoName ? `${whoName}, ${place}` : place;
-});
 </script>
 
 <template>
@@ -71,7 +65,7 @@ const where = computed(() => {
           class="h-4 w-4 shrink-0"
         />
         <Layers v-else class="h-4 w-4 shrink-0" />
-        <span class="truncate">{{ where }}</span>
+        <span class="truncate">{{ todoPlace(item) }}</span>
         <span v-if="item.todo?.repeat" class="ml-1.5 inline-flex shrink-0 items-center gap-1">
           <Repeat class="h-3.5 w-3.5" />
           {{ item.todo.repeat === 'daily' ? 'Hằng ngày' : 'Hằng tuần' }}
