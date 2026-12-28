@@ -71,7 +71,8 @@ function senderOf(api: API): Sender {
   if (known) return known;
   const name = 'superSonaiCall';
   api.custom<unknown, { path: string; params: Json }>(name, async ({ ctx, utils, props }) => {
-    const base = ctx.zpwServiceMap.voice_call?.[0];
+    // Thư viện khai báo ctx.zpwServiceMap nhưng không hề điền vào, danh sách máy chủ thật nằm ở đây
+    const base = ctx.loginInfo?.zpw_service_map_v3?.voice_call?.[0];
     if (!base) throw new Error('Zalo chưa cho nick này gọi trên web');
     const sealed = utils.encodeAES(JSON.stringify(props.params));
     if (!sealed) throw new Error('Không tạo được lệnh gọi Zalo');
