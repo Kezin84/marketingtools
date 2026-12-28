@@ -169,6 +169,7 @@ export function saveCrmTags(tags: CrmTagDef[]): { tags: CrmTagDef[] } {
         !cust.address &&
         !cust.note &&
         !cust.name &&
+        !cust.username &&
         !cust.birthday
       ) {
         delete crmData.customers[convId];
@@ -200,6 +201,12 @@ export function upsertCrmCustomer(
     typeof raw.address === 'string' ? raw.address.trim().slice(0, 300) : existing?.address || '';
   const nextName =
     typeof raw.name === 'string' ? raw.name.trim().slice(0, 120) : existing?.name || '';
+  const nextUsername =
+    typeof raw.username === 'string'
+      ? raw.username.trim().replace(/^@+/, '').slice(0, 80)
+      : existing?.username || '';
+  // Chỉ có mã thôi thì chưa đáng giữ một hồ sơ
+  const nextUid = typeof raw.uid === 'string' ? raw.uid.trim().slice(0, 80) : existing?.uid || '';
   const nextBirthday =
     typeof raw.birthday === 'string' ? raw.birthday.trim().slice(0, 30) : existing?.birthday || '';
   const nextNote =
@@ -208,7 +215,7 @@ export function upsertCrmCustomer(
   // Prune empty customer record so CRM stays tidy
   if (
     nextTags.length === 0 &&
-    ![nextPhone, nextAddress, nextNote, nextName, nextBirthday].some(Boolean)
+    ![nextPhone, nextAddress, nextNote, nextName, nextUsername, nextBirthday].some(Boolean)
   ) {
     delete crmData.customers[convId];
     scheduleSaveToDisk();
@@ -227,6 +234,8 @@ export function upsertCrmCustomer(
     chatType: raw.chatType || existing?.chatType || 'private',
     tags: nextTags,
     ...(nextName ? { name: nextName } : {}),
+    ...(nextUsername ? { username: nextUsername } : {}),
+    ...(nextUid ? { uid: nextUid } : {}),
     ...(nextBirthday ? { birthday: nextBirthday } : {}),
     phone: nextPhone,
     address: nextAddress,

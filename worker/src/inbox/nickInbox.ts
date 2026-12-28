@@ -179,7 +179,15 @@ export interface InboxMention {
   length: number;
 }
 /** Người trong nhóm để tag */
-export type InboxMember = Pick<InboxPerson, 'id' | 'name' | 'avatar'>;
+export type InboxMember = Pick<InboxPerson, 'id' | 'name' | 'avatar'> & {
+  username?: string;
+  phone?: string;
+  /** Mã thật trên nền tảng, khi khác mã dùng để nhắn tin */
+  uid?: string;
+};
+/** Mã người dùng nằm trong mã thành viên, rỗng = không nhắn riêng được */
+export const memberUser = (member: string): string =>
+  /^@(?:fb|threads)_([^:]+):/.exec(member)?.[1] || '';
 
 export interface InboxMessage {
   id: string;
@@ -1134,7 +1142,7 @@ export function createNickInbox(opt: NickInboxOptions) {
 
   /** Người trong danh sách thành viên có mã kiểu @fb_123:abc, chỉ lấy phần giữa */
   function inboxPerson(id: string, member: string): Promise<{ chat: string; name: string }> {
-    const user = /^@fb_([^:]+):/.exec(member)?.[1];
+    const user = memberUser(member);
     if (!user) throw new Error('Không nhắn riêng được với người này');
     return inboxOpen(id, user);
   }

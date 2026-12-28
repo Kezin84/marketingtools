@@ -33,6 +33,7 @@ import { useSchedulesStore } from '@/stores/schedules';
 import { useSeedingStore } from '@/stores/seeding';
 import { useSplitStore } from '@/stores/split';
 import { useStoriesStore } from '@/stores/stories';
+import { useTodosStore } from '@/stores/todos';
 import { useSocialStore } from '@/stores/social';
 import { useZaloStore } from '@/stores/zalo';
 import { useZaloChatStore } from '@/stores/zaloChat';
@@ -46,6 +47,7 @@ import { initPwaListeners, syncAppBadge } from '@/utils/pwa';
 import { initAudioUnlock } from '@/utils/sound';
 
 const KhoEditor = defineAsyncComponent(() => import('@/components/kho/KhoEditor.vue'));
+const TodoPanel = defineAsyncComponent(() => import('@/components/todo/TodoPanel.vue'));
 
 const route = useRoute();
 const router = useRouter();
@@ -70,6 +72,7 @@ const schedulesStore = useSchedulesStore();
 const seedingStore = useSeedingStore();
 const splitStore = useSplitStore();
 const storiesStore = useStoriesStore();
+const todosStore = useTodosStore();
 const zaloStore = useZaloStore();
 const zaloChat = useZaloChatStore();
 const { totalUnread } = usePlatformTabs();
@@ -121,6 +124,7 @@ watch(
       schedulesStore.start();
       seedingStore.start();
       storiesStore.start();
+      todosStore.start();
       zaloChat.start();
       for (const { store } of socialStores) store.start();
       aiReply.start();
@@ -141,6 +145,7 @@ watch(
       schedulesStore.stop();
       seedingStore.stop();
       storiesStore.stop();
+      todosStore.stop();
       aiReply.stop();
       zaloChat.stop();
       zaloStore.stop();
@@ -219,6 +224,7 @@ onMounted(() => {
     <MobileBottomNav v-if="!hideMobileNav" />
     <ConfirmModal />
     <KhoEditor v-if="khoStore.draft" />
+    <TodoPanel v-if="todosStore.draft || todosStore.opened" />
     <LinkOpener />
     <SpinAssist />
     <CallCenter />

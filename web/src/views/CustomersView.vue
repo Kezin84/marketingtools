@@ -25,6 +25,7 @@ import {
   crmPlatformOf,
   crmTabOf,
   customerName,
+  customerUid,
   isStage,
   openCrmChat,
   stageOf,
@@ -123,7 +124,7 @@ const cards = computed(() => {
       if (words.length === 0) return true;
       if (digits.length >= 4 && digitsOf(c.phone).includes(digits)) return true;
       const hay = plainText(
-        `${c.name || ''} ${c.chatTitle} ${c.birthday || ''} ${c.phone} ${c.address} ${c.note} ${about}`
+        `${c.name || ''} ${c.username || c.chatUsername || ''} ${c.uid || customerUid(c)} ${c.chatTitle} ${c.birthday || ''} ${c.phone} ${c.address} ${c.note} ${about}`
       );
       return words.every((w) => hay.includes(w));
     })

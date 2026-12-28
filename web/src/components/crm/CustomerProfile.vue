@@ -3,9 +3,11 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router';
 import {
   AlarmClock,
+  AtSign,
   Cake,
   Check,
   Copy,
+  Hash,
   Loader2,
   MapPin,
   Package,
@@ -22,7 +24,15 @@ import { CRM_TAG_PALETTE, useCrmStore } from '@/stores/crm';
 import { orderConvId, useOrdersStore } from '@/stores/orders';
 import { useToastStore } from '@/stores/toast';
 import type { CrmReminderDoc, CrmTagDef } from '@/types';
-import { CRM_STAGES, crmPlatformOf, isStage, stageOf, type CrmTarget } from '@/utils/crmTarget';
+import {
+  CRM_STAGES,
+  crmPlatformOf,
+  customerUid,
+  isStage,
+  stageOf,
+  type CrmTarget,
+} from '@/utils/crmTarget';
+import { whenText } from '@/utils/orderCalendar';
 import { readCustomerAccount, type CustomerAccount } from '@/utils/customerAccount';
 import { suggestContact, type CustomerLine } from '@/utils/customerText';
 import { ORDER_STATUS } from '@/utils/orderStatus';
@@ -107,10 +117,11 @@ async function removeLabel(t: CrmTagDef): Promise<void> {
 }
 
 // ---- Thông tin khách, gõ xong tự lưu ----
-type Field = 'name' | 'birthday' | 'phone' | 'address' | 'note';
-const FIELDS: Field[] = ['name', 'birthday', 'phone', 'address', 'note'];
+type Field = 'name' | 'username' | 'birthday' | 'phone' | 'address' | 'note';
+const FIELDS: Field[] = ['name', 'username', 'birthday', 'phone', 'address', 'note'];
 const read = (): Record<Field, string> => ({
   name: customer.value?.name || '',
+  username: customer.value?.username || props.target.chatUsername || '',
   birthday: customer.value?.birthday || '',
   phone: customer.value?.phone || '',
   address: customer.value?.address || '',
@@ -128,9 +139,12 @@ watch(customer, () => {
   saved.value = fresh;
 });
 
+/** Hay gõ kèm @ ở đầu username */
+const clean = (f: Field): string =>
+  f === 'username' ? form[f].trim().replace(/^@+/, '') : form[f].trim();
 const changed = (): Partial<Record<Field, string>> =>
   Object.fromEntries(
-    FIELDS.filter((f) => form[f].trim() !== saved.value[f].trim()).map((f) => [f, form[f].trim()])
+    FIELDS.filter((f) => clean(f) !== saved.value[f].trim()).map((f) => [f, clean(f)])
   );
 
 async function save(): Promise<void> {
@@ -180,15 +194,21 @@ function takeFound(): void {
 }
 
 // ---- Lấy từ tài khoản của khách: điền ô trống, ô đã ghi thì chỉ gợi ý ----
+const platform = computed(() => crmPlatformOf(props.target.convId));
+/** WhatsApp dùng số điện thoại, không có username */
+const hasUsername = computed(() => isPrivate.value && platform.value !== 'whatsapp');
 const FROM_ACCOUNT = [
   { key: 'name', label: 'tên' },
+  { key: 'username', label: 'username' },
   { key: 'birthday', label: 'ngày sinh' },
   { key: 'phone', label: 'số điện thoại' },
 ] as const;
+/** Facebook không cho biết username, WhatsApp không có, thiếu thì khỏi nhắc */
+const tellsUsername = computed(() => ['telegram', 'instagram', 'threads'].includes(platform.value));
 const account = ref<CustomerAccount | null>(null);
 const readingAccount = ref(false);
 const sameText = (a: string, b: string): boolean => {
-  const plain = (s: string): string => s.toLowerCase().replace(/[\s.()-]/g, '');
+  const plain = (s: string): string => s.toLowerCase().replace(/[\s.()@-]/g, '');
   return plain(a).replace(/^\+84/, '0') === plain(b).replace(/^\+84/, '0');
 };
 const differs = computed(() =>
@@ -210,6 +230,23 @@ function takeFromAccount(key: (typeof FROM_ACCOUNT)[number]['key'], value: strin
   form[key] = value;
   void save();
 }
+const foundUid = ref('');
+const uid = computed(() => foundUid.value || customer.value?.uid || customerUid(props.target));
+/** Khách đã có hồ sơ thì cất luôn mã, để trang Khách hàng tìm được theo mã */
+function keepUid(id: string): void {
+  foundUid.value = id;
+  if (id && customer.value && customer.value.uid !== id) {
+    crm.patchCustomer(props.target, { uid: id }).catch(() => undefined);
+  }
+}
+onMounted(async () => {
+  if (!isPrivate.value || uid.value) return;
+  try {
+    keepUid((await readCustomerAccount(props.target)).uid);
+  } catch {
+    // Chưa đọc được mã thì thôi, bấm Lấy từ tài khoản sẽ báo rõ lý do
+  }
+});
 async function readAccount(): Promise<void> {
   if (readingAccount.value) return;
   readingAccount.value = true;
@@ -218,7 +255,10 @@ async function readAccount(): Promise<void> {
     account.value = got;
     const filled = FROM_ACCOUNT.filter(({ key }) => got[key] && !form[key].trim());
     for (const { key } of filled) form[key] = got[key];
-    const hidden = FROM_ACCOUNT.filter(({ key }) => !got[key]).map((f) => f.label);
+    keepUid(got.uid);
+    const hidden = FROM_ACCOUNT.filter(
+      ({ key }) => !got[key] && (key !== 'username' || tellsUsername.value)
+    ).map((f) => f.label);
     const no = hidden.length ? `Tài khoản không cho xem ${hidden.join(', ')}.` : '';
     if (filled.length) {
       await save();
@@ -552,6 +592,38 @@ const box = 'rounded-xl bg-black/20';
               @change="save"
             />
           </div>
+          <div v-if="hasUsername" class="flex items-center gap-2.5 border-b border-white/6 py-1">
+            <AtSign class="h-4 w-4 shrink-0 text-slate-400" />
+            <input
+              v-model="form.username"
+              maxlength="80"
+              placeholder="Username"
+              aria-label="Username"
+              autocapitalize="off"
+              spellcheck="false"
+              :class="[field, 'h-8 lg:h-7']"
+              @input="saveSoon"
+              @change="save"
+            />
+            <button
+              v-if="form.username.trim()"
+              type="button"
+              :class="icon"
+              aria-label="Chép username"
+              @click="copy(form.username.trim(), 'username')"
+            >
+              <Copy class="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <div v-if="uid" class="flex items-center gap-2.5 border-b border-white/6 py-1">
+            <Hash class="h-4 w-4 shrink-0 text-slate-400" />
+            <p class="min-w-0 flex-1 truncate leading-8 lg:leading-7" :title="uid">
+              <span class="text-slate-400">UID</span> <span class="select-text">{{ uid }}</span>
+            </p>
+            <button type="button" :class="icon" aria-label="Chép UID" @click="copy(uid, 'UID')">
+              <Copy class="h-3.5 w-3.5" />
+            </button>
+          </div>
           <div class="flex items-center gap-2.5 border-b border-white/6 py-1">
             <Cake class="h-4 w-4 shrink-0 text-slate-400" />
             <input
@@ -704,7 +776,8 @@ const box = 'rounded-xl bg-black/20';
             {{ o.item || 'Chưa ghi món' }}{{ o.quantity ? `, ${o.quantity}` : '' }}
           </span>
           <span class="block truncate text-xs text-slate-400">
-            {{ formatDateTimeVN(o.createdAt) }}{{ o.price ? `, ${o.price}` : '' }}
+            {{ o.deliverAt ? `Giao ${whenText(o.deliverAt)}` : formatDateTimeVN(o.createdAt)
+            }}{{ o.price ? `, ${o.price}` : '' }}
           </span>
         </span>
         <span

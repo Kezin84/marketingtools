@@ -1,6 +1,6 @@
 import { Api, utils } from 'teleproto';
 import { messengerInbox } from '../facebook/personalInbox';
-import type { NickInbox } from '../inbox/nickInbox';
+import { memberUser, type NickInbox } from '../inbox/nickInbox';
 import { instagramNicks } from '../instagram/instagram';
 import { accountManager } from '../telegram/accountManager';
 import { threadsNicks } from '../threads/threads';
@@ -14,9 +14,19 @@ export interface CustomerAccount {
   /** ngày/tháng hoặc ngày/tháng/năm */
   birthday: string;
   bio: string;
+  username: string;
+  /** Mã người dùng trên nền tảng */
+  uid: string;
 }
 
-const EMPTY: CustomerAccount = { name: '', phone: '', birthday: '', bio: '' };
+const EMPTY: CustomerAccount = {
+  name: '',
+  phone: '',
+  birthday: '',
+  bio: '',
+  username: '',
+  uid: '',
+};
 
 /** 84901234567 thành 0901234567, số nước khác thì giữ mã nước */
 export function readablePhone(raw: string): string {
@@ -49,6 +59,8 @@ async function telegramAccount(account: string, chat: string): Promise<CustomerA
     birthday:
       birthday instanceof Api.Birthday ? date(birthday.day, birthday.month, birthday.year) : '',
     bio: (about || '').trim(),
+    username: user?.username || user?.usernames?.find((n) => n.active)?.username || '',
+    uid: chat,
   };
 }
 
@@ -66,10 +78,13 @@ async function zaloAccount(account: string, chat: string): Promise<CustomerAccou
     phone: readablePhone(u.phoneNumber || ''),
     birthday: date(day, month, year),
     bio: (u.status || '').trim(),
+    // Nhiều người chỉ có mã máy đặt dạng t.0123456789, không phải tên họ chọn
+    username: /^t\.|^\d+$/.test(u.username || '') ? '' : u.username || '',
+    uid,
   };
 }
 
-/** Các nền tảng này chỉ cho biết tên. WhatsApp thì mã người chính là số điện thoại */
+/** Các nền tảng này chỉ cho biết tên và mã. WhatsApp thì có thêm số điện thoại */
 async function inboxAccount(
   inbox: NickInbox,
   account: string,
@@ -78,11 +93,17 @@ async function inboxAccount(
 ): Promise<CustomerAccount> {
   const [person] = await inbox.inboxMembers(account, chat);
   if (!person) return EMPTY;
-  const id = /^@fb_([^:]+):/.exec(person.id)?.[1] || '';
-  const phone = isPhone && /^\d+$/.test(id) ? readablePhone(id) : '';
+  const id = memberUser(person.id);
+  const phone = isPhone ? readablePhone(person.phone || (/^\d+$/.test(id) ? id : '')) : '';
   // Chưa có tên thì WhatsApp để luôn số điện thoại vào chỗ tên
   const name = /^\+?[\d\s().-]+$/.test(person.name) ? '' : person.name;
-  return { ...EMPTY, name, phone };
+  return {
+    ...EMPTY,
+    name,
+    phone,
+    username: person.username || '',
+    uid: person.uid || id.replace(/^lid-/, ''),
+  };
 }
 
 export function customerAccount(

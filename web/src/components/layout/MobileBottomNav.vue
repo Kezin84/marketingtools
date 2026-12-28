@@ -13,7 +13,7 @@ import { useNickPicker } from '@/utils/nickPicker';
 import { plainName } from '@/utils/plainName';
 import { usePlatformTabs } from '@/utils/platformTabs';
 
-/** Thanh dưới điện thoại, giống nhau ở mọi nền tảng: Nick, Tin nhắn, Khách, Đơn, Thêm. */
+/** Thanh dưới điện thoại, giống nhau ở mọi nền tảng: Nick, Tin nhắn, Khách, Việc, Thêm. */
 const route = useRoute();
 const mobileAcc = useMobileAccountStore();
 const { main, groups, shared, system, isActive } = useNavMenu();
@@ -34,7 +34,7 @@ const elsewhere = computed(() => totalUnread.value - active.value.unread);
 const tabs = computed(() => [
   { ...main.value[0], short: 'Tin nhắn' },
   { ...shared.value[1], short: 'Khách' },
-  { ...shared.value[2], short: 'Đơn' },
+  { ...shared.value[3], short: 'Việc' },
 ]);
 const own = computed<NavItem[]>(() => [
   ...main.value.slice(1),
@@ -42,12 +42,12 @@ const own = computed<NavItem[]>(() => [
 ]);
 const sections = computed(() => [
   { title: `Riêng ${active.value.label}`, items: own.value },
-  { title: 'Dùng chung', items: [shared.value[0], ...system.value] },
+  { title: 'Dùng chung', items: [shared.value[0], shared.value[2], ...system.value] },
 ]);
 const moreActive = computed(() => sections.value.some((s) => s.items.some((i) => isActive(i.to))));
 /** Có việc cần làm nằm trong bảng Thêm */
 const moreTodo = computed(() =>
-  own.value.some((i) => i.count > 0 && (i.tone === 'todo' || i.tone === 'wait'))
+  [...own.value, shared.value[2]].some((i) => i.count > 0 && (i.tone === 'todo' || i.tone === 'wait'))
 );
 
 function pick(id: string): void {

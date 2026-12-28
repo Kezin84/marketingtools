@@ -16,6 +16,7 @@ import {
   Copy,
   ExternalLink,
   FolderPlus,
+  ListTodo,
   MessageCircle,
   MoreVertical,
   Mic,
@@ -51,6 +52,7 @@ import { STICKER_NAME, stickerAccountOf, useFacebookStore } from '@/stores/faceb
 import { useLayoutStore } from '@/stores/layout';
 import { useTelegramStickersStore } from '@/stores/telegramStickers';
 import { useToastStore } from '@/stores/toast';
+import { useTodosStore } from '@/stores/todos';
 import type { CallTarget } from '@/utils/calls/callApi';
 import { provideCallBack } from '@/utils/calls/callBack';
 import { isBigEmoji, placeInRuns, type BubbleView } from '@/utils/chatLook';
@@ -82,6 +84,7 @@ const fb = usePaneStore(useFacebookStore());
 const pane = usePane();
 const layoutStore = useLayoutStore();
 const toast = useToastStore();
+const todos = useTodosStore();
 const confirm = useConfirmStore();
 const inputRef = ref<HTMLTextAreaElement | null>(null);
 const fileRef = ref<HTMLInputElement | null>(null);
@@ -351,6 +354,14 @@ function menuKeep(): void {
     phone: ['facebook/keep', { url: a.url, name: a.name }],
   }));
   kho.saveMessage(escapeHtml(selected || m.text || ''), selected ? [] : files);
+}
+
+/** Ghi tin này thành một việc cần làm, nhớ luôn khách và nick */
+function menuTodo(): void {
+  const m = menu.value?.message;
+  const selected = window.getSelection()?.toString().trim() || '';
+  menu.value = null;
+  if (m && crmTarget.value) todos.addFromMessage(crmTarget.value, selected || m.text || '');
 }
 
 function menuReply(): void {
@@ -764,6 +775,16 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
             @click="menuKeep"
           >
             <FolderPlus class="h-4 w-4 text-amber-300" /> Lưu vào kho
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            class="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-3 text-left font-medium text-slate-100 transition hover:bg-slate-800"
+            :class="menu.sheet ? 'py-3 text-sm' : 'py-2 text-xs'"
+            @mousedown.prevent
+            @click="menuTodo"
+          >
+            <ListTodo class="h-4 w-4 text-emerald-300" /> Thêm vào Việc cần làm
           </button>
           <template v-for="a in menu.message.attachments" :key="a.url">
             <button

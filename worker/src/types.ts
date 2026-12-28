@@ -444,6 +444,10 @@ export interface CrmCustomerDoc {
   tags: string[];
   /** Tên thật của khách, trống thì dùng tên cuộc trò chuyện */
   name?: string;
+  /** Không kèm @ */
+  username?: string;
+  /** Mã người dùng trên nền tảng */
+  uid?: string;
   birthday?: string;
   phone: string;
   address: string;
@@ -1110,7 +1114,11 @@ export interface CommandDoc {
     | 'save_order'
     | 'order_action'
     | 'delete_order'
-    | 'save_order_config';
+    | 'save_order_config'
+    | 'get_todos'
+    | 'save_todo'
+    | 'delete_todo'
+    | 'set_todo_doing';
   accountId?: string;
   payload?: Record<string, unknown>;
   status: 'pending' | 'processing' | 'done' | 'error';

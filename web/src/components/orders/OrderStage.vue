@@ -2,6 +2,7 @@
 import { computed, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import {
+  CalendarClock,
   Check,
   Inbox,
   Loader2,
@@ -33,12 +34,13 @@ import { useToastStore } from '@/stores/toast';
 import { readChatLink } from '@/utils/chatLink';
 import { CRM_PLATFORM_NAMES, crmChatRoute, crmTabOf } from '@/utils/crmTarget';
 import type { MoreItem } from '@/utils/moreMenu';
+import { isLate, isRunning, whenText } from '@/utils/orderCalendar';
 import { ORDER_STATUS, orderState } from '@/utils/orderStatus';
 import { formatRelativeTime } from '@/utils/time';
 
 /** Một đơn, hiện như cuộc trò chuyện: khách hỏi gì, mình hỏi nguồn câu gì, báo khách câu gì. */
 const props = defineProps<{ order: OrderDoc; edit?: boolean }>();
-const emit = defineEmits<{ back: []; settings: [] }>();
+const emit = defineEmits<{ back: []; settings: []; when: [] }>();
 const store = useOrdersStore();
 const toast = useToastStore();
 const confirm = useConfirmStore();
@@ -209,6 +211,9 @@ const openChat = (): void =>
 
 const menu = computed<MoreItem[]>(() => [
   { label: 'Sửa thông tin đơn', icon: Pencil, run: () => (editing.value = true) },
+  ...(isRunning(props.order)
+    ? [{ label: 'Chọn giờ giao', icon: CalendarClock, run: () => emit('when') }]
+    : []),
   ...(isOpen.value
     ? []
     : [{ label: 'Mở lại đơn', icon: RotateCcw, run: () => void act('reopen', 'Đã mở lại đơn') }]),
@@ -278,6 +283,9 @@ const menu = computed<MoreItem[]>(() => [
       <p v-if="form.address" class="break-words text-[13.5px] text-slate-300">
         Giao tới: {{ form.address }}
       </p>
+      <p v-if="order.deliverAt" class="text-[13.5px] text-slate-300">
+        Hẹn giao: {{ whenText(order.deliverAt) }}
+      </p>
       <p v-if="form.phone" class="text-[13.5px] text-slate-300">Số điện thoại: {{ form.phone }}</p>
       <p v-if="form.note" class="mt-1 text-[13.5px] break-words text-[#ffd685]">
         Ghi chú riêng: {{ form.note }}
@@ -345,6 +353,16 @@ const menu = computed<MoreItem[]>(() => [
     <div class="flex flex-wrap items-center gap-2">
       <button type="button" class="chip" @click="editing = true">
         {{ form.price ? `Giá báo khách ${form.price}` : 'Điền giá báo khách' }}
+      </button>
+      <button
+        v-if="isRunning(order)"
+        type="button"
+        class="chip"
+        :class="isLate(order, Date.now()) ? '!text-[#ffb4a8]' : ''"
+        @click="emit('when')"
+      >
+        <CalendarClock class="h-4 w-4" />
+        {{ order.deliverAt ? `Giao ${whenText(order.deliverAt)}` : 'Chọn giờ giao' }}
       </button>
       <span class="chip !cursor-default" :class="state.cls">{{ state.label }}</span>
       <span v-if="hint" class="ml-auto text-[13px] text-[#93a3b4]">{{ hint }}</span>

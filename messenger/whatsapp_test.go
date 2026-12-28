@@ -214,6 +214,8 @@ func TestWhatsApp(t *testing.T) {
 	dispatch(&events.Presence{From: lanLID, Unavailable: true})
 	must(len(seen("").Seen) == 0, "khách ẩn trạng thái thì không có giờ", seen(""))
 	must(a.roomUser(c.ID) == "lid-"+lanLID.User, "biết cần theo dõi ai", a.roomUser(c.ID))
+	inRoom, err := a.members(ctx, c.ID)
+	must(err == nil && len(inRoom) == 1 && inRoom[0].Phone == "+"+lanPN.User, "người ẩn số vẫn ra số thật", inRoom, err)
 
 	res, err := a.send(ctx, &params{Chat: c.ID, Text: "gửi khi mất mạng"})
 	time.Sleep(300 * time.Millisecond)

@@ -16,6 +16,7 @@ import {
   Eye,
   EyeOff,
   FolderPlus,
+  ListTodo,
   Forward,
   Image as ImageIcon,
   Library,
@@ -60,6 +61,7 @@ import { useConfirmStore } from '@/stores/confirm';
 import { useLayoutStore } from '@/stores/layout';
 import { useTelegramStickersStore } from '@/stores/telegramStickers';
 import { useToastStore } from '@/stores/toast';
+import { useTodosStore } from '@/stores/todos';
 import { useMentions } from '@/utils/chatMentions';
 import type { CallTarget } from '@/utils/calls/callApi';
 import { provideCallBack } from '@/utils/calls/callBack';
@@ -105,6 +107,7 @@ const messenger = usePaneStore(platform.store);
 const pane = usePane();
 const layoutStore = useLayoutStore();
 const toast = useToastStore();
+const todos = useTodosStore();
 const confirm = useConfirmStore();
 const inputRef = ref<HTMLTextAreaElement | null>(null);
 const fileRef = ref<HTMLInputElement | null>(null);
@@ -497,6 +500,13 @@ function menuKeep(): void {
     }),
   };
   kho.saveMessage(escapeHtml(selected || m.text), selected || !url ? [] : [file]);
+}
+/** Ghi tin này thành một việc cần làm, nhớ luôn khách và nick */
+function menuTodo(): void {
+  const m = menu.value?.message;
+  const selected = window.getSelection()?.toString().trim() || '';
+  menu.value = null;
+  if (m && crmTarget.value) todos.addFromMessage(crmTarget.value, selected || m.text);
 }
 function menuReply(): void {
   messenger.replyingTo = menu.value?.message || null;
@@ -984,6 +994,17 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
             @click="menuKeep"
           >
             <FolderPlus class="h-4 w-4 text-amber-300" /> Lưu vào kho
+          </button>
+          <button
+            v-if="!menu.message.deleted"
+            type="button"
+            role="menuitem"
+            class="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-3 text-left font-medium text-slate-100 transition hover:bg-slate-800"
+            :class="menu.sheet ? 'py-3 text-sm' : 'py-2 text-xs'"
+            @mousedown.prevent
+            @click="menuTodo"
+          >
+            <ListTodo class="h-4 w-4 text-emerald-300" /> Thêm vào Việc cần làm
           </button>
           <template v-if="hasStickers && !menu.message.deleted">
             <button

@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ClipboardList, Plus, SlidersHorizontal } from 'lucide-vue-next';
+import { CalendarDays, ClipboardList, Plus, SlidersHorizontal } from 'lucide-vue-next';
 import PlatformIcon from '@/components/common/PlatformIcon.vue';
 import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
 import NewsBell from '@/components/layout/NewsBell.vue';
+import OrderCalendar from '@/components/orders/OrderCalendar.vue';
 import OrderSettings from '@/components/orders/OrderSettings.vue';
 import OrderStage from '@/components/orders/OrderStage.vue';
+import OrderWhen from '@/components/orders/OrderWhen.vue';
 import ListPane from '@/components/page/ListPane.vue';
 import ListRow from '@/components/page/ListRow.vue';
 import PageColumns from '@/components/page/PageColumns.vue';
@@ -15,11 +17,12 @@ import PickDialog from '@/components/page/PickDialog.vue';
 import SegTabs from '@/components/page/SegTabs.vue';
 import { useCrmStore } from '@/stores/crm';
 import { useLayoutStore } from '@/stores/layout';
-import { ORDER_OPEN, orderConvId, useOrdersStore } from '@/stores/orders';
+import { orderConvId, useOrdersStore, type OrderDoc } from '@/stores/orders';
 import { useToastStore } from '@/stores/toast';
 import { CRM_PLATFORM_NAMES, crmPlatformOf, crmTabOf, customerName } from '@/utils/crmTarget';
 import { foldText } from '@/utils/listChips';
 import { useNoPlatformBar } from '@/utils/noPlatformBar';
+import { dayStart, isRunning, orderTitle, whenText } from '@/utils/orderCalendar';
 import { orderState } from '@/utils/orderStatus';
 import { formatRelativeTime } from '@/utils/time';
 
@@ -36,18 +39,20 @@ onMounted(() => {
   void crm.refreshState(Object.keys(crm.customers).length === 0);
 });
 
-/** Đơn chưa giao xong nằm ở "Đang xử lý" */
-const running = [...ORDER_OPEN, 'confirmed'];
 const tab = ref('open');
 const search = ref('');
 const picked = ref('');
 /** Điện thoại đang hiện phần chính */
 const open = ref(false);
 const settings = ref(false);
+const calendar = ref(false);
+const day = ref(dayStart(Date.now()));
+const span = ref('month');
 
 const lists = computed(() => ({
-  open: store.orders.filter((o) => running.includes(o.status)),
-  done: store.orders.filter((o) => !running.includes(o.status)),
+  // Đơn chưa giao xong nằm ở "Đang xử lý"
+  open: store.orders.filter(isRunning),
+  done: store.orders.filter((o) => !isRunning(o)),
 }));
 const tabs = computed(() => [
   { id: 'open', label: 'Đang xử lý', count: lists.value.open.length },
@@ -73,15 +78,38 @@ const sub = computed(() =>
 function choose(id: string): void {
   picked.value = id;
   settings.value = false;
+  calendar.value = false;
   open.value = true;
 }
 function openSettings(): void {
   settings.value = true;
   open.value = true;
 }
+function openCalendar(): void {
+  settings.value = false;
+  calendar.value = true;
+  open.value = true;
+}
+
+/* Chọn giờ giao */
+const timing = ref<{ id: string; day?: number } | null>(null);
+const timed = computed(() => store.orders.find((o) => o.id === timing.value?.id));
+function openTimed(id: string): void {
+  timing.value = null;
+  choose(id);
+}
+function onDrag(e: DragEvent, o: OrderDoc): void {
+  e.dataTransfer?.setData('text/plain', o.id);
+  if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+}
+const rightText = (o: OrderDoc): string =>
+  o.deliverAt && isRunning(o)
+    ? `Giao ${whenText(o.deliverAt)}`
+    : formatRelativeTime(o.updatedAt).replace(' trước', '');
 function back(): void {
   open.value = false;
   settings.value = false;
+  calendar.value = false;
 }
 
 // Bấm thông báo thì mở đúng đơn đó
@@ -91,7 +119,7 @@ watch(
     if (typeof id !== 'string') return;
     const found = store.orders.find((o) => o.id === id);
     if (!found) return;
-    tab.value = running.includes(found.status) ? 'open' : 'done';
+    tab.value = isRunning(found) ? 'open' : 'done';
     choose(id);
     void router.replace({ path: route.path });
   },
@@ -155,6 +183,16 @@ async function create(convId: string): Promise<void> {
           <button
             type="button"
             class="icon-btn"
+            :class="calendar ? 'is-on' : ''"
+            title="Lịch giao hàng"
+            aria-label="Lịch giao hàng"
+            @click="openCalendar"
+          >
+            <CalendarDays class="h-4.5 w-4.5" />
+          </button>
+          <button
+            type="button"
+            class="icon-btn"
             :class="settings ? 'is-on' : ''"
             title="Nguồn hàng và bot hỏi đơn"
             aria-label="Nguồn hàng và bot hỏi đơn"
@@ -184,9 +222,11 @@ async function create(convId: string): Promise<void> {
         <ListRow
           v-for="o in shown"
           :key="o.id"
-          :title="[o.item, o.quantity].filter(Boolean).join(', ') || 'Chưa rõ món'"
-          :right="formatRelativeTime(o.updatedAt).replace(' trước', '')"
-          :on="layout.isDesktop && !settings && order?.id === o.id"
+          :title="orderTitle(o)"
+          :right="rightText(o)"
+          :on="layout.isDesktop && !settings && !calendar && order?.id === o.id"
+          :draggable="calendar && layout.isDesktop && isRunning(o)"
+          @dragstart="onDrag($event, o)"
           @click="choose(o.id)"
         >
           <template #lead>
@@ -234,6 +274,13 @@ async function create(convId: string): Promise<void> {
       </PageHead>
       <OrderSettings />
     </template>
+    <OrderCalendar
+      v-else-if="calendar"
+      v-model:day="day"
+      v-model:span="span"
+      @back="back"
+      @pick="(id, on) => (timing = { id, day: on })"
+    />
     <OrderStage
       v-else-if="order"
       :key="order.id"
@@ -241,6 +288,7 @@ async function create(convId: string): Promise<void> {
       :edit="fresh === order.id"
       @back="back"
       @settings="openSettings"
+      @when="timing = { id: order.id }"
     />
     <div v-else class="m-auto max-w-sm space-y-2 p-6 text-center text-sm">
       <ClipboardList class="mx-auto h-10 w-10 text-[#42525f]" />
@@ -251,6 +299,15 @@ async function create(convId: string): Promise<void> {
       </p>
     </div>
 
+    <OrderWhen
+      v-if="timing && timed"
+      :key="timed.id"
+      :order="timed"
+      :day="timing.day"
+      :can-open="calendar"
+      @close="timing = null"
+      @open="openTimed(timed.id)"
+    />
     <PickDialog
       v-if="adding"
       title="Tạo đơn cho khách nào?"

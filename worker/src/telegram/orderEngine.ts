@@ -44,6 +44,10 @@ export interface OrderDoc {
   askedAt: number;
   /** Đã nhắc chủ nick cho lượt chờ này */
   remindedAt: number;
+  /** Hẹn giao lúc nào, không có là chưa xếp lịch */
+  deliverAt?: number;
+  /** Đã báo sắp tới giờ giao cho giờ nào rồi, đổi giờ thì báo lại */
+  deliverTold?: number;
   createdAt: number;
   updatedAt: number;
 }
@@ -91,6 +95,8 @@ const MAX_ORDERS = 500;
 const CHECK_MS = 30_000;
 /** Khách bỏ ngang quá lâu thì tin sau đó không còn là câu trả lời nữa */
 const COLLECT_TTL_MS = 2 * 3600_000;
+/** Báo trước giờ giao để còn kịp chuẩn bị */
+const DELIVER_SOON_MS = 30 * 60_000;
 const BOT_DELAY_MS = 2_000;
 const OPEN: OrderStatus[] = ['draft', 'asking', 'offered'];
 
@@ -246,13 +252,14 @@ function addOrder(raw: Partial<OrderDoc> & Pick<OrderDoc, 'accountId' | 'chatId'
     source: raw.source,
     askedAt: 0,
     remindedAt: 0,
+    ...(raw.deliverAt ? { deliverAt: raw.deliverAt } : {}),
     createdAt: now,
     updatedAt: now,
   };
   orders.unshift(order);
   // Chỉ bỏ bớt đơn đã xong, đơn đang xử lý thì giữ dù danh sách dài
   for (let i = orders.length - 1; i >= 0 && orders.length > MAX_ORDERS; i--) {
-    if (!OPEN.includes(orders[i].status)) orders.splice(i, 1);
+    if (!OPEN.includes(orders[i].status) && !((orders[i].deliverAt || 0) > now)) orders.splice(i, 1);
   }
   save();
   return order;
@@ -264,6 +271,15 @@ export function upsertOrder(raw: Record<string, unknown>): { order: OrderDoc } {
   const limits = { customerName: 120, item: 200, quantity: 60, address: 300, phone: 60, supplierId: 60, price: 60, note: 600 };
   for (const [k, max] of Object.entries(limits) as [keyof typeof limits, number][]) {
     if (typeof raw[k] === 'string') patch[k] = text(raw[k], max);
+  }
+  const deliverAt = Number(raw.deliverAt);
+  if (raw.deliverAt !== undefined) {
+    if (!Number.isFinite(deliverAt) || deliverAt < 0) throw new Error('Giờ giao không hợp lệ.');
+    // Chỉ xếp lịch thì bot vẫn hỏi khách tiếp
+    if (raw.id && Object.keys(patch).length === 0) {
+      return { order: touch(requireOrder(String(raw.id)), { deliverAt }) };
+    }
+    patch.deliverAt = deliverAt;
   }
   if (raw.id) {
     // Chủ nick đã nhảy vào sửa thì bot thôi hỏi khách
@@ -505,12 +521,26 @@ async function ask(order: OrderDoc, tpl: string): Promise<void> {
 
 // ───────────── Nhắc khi chờ lâu ─────────────
 
+function tellDelivery(o: OrderDoc, now: number): void {
+  const at = o.deliverAt || 0;
+  if (!at || o.deliverTold === at || now < at - DELIVER_SOON_MS) return;
+  if (!OPEN.includes(o.status) && o.status !== 'confirmed') return;
+  o.deliverTold = at;
+  save();
+  // Giờ đã qua lâu, ví dụ điện thoại vừa bật lại, thì báo nữa cũng vô ích
+  if (now - at > 3600_000) return;
+  const d = new Date(at);
+  const clock = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  alertOwner(o, at > now ? `Giao đơn lúc ${clock}` : 'Tới giờ giao đơn');
+}
+
 export async function checkOrders(now = Date.now()): Promise<void> {
   if (checking) return;
   checking = true;
   try {
     const limit = config.remindMinutes * 60_000;
     for (const o of orders) {
+      tellDelivery(o, now);
       if (o.remindedAt) continue;
       const waitingNcc = o.status === 'asking' && now - o.askedAt >= limit;
       const notAskedYet =

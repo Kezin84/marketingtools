@@ -689,6 +689,10 @@ export interface CrmCustomerDoc {
   tags: string[];
   /** Tên thật của khách, trống thì dùng tên cuộc trò chuyện */
   name?: string;
+  /** Không kèm @ */
+  username?: string;
+  /** Mã người dùng trên nền tảng */
+  uid?: string;
   birthday?: string;
   phone: string;
   address: string;

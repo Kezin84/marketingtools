@@ -49,14 +49,29 @@ export const crmConvId = (platform: CrmPlatform, account: string, chat: string):
   `${platform === 'telegram' ? '' : `${platform}:`}${account}__${chat}`;
 export const crmPlatformOf = (convId: string): CrmPlatform =>
   (/^([a-z]+):/.exec(convId)?.[1] as CrmPlatform | undefined) || 'telegram';
-export const crmTabOf = (convId: string): PlatformTab => {
-  const p = crmPlatformOf(convId);
-  return p === 'messenger' || p === 'page' ? 'facebook' : p;
-};
+/** Facebook có hai loại nick nhưng chung một nền tảng */
+export const platformTabOf = (p: CrmPlatform): PlatformTab =>
+  p === 'messenger' || p === 'page' ? 'facebook' : p;
+export const crmTabOf = (convId: string): PlatformTab => platformTabOf(crmPlatformOf(convId));
 
 /** Tên thật mình đã ghi, chưa ghi thì tên cuộc trò chuyện */
 export const customerName = (c: Pick<CrmCustomerDoc, 'name' | 'chatTitle'>): string =>
   c.name || c.chatTitle;
+
+/** Mã người dùng của khách nhắn riêng. Facebook cá nhân, Instagram, Threads, WhatsApp phải hỏi điện thoại */
+export function customerUid(c: Pick<CrmTarget, 'convId' | 'chatId' | 'chatType'>): string {
+  if (c.chatType !== 'private') return '';
+  switch (crmPlatformOf(c.convId)) {
+    case 'telegram':
+      return c.chatId;
+    case 'zalo':
+      return /^u(\d+)$/.exec(c.chatId)?.[1] || '';
+    case 'page':
+      return c.chatId.slice(c.chatId.lastIndexOf(':') + 1);
+    default:
+      return '';
+  }
+}
 
 /** Đường dẫn mở đúng khung chat của khách */
 export function crmChatRoute(c: Pick<CrmTarget, 'convId' | 'accountId' | 'chatId'>) {
@@ -71,7 +86,9 @@ export function crmChatRoute(c: Pick<CrmTarget, 'convId' | 'accountId' | 'chatId
   };
 }
 
-export function openCrmChat(router: Router, c: CrmCustomerDoc | CrmReminderDoc): void {
+type ChatRef = Pick<CrmTarget, 'convId' | 'accountId' | 'chatId' | 'chatTitle' | 'chatUsername' | 'chatType'> &
+  Partial<Pick<CrmReminderDoc, 'accountNick' | 'accountColor' | 'updatedAt'>> & { note?: string };
+export function openCrmChat(router: Router, c: ChatRef): void {
   if (crmPlatformOf(c.convId) === 'telegram') {
     const inbox = useInboxStore();
     // Khách lâu không nhắn thì chưa có trong danh sách đang tải
@@ -79,8 +96,8 @@ export function openCrmChat(router: Router, c: CrmCustomerDoc | CrmReminderDoc):
       inbox.upsertLocalConversation({
         id: c.convId,
         accountId: c.accountId,
-        accountNick: 'accountNick' in c ? c.accountNick : '',
-        accountColor: 'accountColor' in c ? c.accountColor : '#0ea5e9',
+        accountNick: c.accountNick || '',
+        accountColor: c.accountColor || '#0ea5e9',
         chatId: c.chatId,
         chatTitle: c.chatTitle,
         chatUsername: c.chatUsername ?? null,
@@ -88,12 +105,12 @@ export function openCrmChat(router: Router, c: CrmCustomerDoc | CrmReminderDoc):
         category: c.chatType === 'private' ? 'dm' : 'group',
         archived: false,
         hasPhoto: true,
-        lastMessageText: c.note,
+        lastMessageText: c.note || '',
         lastMessageSender: c.chatTitle,
         lastMessageOut: false,
-        lastMessageAt: c.updatedAt,
+        lastMessageAt: c.updatedAt || Date.now(),
         unreadCount: 0,
-        updatedAt: c.updatedAt,
+        updatedAt: c.updatedAt || Date.now(),
       });
     }
   }

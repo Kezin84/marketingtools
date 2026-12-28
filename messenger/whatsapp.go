@@ -12,6 +12,7 @@ import (
 	"go.mau.fi/whatsmeow/types"
 	"gopkg.in/yaml.v3"
 	"maunium.net/go/mautrix/bridgev2"
+	"maunium.net/go/mautrix/bridgev2/networkid"
 	"maunium.net/go/mautrix/bridgev2/provisionutil"
 	"maunium.net/go/mautrix/event"
 	"maunium.net/go/mautrix/id"
@@ -60,6 +61,18 @@ func (h *hub) whatsapp() *waconnector.WhatsAppClient {
 		}
 	}
 	return nil
+}
+
+// Người ẩn số chỉ hiện mã riêng, số thật nằm trong bảng đối chiếu WhatsApp gửi kèm. Không có thì trả về rỗng.
+func phoneOf(ctx context.Context, client *waconnector.WhatsAppClient, user networkid.UserID) string {
+	jid := waid.ParseUserID(user)
+	if jid.Server == types.HiddenUserServer && client.Device != nil {
+		jid, _ = client.Device.LIDs.GetPNForLID(ctx, jid)
+	}
+	if jid.Server != types.DefaultUserServer || jid.User == "" {
+		return ""
+	}
+	return "+" + jid.User
 }
 
 func (h *hub) refreshSelf() {

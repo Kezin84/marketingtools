@@ -34,6 +34,8 @@ export interface OrderDoc {
   source: 'bot' | 'manual';
   askedAt: number;
   remindedAt: number;
+  /** Hẹn giao lúc nào, không có hoặc 0 là chưa xếp lịch */
+  deliverAt?: number;
   createdAt: number;
   updatedAt: number;
 }
@@ -144,6 +146,18 @@ export const useOrdersStore = defineStore('orders', () => {
     return put((await dispatchWorkerCommand<{ order: OrderDoc }>('save_order', { order })).order);
   }
 
+  /** at = 0 là bỏ khỏi lịch */
+  async function schedule(id: string, at: number): Promise<OrderDoc> {
+    const { order } = await dispatchWorkerCommand<{ order: OrderDoc }>('save_order', {
+      order: { id, deliverAt: at },
+    });
+    // Gói cũ trên điện thoại bỏ qua giờ giao mà không báo gì
+    if ((order.deliverAt || 0) !== at) {
+      throw new Error('Cần cài gói mới trên điện thoại để xếp lịch giao hàng.');
+    }
+    return put(order);
+  }
+
   async function act(
     id: string,
     action: OrderAction,
@@ -164,5 +178,5 @@ export const useOrdersStore = defineStore('orders', () => {
     config.value = res.config;
   }
 
-  return { orders, config, loadError, loading, todoCount, load, start, stop, saveOrder, act, remove, saveConfig };
+  return { orders, config, loadError, loading, todoCount, load, start, stop, saveOrder, schedule, act, remove, saveConfig };
 });

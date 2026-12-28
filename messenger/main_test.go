@@ -433,6 +433,13 @@ func TestInbox(t *testing.T) {
 	must(err == nil && len(people) == 1 && people[0].ID == "300" && people[0].Username == "minh.shop" && people[0].Name == "Minh", "tìm người theo tên, bỏ chính mình", people, err)
 	_, err = a.search(ctx, " @ ")
 	must(err != nil, "tên trống thì không tìm")
+	ghost, err := a.br.GetExistingGhostByID(ctx, "200")
+	must(err == nil && ghost != nil, "có hồ sơ khách", err)
+	was := ghost.Metadata
+	ghost.Metadata = &metaid.GhostMetadata{Username: "u200", IGID: "9200"}
+	inRoom, err := a.members(ctx, c.ID)
+	ghost.Metadata = was
+	must(err == nil && len(inRoom) == 1 && inRoom[0].Name == "Lan" && inRoom[0].Username == "u200" && inRoom[0].UID == "9200", "thành viên kèm tên người dùng và mã thật", inRoom, err)
 	old, err := open("200")
 	must(err == nil && old["chat"] == c.ID && old["name"] == "Lan", "người đã nhắn thì về đúng phòng cũ", old, err)
 	fresh, err := open("300")

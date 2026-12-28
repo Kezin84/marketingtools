@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { InboxEngine, InboxPerson, EngineInput } from '../inbox/nickInbox';
+import type { InboxEngine, InboxMember, InboxPerson, EngineInput } from '../inbox/nickInbox';
 import { cookieMap } from '../inbox/nickInbox';
 import { readState } from '../inbox/readState';
 import {
@@ -610,6 +610,19 @@ export function createThreadsEngine({
     return earlier().slice(-limit);
   }
 
+  async function members(chat?: string): Promise<InboxMember[]> {
+    const id = chatId(chat);
+    const box = boxes.get(id) || (await readThread(id));
+    return [...box.people.values()]
+      .filter((p) => p.id !== me!.chatUid && p.name)
+      .map((p) => ({
+        id: `@threads_${p.id}:threads`,
+        name: p.name,
+        username: p.username,
+        avatar: p.picture ? keep(p.picture) : '',
+      }));
+  }
+
   async function open(user = ''): Promise<{ chat: string; name: string }> {
     if (!/^\d{5,40}$/.test(user)) throw new Error('Không tìm thấy người này trên Threads');
     if (user === me!.chatUid) throw new Error('Đây chính là nick của bạn');
@@ -851,6 +864,8 @@ export function createThreadsEngine({
         return chats();
       case 'messages':
         return messages(p);
+      case 'members':
+        return members(p.chat);
       case 'open':
         return open(p.user);
       case 'search':

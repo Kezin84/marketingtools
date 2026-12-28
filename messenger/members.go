@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"html"
 	"slices"
 	"strings"
 	"unicode/utf16"
 
+	"go.mau.fi/mautrix-meta/pkg/metaid"
 	"maunium.net/go/mautrix/event"
 	"maunium.net/go/mautrix/id"
 )
@@ -39,6 +41,11 @@ type member struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
 	Avatar string `json:"avatar"`
+	// Ba ô dưới chỉ có khi nền tảng cho biết
+	Username string `json:"username,omitempty"`
+	Phone    string `json:"phone,omitempty"`
+	// Mã Instagram thật, khác mã dùng để nhắn tin
+	UID string `json:"uid,omitempty"`
 }
 
 // Người tag được. Chưa tải được danh sách thành viên thì lấy những người đã nhắn trong nhóm.
@@ -50,6 +57,34 @@ func (s *store) members(room string) ([]member, error) {
 		}
 	}
 	return []member{}, nil
+}
+
+const maxDetails = 100 // nhóm đông thì thôi, mỗi người là một lần đọc
+
+// Kèm tên người dùng của Instagram và số điện thoại của WhatsApp
+func (a *app) members(ctx context.Context, room string) ([]member, error) {
+	list, err := a.db.members(room)
+	if err != nil || len(list) > maxDetails {
+		return list, err
+	}
+	for i := range list {
+		user, ok := a.ParseGhostMXID(id.UserID(list[i].ID))
+		if !ok {
+			continue
+		}
+		if client := a.whatsapp(); client != nil {
+			list[i].Phone = phoneOf(ctx, client, user)
+			continue
+		}
+		ghost, err := a.br.GetExistingGhostByID(ctx, user)
+		if err != nil || ghost == nil {
+			continue
+		}
+		if meta, ok := ghost.Metadata.(*metaid.GhostMetadata); ok {
+			list[i].Username, list[i].UID = meta.Username, meta.IGID
+		}
+	}
+	return list, nil
 }
 
 func (s *store) people(from, room string) ([]member, error) {

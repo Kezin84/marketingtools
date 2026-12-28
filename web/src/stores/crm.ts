@@ -199,7 +199,12 @@ export const useCrmStore = defineStore('crm', () => {
   /** Chỉ gửi ô vừa sửa, các ô khác worker giữ nguyên */
   async function patchCustomer(
     who: CrmTarget,
-    patch: Partial<Pick<CrmCustomerDoc, 'tags' | 'name' | 'birthday' | 'phone' | 'address' | 'note'>>
+    patch: Partial<
+      Pick<
+        CrmCustomerDoc,
+        'tags' | 'name' | 'username' | 'uid' | 'birthday' | 'phone' | 'address' | 'note'
+      >
+    >
   ): Promise<void> {
     const now = await upsertCustomer({
       convId: who.convId,
@@ -210,9 +215,9 @@ export const useCrmStore = defineStore('crm', () => {
       chatType: who.chatType,
       ...patch,
     });
-    // Gói cũ trên điện thoại bỏ qua hai ô này mà không báo gì
-    if ((patch.name && !now?.name) || (patch.birthday && !now?.birthday)) {
-      throw new Error('Cần cài gói mới trên điện thoại để lưu tên và ngày sinh.');
+    // Gói cũ trên điện thoại bỏ qua các ô này mà không báo gì
+    if ((['name', 'username', 'birthday'] as const).some((k) => patch[k] && !now?.[k])) {
+      throw new Error('Cần cài gói mới trên điện thoại để lưu tên, username và ngày sinh.');
     }
   }
 

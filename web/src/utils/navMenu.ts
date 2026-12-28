@@ -9,6 +9,7 @@ import {
   Heart,
   Inbox,
   LayoutGrid,
+  ListTodo,
   MessageCircle,
   MessageSquareHeart,
   PenSquare,
@@ -35,6 +36,7 @@ import { useInboxStore } from '@/stores/inbox';
 import { useMessengerStore } from '@/stores/messenger';
 import { useMonitorStore } from '@/stores/monitor';
 import { useOrdersStore } from '@/stores/orders';
+import { useTodosStore } from '@/stores/todos';
 import { usePlaybooksStore } from '@/stores/playbooks';
 import { useSeedingStore } from '@/stores/seeding';
 import { useSocialStore } from '@/stores/social';
@@ -94,6 +96,7 @@ export function useNavMenu() {
   const messenger = useMessengerStore();
   const monitor = useMonitorStore();
   const orders = useOrdersStore();
+  const todos = useTodosStore();
   const playbooks = usePlaybooksStore();
   const seeding = useSeedingStore();
   const stories = useStoriesStore();
@@ -262,7 +265,7 @@ export function useNavMenu() {
     ].filter((g) => g.items.length > 0)
   );
 
-  /** Khách và đơn của mọi nền tảng */
+  /** Khách, đơn và việc của mọi nền tảng */
   const shared = computed<NavItem[]>(() => [
     item('/split', 'Chia màn hình', LayoutGrid, 'Nhắn nhiều khách cùng lúc, mọi nền tảng'),
     item(
@@ -278,6 +281,13 @@ export function useNavMenu() {
       ClipboardList,
       'Hỏi NCC rồi báo lại khách',
       orders.todoCount
+    ),
+    item(
+      sharedPath(route.path, 'todos'),
+      'Việc cần làm',
+      ListTodo,
+      'Việc tự ghi, hẹn nhắc khách và đơn phải giao',
+      todos.todayCount
     ),
   ]);
   const system = computed<NavItem[]>(() => [

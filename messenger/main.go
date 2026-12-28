@@ -370,7 +370,7 @@ func (a *app) handle(ctx context.Context, req *request) (result any, err error) 
 	case "messages":
 		return a.db.messages(p.Chat, p.Before, p.BeforeI, min(max(p.Limit, 1), 100))
 	case "members":
-		return a.db.members(p.Chat)
+		return a.members(ctx, p.Chat)
 	case "message":
 		return a.db.message(p.Message)
 	case "sticker-packs":

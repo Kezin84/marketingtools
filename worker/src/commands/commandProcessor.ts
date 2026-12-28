@@ -80,6 +80,7 @@ import {
   sendTestMonitorBotAlert,
 } from '../telegram/keywordMonitorEngine';
 import { customerAccount } from '../crm/customerAccount';
+import { deleteTodo, getTodosSnapshot, saveTodo, setTodoDoing } from '../todo/todoEngine';
 import { setChatArchived } from '../telegram/folderMoves';
 import {
   clearChatHistory,
@@ -1168,6 +1169,22 @@ async function dispatchCommand(cmd: CommandDoc): Promise<Record<string, unknown>
 
     case 'save_order_config': {
       return { ok: true, ...saveOrderConfig(payload.config) };
+    }
+
+    case 'get_todos': {
+      return { ok: true, ...getTodosSnapshot() };
+    }
+
+    case 'save_todo': {
+      return { ok: true, ...saveTodo((payload.todo || {}) as Record<string, unknown>) };
+    }
+
+    case 'delete_todo': {
+      return { ok: true, ...deleteTodo(String(payload.id || '')) };
+    }
+
+    case 'set_todo_doing': {
+      return { ok: true, ...setTodoDoing(String(payload.key || ''), payload.on === true) };
     }
 
     default:

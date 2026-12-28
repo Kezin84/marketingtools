@@ -78,6 +78,7 @@ import {
   startOrderReminders,
   stopOrderReminders,
 } from './telegram/orderEngine';
+import { loadTodosFromDisk, startTodoAlerts, stopTodoAlerts } from './todo/todoEngine';
 import { closeBook, loadBook } from './telegram/chatBook';
 import { finishBook, openBook } from './telegram/chatBookStart';
 import {
@@ -109,6 +110,7 @@ async function main(): Promise<void> {
   loadSeedingFromDisk();
   loadPlaybooksFromDisk();
   loadOrdersFromDisk();
+  loadTodosFromDisk();
   if (localVault.getAll().length === 0) {
     await runSeedIfAvailable(false);
   }
@@ -230,6 +232,7 @@ async function main(): Promise<void> {
   startStoryScheduler();
   startPlaybookScheduler();
   startOrderReminders();
+  startTodoAlerts();
 
   // Graceful shutdown
   const shutdown = async (signal: string) => {
@@ -248,6 +251,7 @@ async function main(): Promise<void> {
     stopSeedingEngine();
     stopPlaybookEngine();
     stopOrderReminders();
+    stopTodoAlerts();
     stopPersonalPosts();
     stopStories();
     stopBump();

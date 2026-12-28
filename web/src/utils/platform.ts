@@ -28,8 +28,8 @@ export const platformBase = (at: PlatformTab): string => (at === 'telegram' ? ''
 export const aiSettingsPath = (path: string): string =>
   `${platformBase(currentPlatform(path))}/ai-settings`;
 
-/** Trang Khách hàng và Đơn hàng cũng dùng chung như vậy */
-export const sharedPath = (path: string, page: 'customers' | 'orders'): string =>
+/** Trang Khách hàng, Đơn hàng, Việc cần làm cũng dùng chung như vậy */
+export const sharedPath = (path: string, page: 'customers' | 'orders' | 'todos'): string =>
   `${platformBase(currentPlatform(path))}/${page}`;
 
 /** Trang Phản hồi AI của một nền tảng */

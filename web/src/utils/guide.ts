@@ -23,7 +23,7 @@ export interface GuideStep {
 }
 
 /** Bản gói điện thoại mới nhất lúc viết */
-export const GUIDE_PACKAGE = '80';
+export const GUIDE_PACKAGE = '82';
 
 const text = (t: string): GuideBlock => ({ kind: 'text', text: t });
 const title = (t: string): GuideBlock => ({ kind: 'title', text: t });
@@ -365,6 +365,12 @@ export const DAILY_STEPS: GuideStep[] = [
             '[Đơn hàng](/facebook/orders)',
             '[Đơn hàng](/zalo/orders)',
           ],
+          [
+            '**Ghi việc cần làm**',
+            '[Việc cần làm](/todos)',
+            '[Việc cần làm](/facebook/todos)',
+            '[Việc cần làm](/zalo/todos)',
+          ],
         ],
       },
       text(
@@ -377,7 +383,13 @@ export const DAILY_STEPS: GuideStep[] = [
         'Trong khung chat, bấm hình chiếc nhãn ở góc trên để mở **Hồ sơ khách**: chọn khách đang ở bước nào, lưu số điện thoại, địa chỉ, hẹn giờ nhắn lại và tạo đơn. Riêng Telegram trên điện thoại thì bấm nút ba chấm rồi chọn **Hồ sơ khách**. Mọi khách đã lưu nằm chung ở trang [Khách hàng](/customers), kéo thẻ sang cột khác là đổi bước, bấm vào thẻ là xem và sửa hồ sơ ngay tại đó.'
       ),
       text(
-        'Trong hồ sơ khách, bạn tự gõ tên, ngày sinh, số điện thoại, địa chỉ, hoặc bấm **Lấy từ tài khoản** để điền các ô còn trống. Ô bạn đã ghi thì giữ nguyên. Telegram và Zalo chỉ cho xem ngày sinh, số điện thoại khi khách để công khai. WhatsApp cho biết tên và thường có số điện thoại. Các nền tảng còn lại chỉ cho biết tên.'
+        'Trong hồ sơ khách, bạn tự gõ tên, username, ngày sinh, số điện thoại, địa chỉ, hoặc bấm **Lấy từ tài khoản** để điền các ô còn trống. Ô bạn đã ghi thì giữ nguyên. Telegram và Zalo chỉ cho xem ngày sinh, số điện thoại khi khách để công khai. WhatsApp cho biết tên và thường có số điện thoại. Instagram, Threads cho biết tên và username. Facebook chỉ cho biết tên và UID.'
+      ),
+      text(
+        'Muốn sắp lịch giao hàng thì vào [Đơn hàng](/orders), bấm hình **quyển lịch** ở góc trên. Máy tính thì kéo đơn từ danh sách vào ngày muốn giao, kéo sang ngày khác là đổi ngày. Điện thoại thì chọn ngày rồi bấm **Xếp đơn vào ngày này**. Bấm vào đơn để đổi giờ. Đơn màu đỏ là đã quá giờ mà chưa giao. Trước giờ giao 30 phút, điện thoại sẽ báo.'
+      ),
+      text(
+        'Trang [Việc cần làm](/todos) gom ba loại, mỗi loại một nhãn màu: **Việc** tự ghi, **Hẹn nhắc khách** và **Đơn giao** đã xếp giờ. Kéo thẻ qua ba cột Cần làm, Đang làm, Xong, trên điện thoại thì bấm vào thẻ rồi chọn cột. Mỗi việc để chung hoặc gắn với một nick, có các bước nhỏ, hẹn giờ, lặp hằng ngày hoặc hằng tuần, tới giờ điện thoại sẽ báo. Trong khung chat, mở menu của một tin nhắn rồi chọn **Thêm vào Việc cần làm** để ghi nhanh. Việc xong hiện trong 7 ngày.'
       ),
       text(
         'Trong nhóm, bấm hình **hai người** ở góc trên để xem **thành viên**: tìm theo tên, tag hoặc nhắn riêng từng người.'

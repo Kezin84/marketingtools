@@ -30,6 +30,7 @@ import {
   Eye,
   EyeOff,
   FolderPlus,
+  ListTodo,
   Forward,
   ImagePlus,
   Info,
@@ -104,6 +105,7 @@ import { useMembersStore } from '@/stores/members';
 import { useTelegramPresenceStore } from '@/stores/telegramPresence';
 import { useTelegramStickersStore } from '@/stores/telegramStickers';
 import { useToastStore } from '@/stores/toast';
+import { useTodosStore } from '@/stores/todos';
 import type {
   ConversationDoc,
   GroupMemberItem,
@@ -151,6 +153,7 @@ const authStore = useAuthStore();
 const confirmModal = useConfirmStore();
 const layoutStore = useLayoutStore();
 const toast = useToastStore();
+const todos = useTodosStore();
 const presence = useTelegramPresenceStore();
 const stickers = useTelegramStickersStore();
 
@@ -1004,6 +1007,7 @@ function handleMenuAction(
     | 'pack'
     | 'gif'
     | 'keep'
+    | 'todo'
 ) {
   const msg = activeMenuMsg.value;
   const groupMsgs = activeMenuGroup.value.length > 0 ? [...activeMenuGroup.value] : msg ? [msg] : [];
@@ -1027,6 +1031,9 @@ function handleMenuAction(
     void copyMessageText(msg, selSnippet);
   } else if (action === 'keep') {
     keepInKho(groupMsgs, selSnippet);
+  } else if (action === 'todo') {
+    const said = groupMsgs.map(getMessagePlainText).find((s) => s.trim()) || '';
+    if (crmTarget.value) todos.addFromMessage(crmTarget.value, selSnippet || said);
   } else if (action === 'pack') {
     openStickerPack(msg);
   } else if (action === 'gif' && msg.media?.docId) {
@@ -4202,6 +4209,16 @@ async function deleteOrLeaveActiveChat() {
             </button>
 
             <button
+              v-if="!activeMenuMsg.pending"
+              type="button"
+              class="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-slate-100 transition hover:bg-slate-800"
+              @click="handleMenuAction('todo')"
+            >
+              <ListTodo class="h-4 w-4 text-emerald-300" />
+              <span>Thêm vào Việc cần làm</span>
+            </button>
+
+            <button
               v-if="activeMenuMsg.media?.set"
               type="button"
               class="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-slate-100 transition hover:bg-slate-800"
@@ -4384,6 +4401,16 @@ async function deleteOrLeaveActiveChat() {
             >
               <FolderPlus class="h-4 w-4 text-amber-300" />
               <span>Lưu vào kho</span>
+            </button>
+
+            <button
+              v-if="!activeMenuMsg.pending"
+              type="button"
+              class="flex w-full items-center gap-3 px-4 py-3 text-left text-slate-100 active:bg-slate-800"
+              @click="handleMenuAction('todo')"
+            >
+              <ListTodo class="h-4 w-4 text-emerald-300" />
+              <span>Thêm vào Việc cần làm</span>
             </button>
 
             <button

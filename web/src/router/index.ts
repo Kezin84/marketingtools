@@ -155,6 +155,7 @@ const router = createRouter({
     ...['', '/facebook', '/zalo', ...SOCIAL_IDS.map((id) => `/${id}`)].flatMap((base) => [
       { path: `${base}/customers`, component: () => import('@/views/CustomersView.vue') },
       { path: `${base}/orders`, component: () => import('@/views/OrdersView.vue') },
+      { path: `${base}/todos`, component: () => import('@/views/TodosView.vue') },
     ]),
     ...(['facebook', 'zalo', ...SOCIAL_IDS] as const).map((group) => ({
       path: `/${group}/outreach`,
