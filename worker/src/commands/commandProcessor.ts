@@ -1,6 +1,7 @@
 import { Api, utils } from 'teleproto';
 import { getDb, isQuotaError, keepWatching, markFirestoreQuotaExceeded } from '../db/firebase';
 import { localVault } from '../db/localStore';
+import { getChatNames, renameChat } from '../crm/chatNames';
 import { executeCampaignById } from '../scheduler/recurringEngine';
 import { accountManager } from '../telegram/accountManager';
 import {
@@ -1185,6 +1186,14 @@ async function dispatchCommand(cmd: CommandDoc): Promise<Record<string, unknown>
 
     case 'set_todo_doing': {
       return { ok: true, ...setTodoDoing(String(payload.key || ''), payload.on === true) };
+    }
+
+    case 'get_chat_names': {
+      return { ok: true, ...getChatNames() };
+    }
+
+    case 'rename_chat': {
+      return { ok: true, ...(await renameChat(payload)) };
     }
 
     default:

@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -39,6 +41,7 @@ type fakeFB struct {
 	seen      int
 	opened    int
 	removed   []string
+	renamed   []string
 	fail      error
 }
 
@@ -51,6 +54,7 @@ var (
 	_ bridgev2.IdentifierResolvingNetworkAPI = (*fakeClient)(nil)
 	_ bridgev2.UserSearchingNetworkAPI       = (*fakeClient)(nil)
 	_ bridgev2.StickerImportingNetworkAPI    = (*fakeClient)(nil)
+	_ bridgev2.RoomNameHandlingNetworkAPI    = (*fakeClient)(nil)
 )
 
 func (f *fakeFB) Init(*bridgev2.Bridge)       {}
@@ -210,6 +214,13 @@ func (c *fakeClient) HandleMatrixMessageRemove(_ context.Context, msg *bridgev2.
 	}
 	c.removed = append(c.removed, string(msg.TargetMessage.ID))
 	return nil
+}
+func (c *fakeClient) HandleMatrixRoomName(_ context.Context, msg *bridgev2.MatrixRoomName) (bool, error) {
+	if c.fail != nil {
+		return false, c.fail
+	}
+	c.renamed = append(c.renamed, msg.Content.Name)
+	return true, nil
 }
 func (c *fakeClient) HandleMatrixReadReceipt(context.Context, *bridgev2.MatrixReadReceipt) error {
 	c.seen++
@@ -460,6 +471,26 @@ func TestInbox(t *testing.T) {
 	_, err = open("400")
 	must(err != nil, "không mở được thì báo lỗi")
 	fb.fail = nil
+	rename := func(chat, name string) error {
+		raw, _ := json.Marshal(map[string]string{"chat": chat, "name": name})
+		_, err := a.handle(ctx, &request{Method: "rename", Params: raw})
+		return err
+	}
+	portal, _ := br.GetPortalByMXID(ctx, id.RoomID(c.ID))
+	nameOf := func() (name string) {
+		_ = db.db.QueryRow(`SELECT name FROM rooms WHERE id=?`, c.ID).Scan(&name)
+		return
+	}
+	before := nameOf()
+	must(rename(c.ID, "Tên mới") != nil && nameOf() == before, "chat riêng thì không đổi tên được")
+	must(rename("!la:local", "Tên mới") != nil, "phòng lạ thì báo lỗi")
+	portal.RoomType = database.RoomTypeDefault
+	fb.fail = os.ErrPermission
+	must(rename(c.ID, "Tên mới") != nil && nameOf() == before, "nền tảng không cho thì giữ tên cũ")
+	fb.fail = nil
+	err = rename(c.ID, "Tên mới")
+	must(err == nil && nameOf() == "Tên mới" && slices.Equal(fb.renamed, []string{"Tên mới"}), "đổi được tên nhóm", err)
+	portal.RoomType = database.RoomTypeDM
 }
 
 func TestServices(t *testing.T) {

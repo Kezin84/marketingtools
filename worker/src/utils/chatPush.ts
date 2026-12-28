@@ -1,3 +1,4 @@
+import { chatNameOf } from '../crm/chatNameBook';
 import { dispatchPushNotification, getNotificationSettings } from '../db/firebase';
 import { formatExternalPushNotification } from './notificationFormat';
 import { pushTicket, type PushPlatform, type PushRef } from './pushTicket';
@@ -29,7 +30,17 @@ export interface ChatPush {
 }
 
 /** Thông báo một tin nhắn ra điện thoại, mọi nền tảng dùng chung một kiểu */
-export function pushChat(n: ChatPush): void {
+export function pushChat(push: ChatPush): void {
+  // Cuộc trò chuyện đã đổi tên trên SUPER SONAI thì thông báo cũng dùng tên đó
+  const own = push.system ? '' : chatNameOf(push.platform, push.account, push.ref);
+  const n = own
+    ? {
+        ...push,
+        chatTitle: own,
+        sender: push.dm ? own : push.sender,
+        botTitle: push.botTitle.replace(push.chatTitle, () => own),
+      }
+    : push;
   const fmt = formatExternalPushNotification(getNotificationSettings().displayFormat, {
     accountId: n.account,
     isPrivate: n.dm,

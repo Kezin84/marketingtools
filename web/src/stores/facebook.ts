@@ -2,6 +2,7 @@ import { defineStore } from 'pinia';
 import { computed, effectScope, ref, shallowRef, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { useAuthStore } from '@/stores/auth';
+import { useChatNamesStore } from '@/stores/chatNames';
 import { useFacebookCommentsStore } from '@/stores/facebookComments';
 import { useFacebookPostsStore } from '@/stores/facebookPosts';
 import { useToastStore } from '@/stores/toast';
@@ -21,6 +22,7 @@ import {
   type FacebookModeration,
   type FacebookStatus,
 } from '@/utils/facebookApi';
+import { crmConvId } from '@/utils/crmTarget';
 import { waitForNews } from '@/utils/eventLine';
 import { announceFacebook } from '@/utils/facebookAlert';
 import { createReadQueue, pageVisible } from '@/utils/readQueue';
@@ -78,6 +80,7 @@ const fileKind = (mime: string): 'image' | 'video' | 'file' =>
 export const useFacebookStore = defineStore('facebook', () => {
   const toast = useToastStore();
   const authStore = useAuthStore();
+  const names = useChatNamesStore();
   const router = useRouter();
   const openUrl = (url: string): void => void router.push(url);
 
@@ -130,9 +133,16 @@ export const useFacebookStore = defineStore('facebook', () => {
       .sort((a, b) => a.at - b.at)
       .map((x) => x.p);
   });
+  /** Khách đã đổi tên trên SUPER SONAI thì hiện tên đó */
+  function withName(c: FacebookConversation): FacebookConversation {
+    const real = c.realName ?? c.customerName;
+    const own = names.own(crmConvId('page', c.pageId, `${c.id}:${c.customerId}`));
+    if (own) return { ...c, customerName: own, realName: real };
+    return c.realName === undefined ? c : { ...c, customerName: real, realName: undefined };
+  }
   const allConversations = computed(() =>
     enabledPages.value
-      .flatMap((p) => byPage.value[p.id] || [])
+      .flatMap((p) => (byPage.value[p.id] || []).map(withName))
       .sort(
         (a, b) =>
           Number(Boolean(flags.value[b.id]?.pinned)) - Number(Boolean(flags.value[a.id]?.pinned)) ||
@@ -331,7 +341,7 @@ export const useFacebookStore = defineStore('facebook', () => {
       { id: pageId, name: list[0].pageName },
       list.map((c) => ({
         id: `fb_${c.id}`,
-        name: c.customerName,
+        name: withName(c).customerName,
         avatarUrl: avatars.value[c.customerId] || '',
         text: c.lastText,
         count: c.unanswered?.length || 1,
@@ -623,7 +633,7 @@ export const useFacebookStore = defineStore('facebook', () => {
     const activeStaged = computed(() => (activeId.value && staged.value[activeId.value]) || []);
     const activeConversation = computed(
       () => allConversations.value.find((c) => c.id === activeId.value) ||
-        (saved?.id === activeId.value ? saved : null)
+        (saved?.id === activeId.value ? withName(saved) : null)
     );
 
     // Khách đang mở trên màn hình thì xóa số đỏ, khách không thấy "đã xem"

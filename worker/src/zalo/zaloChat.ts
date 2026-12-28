@@ -1955,6 +1955,29 @@ export async function zaloFriendChats(id: string): Promise<Set<string>> {
   return contacts.get(id)?.friends || new Set();
 }
 
+/** Bạn bè thì đặt tên gợi nhớ (chỉ mình thấy), nhóm thì đổi tên cho mọi người */
+export async function renameZaloChat(id: string, chat: string, name: string): Promise<void> {
+  const live = requireLive(id);
+  const { threadId, type } = parseChatId(chat);
+  if (type !== ThreadType.Group) {
+    await loadContacts(live);
+    if (!contacts.get(id)?.friends?.has(chat)) throw new Error('hai bên chưa kết bạn');
+    await askZalo(live.api.changeFriendAlias(name, threadId));
+    return;
+  }
+  await askZalo(live.api.changeGroupName(name, threadId));
+  const known = contacts.get(id)?.list.get(chat);
+  if (known) known.name = name;
+  const thread = threadsOf(id).get(chat);
+  if (!thread) return;
+  thread.name = name;
+  touchThread(id, chat);
+  changed(id, thread);
+}
+export async function dropZaloAlias(id: string, chat: string): Promise<void> {
+  await askZalo(requireLive(id).api.removeFriendAlias(parseChatId(chat).threadId));
+}
+
 /** Mở cuộc trò chuyện từ danh bạ, kể cả khi chưa nhắn lần nào */
 export async function openZaloChat(id: string, chat: string): Promise<void> {
   requireAccount(id);

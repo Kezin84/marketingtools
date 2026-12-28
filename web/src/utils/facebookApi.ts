@@ -32,6 +32,8 @@ export interface FacebookConversation {
   pageName: string;
   customerId: string;
   customerName: string;
+  /** Tên trên Facebook, khi customerName là tên mình tự đặt */
+  realName?: string;
   lastText: string;
   lastFromCustomer: boolean;
   updatedAt: number;

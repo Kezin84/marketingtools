@@ -11,14 +11,17 @@ import {
   EyeOff,
   Mail,
   MessageCircle,
+  PenLine,
   Pin,
   PinOff,
   Trash2,
 } from 'lucide-vue-next';
 import AccountPicture from '@/components/facebook/FacebookAvatar.vue';
+import { useChatNamesStore } from '@/stores/chatNames';
 import { useConfirmStore } from '@/stores/confirm';
 import { useToastStore } from '@/stores/toast';
 import { useZaloChatStore } from '@/stores/zaloChat';
+import { crmConvId } from '@/utils/crmTarget';
 import { clampToScreen } from '@/utils/menuPosition';
 import type { PersonalChatRow } from '@/utils/personalChat';
 import type { ZaloFlagPatch } from '@/utils/zaloApi';
@@ -33,6 +36,7 @@ const MUTE_OPTIONS = [
 
 const chat = useZaloChatStore();
 const confirm = useConfirmStore();
+const names = useChatNamesStore();
 const toast = useToastStore();
 
 const row = ref<PersonalChatRow | null>(null);
@@ -73,6 +77,17 @@ function openChat(): void {
 }
 async function markRead(): Promise<void> {
   if (await chat.clearUnread(take())) toast.success('Đã đánh dấu đã đọc');
+}
+function rename(): void {
+  const r = take();
+  names.asking = {
+    convId: crmConvId('zalo', r.account, r.id),
+    accountId: r.account,
+    accountNick: r.accountName,
+    chatId: r.id,
+    chatTitle: r.realName,
+    chatType: r.dm ? 'private' : 'group',
+  };
 }
 async function copyName(): Promise<void> {
   try {
@@ -269,6 +284,9 @@ const normal = 'text-slate-100 hover:bg-white/8';
           <Eye v-if="row.hidden" class="h-4 w-4 shrink-0 text-amber-300" />
           <EyeOff v-else class="h-4 w-4 shrink-0 text-slate-300" />
           {{ row.hidden ? 'Bỏ ẩn trò chuyện' : 'Ẩn trò chuyện' }}
+        </button>
+        <button type="button" role="menuitem" :class="[itemClass, normal]" @click="rename">
+          <PenLine class="h-4 w-4 shrink-0 text-slate-300" /> Đổi tên
         </button>
         <button type="button" role="menuitem" :class="[itemClass, normal]" @click="copyName">
           <Copy class="h-4 w-4 shrink-0 text-slate-300" /> Sao chép tên

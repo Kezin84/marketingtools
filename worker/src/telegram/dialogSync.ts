@@ -408,6 +408,47 @@ export async function setChatPinned(
 }
 
 /**
+ * Đổi tên: người quen thì đổi tên trong danh bạ của nick (chỉ mình thấy), nhóm và kênh thì đổi cho
+ * mọi người.
+ */
+export async function renameTelegramChat(
+  accountId: string,
+  chatId: string,
+  name: string
+): Promise<void> {
+  const client = accountManager.requireOnlineClient(accountId);
+  const peer = await accountManager.resolveInputPeer(client, chatId);
+  try {
+    if (peer instanceof Api.InputPeerChannel) {
+      await client.invoke(new Api.channels.EditTitle({ channel: peer, title: name }));
+    } else if (peer instanceof Api.InputPeerChat) {
+      await client.invoke(new Api.messages.EditChatTitle({ chatId: peer.chatId, title: name }));
+    } else if (peer instanceof Api.InputPeerUser) {
+      const user = await client.getEntity(peer);
+      if (!(user instanceof Api.User) || user.bot || user.deleted || user.self) {
+        throw new Error('không đổi được tên bot hoặc tài khoản đã xoá');
+      }
+      await client.invoke(
+        new Api.contacts.AddContact({
+          id: new Api.InputUser({ userId: peer.userId, accessHash: peer.accessHash }),
+          firstName: name.slice(0, 64),
+          lastName: '',
+          phone: user.phone || '',
+          // Không cho người kia thấy số điện thoại của nick
+          addPhonePrivacyException: false,
+        })
+      );
+    } else throw new Error('không đổi được tên cuộc trò chuyện này');
+  } catch (err) {
+    // Tên vốn đã như vậy rồi
+    if (!/NOT_MODIFIED/.test((err as Error).message)) throw err;
+  }
+  const updatedAt = Date.now();
+  putDialog(accountId, chatId, { title: name, updatedAt });
+  editChat(convIdOf(accountId, chatId), { chatTitle: name, updatedAt });
+}
+
+/**
  * Mutes or Unmutes notifications for a specific group or user directly on Telegram (2-way sync!)
  */
 export async function setChatMuted(

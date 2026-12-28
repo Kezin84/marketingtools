@@ -13,12 +13,14 @@ import {
   Eye,
   Mail,
   MessageCircle,
+  PenLine,
   Pin,
   PinOff,
   RefreshCw,
   ShieldAlert,
 } from 'lucide-vue-next';
 import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
+import { useChatNamesStore } from '@/stores/chatNames';
 import { useConfirmStore } from '@/stores/confirm';
 import { useFacebookStore } from '@/stores/facebook';
 import { useToastStore } from '@/stores/toast';
@@ -27,6 +29,7 @@ import {
   type FacebookConversation,
   type FacebookFlagPatch,
 } from '@/utils/facebookApi';
+import { crmConvId } from '@/utils/crmTarget';
 import { clampToScreen } from '@/utils/menuPosition';
 import { usePaneStore } from '@/utils/splitPane';
 
@@ -40,6 +43,7 @@ const MUTE_OPTIONS = [
 
 const fb = usePaneStore(useFacebookStore());
 const confirm = useConfirmStore();
+const names = useChatNamesStore();
 const toast = useToastStore();
 
 const conv = ref<FacebookConversation | null>(null);
@@ -101,6 +105,18 @@ function mute(ms: number, label: string): void {
   );
 }
 
+function rename(): void {
+  const c = take();
+  const chatId = `${c.id}:${c.customerId}`;
+  names.asking = {
+    convId: crmConvId('page', c.pageId, chatId),
+    accountId: c.pageId,
+    accountNick: c.pageName,
+    chatId,
+    chatTitle: c.realName ?? c.customerName,
+    chatType: 'private',
+  };
+}
 async function copyName(): Promise<void> {
   const { customerName } = take();
   try {
@@ -284,6 +300,9 @@ const normal = 'text-slate-100 hover:bg-white/8';
           <ArchiveRestore v-if="flags.archived" class="h-4 w-4 shrink-0 text-amber-300" />
           <Archive v-else class="h-4 w-4 shrink-0 text-slate-300" />
           {{ flags.archived ? 'Đưa ra khỏi lưu trữ' : 'Lưu trữ' }}
+        </button>
+        <button type="button" role="menuitem" :class="[itemClass, normal]" @click="rename">
+          <PenLine class="h-4 w-4 shrink-0 text-slate-300" /> Đổi tên
         </button>
         <button type="button" role="menuitem" :class="[itemClass, normal]" @click="copyName">
           <Copy class="h-4 w-4 shrink-0 text-slate-300" />

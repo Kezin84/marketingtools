@@ -27,6 +27,7 @@ import {
   MessageCircle,
   MoreHorizontal,
   PanelLeftClose,
+  PenLine,
   Pin,
   PinOff,
   Tag,
@@ -48,6 +49,7 @@ import TagStrip from '@/components/inbox/TagStrip.vue';
 import TagBroadcastModal from '@/components/inbox/TagBroadcastModal.vue';
 import TelegramProfileModal from '@/components/inbox/TelegramProfileModal.vue';
 import { useAccountsStore } from '@/stores/accounts';
+import { useChatNamesStore } from '@/stores/chatNames';
 import { useConfirmStore } from '@/stores/confirm';
 import { useCrmStore } from '@/stores/crm';
 import { useInboxStore } from '@/stores/inbox';
@@ -80,6 +82,9 @@ const router = useRouter();
 const inboxStore = useInboxStore();
 const accountsStore = useAccountsStore();
 const crmStore = useCrmStore();
+const chatNames = useChatNamesStore();
+const isSavedMessages = (c: ConversationDoc): boolean =>
+  c.chatId === accountsStore.getAccountById(c.accountId)?.telegramUserId;
 const confirmModal = useConfirmStore();
 const layoutStore = useLayoutStore();
 const toast = useToastStore();
@@ -411,6 +416,7 @@ async function runConvMute(conv: ConversationDoc, muted: boolean, durationSec: n
 async function handleConvMenuAction(
   action:
     | 'profile'
+    | 'rename'
     | 'peek'
     | 'toggle_read'
     | 'toggle_pin'
@@ -429,6 +435,19 @@ async function handleConvMenuAction(
     profileModalAccountId.value = conv.accountId;
     profileModalTarget.value = conv.chatUsername ? `@${conv.chatUsername}` : conv.chatId;
     profileModalOpen.value = true;
+    return;
+  }
+
+  if (action === 'rename') {
+    chatNames.asking = {
+      convId: conv.id,
+      accountId: conv.accountId,
+      accountNick: accountsStore.getAccountById(conv.accountId)?.nick || conv.accountNick,
+      chatId: conv.chatId,
+      chatTitle: conv.realTitle ?? conv.chatTitle,
+      chatUsername: conv.chatUsername,
+      chatType: conv.chatType,
+    };
     return;
   }
 
@@ -769,7 +788,7 @@ const filteredConversations = computed(() => {
         .getCustomerTags(c.id)
         .map((t) => t.label)
         .join(' ');
-      const hay = `${c.chatTitle} ${c.accountNick} ${c.lastMessageText} ${c.lastMessageSender} ${crmCust?.phone || ''} ${crmCust?.address || ''} ${crmCust?.note || ''} ${crmTagsText}`.toLowerCase();
+      const hay = `${c.chatTitle} ${c.realTitle || ''} ${c.accountNick} ${c.lastMessageText} ${c.lastMessageSender} ${crmCust?.phone || ''} ${crmCust?.address || ''} ${crmCust?.note || ''} ${crmTagsText}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -1113,7 +1132,7 @@ async function openDirectTargetInInbox() {
           @click="openReminderConversation(rem)"
         >
           <p class="truncate font-semibold text-white">
-            {{ rem.chatTitle }}
+            {{ chatNames.of(rem.convId, rem.chatTitle) }}
             <span class="font-normal text-slate-400">· {{ formatDateTimeVN(rem.dueAt) }}</span>
           </p>
           <p class="truncate text-amber-100/80">{{ rem.note }}</p>
@@ -1430,6 +1449,16 @@ async function openDirectTargetInInbox() {
             </button>
 
             <button
+              v-if="!isSavedMessages(activeMenuConv)"
+              type="button"
+              class="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-slate-100 transition hover:bg-slate-800"
+              @click="handleConvMenuAction('rename')"
+            >
+              <PenLine class="h-4 w-4 text-sky-400" />
+              <span>Đổi tên</span>
+            </button>
+
+            <button
               v-if="activeMenuConv.unreadCount > 0"
               type="button"
               class="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-slate-100 transition hover:bg-slate-800"
@@ -1638,6 +1667,16 @@ async function openDirectTargetInInbox() {
               <User v-if="activeMenuConv.chatType === 'private'" class="h-4 w-4 text-sky-400" />
               <Info v-else class="h-4 w-4 text-sky-400" />
               <span>{{ activeMenuConv.chatType === 'private' ? 'Xem hồ sơ người dùng' : 'Thông tin nhóm / kênh' }}</span>
+            </button>
+
+            <button
+              v-if="!isSavedMessages(activeMenuConv)"
+              type="button"
+              class="flex w-full items-center gap-3 px-4 py-3 text-left text-slate-100 active:bg-slate-800"
+              @click="handleConvMenuAction('rename')"
+            >
+              <PenLine class="h-4 w-4 text-sky-400" />
+              <span>Đổi tên</span>
             </button>
 
             <button

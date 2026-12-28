@@ -8,6 +8,7 @@ import AppSidebar from '@/components/layout/AppSidebar.vue';
 import ConfirmModal from '@/components/layout/ConfirmModal.vue';
 import MessagePopupBanner from '@/components/layout/MessagePopupBanner.vue';
 import MobileBottomNav from '@/components/layout/MobileBottomNav.vue';
+import RenameChat from '@/components/common/RenameChat.vue';
 import NewsBoard from '@/components/layout/NewsBoard.vue';
 import PageTabs from '@/components/layout/PageTabs.vue';
 import PlatformBar from '@/components/layout/PlatformBar.vue';
@@ -17,6 +18,7 @@ import { useAiReplyStore } from '@/stores/aiReply';
 import { useAuthStore } from '@/stores/auth';
 import { useCallsStore } from '@/stores/calls';
 import { useBulkDmStore } from '@/stores/bulkDm';
+import { useChatNamesStore } from '@/stores/chatNames';
 import { useCrmStore } from '@/stores/crm';
 import { useFacebookStore } from '@/stores/facebook';
 import { useFacebookCommentsStore } from '@/stores/facebookComments';
@@ -56,6 +58,7 @@ const accountsStore = useAccountsStore();
 const aiReply = useAiReplyStore();
 const bulkDmStore = useBulkDmStore();
 const callsStore = useCallsStore();
+const chatNames = useChatNamesStore();
 const crmStore = useCrmStore();
 const facebookStore = useFacebookStore();
 const facebookComments = useFacebookCommentsStore();
@@ -112,6 +115,7 @@ watch(
       accountsStore.start();
       bulkDmStore.start();
       callsStore.begin();
+      chatNames.start();
       crmStore.start();
       facebookStore.start();
       facebookPersonal.start();
@@ -133,6 +137,7 @@ watch(
       accountsStore.stop();
       bulkDmStore.stop();
       callsStore.stop();
+      chatNames.stop();
       crmStore.stop();
       facebookStore.stop();
       facebookPersonal.stop();
@@ -225,6 +230,12 @@ onMounted(() => {
     <ConfirmModal />
     <KhoEditor v-if="khoStore.draft" />
     <TodoPanel v-if="todosStore.draft || todosStore.opened" />
+    <RenameChat
+      v-if="chatNames.asking"
+      :key="chatNames.asking.convId"
+      :target="chatNames.asking"
+      @close="chatNames.asking = null"
+    />
     <LinkOpener />
     <SpinAssist />
     <CallCenter />

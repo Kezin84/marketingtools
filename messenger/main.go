@@ -381,6 +381,8 @@ func (a *app) handle(ctx context.Context, req *request) (result any, err error) 
 		return a.search(ctx, p.Query)
 	case "open":
 		return a.open(ctx, p.User)
+	case "rename":
+		return nil, a.rename(ctx, p.Chat, p.Name)
 	case "group":
 		return a.groupLink(ctx, p.Query, p.Join)
 	case "send":

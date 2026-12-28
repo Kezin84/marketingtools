@@ -47,6 +47,7 @@ import GroupMembersButton from '@/components/common/GroupMembersButton.vue';
 import GroupMembersSide from '@/components/common/GroupMembersSide.vue';
 import MentionPicker from '@/components/common/MentionPicker.vue';
 import SeenMark from '@/components/common/SeenMark.vue';
+import RenameButton from '@/components/common/RenameButton.vue';
 import CustomerButtons from '@/components/crm/CustomerButtons.vue';
 import CustomerPanel from '@/components/crm/CustomerPanel.vue';
 import KhoButton from '@/components/kho/KhoButton.vue';
@@ -130,7 +131,7 @@ const crmTarget = computed<CrmTarget | null>(() =>
         accountId: row.value.account,
         accountNick: row.value.accountName,
         chatId: row.value.id,
-        chatTitle: row.value.name,
+        chatTitle: row.value.realName,
         chatType: row.value.dm ? 'private' : 'group',
       }
     : null
@@ -602,6 +603,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
           <h3 class="truncate text-sm font-bold text-white lg:text-[15px]" :title="row.name">
             {{ row.name }}
           </h3>
+          <RenameButton v-if="crmTarget" :target="crmTarget" />
           <Pin v-if="row.pinned" class="h-3 w-3 shrink-0 text-slate-400" aria-label="Đã ghim" />
           <BellOff v-if="row.muted" class="h-3 w-3 shrink-0 text-slate-400" aria-label="Đã tắt thông báo" />
         </div>

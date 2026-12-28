@@ -23,7 +23,7 @@ export interface GuideStep {
 }
 
 /** Bản gói điện thoại mới nhất lúc viết */
-export const GUIDE_PACKAGE = '82';
+export const GUIDE_PACKAGE = '83';
 
 const text = (t: string): GuideBlock => ({ kind: 'text', text: t });
 const title = (t: string): GuideBlock => ({ kind: 'title', text: t });
@@ -386,13 +386,16 @@ export const DAILY_STEPS: GuideStep[] = [
         'Trong hồ sơ khách, bạn tự gõ tên, username, ngày sinh, số điện thoại, địa chỉ, hoặc bấm **Lấy từ tài khoản** để điền các ô còn trống. Ô bạn đã ghi thì giữ nguyên. Telegram và Zalo chỉ cho xem ngày sinh, số điện thoại khi khách để công khai. WhatsApp cho biết tên và thường có số điện thoại. Instagram, Threads cho biết tên và username. Facebook chỉ cho biết tên và UID.'
       ),
       text(
-        'Muốn sắp lịch giao hàng thì vào [Đơn hàng](/orders), bấm hình **quyển lịch** ở góc trên. Máy tính thì kéo đơn từ danh sách vào ngày muốn giao, kéo sang ngày khác là đổi ngày. Điện thoại thì chọn ngày rồi bấm **Xếp đơn vào ngày này**. Bấm vào đơn để đổi giờ. Đơn màu đỏ là đã quá giờ mà chưa giao. Trước giờ giao 30 phút, điện thoại sẽ báo.'
+        'Muốn sắp lịch giao hàng thì vào [Đơn hàng](/orders), bấm hình **quyển lịch** ở góc trên. Lịch xem được theo **Tháng**, **Tuần** hoặc **Ngày**. Tuần và Ngày chia theo giờ: kéo đơn vào ô giờ muốn giao, trên điện thoại thì giữ tay vào đơn rồi kéo. Thả vào tên ngày thì đổi ngày, giữ nguyên giờ. Bấm vào ô trống để chọn đơn, bấm vào đơn để đổi giờ lẻ. Đơn màu đỏ là đã quá giờ mà chưa giao. Trước giờ giao 30 phút, điện thoại sẽ báo.'
       ),
       text(
         'Trang [Việc cần làm](/todos) gom ba loại, mỗi loại một nhãn màu: **Việc** tự ghi, **Hẹn nhắc khách** và **Đơn giao** đã xếp giờ. Kéo thẻ qua ba cột Cần làm, Đang làm, Xong, trên điện thoại thì bấm vào thẻ rồi chọn cột. Mỗi việc để chung hoặc gắn với một nick, có các bước nhỏ, hẹn giờ, lặp hằng ngày hoặc hằng tuần, tới giờ điện thoại sẽ báo. Trong khung chat, mở menu của một tin nhắn rồi chọn **Thêm vào Việc cần làm** để ghi nhanh. Việc xong hiện trong 7 ngày.'
       ),
       text(
         'Bấm **cái chuông** ở góc trên để xem một lượt tin mới của mọi nền tảng và việc phải xong hôm nay. Bấm ô tròn là xong việc, bấm vào việc để xem chi tiết. Số đỏ trên chuông chỉ đếm tin nhắn, **chấm vàng** nghĩa là có việc quá hạn.'
+      ),
+      text(
+        'Muốn **đổi tên cuộc trò chuyện** thì bấm hình **cây bút** cạnh tên ở đầu khung chat. Đổi luôn trên app gốc được với khách Telegram, bạn bè Zalo (chỉ nick đó thấy) và nhóm Telegram, Zalo, Facebook, Instagram, WhatsApp (cả nhóm đều thấy, có nhóm chỉ quản trị viên mới đổi được). Chỗ khác thì tên mới chỉ hiện trên SUPER SONAI. Bấm **Về tên gốc** để bỏ.'
       ),
       text(
         'Trong nhóm, bấm hình **hai người** ở góc trên để xem **thành viên**: tìm theo tên, tag hoặc nhắn riêng từng người.'

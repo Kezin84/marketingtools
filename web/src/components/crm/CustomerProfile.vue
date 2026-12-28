@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-vue-next';
 import ReminderModal from '@/components/inbox/ReminderModal.vue';
+import { useChatNamesStore } from '@/stores/chatNames';
 import { useConfirmStore } from '@/stores/confirm';
 import { CRM_TAG_PALETTE, useCrmStore } from '@/stores/crm';
 import { orderConvId, useOrdersStore } from '@/stores/orders';
@@ -54,11 +55,13 @@ const SHOWN_ORDERS = 3;
 const crm = useCrmStore();
 const ordersStore = useOrdersStore();
 const confirm = useConfirmStore();
+const names = useChatNamesStore();
 const toast = useToastStore();
 const route = useRoute();
 
 const customer = computed(() => crm.getCustomer(props.target.convId));
 const isPrivate = computed(() => props.target.chatType === 'private');
+const shownName = computed(() => names.of(props.target.convId, props.target.chatTitle));
 
 async function attempt(work: () => Promise<unknown>, done = ''): Promise<boolean> {
   try {
@@ -282,7 +285,7 @@ async function copy(text: string, what: string): Promise<void> {
 const copyDelivery = (): Promise<void> =>
   copy(
     [
-      `Khách: ${form.name.trim() || props.target.chatTitle}`,
+      `Khách: ${form.name.trim() || shownName.value}`,
       form.phone.trim() && `SĐT: ${form.phone.trim()}`,
       form.address.trim() && `Địa chỉ: ${form.address.trim()}`,
       form.note.trim() && `Ghi chú: ${form.note.trim()}`,
@@ -343,7 +346,7 @@ async function createOrder(): Promise<void> {
       platform: crmPlatformOf(props.target.convId),
       accountId: props.target.accountId,
       chatId: props.target.chatId,
-      customerName: form.name.trim() || props.target.chatTitle,
+      customerName: form.name.trim() || shownName.value,
       phone: form.phone.trim(),
       address: form.address.trim(),
       ...order,
@@ -395,7 +398,7 @@ const box = 'rounded-xl bg-black/20';
           >
             Chưa lưu được, thử lại
           </button>
-          <template v-else>{{ target.chatTitle }}</template>
+          <template v-else>{{ shownName }}</template>
         </p>
       </div>
       <button

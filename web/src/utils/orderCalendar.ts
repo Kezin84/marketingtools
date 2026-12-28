@@ -3,7 +3,7 @@ import { ORDER_OPEN, type OrderDoc } from '@/stores/orders';
 /** Tính ngày giờ cho lịch giao hàng. Tuần bắt đầu từ thứ Hai. */
 
 export const WEEKDAYS = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
-export type CalendarSpan = 'month' | 'week';
+export type CalendarSpan = 'month' | 'week' | 'day';
 
 const two = (n: number): string => String(n).padStart(2, '0');
 export const clockOf = (ms: number): string => {
@@ -17,8 +17,9 @@ export function dayStart(ms: number, plus = 0): number {
 }
 const weekStart = (ms: number): number => dayStart(ms, -((new Date(ms).getDay() + 6) % 7));
 
-/** Các ngày hiện trên lịch: một tuần, hoặc đủ các tuần có ngày trong tháng */
+/** Các ngày hiện trên lịch: một ngày, một tuần, hoặc đủ các tuần có ngày trong tháng */
 export function calendarDays(day: number, span: CalendarSpan): number[] {
+  if (span === 'day') return [dayStart(day)];
   const d = new Date(day);
   const from = weekStart(
     span === 'week' ? day : new Date(d.getFullYear(), d.getMonth(), 1).getTime()
@@ -32,9 +33,9 @@ export function calendarDays(day: number, span: CalendarSpan): number[] {
   }
   return days;
 }
-/** Sang tháng hoặc tuần trước, sau. Ngày 31 sang tháng ngắn thì dừng ở ngày cuối tháng */
+/** Sang tháng, tuần hoặc ngày trước, sau. Ngày 31 sang tháng ngắn thì dừng ở ngày cuối tháng */
 export function stepDay(day: number, span: CalendarSpan, by: -1 | 1): number {
-  if (span === 'week') return dayStart(day, by * 7);
+  if (span !== 'month') return dayStart(day, span === 'week' ? by * 7 : by);
   const d = new Date(day);
   const last = new Date(d.getFullYear(), d.getMonth() + by + 1, 0).getDate();
   return new Date(d.getFullYear(), d.getMonth() + by, Math.min(d.getDate(), last)).getTime();
@@ -80,4 +81,16 @@ export function timeOnDay(day: number, old = 0, now = Date.now()): number {
     d.getDate(),
     Math.min(23, next.getHours() + 1)
   ).getTime();
+}
+/** Giờ giao khi thả đơn vào ô giờ: cùng giờ thì giữ số phút, giờ hiện tại thì lấy mốc 15 phút sắp tới. 0 là đã qua */
+export function timeAtHour(day: number, hour: number, old = 0, now = Date.now()): number {
+  const d = new Date(day);
+  const o = new Date(old);
+  const make = (minute: number): number =>
+    new Date(d.getFullYear(), d.getMonth(), d.getDate(), hour, minute).getTime();
+  const at = make(old && o.getHours() === hour ? o.getMinutes() : 0);
+  if (at > now) return at;
+  const n = new Date(now);
+  if (dayStart(now) !== dayStart(day) || n.getHours() !== hour) return 0;
+  return make((Math.floor(n.getMinutes() / 15) + 1) * 15);
 }

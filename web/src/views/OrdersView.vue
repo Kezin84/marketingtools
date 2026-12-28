@@ -47,7 +47,9 @@ const open = ref(false);
 const settings = ref(false);
 const calendar = ref(false);
 const day = ref(dayStart(Date.now()));
-const span = ref('month');
+const SPAN_KEY = 'orders-span';
+const span = ref(localStorage.getItem(SPAN_KEY) || (layout.isDesktop ? 'week' : 'day'));
+watch(span, (v) => localStorage.setItem(SPAN_KEY, v));
 
 const lists = computed(() => ({
   // Đơn chưa giao xong nằm ở "Đang xử lý"

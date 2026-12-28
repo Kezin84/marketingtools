@@ -1,9 +1,11 @@
 import { computed, effectScope, ref, shallowRef, watch, type Ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { useAuthStore } from '@/stores/auth';
+import { useChatNamesStore } from '@/stores/chatNames';
 import { MAX_FACEBOOK_FILE_BYTES } from '@/stores/facebook';
 import { useToastStore } from '@/stores/toast';
 import type { MediaAttachment, VoiceInfo } from '@/types';
+import { crmConvId } from '@/utils/crmTarget';
 import { findMarks, type ChatMember, type MentionMark } from '@/utils/chatMentions';
 import { announceFacebook } from '@/utils/facebookAlert';
 import { WorkerOutdatedError, type UploadedFile } from '@/utils/facebookApi';
@@ -66,6 +68,8 @@ const TYPING_MS = 7_000;
 export interface PersonalChatRow extends MessengerChat {
   account: string;
   accountName: string;
+  /** Tên trên nền tảng, khi name là tên mình tự đặt */
+  realName: string;
 }
 /** all = thu hồi với mọi người, mine = xóa ở phía mình trên Zalo, local = chỉ mất trên SUPER SONAI */
 export type RemoveScope = 'all' | 'mine' | 'local';
@@ -163,6 +167,7 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
   const { api } = options;
   const toast = useToastStore();
   const authStore = useAuthStore();
+  const names = useChatNamesStore();
   const router = useRouter();
 
   const loadState = ref<'idle' | 'ready' | 'outdated' | 'error'>('idle');
@@ -222,6 +227,8 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
       .flatMap((account) =>
         withFresh(account, chats.value[account] || []).map((c) => ({
           ...withSent(account, c),
+          name: names.of(crmConvId(options.stickers, account, c.id), c.name),
+          realName: c.name,
           account,
           accountName: options.nickName(account),
         }))
@@ -1025,7 +1032,7 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
         [
           {
             id: `${options.alertTag}_${keyOf(e.account, e.chat)}`,
-            name: e.name,
+            name: names.of(crmConvId(options.stickers, e.account, e.chat), e.name),
             avatarUrl: '',
             text: e.text,
             count: 1,

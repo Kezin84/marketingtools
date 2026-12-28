@@ -62,6 +62,7 @@ import {
   X,
 } from 'lucide-vue-next';
 import AppleEmoji from '@/components/common/AppleEmoji.vue';
+import RenameButton from '@/components/common/RenameButton.vue';
 import CustomerButtons from '@/components/crm/CustomerButtons.vue';
 import CustomerPanel from '@/components/crm/CustomerPanel.vue';
 import KhoButton from '@/components/kho/KhoButton.vue';
@@ -1153,7 +1154,7 @@ const crmTarget = computed<CrmTarget | null>(() =>
         accountId: conv.value.accountId,
         accountNick: activeAccountNick.value,
         chatId: conv.value.chatId,
-        chatTitle: conv.value.chatTitle,
+        chatTitle: conv.value.realTitle ?? conv.value.chatTitle,
         chatUsername: conv.value.chatUsername,
         chatType: conv.value.chatType,
         note: conv.value.note,
@@ -3006,6 +3007,7 @@ async function deleteOrLeaveActiveChat() {
                 <h3 class="truncate text-sm font-bold text-white lg:text-[15px]" :title="conv.chatTitle">
                   {{ conv.chatTitle }}
                 </h3>
+                <RenameButton v-if="crmTarget && !isSavedMessagesChat" :target="crmTarget" />
                 <Pin v-if="conv.pinned" class="h-3 w-3 shrink-0 text-slate-400" aria-label="Đã ghim" />
                 <BellOff v-if="conv.muted" class="h-3 w-3 shrink-0 text-slate-400" aria-label="Đã tắt thông báo" />
                 <Archive v-if="conv.archived" class="h-3 w-3 shrink-0 text-slate-400" aria-label="Đã lưu trữ" />

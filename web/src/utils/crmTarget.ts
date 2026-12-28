@@ -1,4 +1,5 @@
 import type { Router } from 'vue-router';
+import { useChatNamesStore } from '@/stores/chatNames';
 import { useInboxStore } from '@/stores/inbox';
 import type { ConversationDoc, CrmCustomerDoc, CrmReminderDoc, CrmTagDef } from '@/types';
 import type { PlatformTab } from '@/utils/platform';
@@ -55,8 +56,8 @@ export const platformTabOf = (p: CrmPlatform): PlatformTab =>
 export const crmTabOf = (convId: string): PlatformTab => platformTabOf(crmPlatformOf(convId));
 
 /** Tên thật mình đã ghi, chưa ghi thì tên cuộc trò chuyện */
-export const customerName = (c: Pick<CrmCustomerDoc, 'name' | 'chatTitle'>): string =>
-  c.name || c.chatTitle;
+export const customerName = (c: Pick<CrmCustomerDoc, 'convId' | 'name' | 'chatTitle'>): string =>
+  c.name || useChatNamesStore().of(c.convId, c.chatTitle);
 
 /** Mã người dùng của khách nhắn riêng. Facebook cá nhân, Instagram, Threads, WhatsApp phải hỏi điện thoại */
 export function customerUid(c: Pick<CrmTarget, 'convId' | 'chatId' | 'chatType'>): string {

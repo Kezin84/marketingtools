@@ -38,6 +38,7 @@ import ChatSkeleton from '@/components/common/ChatSkeleton.vue';
 import SendProgress from '@/components/common/SendProgress.vue';
 import StagedFiles from '@/components/common/StagedFiles.vue';
 import CallButtons from '@/components/calls/CallButtons.vue';
+import RenameButton from '@/components/common/RenameButton.vue';
 import CustomerButtons from '@/components/crm/CustomerButtons.vue';
 import CustomerPanel from '@/components/crm/CustomerPanel.vue';
 import KhoButton from '@/components/kho/KhoButton.vue';
@@ -110,7 +111,7 @@ const crmTarget = computed<CrmTarget | null>(() => {
     accountId: c.pageId,
     accountNick: c.pageName,
     chatId,
-    chatTitle: c.customerName,
+    chatTitle: c.realName ?? c.customerName,
     chatType: 'private',
   };
 });
@@ -439,6 +440,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
           >
             {{ fb.activeConversation.customerName }}
           </h3>
+          <RenameButton v-if="crmTarget" :target="crmTarget" />
           <Pin
             v-if="fb.flagsFor(fb.activeConversation).pinned"
             class="h-3 w-3 shrink-0 text-slate-400"

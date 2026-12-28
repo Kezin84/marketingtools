@@ -19,6 +19,7 @@ import {
 import { getToken } from 'firebase/messaging';
 import { db, getFirebaseMessaging } from '@/config/firebase';
 import { useAccountsStore } from '@/stores/accounts';
+import { useChatNamesStore } from '@/stores/chatNames';
 import { useMessagePopupStore } from '@/stores/messagePopup';
 import type {
   AutoReplyRuleConfig,
@@ -203,6 +204,7 @@ export const useInboxStore = defineStore('inbox', () => {
     /** Mã tin thật khi đã gửi xong */
     sentId?: number;
   }
+  const names = useChatNamesStore();
   const sentRows = new Map<string, SentRow>();
   function withSent(c: ConversationDoc): ConversationDoc {
     const sent = sentRows.get(c.id);
@@ -221,9 +223,32 @@ export const useInboxStore = defineStore('inbox', () => {
     }
     return { ...c, ...shown };
   }
+  /** Cuộc trò chuyện đã đổi tên trên SUPER SONAI thì hiện tên đó */
+  function withName(c: ConversationDoc): ConversationDoc {
+    const own = names.own(c.id);
+    if (!own && c.realTitle === undefined) return c;
+    const real = c.realTitle ?? c.chatTitle;
+    const chatTitle = own || real;
+    // Chat riêng thì người gửi cũng chính là tên cuộc trò chuyện
+    const sender = c.lastMessageSender === c.chatTitle ? chatTitle : c.lastMessageSender;
+    return { ...c, chatTitle, lastMessageSender: sender, realTitle: own ? real : undefined };
+  }
+  /** Vừa đổi tên thì sửa ngay các danh sách đang hiện, khỏi chờ tin mới */
+  watch(
+    () => names.names,
+    () => {
+      recentConversations.value = recentConversations.value.map(withName);
+      pinnedConversations.value = pinnedConversations.value.map(withName);
+      unreadConversations.value = unreadConversations.value.map(withName);
+      conversationsByAccount.value = Object.fromEntries(
+        Object.entries(conversationsByAccount.value).map(([id, list]) => [id, list.map(withName)])
+      );
+      for (const x of sessions.value) x.relabel();
+    }
+  );
   /** Tin tới đúng cuộc trò chuyện đang xem thì là đã xem, số chưa đọc không được nhảy lên */
   const withWatched = (list: ConversationDoc[]): ConversationDoc[] =>
-    list.map(withSent).map((c) => {
+    list.map((c) => withName(withSent(c))).map((c) => {
       if (!(c.unreadCount > 0) || !isWatching(c.id)) return c;
       sendRead(c);
       return { ...c, unreadCount: 0 };
@@ -700,6 +725,9 @@ export const useInboxStore = defineStore('inbox', () => {
     function patchSaved(patch: Partial<ConversationDoc>): void {
       if (saved.value) saved.value = { ...saved.value, ...patch };
     }
+    function relabel(): void {
+      if (saved.value) saved.value = withName(saved.value);
+    }
 
     return {
       reading,
@@ -711,6 +739,7 @@ export const useInboxStore = defineStore('inbox', () => {
       halt,
       empty,
       patchSaved,
+      relabel,
       edit: {
         mergeLocalMessages,
         replaceOptimisticMessages,
@@ -838,10 +867,13 @@ export const useInboxStore = defineStore('inbox', () => {
   }
 
   async function readConversation(convId: string): Promise<ConversationDoc | null> {
-    if (bookMode.value === 'direct') return bookChat(convId);
+    if (bookMode.value === 'direct') {
+      const found = await bookChat(convId);
+      return found && withName(found);
+    }
     const snap = await getDoc(doc(db, 'conversations', convId));
     if (!snap.exists()) return null;
-    return { id: snap.id, ...(snap.data() as Omit<ConversationDoc, 'id'>) };
+    return withName({ id: snap.id, ...(snap.data() as Omit<ConversationDoc, 'id'>) });
   }
 
   function showRecent(next: ConversationDoc[]): void {
@@ -850,7 +882,7 @@ export const useInboxStore = defineStore('inbox', () => {
       for (const c of next) {
         const prevTs = lastSeenTimestamps.get(c.id) || 0;
         if (c.lastMessageAt > prevTs && !c.lastMessageOut && (c.unreadCount || 0) > 0) {
-          triggerLocalAlert(c);
+          triggerLocalAlert(withName(c));
         }
       }
     }
@@ -1111,7 +1143,8 @@ export const useInboxStore = defineStore('inbox', () => {
     );
   }
 
-  function upsertLocalConversation(conv: ConversationDoc): void {
+  function upsertLocalConversation(given: ConversationDoc): void {
+    const conv = withName(given);
     const idx = recentConversations.value.findIndex((c) => c.id === conv.id);
     if (idx >= 0) {
       const next = [...recentConversations.value];

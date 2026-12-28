@@ -10,6 +10,7 @@ import ChipPop from '@/components/page/ChipPop.vue';
 import PageWide from '@/components/page/PageWide.vue';
 import SidePanel from '@/components/page/SidePanel.vue';
 import { useAccountsStore } from '@/stores/accounts';
+import { useChatNamesStore } from '@/stores/chatNames';
 import { useCrmStore } from '@/stores/crm';
 import { useFacebookStore } from '@/stores/facebook';
 import { useFacebookPersonalStore } from '@/stores/facebookPersonal';
@@ -42,6 +43,7 @@ import { formatDateTimeVN } from '@/utils/time';
 const STEP = 40;
 
 const crm = useCrmStore();
+const names = useChatNamesStore();
 const ordersStore = useOrdersStore();
 const accounts = useAccountsStore();
 const facebook = useFacebookStore();
@@ -124,7 +126,7 @@ const cards = computed(() => {
       if (words.length === 0) return true;
       if (digits.length >= 4 && digitsOf(c.phone).includes(digits)) return true;
       const hay = plainText(
-        `${c.name || ''} ${c.username || c.chatUsername || ''} ${c.uid || customerUid(c)} ${c.chatTitle} ${c.birthday || ''} ${c.phone} ${c.address} ${c.note} ${about}`
+        `${c.name || ''} ${c.username || c.chatUsername || ''} ${c.uid || customerUid(c)} ${c.chatTitle} ${names.own(c.convId)} ${c.birthday || ''} ${c.phone} ${c.address} ${c.note} ${about}`
       );
       return words.every((w) => hay.includes(w));
     })
@@ -516,7 +518,7 @@ const total = computed(() => Object.keys(crm.customers).length);
             @click="open(r)"
           >
             <span class="relative shrink-0" style="--av: 40px">
-              <FacebookAvatar :name="r.chatTitle" size="rail" />
+              <FacebookAvatar :name="names.of(r.convId, r.chatTitle)" size="rail" />
               <PlatformIcon
                 :name="crmTabOf(r.convId)"
                 class="absolute -right-1 -bottom-1 h-4.5 w-4.5 rounded-full ring-2 ring-[#17212b]"
@@ -525,7 +527,7 @@ const total = computed(() => Object.keys(crm.customers).length);
             <span class="min-w-0 flex-1">
               <span class="flex items-baseline gap-2">
                 <span class="min-w-0 flex-1 truncate font-semibold text-white">{{
-                  r.chatTitle
+                  names.of(r.convId, r.chatTitle)
                 }}</span>
                 <span
                   class="shrink-0 text-xs"
@@ -540,7 +542,7 @@ const total = computed(() => Object.keys(crm.customers).length);
             type="button"
             class="icon-btn hover:!text-[#7ee0a0]"
             title="Đã nhắn xong"
-            :aria-label="`Đã nhắn xong ${r.chatTitle}`"
+            :aria-label="`Đã nhắn xong ${names.of(r.convId, r.chatTitle)}`"
             @click="finish(r)"
           >
             <Check class="h-4.5 w-4.5" />

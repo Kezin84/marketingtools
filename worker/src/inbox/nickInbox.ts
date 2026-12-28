@@ -1147,6 +1147,12 @@ export function createNickInbox(opt: NickInboxOptions) {
     return inboxOpen(id, user);
   }
 
+  /** Đổi tên nhóm cho mọi người trong nhóm */
+  async function inboxRename(id: string, chat: string, name: string): Promise<void> {
+    if (!isChat(chat)) throw new Error('Thiếu cuộc trò chuyện');
+    await call(active(id), 'rename', { chat, name });
+  }
+
   /** Nhóm trong link mời. Chưa ở trong nhóm mà join = false thì chỉ trả về thông tin nhóm */
   const inboxGroupLink = (id: string, query: string, join: boolean): Promise<GroupLink> =>
     call(active(id), 'group', { query, join });
@@ -1364,6 +1370,7 @@ export function createNickInbox(opt: NickInboxOptions) {
     inboxSearch,
     inboxOpen,
     inboxPerson,
+    inboxRename,
     inboxGroupLink,
     inboxSend,
     inboxSendMedia,

@@ -8,6 +8,7 @@ import SidePanel from '@/components/page/SidePanel.vue';
 import TodoKindTag from '@/components/todo/TodoKindTag.vue';
 import TodoNickPick from '@/components/todo/TodoNickPick.vue';
 import TodoWhen from '@/components/todo/TodoWhen.vue';
+import { useChatNamesStore } from '@/stores/chatNames';
 import { useConfirmStore } from '@/stores/confirm';
 import { useToastStore } from '@/stores/toast';
 import {
@@ -27,6 +28,7 @@ const props = defineProps<{ todo?: TodoDoc; preset?: TodoInput }>();
 const emit = defineEmits<{ chat: [who: TodoWho] }>();
 const store = useTodosStore();
 const confirm = useConfirmStore();
+const names = useChatNamesStore();
 const toast = useToastStore();
 
 type Form = Omit<TodoDoc, 'id' | 'doneAt' | 'createdAt' | 'updatedAt'>;
@@ -270,10 +272,12 @@ const renameStep = (id: string, raw: string): void => {
 
       <div v-if="form.who" class="flex items-center gap-3 rounded-2xl bg-[#0e1621] p-3">
         <span class="shrink-0" style="--av: 40px">
-          <FacebookAvatar :name="form.who.chatTitle" size="rail" />
+          <FacebookAvatar :name="names.of(form.who.convId, form.who.chatTitle)" size="rail" />
         </span>
         <span class="min-w-0 flex-1">
-          <span class="block truncate font-semibold text-white">{{ form.who.chatTitle }}</span>
+          <span class="block truncate font-semibold text-white">{{
+            names.of(form.who.convId, form.who.chatTitle)
+          }}</span>
           <span class="block truncate text-[13px] text-[#93a3b4]">Nhắn với {{ ownerName }}</span>
         </span>
         <button v-if="todo" type="button" class="pbtn" @click="emit('chat', form.who)">

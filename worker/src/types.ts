@@ -1118,7 +1118,9 @@ export interface CommandDoc {
     | 'get_todos'
     | 'save_todo'
     | 'delete_todo'
-    | 'set_todo_doing';
+    | 'set_todo_doing'
+    | 'get_chat_names'
+    | 'rename_chat';
   accountId?: string;
   payload?: Record<string, unknown>;
   status: 'pending' | 'processing' | 'done' | 'error';

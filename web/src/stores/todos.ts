@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia';
 import { computed, ref, watch } from 'vue';
 import { useAccountsStore } from '@/stores/accounts';
+import { useChatNamesStore } from '@/stores/chatNames';
 import { useConfirmStore } from '@/stores/confirm';
 import { useCrmStore } from '@/stores/crm';
 import { orderConvId, useOrdersStore, type OrderDoc } from '@/stores/orders';
@@ -75,6 +76,7 @@ export const useTodosStore = defineStore('todos', () => {
   const accounts = useAccountsStore();
   const confirm = useConfirmStore();
   const crm = useCrmStore();
+  const names = useChatNamesStore();
   const orders = useOrdersStore();
   const toast = useToastStore();
 
@@ -165,7 +167,7 @@ export const useTodosStore = defineStore('todos', () => {
 
   const nameOf = (convId: string, fallback: string): string => {
     const c = crm.customers[convId];
-    return c ? customerName(c) : fallback;
+    return c ? customerName(c) : names.of(convId, fallback);
   };
 
   const items = computed<TodoItem[]>(() => {

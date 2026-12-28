@@ -82,6 +82,8 @@ export interface ConversationDoc {
   accountColor: string;
   chatId: string;
   chatTitle: string;
+  /** Tên trên Telegram, khi chatTitle là tên mình tự đặt */
+  realTitle?: string;
   chatUsername?: string | null;
   chatType: 'private' | 'group' | 'supergroup' | 'channel';
   category: 'dm' | 'mention_reply' | 'group';

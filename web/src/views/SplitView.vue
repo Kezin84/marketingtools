@@ -176,7 +176,7 @@ const showList = computed(() => layout.isDesktop || split.listOpen || !split.sho
             :key="paneKey(p)"
             type="button"
             :data-chat="p.platform"
-            :aria-label="p.name"
+            :aria-label="row?.name || p.name"
             :aria-pressed="split.index === i"
             class="relative shrink-0 rounded-full"
             :class="
@@ -191,11 +191,11 @@ const showList = computed(() => layout.isDesktop || split.listOpen || !split.sho
               :account-id="p.account"
               :entity-id="p.chat"
               :has-photo="row?.telegram?.hasPhoto !== false"
-              :name="p.name"
+              :name="row?.name || p.name"
               :fallback-color="row?.telegram?.color"
               size="rail"
             />
-            <FacebookAvatar v-else :src="row?.src" :faces="row?.faces" :name="p.name" size="rail" />
+            <FacebookAvatar v-else :src="row?.src" :faces="row?.faces" :name="row?.name || p.name" size="rail" />
             <PlatformIcon
               :name="p.platform === 'page' || p.platform === 'messenger' ? 'facebook' : p.platform"
               class="absolute -right-1 -bottom-0.5 h-[17px] w-[17px] rounded-md ring-2 ring-[#17212b]"

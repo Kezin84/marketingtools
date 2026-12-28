@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { CalendarPlus, Check, ChevronLeft, ChevronRight, Plus } from 'lucide-vue-next';
+import OrderHours from '@/components/orders/OrderHours.vue';
 import PageHead from '@/components/page/PageHead.vue';
 import PickDialog from '@/components/page/PickDialog.vue';
 import SegTabs from '@/components/page/SegTabs.vue';
@@ -17,13 +18,15 @@ import {
   isRunning,
   orderTitle,
   stepDay,
+  timeAtHour,
   timeOnDay,
   WEEKDAYS,
   whenText,
   type CalendarSpan,
 } from '@/utils/orderCalendar';
+import { useTouchDrag } from '@/utils/touchDrag';
 
-/** Lịch giao hàng theo tháng hoặc tuần. Máy tính kéo thả đơn vào ngày, điện thoại chọn ngày rồi xếp. */
+/** Lịch giao hàng theo tháng, tuần hoặc ngày. Kéo đơn vào ngày hay ô giờ, điện thoại thì giữ rồi kéo. */
 const emit = defineEmits<{ back: []; pick: [id: string, day?: number] }>();
 /** Ngày đang xem, giữ ở trang ngoài để mở đơn rồi quay lại vẫn đúng chỗ */
 const day = defineModel<number>('day', { required: true });
@@ -41,12 +44,21 @@ let clock = 0;
 onMounted(() => (clock = window.setInterval(() => (now.value = Date.now()), 30_000)));
 onBeforeUnmount(() => window.clearInterval(clock));
 
-const mode = computed<CalendarSpan>(() => (span.value === 'week' ? 'week' : 'month'));
+const mode = computed<CalendarSpan>(() =>
+  span.value === 'month' || span.value === 'day' ? span.value : 'week'
+);
+const STEPS = { month: 'Tháng', week: 'Tuần', day: 'Ngày' };
 const days = computed(() => calendarDays(day.value, mode.value));
+/** Dải ngày để chọn: cả tháng, hoặc tuần có ngày đang xem */
+const strip = computed(() => calendarDays(day.value, mode.value === 'month' ? 'month' : 'week'));
 const today = computed(() => dayStart(now.value));
 const heading = computed(() => {
   const d = new Date(day.value);
   if (mode.value === 'month') return `Tháng ${d.getMonth() + 1}, ${d.getFullYear()}`;
+  if (mode.value === 'day') {
+    const name = dayName(day.value, now.value);
+    return /\d/.test(name) ? name : `${name}, ${d.getDate()}/${d.getMonth() + 1}`;
+  }
   const text = (ms: number): string => {
     const x = new Date(ms);
     return `${x.getDate()}/${x.getMonth() + 1}`;
@@ -87,19 +99,25 @@ const tone = (o: OrderDoc): string =>
 
 function zoom(at: number): void {
   day.value = at;
-  span.value = 'week';
+  span.value = 'day';
 }
 
 /* Xếp đơn vào một ngày */
+const slot = ref(0);
 const picking = ref(false);
-function add(at: number): void {
-  day.value = at;
+/** Giờ của ô vừa bấm, không có thì hỏi giờ ở bảng Giờ giao */
+const hour = ref<number>();
+function add(at: number, h?: number): void {
+  // Đang xem tuần thì đứng yên, đừng nhảy cột
+  slot.value = at;
+  hour.value = h;
   if (waiting.value.length) picking.value = true;
   else toast.info('Mọi đơn đang xử lý đều đã xếp lịch.');
 }
 function pick(id: string): void {
   picking.value = false;
-  emit('pick', id, dayStart(day.value));
+  if (hour.value === undefined) emit('pick', id, dayStart(slot.value));
+  else void place(id, `${dayStart(slot.value)}-${hour.value}`);
 }
 const rows = computed(() =>
   waiting.value.map((o) => ({
@@ -110,28 +128,46 @@ const rows = computed(() =>
 );
 
 /* Kéo thả */
-const over = ref(0);
+/** Chỗ đang kéo tới: "ngày" hoặc "ngày-giờ" */
+const over = ref('');
+const moving = ref('');
+const canDrag = computed(() => layout.isDesktop && !window.matchMedia('(pointer: coarse)').matches);
+const onTouch = useTouchDrag({
+  over: (key) => (over.value = key),
+  drop: (id, key) => void place(id, key),
+});
 function onDrag(e: DragEvent, o: OrderDoc): void {
   e.dataTransfer?.setData('text/plain', o.id);
   if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
 }
-async function onDrop(e: DragEvent, at: number): Promise<void> {
-  over.value = 0;
-  const order = store.orders.find((o) => o.id === e.dataTransfer?.getData('text/plain'));
-  if (!order) return;
+function onDrop(e: DragEvent, key: string): void {
+  over.value = '';
+  void place(e.dataTransfer?.getData('text/plain') || '', key);
+}
+async function place(id: string, key: string): Promise<void> {
+  const [at = 0, h] = key.split('-').map(Number);
+  const order = store.orders.find((o) => o.id === id);
+  if (!order || moving.value) return;
   if (!isRunning(order)) {
     toast.info('Đơn này xong rồi. Muốn xếp lịch lại thì mở lại đơn trước.');
     return;
   }
-  if (order.deliverAt && dayStart(order.deliverAt) === at) return;
-  const when = timeOnDay(at, order.deliverAt);
+  const old = order.deliverAt ? new Date(order.deliverAt) : null;
+  if (old && dayStart(+old) === at && (h === undefined || old.getHours() === h)) return;
+  const when =
+    h === undefined ? timeOnDay(at, order.deliverAt) : timeAtHour(at, h, order.deliverAt);
+  if (when < Date.now()) {
+    toast.info('Giờ này đã qua, chọn giờ khác.');
+    return;
+  }
+  moving.value = id;
   try {
     await store.schedule(order.id, when);
-    toast.success(
-      `Sẽ giao lúc ${whenText(when)}.${order.deliverAt ? '' : ' Bấm vào đơn để đổi giờ.'}`
-    );
+    toast.success(`Sẽ giao lúc ${whenText(when)}.${old ? '' : ' Bấm vào đơn để đổi giờ.'}`);
   } catch (err) {
     toast.error((err as Error).message);
+  } finally {
+    moving.value = '';
   }
 }
 </script>
@@ -139,7 +175,7 @@ async function onDrop(e: DragEvent, at: number): Promise<void> {
 <template>
   <PageHead title="Lịch giao hàng" :sub="sub" back @back="emit('back')">
     <button
-      v-if="waiting.length"
+      v-if="waiting.length && mode === 'month'"
       type="button"
       class="pbtn"
       :title="`${waiting.length} đơn chưa có giờ giao`"
@@ -152,11 +188,11 @@ async function onDrop(e: DragEvent, at: number): Promise<void> {
     <button v-if="layout.isDesktop" type="button" class="pbtn" @click="emit('back')">Đóng</button>
   </PageHead>
 
-  <div class="flex shrink-0 items-center gap-1 px-3 pt-3 pb-2 lg:px-4">
+  <div class="flex shrink-0 flex-wrap items-center gap-1 px-3 pt-3 pb-2 lg:px-4">
     <button
       type="button"
       class="icon-btn"
-      :aria-label="mode === 'month' ? 'Tháng trước' : 'Tuần trước'"
+      :aria-label="`${STEPS[mode]} trước`"
       @click="day = stepDay(day, mode, -1)"
     >
       <ChevronLeft class="h-5 w-5" />
@@ -164,7 +200,7 @@ async function onDrop(e: DragEvent, at: number): Promise<void> {
     <button
       type="button"
       class="icon-btn"
-      :aria-label="mode === 'month' ? 'Tháng sau' : 'Tuần sau'"
+      :aria-label="`${STEPS[mode]} sau`"
       @click="day = stepDay(day, mode, 1)"
     >
       <ChevronRight class="h-5 w-5" />
@@ -185,24 +221,56 @@ async function onDrop(e: DragEvent, at: number): Promise<void> {
       :tabs="[
         { id: 'month', label: 'Tháng' },
         { id: 'week', label: 'Tuần' },
+        { id: 'day', label: 'Ngày' },
       ]"
       label="Kiểu lịch"
-      class="ml-1 w-40 shrink-0"
+      class="shrink-0 max-lg:mt-1 max-lg:w-full lg:ml-1 lg:w-56"
     />
   </div>
 
+  <!-- Đơn chưa có giờ, cầm kéo thẳng vào ô giờ -->
   <div
-    class="flex min-h-0 flex-col px-2 lg:flex-1 lg:px-4 lg:pb-4"
-    :class="layout.isDesktop ? 'overflow-y-auto' : 'shrink-0'"
+    v-if="waiting.length && mode !== 'month'"
+    class="flex shrink-0 items-center gap-1.5 overflow-x-auto px-3 pb-2.5 lg:px-4"
+    aria-label="Đơn chưa xếp lịch"
+  >
+    <span class="shrink-0 pr-1 text-[13px] text-[#93a3b4]"
+      >Chưa xếp lịch <b class="text-white tabular-nums">{{ waiting.length }}</b></span
+    >
+    <button
+      v-for="o in waiting"
+      :key="o.id"
+      type="button"
+      :data-order="o.id"
+      :draggable="canDrag"
+      class="max-w-52 shrink-0 rounded-xl bg-[#24384c] px-3 py-1.5 text-left text-xs text-white transition select-none [-webkit-touch-callout:none] hover:brightness-110"
+      :class="[
+        moving === o.id ? 'opacity-50' : '',
+        canDrag ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer',
+      ]"
+      @dragstart="onDrag($event, o)"
+      @dragend="over = ''"
+      @touchstart.passive="onTouch($event, o.id)"
+      @click="emit('pick', o.id, dayStart(day))"
+    >
+      <span class="block truncate text-[13px] font-semibold">{{ orderTitle(o) }}</span>
+      <span class="block truncate opacity-85">{{ o.customerName }}</span>
+    </button>
+  </div>
+
+  <div
+    v-if="mode === 'month' || mode === 'day'"
+    class="flex min-h-0 flex-col px-2 lg:px-4"
+    :class="!layout.isDesktop || mode === 'day' ? 'shrink-0 pb-2' : 'flex-1 overflow-y-auto pb-4'"
   >
     <div class="grid shrink-0 grid-cols-7 pb-1.5 text-center text-xs font-semibold text-[#93a3b4]">
       <span v-for="w in WEEKDAYS" :key="w">{{ w }}</span>
     </div>
     <div
-      class="grid grid-cols-7 gap-1 lg:min-h-0 lg:flex-1 lg:gap-1.5"
-      :class="mode === 'month' ? 'lg:auto-rows-[minmax(112px,1fr)]' : 'lg:auto-rows-fr'"
+      class="grid grid-cols-7 gap-1 lg:gap-1.5"
+      :class="mode === 'month' ? 'lg:min-h-0 lg:flex-1 lg:auto-rows-[minmax(112px,1fr)]' : ''"
     >
-      <template v-if="layout.isDesktop">
+      <template v-if="layout.isDesktop && mode === 'month'">
         <section
           v-for="d in days"
           :key="d"
@@ -210,18 +278,16 @@ async function onDrop(e: DragEvent, at: number): Promise<void> {
           :aria-label="`${dayName(d)}, ${on(d).length} đơn`"
           class="group flex min-w-0 flex-col gap-1 rounded-xl bg-[#17212b] p-1.5 transition"
           :class="[
-            over === d
+            over === String(d)
               ? 'ring-2 ring-(--chat-accent)'
               : d === today
                 ? 'ring-1 ring-(--chat-tick)'
                 : '',
-            mode === 'month' && new Date(d).getMonth() !== new Date(day).getMonth()
-              ? 'opacity-50'
-              : '',
+            new Date(d).getMonth() !== new Date(day).getMonth() ? 'opacity-50' : '',
           ]"
-          @dragover.prevent="over = d"
-          @dragleave.self="over = 0"
-          @drop.prevent="onDrop($event, d)"
+          @dragover.prevent="over = String(d)"
+          @dragleave.self="over = ''"
+          @drop.prevent="onDrop($event, String(d))"
         >
           <header class="flex h-6 shrink-0 items-center pl-1">
             <span
@@ -240,32 +306,25 @@ async function onDrop(e: DragEvent, at: number): Promise<void> {
             </button>
           </header>
           <button
-            v-for="o in mode === 'month' ? on(d).slice(0, MOST) : on(d)"
+            v-for="o in on(d).slice(0, MOST)"
             :key="o.id"
             type="button"
-            :draggable="isRunning(o)"
+            :draggable="canDrag && isRunning(o)"
             class="w-full shrink-0 cursor-pointer rounded-lg px-2 py-1 text-left text-xs transition hover:brightness-110"
-            :class="tone(o)"
+            :class="[tone(o), moving === o.id ? 'opacity-50' : '']"
             :title="`${clockOf(o.deliverAt!)} ${orderTitle(o)}, ${o.customerName}`"
             @dragstart="onDrag($event, o)"
-            @dragend="over = 0"
+            @dragend="over = ''"
             @click="emit('pick', o.id)"
           >
             <span class="flex min-w-0 items-center gap-1">
               <Check v-if="!isRunning(o)" class="h-3 w-3 shrink-0" />
               <b class="shrink-0 font-semibold tabular-nums">{{ clockOf(o.deliverAt!) }}</b>
-              <span v-if="mode === 'month'" class="truncate">{{ orderTitle(o) }}</span>
+              <span class="truncate">{{ orderTitle(o) }}</span>
             </span>
-            <template v-if="mode === 'week'">
-              <span class="mt-0.5 line-clamp-2 font-semibold break-words">{{ orderTitle(o) }}</span>
-              <span class="block truncate opacity-85">{{ o.customerName }}</span>
-              <span v-if="o.address" class="line-clamp-2 break-words opacity-85">{{
-                o.address
-              }}</span>
-            </template>
           </button>
           <button
-            v-if="mode === 'month' && on(d).length > MOST"
+            v-if="on(d).length > MOST"
             type="button"
             class="cursor-pointer px-2 text-left text-xs font-semibold text-(--chat-tick) hover:underline"
             @click="zoom(d)"
@@ -276,21 +335,29 @@ async function onDrop(e: DragEvent, at: number): Promise<void> {
       </template>
       <template v-else>
         <button
-          v-for="d in days"
+          v-for="d in strip"
           :key="d"
           type="button"
+          :data-drop="d"
           :data-day="new Date(d).getDate()"
           :aria-label="`${dayName(d)}, ${on(d).length} đơn`"
           :aria-pressed="d === dayStart(day)"
           class="flex h-12 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl text-sm tabular-nums"
           :class="[
             d === dayStart(day) ? 'bg-(--chat-main) font-bold text-white' : 'bg-[#0e1621]',
-            d === today && d !== dayStart(day) ? 'ring-1 ring-(--chat-tick)' : '',
+            over === String(d)
+              ? 'ring-2 ring-(--chat-tick)'
+              : d === today && d !== dayStart(day)
+                ? 'ring-1 ring-(--chat-tick)'
+                : '',
             mode === 'month' && new Date(d).getMonth() !== new Date(day).getMonth()
               ? 'opacity-45'
               : '',
           ]"
           @click="day = d"
+          @dragover.prevent="over = String(d)"
+          @dragleave.self="over = ''"
+          @drop.prevent="onDrop($event, String(d))"
         >
           {{ new Date(d).getDate() }}
           <span
@@ -309,14 +376,43 @@ async function onDrop(e: DragEvent, at: number): Promise<void> {
         </button>
       </template>
     </div>
-    <p v-if="layout.isDesktop" class="shrink-0 pt-2.5 text-[13px] text-[#7f8fa0]">
+    <p
+      v-if="layout.isDesktop && mode === 'month'"
+      class="shrink-0 pt-2.5 text-[13px] text-[#7f8fa0]"
+    >
       Kéo đơn ở danh sách bên trái vào ngày muốn giao. Kéo đơn trong lịch sang ngày khác để đổi
       ngày.
     </p>
   </div>
 
+  <div v-if="mode !== 'month'" class="flex min-h-0 flex-1 flex-col px-2 pb-2 lg:px-4 lg:pb-3">
+    <OrderHours
+      :days="days"
+      :now="now"
+      :on="on"
+      :tone="tone"
+      :over="over"
+      :moving="moving"
+      :can-drag="canDrag"
+      @over="over = $event"
+      @drop="onDrop"
+      @lift="onDrag"
+      @touch="onTouch"
+      @pick="emit('pick', $event)"
+      @add="add"
+      @day="zoom"
+    />
+    <p class="shrink-0 pt-2 text-[13px] text-[#7f8fa0]">
+      {{
+        layout.isDesktop
+          ? 'Kéo đơn vào ô giờ muốn giao. Thả vào tên ngày ở trên thì đổi ngày, giữ nguyên giờ.'
+          : 'Giữ tay vào đơn rồi kéo tới ô giờ. Thả vào ngày ở trên là đổi ngày.'
+      }}
+    </p>
+  </div>
+
   <section
-    v-if="!layout.isDesktop"
+    v-if="!layout.isDesktop && mode === 'month'"
     class="min-h-0 flex-1 space-y-2 overflow-y-auto px-3 pt-4 pb-4"
     :aria-label="`Đơn giao ${dayName(day)}`"
   >
@@ -327,8 +423,9 @@ async function onDrop(e: DragEvent, at: number): Promise<void> {
       v-for="o in chosen"
       :key="o.id"
       type="button"
-      class="flex w-full cursor-pointer items-start gap-3 rounded-xl px-3 py-2.5 text-left"
-      :class="tone(o)"
+      class="flex w-full cursor-pointer items-start gap-3 rounded-xl px-3 py-2.5 text-left select-none [-webkit-touch-callout:none]"
+      :class="[tone(o), moving === o.id ? 'opacity-50' : '']"
+      @touchstart.passive="isRunning(o) && onTouch($event, o.id)"
       @click="emit('pick', o.id)"
     >
       <b class="shrink-0 tabular-nums">{{ clockOf(o.deliverAt!) }}</b>
@@ -347,7 +444,7 @@ async function onDrop(e: DragEvent, at: number): Promise<void> {
 
   <PickDialog
     v-if="picking"
-    :title="`Giao đơn nào ${dayInText(day)}?`"
+    :title="`Giao đơn nào ${hour === undefined ? '' : `lúc ${hour} giờ `}${dayInText(slot)}?`"
     :rows="rows"
     @pick="pick"
     @close="picking = false"
