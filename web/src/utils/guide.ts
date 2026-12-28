@@ -392,7 +392,7 @@ export const DAILY_STEPS: GuideStep[] = [
         'Trang [Việc cần làm](/todos) gom ba loại, mỗi loại một nhãn màu: **Việc** tự ghi, **Hẹn nhắc khách** và **Đơn giao** đã xếp giờ. Kéo thẻ qua ba cột Cần làm, Đang làm, Xong, trên điện thoại thì bấm vào thẻ rồi chọn cột. Mỗi việc để chung hoặc gắn với một nick, có các bước nhỏ, hẹn giờ, lặp hằng ngày hoặc hằng tuần, tới giờ điện thoại sẽ báo. Trong khung chat, mở menu của một tin nhắn rồi chọn **Thêm vào Việc cần làm** để ghi nhanh. Việc xong hiện trong 7 ngày.'
       ),
       text(
-        'Bấm **cái chuông** ở góc trên để xem một lượt tin mới của mọi nền tảng và việc phải xong hôm nay. Bấm ô tròn là xong việc, bấm vào việc để xem chi tiết. Số đỏ trên chuông chỉ đếm tin nhắn, **chấm vàng** nghĩa là có việc quá hạn.'
+        'Bấm **cái chuông** ở góc trên để xem một lượt tin mới của mọi nền tảng và việc phải xong hôm nay. Bấm mục **Đơn hàng** để chỉ xem các đơn phải giao. Bấm ô tròn là xong việc, bấm vào việc để xem chi tiết. Số đỏ trên chuông chỉ đếm tin nhắn, **chấm vàng** nghĩa là có việc quá hạn.'
       ),
       text(
         'Muốn **đổi tên cuộc trò chuyện** thì bấm hình **cây bút** cạnh tên ở đầu khung chat. Đổi luôn trên app gốc được với khách Telegram, bạn bè Zalo (chỉ nick đó thấy) và nhóm Telegram, Zalo, Facebook, Instagram, WhatsApp (cả nhóm đều thấy, có nhóm chỉ quản trị viên mới đổi được). Chỗ khác thì tên mới chỉ hiện trên SUPER SONAI. Bấm **Về tên gốc** để bỏ.'

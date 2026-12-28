@@ -3,34 +3,56 @@ import { computed, onMounted, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { Check, Flag, Layers, ListTodo, Plus } from 'lucide-vue-next';
 import PlatformIcon from '@/components/common/PlatformIcon.vue';
+import SegTabs from '@/components/page/SegTabs.vue';
 import TodoKindTag from '@/components/todo/TodoKindTag.vue';
+import { useOrdersStore } from '@/stores/orders';
 import { useTodosStore } from '@/stores/todos';
 import { platformTabOf } from '@/utils/crmTarget';
+import { isRunning } from '@/utils/orderCalendar';
 import { sharedPath } from '@/utils/platform';
 import { isTodoLate, todoPlace, todoTime } from '@/utils/todoLook';
 
 /** Việc trễ và việc hôm nay trong bảng tin mới. Màn hẹp chỉ hiện vài việc đầu, bấm mới xem hết. */
 const emit = defineEmits<{ close: [] }>();
 const store = useTodosStore();
+const orders = useOrdersStore();
 const route = useRoute();
 onMounted(() => void store.refresh());
 
 const SHORT = 3;
 const full = ref(false);
+/** Lọc nhanh các đơn phải giao */
+const pick = ref('all');
+const onlyOrders = computed(() => pick.value === 'order');
+const deliveries = computed(() => store.today.filter((i) => i.kind === 'don'));
+const tabs = computed(() => [
+  { id: 'all', label: 'Tất cả', count: store.today.length },
+  { id: 'order', label: 'Đơn hàng', count: deliveries.value.length },
+]);
 const rows = computed(() =>
-  store.today.map((item, i, all) => {
+  (onlyOrders.value ? deliveries.value : store.today).map((item, i, all) => {
     const late = isTodoLate(item, store.now);
     const starts = !i || isTodoLate(all[i - 1]!, store.now) !== late;
     return { item, late, heading: starts ? (late ? 'Quá hạn' : 'Hôm nay') : '' };
   })
 );
-const others = computed(
-  () => store.items.filter((i) => i.column !== 'done').length - store.today.length
+const others = computed(() =>
+  onlyOrders.value
+    ? orders.orders.filter(isRunning).length - deliveries.value.length
+    : store.items.filter((i) => i.column !== 'done').length - store.today.length
 );
+const linkText = computed(() => {
+  const page = onlyOrders.value ? 'Đơn hàng' : 'Việc cần làm';
+  const rest = `Còn ${others.value} ${onlyOrders.value ? 'đơn' : 'việc'} khác`;
+  return others.value > 0 ? `${rest}, mở trang ${page}` : `Mở trang ${page}`;
+});
 const empty = computed(() => {
   if (rows.value.length) return '';
   if (!store.ready && !store.loadError) return 'Đang tải';
-  return store.loadError || 'Hôm nay không còn việc nào';
+  return (
+    store.loadError ||
+    (onlyOrders.value ? 'Hôm nay không có đơn nào phải giao' : 'Hôm nay không còn việc nào')
+  );
 });
 </script>
 
@@ -42,7 +64,9 @@ const empty = computed(() => {
     <header class="flex h-12 shrink-0 items-center gap-2.5 pr-1.5 pl-3.5">
       <ListTodo class="h-[22px] w-[22px] shrink-0 text-(--chat-tick)" />
       <h2 class="truncate text-[15px] font-bold text-white">Việc cần làm</h2>
-      <span v-if="rows.length" class="count">{{ rows.length > 99 ? '99+' : rows.length }}</span>
+      <span v-if="store.today.length" class="count">{{
+        store.today.length > 99 ? '99+' : store.today.length
+      }}</span>
       <button
         type="button"
         class="icon-btn ml-auto"
@@ -53,6 +77,7 @@ const empty = computed(() => {
         <Plus class="h-5 w-5" />
       </button>
     </header>
+    <SegTabs v-model="pick" :tabs="tabs" label="Lọc việc" class="mx-2.5 mb-1.5 shrink-0" />
 
     <p v-if="empty" class="flex-1 px-4 pt-1 pb-3 text-[13px] text-[#93a3b4]">{{ empty }}</p>
     <ul v-else class="min-h-0 flex-1 px-1.5 pb-1.5 @min-[1000px]:overflow-y-auto">
@@ -131,16 +156,14 @@ const empty = computed(() => {
       class="h-11 shrink-0 cursor-pointer text-[13.5px] text-(--chat-tick) hover:bg-white/5 @min-[1000px]:hidden"
       @click="full = true"
     >
-      Xem thêm {{ rows.length - SHORT }} việc
+      Xem thêm {{ rows.length - SHORT }} {{ onlyOrders ? 'đơn' : 'việc' }}
     </button>
     <RouterLink
-      :to="sharedPath(route.path, 'todos')"
+      :to="sharedPath(route.path, onlyOrders ? 'orders' : 'todos')"
       class="flex h-11 shrink-0 items-center justify-center border-t border-black/25 text-[13.5px] text-(--chat-tick) hover:bg-white/5"
       :class="rows.length > SHORT && !full ? '@max-[1000px]:hidden' : ''"
       @click="emit('close')"
-      >{{
-        others > 0 ? `Còn ${others} việc khác, mở trang Việc cần làm` : 'Mở trang Việc cần làm'
-      }}</RouterLink
+      >{{ linkText }}</RouterLink
     >
   </section>
 </template>
