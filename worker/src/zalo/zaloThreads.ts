@@ -129,6 +129,56 @@ function findTwin(list: ZaloMessage[], m: ZaloMessage): number {
   return -1;
 }
 
+/** Đồng hồ điện thoại và của Zalo có thể lệch nhau */
+const CLOCK_GAP_MS = 5_000;
+const CALL_LATE_MS = 15_000;
+
+/** Tin cuộc gọi Zalo báo về có phải của cuộc gọi mình tự ghi không. Dòng tự ghi lấy giờ lúc tắt máy. */
+function isSameCall(own: ZaloMessage, theirs: ZaloMessage): boolean {
+  const [a, b] = [own.call?.result, theirs.call?.result];
+  return (
+    own.mine === theirs.mine &&
+    own.call?.video === theirs.call?.video &&
+    // Một bên nói đã nghe, một bên nói chưa thì là hai cuộc khác nhau
+    (!a || !b || (a === 'answered') === (b === 'answered')) &&
+    theirs.ts >= (own.callAt || own.ts) - CLOCK_GAP_MS &&
+    theirs.ts <= own.ts + CALL_LATE_MS
+  );
+}
+const nearest = (list: ZaloMessage[], ts: number): ZaloMessage | undefined =>
+  list.reduce<ZaloMessage | undefined>(
+    (best, x) => (!best || Math.abs(x.ts - ts) <= Math.abs(best.ts - ts) ? x : best),
+    undefined
+  );
+
+/** Mỗi cuộc gọi chỉ một dòng: phần gốc lấy của Zalo, kết quả và thời lượng lấy của mình */
+function joinCall(thread: ZaloThread, m: ZaloMessage): boolean {
+  if (!m.call || m.call.group) return false;
+  const list = thread.messages;
+  const twin = m.raw
+    ? nearest(
+        list.filter((x) => x.callRef && !x.raw && isSameCall(x, m)),
+        m.ts
+      )
+    : nearest(
+        list.filter((x) => x.call && !x.call.group && x.raw && !x.callRef && isSameCall(m, x)),
+        m.ts
+      );
+  if (!twin) return false;
+  const [own, theirs] = m.raw ? [twin, m] : [m, twin];
+  const known = own.call?.result ? own : theirs;
+  list[list.indexOf(twin)] = {
+    ...theirs,
+    ts: twin.ts,
+    call: known.call,
+    text: known.text,
+    kind: own.kind,
+    callRef: own.callRef,
+    callAt: own.callAt,
+  };
+  return true;
+}
+
 /**
  * Thêm tin, trả về false nếu tin đã có đủ. Tin mình vừa gửi được ghi tạm trước,
  * khi Zalo báo lại thì bản đầy đủ thay vào chỗ đó.
@@ -137,7 +187,8 @@ export function putMessage(thread: ZaloThread, m: ZaloMessage): boolean {
   if (m.ts <= (thread.clearedTs || 0) || thread.gone?.includes(m.id)) return false;
   const list = thread.messages;
   let at = list.findIndex((x) => x.id === m.id);
-  if (at < 0 && m.mine) at = findTwin(list, m);
+  if (at < 0 && joinCall(thread, m)) return true;
+  if (at < 0 && m.mine && !m.call) at = findTwin(list, m);
   if (at >= 0) {
     const old = list[at];
     if (old.raw || !m.raw) return false;

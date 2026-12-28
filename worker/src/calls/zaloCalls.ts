@@ -1,6 +1,6 @@
 import { ThreadType, type API } from 'zca-js';
 import { getNotificationSettings } from '../db/firebase';
-import { requireLive, setZaloCallHook, zaloPerson } from '../zalo/zaloChat';
+import { addZaloCall, requireLive, setZaloCallHook, zaloPerson } from '../zalo/zaloChat';
 import { listZaloAccounts } from '../zalo/zaloAccounts';
 import { chatIdOf, parseChatId } from '../zalo/zaloMessage';
 import {
@@ -50,6 +50,8 @@ interface Ongoing {
   media: ZaloMedia;
   relay: ZaloRelay | null;
   answered: boolean;
+  /** Đã mời, máy bên kia có thể đã thấy cuộc gọi */
+  invited: boolean;
   /** Bên kia nghe máy trước khi mình kịp vào máy trung chuyển */
   early: CallPush | null;
 }
@@ -94,7 +96,7 @@ const sealsOf = (session: string): Seals | null => {
 };
 
 function track(
-  c: Omit<Ongoing, 'handle' | 'media' | 'relay' | 'answered' | 'early'>,
+  c: Omit<Ongoing, 'handle' | 'media' | 'relay' | 'answered' | 'invited' | 'early'>,
   who: { name: string; avatar: string; owner?: string }
 ): Ongoing {
   const media = new ZaloMedia(() => undefined);
@@ -103,6 +105,7 @@ function track(
     media,
     relay: null,
     answered: false,
+    invited: false,
     early: null,
   };
   const full = (): Ongoing => call as Ongoing;
@@ -116,7 +119,8 @@ function track(
     ...who,
     link: {
       accept: () => accept(full()),
-      finish: (end) => finish(full(), end),
+      finish: (end, seconds) => finish(full(), end, seconds),
+      ended: (end, seconds) => note(full(), end, seconds),
     },
   });
   call.handle.signal({ type: 'media', key: media.link.key });
@@ -213,6 +217,7 @@ async function start(input: {
 
 async function invite(c: Ongoing): Promise<void> {
   const relay = await join(c);
+  c.invited = true;
   await c.api.invite(offerOf(c, relay));
   if (c.early) onAnswer(c, c.early);
 }
@@ -309,14 +314,44 @@ function fail(c: Ongoing, err: Error): void {
   if (c.handle.view.phase === 'ended') return;
   console.warn(`[Call][zalo] ${c.handle.view.nick}: ${err.message}`);
   c.handle.end('failed', err.message);
-  void finish(c, 'failed').catch(quiet('Báo tắt máy lỗi'));
+  void finish(c, 'failed', talked(c)).catch(quiet('Báo tắt máy lỗi'));
+}
+const talked = ({ handle: { view } }: Ongoing): number =>
+  view.talkAt ? Math.round((Date.now() - view.talkAt) / 1000) : 0;
+
+function report(c: Ongoing, seconds: number): void {
+  c.api.report(c.other, c.callId, c.out, seconds).catch(quiet('Báo thời lượng cuộc gọi lỗi'));
 }
 
-async function finish(c: Ongoing, end: CallEnd): Promise<void> {
+/** Zalo để ứng dụng đang gọi tự ghi cuộc gọi vào khung chat */
+function note(c: Ongoing, end: CallEnd, seconds: number): void {
+  // Chưa mời được thì bên kia chưa hề thấy cuộc gọi
+  if (c.out && !c.invited) return;
+  const talking = Boolean(c.handle.view.talkAt);
+  const refused = end === 'declined' || end === 'busy';
+  addZaloCall(c.account, chatIdOf(c.other, ThreadType.User), {
+    ref: c.callId,
+    at: c.handle.view.at,
+    mine: c.out,
+    video: c.video,
+    result: talking
+      ? 'answered'
+      : refused
+        ? 'declined'
+        : end === 'elsewhere'
+          ? undefined
+          : 'missed',
+    seconds,
+  });
+}
+
+async function finish(c: Ongoing, end: CallEnd, seconds: number): Promise<void> {
   drop(c);
   const { api, other, callId, session, video } = c;
-  if (c.answered) await api.end(other, callId);
-  else if (c.out) await api.cancel(other, callId, video);
+  if (c.answered) {
+    await api.end(other, callId).catch(quiet('Báo tắt máy lỗi'));
+    report(c, seconds);
+  } else if (c.out) await api.cancel(other, callId, video);
   // Đổ chuông mãi không ai nghe thì bên gọi tự tắt
   else if (end !== 'missed') {
     await api.decline(other, callId, session).catch(() => api.cancel(other, callId, video));
@@ -347,17 +382,19 @@ function onPush(account: string, api: API, push: CallPush): void {
   } else if (act === 'answer') {
     if (c.out) onAnswer(c, push);
     else if (!c.answered) {
-      // Đã nghe bằng ứng dụng Zalo ở máy khác
+      // Đã nghe hoặc từ chối bằng ứng dụng Zalo ở máy khác
       drop(c);
-      c.handle.end('elsewhere');
+      c.handle.end(Number(data.status ?? 0) === 0 ? 'elsewhere' : 'declined');
     }
   } else if (act === 'mute_audio') {
     const muted = Number(params.type ?? data.type);
     if (muted === 0 || muted === 1) c.handle.signal({ type: 'muted', on: muted === 1 });
   } else if (ENDS.has(act)) {
     drop(c);
-    if (c.answered) c.handle.end('hangup');
-    else if (c.out) c.handle.end(act === 'busy' ? 'busy' : 'declined');
+    if (c.answered) {
+      report(c, talked(c));
+      c.handle.end('hangup');
+    } else if (c.out) c.handle.end(act === 'busy' ? 'busy' : 'declined');
     else c.handle.end('missed');
   }
 }

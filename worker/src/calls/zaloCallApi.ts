@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
-import type { API } from 'zca-js';
+import { ZaloApiError, type API } from 'zca-js';
 
 /** Lệnh gọi điện của Zalo và tin báo có người gọi. Thư viện zca-js chưa có phần này. */
 export const ZALO_CODEC = JSON.stringify([
@@ -113,6 +113,9 @@ export interface MediaOffer {
 const ANSWER_ACCEPT = 0;
 const ANSWER_DECLINE = 3;
 const ENDED = 3;
+/** Zalo chưa ghi xong cuộc gọi, báo lại sau */
+const NOT_YET = 112;
+const REPORT_AGAIN_MS = [1_000, 2_000, 5_000];
 
 export class ZaloCallApi {
   constructor(private readonly api: API) {}
@@ -185,6 +188,28 @@ export class ZaloCallApi {
   }
   end(other: string, callId: number): Promise<unknown> {
     return send(this.api, 'endcall', { uidTo: other, callId, status: ENDED, imei: this.imei });
+  }
+  /** Báo cuộc gọi đã nói bao lâu, ứng dụng Zalo cũng gửi sau khi tắt máy */
+  async report(other: string, callId: number, out: boolean, seconds: number): Promise<void> {
+    const log = {
+      call_id: callId,
+      partner_id: other,
+      status: 0,
+      logdata: '{}',
+      duration: seconds,
+      role: out ? 1 : 0,
+      imei: this.imei,
+    };
+    for (const pause of [...REPORT_AGAIN_MS, 0]) {
+      try {
+        await send(this.api, 'logendcall', log);
+        return;
+      } catch (err) {
+        const refused = err instanceof ZaloApiError && err.code !== null && err.code !== NOT_YET;
+        if (refused || !pause) throw err;
+        await new Promise((next) => setTimeout(next, pause));
+      }
+    }
   }
 }
 

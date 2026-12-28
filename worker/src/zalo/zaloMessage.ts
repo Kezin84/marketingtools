@@ -33,6 +33,10 @@ export interface ZaloMessage {
   forwarded?: boolean;
   reactions?: ZaloReaction[];
   call?: CallInfo;
+  /** Mã cuộc gọi thực hiện bằng SUPER SONAI, để tin Zalo báo về không thành dòng thứ hai */
+  callRef?: number;
+  /** Lúc bắt đầu cuộc gọi đó */
+  callAt?: number;
   /** Nhãn dán chỉ có mã, phải hỏi Zalo mới ra ảnh */
   stickerId?: number;
   /** Phần Zalo đòi khi trả lời, thu hồi, báo đã xem. Chưa có = tin vừa gửi, chờ Zalo báo lại */
@@ -87,22 +91,60 @@ function readParams(raw: unknown): Record<string, unknown> {
 export function callOfZalo(content: unknown): CallInfo | null {
   if (!content || typeof content !== 'object') return null;
   const c = content as Record<string, unknown>;
-  const kind = /^recommend?ed\.(misscall|calltime|groupcall)$/i.exec(str(c.action))?.[1]?.toLowerCase();
-  if (!kind) return null;
+  const kind = /^recommend?ed\.(misscall|calltime|groupcall|calling|receivecall)$/i
+    .exec(str(c.action))?.[1]
+    ?.toLowerCase();
+  if (!kind && c.title !== 'sendBubbleMessage') return null;
   const p = readParams(c.params);
+  const seconds = p.duration ?? p.dur;
+  const group = kind === 'groupcall';
+  const missed = kind === 'misscall' || (!group && seconds !== undefined && Number(seconds) === 0);
   return makeCall({
-    video: Number(p.calltype) === 1,
-    group: kind === 'groupcall',
-    seconds: p.duration,
-    result: kind === 'misscall' ? 'missed' : undefined,
+    video: Number(p.calltype ?? p.callType) === 1,
+    group,
+    seconds,
+    result: !missed ? undefined : Number(p.reason) === REASON_DECLINED ? 'declined' : 'missed',
   });
 }
+/** Zalo ghi lý do không nối máy: 1 máy bận, 2 không nghe, 3 từ chối */
+const REASON_DECLINED = 3;
 
 const callFields = (call: CallInfo, mine: boolean) => ({
-  kind: isHeard(call, mine) ? ('notice' as const) : ('text' as const),
+  // Mình nghe rồi hoặc tự tay từ chối thì không tính chưa đọc
+  kind:
+    isHeard(call, mine) || (!mine && call.result === 'declined')
+      ? ('notice' as const)
+      : ('text' as const),
   text: callText(call, mine),
   call,
 });
+
+export interface OwnCall {
+  ref: number;
+  /** Lúc bắt đầu gọi */
+  at: number;
+  mine: boolean;
+  sender: string;
+  video: boolean;
+  /** Không có = đã nghe ở máy khác, không biết nói bao lâu */
+  result?: CallInfo['result'];
+  seconds: number;
+}
+/** Dòng cuộc gọi tự ghi, vì Zalo để ứng dụng đang gọi tự ghi lấy */
+export function ownCallMessage(c: OwnCall): ZaloMessage {
+  const fields = callFields(makeCall(c), c.mine);
+  return {
+    ...fields,
+    ...(c.mine || c.result ? {} : { kind: 'notice' as const }),
+    id: `call_${c.ref}`,
+    ts: Date.now(),
+    sender: c.sender,
+    senderName: '',
+    mine: c.mine,
+    callRef: c.ref,
+    callAt: c.at,
+  };
+}
 
 function readContent(msgType: string, content: Message['data']['content']): Partial<ZaloMessage> {
   if (typeof content === 'string') return { kind: 'text', text: content };

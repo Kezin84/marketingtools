@@ -33,9 +33,11 @@ import {
   emojiOf,
   fromZalo,
   iconOf,
+  ownCallMessage,
   parseChatId,
   previewOf,
   toAttachment,
+  type OwnCall,
   type ZaloMessage,
 } from './zaloMessage';
 import { checkPinAllowed, dropOldPinKeys, dropPinKey, isPinKey, openWithPin } from './zaloPin';
@@ -550,7 +552,7 @@ function store(
   msg: Message,
   isNew: boolean
 ): { thread: ZaloThread; message: ZaloMessage } | null {
-  const message = fromZalo(msg);
+  let message = fromZalo(msg);
   const chat = chatIdOf(String(msg.threadId), msg.type);
   if (!/^[ug]\d+$/.test(chat) || !message.id) return null;
   const fresh = !threadsOf(live.id).has(chat);
@@ -561,6 +563,8 @@ function store(
     applyFlags(live.id, thread);
   }
   if (!putMessage(thread, message)) return null;
+  // Cuộc gọi đã tự ghi thì bản trong khung chat biết rõ kết quả hơn bản Zalo báo về
+  message = thread.messages.find((m) => m.id === message.id) || message;
   if (!thread.name && msg.type === ThreadType.User && !message.mine)
     thread.name = message.senderName;
   // Trả lời từ điện thoại nghĩa là đã đọc
@@ -572,6 +576,31 @@ function store(
   void lookUp(live, thread).catch(quiet('Chưa đọc được tên cuộc trò chuyện'));
   void fillSticker(live, thread, message).catch(quiet('Chưa lấy được nhãn dán'));
   return { thread, message };
+}
+
+/** Ghi cuộc gọi vừa thực hiện bằng SUPER SONAI vào khung chat */
+export function addZaloCall(id: string, chat: string, call: Omit<OwnCall, 'sender'>): void {
+  const account = accountOf(id);
+  if (!account) return;
+  const { threadId } = parseChatId(chat);
+  const message = ownCallMessage({ ...call, sender: call.mine ? String(account.uid) : threadId });
+  const fresh = !threadsOf(id).has(chat);
+  const thread = getThread(id, chat);
+  if (fresh) {
+    thread.readTs = message.ts - 1;
+    applyFlags(id, thread);
+  }
+  if (!message.mine) message.senderName = thread.name;
+  if (!putMessage(thread, message)) return;
+  if (message.mine) {
+    thread.readTs = Math.max(thread.readTs, message.ts);
+    thread.marked = false;
+    aiOutgoing('zalo', id, chat, message);
+    autoReply?.outgoing(id, chat, message);
+  }
+  changed(id, thread);
+  const live = lives.get(id);
+  if (live) void lookUp(live, thread).catch(quiet('Chưa đọc được tên cuộc trò chuyện'));
 }
 
 /** Phần tự động trả lời nghe tin riêng qua đây */
@@ -626,6 +655,7 @@ function onMessage(live: Live, msg: Message): void {
   const name = message.senderName || 'Người dùng Zalo';
   const text = previewOf(message);
   if (isMuted(thread) || thread.hidden || isHeard(message.call, message.mine)) return;
+  if (message.call && message.kind === 'notice') return;
   if (!account || Date.now() - message.ts > PUSH_MAX_AGE_MS) return;
   recent.push({
     type: 'message',
@@ -1246,7 +1276,15 @@ export function requireLive(id: string): Live {
 const scopeOf = (id: string, chat: string): string => `zalo:${id}:${chat}`;
 
 function toView(id: string, chat: string, m: ZaloMessage) {
-  const { raw, sender: _sender, stickerId: _stickerId, reactions, ...rest } = m;
+  const {
+    raw,
+    sender: _sender,
+    stickerId: _stickerId,
+    callRef: _ref,
+    callAt: _at,
+    reactions,
+    ...rest
+  } = m;
   return {
     ...rest,
     ...(reactions?.length ? { reactions: reactions.map(({ uid: _uid, ...r }) => r) } : {}),
@@ -1460,6 +1498,7 @@ function requireMessage(
   return { thread, m };
 }
 function requireRaw(m: ZaloMessage): NonNullable<ZaloMessage['raw']> {
+  if (!m.raw && m.call) throw new Error('Zalo không cho làm việc này với cuộc gọi');
   if (!m.raw) throw new Error('Tin này vừa gửi, chờ vài giây rồi thử lại');
   return m.raw;
 }
@@ -1691,10 +1730,16 @@ export async function removeZaloMessage(
 export async function deleteZaloMessage(id: string, chat: string, message: string): Promise<void> {
   const live = requireLive(id);
   const { thread, m } = requireMessage(id, chat, message);
-  const { cliMsgId, uidFrom } = requireRaw(m);
-  await askZalo(
-    live.api.deleteMessage({ data: { cliMsgId, msgId: m.id, uidFrom }, ...parseChatId(chat) }, true)
-  );
+  // Dòng cuộc gọi tự ghi chỉ có ở đây, Zalo không giữ nên không cần báo
+  if (m.raw || !m.call) {
+    const { cliMsgId, uidFrom } = requireRaw(m);
+    await askZalo(
+      live.api.deleteMessage(
+        { data: { cliMsgId, msgId: m.id, uidFrom }, ...parseChatId(chat) },
+        true
+      )
+    );
+  }
   dropMessage(thread, m);
   changed(id, thread);
 }
@@ -1717,7 +1762,7 @@ export async function deleteZaloChat(id: string, chat: string): Promise<void> {
     await askZalo(
       live.api.deleteChat({ ownerId: uidFrom, cliMsgId, globalMsgId: last.id }, threadId, type)
     );
-  } else if (thread.messages.length > 0) throw new Error('Tin vừa gửi, chờ vài giây rồi thử lại');
+  } else if (thread.messages.some((m) => !m.call)) throw new Error('Tin vừa gửi, chờ vài giây rồi thử lại');
   clearThread(thread);
   changed(id, thread);
 }

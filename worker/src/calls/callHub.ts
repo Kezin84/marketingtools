@@ -37,6 +37,8 @@ export interface CallLink {
   accept: () => Promise<void>;
   /** Báo cho nền tảng là cuộc gọi đã hết. Gọi đúng một lần, không được ném lỗi ra ngoài. */
   finish: (end: CallEnd, seconds: number) => Promise<void> | void;
+  /** Cuộc gọi vừa hết, dù bên nào tắt. Để ghi vào khung chat với nền tảng không tự ghi. */
+  ended?: (end: CallEnd, seconds: number) => void;
   /** Tin từ trang web đang cầm cuộc gọi */
   receive?: (data: unknown) => void;
 }
@@ -140,6 +142,11 @@ async function close(e: Entry, end: CallEnd, note = '', tell = true): Promise<vo
   console.log(
     `[Call][${view.platform}] ${view.nick}: hết cuộc gọi (${end}, ${seconds} giây)${note ? ` ${note}` : ''}`
   );
+  try {
+    e.link.ended?.(end, seconds);
+  } catch (err) {
+    console.warn(`[Call][${view.platform}] Lỗi khi ghi cuộc gọi:`, (err as Error).message);
+  }
   if (!tell) return;
   try {
     await e.link.finish(end, seconds);
