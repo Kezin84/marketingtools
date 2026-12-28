@@ -249,7 +249,7 @@ const menu = computed<MoreItem[]>(() => [
             v-else-if="!accounts.isWorkerOnline"
             class="mx-1 mb-2 rounded-xl bg-[#8a5d10]/30 px-3 py-2.5 text-[13px] text-[#ffd685]"
           >
-            Điện thoại chạy worker đang tắt hoặc mất mạng. Mở Termux trên điện thoại rồi chạy
+            Điện thoại chạy app đang tắt hoặc mất mạng. Mở Termux trên điện thoại rồi chạy
             <b>telehub restart</b>.
           </p>
         </template>
@@ -351,7 +351,7 @@ const menu = computed<MoreItem[]>(() => [
             :sub="
               acc.proxyEnabled
                 ? acc.proxySummary || 'Có địa chỉ mạng riêng'
-                : 'Đang dùng chung mạng của điện thoại chạy worker'
+                : 'Đang dùng chung mạng của điện thoại'
             "
           >
             <button type="button" class="pbtn" @click="openLogin('proxy')">

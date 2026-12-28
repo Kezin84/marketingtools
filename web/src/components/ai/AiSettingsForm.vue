@@ -113,7 +113,7 @@ Ship 30k toàn quốc, đơn từ 500k miễn ship, giao 2-4 ngày
 
       <section v-if="!ai.hasModels" :class="card">
         <label :class="label" for="ai-key">Khóa API BytePlus</label>
-        <p :class="help">Khóa được mã hóa và chỉ lưu trên điện thoại chạy worker.</p>
+        <p :class="help">Khoá được mã hoá và chỉ lưu trên điện thoại.</p>
         <input
           id="ai-key"
           v-model="apiKey"

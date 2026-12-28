@@ -486,7 +486,7 @@ async function handleStartCampaign() {
     draft.value.rawListText = '';
     draft.value.campaignName = '';
     toast.success(
-      `Đã khởi chạy gửi DM ngầm trên Worker cho ${validTargets.length} khách.`
+      `Đã khởi chạy nhắn, điện thoại tự gửi lần lượt cho ${validTargets.length} khách.`
     );
   } catch (err) {
     toast.error((err as Error).message);

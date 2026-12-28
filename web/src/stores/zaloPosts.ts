@@ -110,7 +110,7 @@ export const useZaloPostsStore = defineStore('zaloPosts', () => {
     } catch (err) {
       g.error =
         err instanceof WorkerOutdatedError
-          ? 'Worker trên điện thoại chưa có phần này. Cài bản worker mới rồi thử lại.'
+          ? 'Điện thoại chưa có phần này. Cài gói cập nhật mới rồi thử lại.'
           : (err as Error).message;
     } finally {
       g.loading = false;

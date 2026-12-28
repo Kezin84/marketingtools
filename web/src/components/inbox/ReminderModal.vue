@@ -122,22 +122,22 @@ async function handleSnooze(id: string, mins: number) {
       @click.self="emit('close')"
     >
       <div
-        class="flex max-h-[88dvh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl border border-slate-700/90 bg-slate-900 shadow-2xl sm:rounded-2xl"
+        class="flex max-h-[88dvh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl border border-white/10 bg-[#1d2935] shadow-2xl sm:rounded-2xl"
       >
         <!-- Header -->
-        <div class="flex shrink-0 items-center justify-between gap-2 border-b border-slate-800 px-4 py-3">
+        <div class="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 px-4 py-3">
           <div class="flex min-w-0 items-center gap-2.5">
             <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-400 ring-1 ring-amber-500/30">
               <AlarmClock class="h-4.5 w-4.5" />
             </div>
             <div class="min-w-0">
               <h3 class="truncate text-sm font-bold text-white">Nhắc hẹn chăm khách</h3>
-              <p class="truncate text-[11px] text-slate-400">{{ target.chatTitle }}</p>
+              <p class="truncate text-[11px] text-[#93a3b4]">{{ target.chatTitle }}</p>
             </div>
           </div>
           <button
             type="button"
-            class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-slate-400 hover:bg-slate-800 hover:text-white"
+            class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-[#93a3b4] hover:bg-white/8 hover:text-white"
             @click="emit('close')"
           >
             <X class="h-4 w-4" />
@@ -160,7 +160,7 @@ async function handleSnooze(id: string, mins: number) {
                 ]"
                 :key="p.id"
                 type="button"
-                class="rounded-xl border border-slate-700/80 bg-slate-950 px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 transition hover:border-amber-500/50 hover:bg-amber-500/15 hover:text-amber-200"
+                class="rounded-xl border border-white/10 bg-[#0e1621] px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 transition hover:border-amber-500/50 hover:bg-amber-500/15 hover:text-amber-200"
                 @click="setPreset(p.id as '30m' | '2h' | 'today17' | 'tomorrow9' | 'tomorrow14')"
               >
                 {{ p.label }}
@@ -173,7 +173,7 @@ async function handleSnooze(id: string, mins: number) {
             <label class="block text-[11px] font-semibold text-slate-300">Ngày & giờ nhắc</label>
             <DateTimeInput24
               v-model="dueInput"
-              class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 focus-within:border-amber-500"
+              class="w-full rounded-xl border border-white/10 bg-[#0e1621] px-3 py-2 text-xs text-slate-100 focus-within:border-amber-500"
             />
           </div>
 
@@ -184,7 +184,7 @@ async function handleSnooze(id: string, mins: number) {
               v-model="note"
               type="text"
               placeholder="VD: Hỏi lại chị đặt rau thịt chiều nay..."
-              class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 placeholder-slate-500 outline-none focus:border-amber-500"
+              class="w-full rounded-xl border border-white/10 bg-[#0e1621] px-3 py-2 text-xs text-slate-100 placeholder-slate-500 outline-none focus:border-amber-500"
               @keydown.enter.prevent="handleCreate"
             />
             <div class="flex flex-wrap gap-1 pt-0.5">
@@ -192,7 +192,7 @@ async function handleSnooze(id: string, mins: number) {
                 v-for="q in QUICK_NOTES"
                 :key="q"
                 type="button"
-                class="rounded-full bg-slate-800/80 px-2 py-0.5 text-[10.5px] text-slate-300 transition hover:bg-slate-700 hover:text-white"
+                class="rounded-full bg-white/8 px-2 py-0.5 text-[10.5px] text-slate-300 transition hover:bg-white/13 hover:text-white"
                 @click="note = q"
               >
                 + {{ q }}
@@ -212,15 +212,15 @@ async function handleSnooze(id: string, mins: number) {
           </button>
 
           <!-- Bot Notification Info -->
-          <div class="flex items-start gap-2 rounded-xl border border-sky-500/20 bg-sky-500/5 p-2.5 text-[11px] text-sky-200/85">
-            <Bot class="mt-0.5 h-4 w-4 shrink-0 text-sky-400" />
+          <div class="flex items-start gap-2 rounded-xl border border-(--chat-main)/50 bg-(--chat-main)/20 p-2.5 text-[11px] text-(--chat-tick)">
+            <Bot class="mt-0.5 h-4 w-4 shrink-0 text-(--chat-tick)" />
             <span>
               Tới giờ, điện thoại hiện thông báo kể cả khi bạn không mở web. Nếu có cài Bot Telegram thì bot cũng nhắn cho bạn.
             </span>
           </div>
 
           <!-- Existing Active Reminders for This Chat -->
-          <div v-if="convReminders.length > 0" class="space-y-2 border-t border-slate-800 pt-3">
+          <div v-if="convReminders.length > 0" class="space-y-2 border-t border-white/10 pt-3">
             <p class="text-[11px] font-bold text-slate-300">
               Nhắc hẹn đang chờ của khách này ({{ convReminders.length }})
             </p>
@@ -231,7 +231,7 @@ async function handleSnooze(id: string, mins: number) {
               :class="
                 rem.status === 'due'
                   ? 'border-rose-500/40 bg-rose-500/10'
-                  : 'border-slate-800 bg-slate-950/70'
+                  : 'border-white/10 bg-[#0e1621]'
               "
             >
               <div class="min-w-0 flex-1">
@@ -252,7 +252,7 @@ async function handleSnooze(id: string, mins: number) {
               <div class="flex shrink-0 items-center gap-1">
                 <button
                   type="button"
-                  class="rounded-lg bg-slate-800 px-2 py-1 text-[10.5px] font-semibold text-slate-300 hover:bg-slate-700"
+                  class="rounded-lg bg-white/8 px-2 py-1 text-[10.5px] font-semibold text-slate-300 hover:bg-white/13"
                   title="Hoãn thêm 30 phút"
                   @click="handleSnooze(rem.id, 30)"
                 >
@@ -268,7 +268,7 @@ async function handleSnooze(id: string, mins: number) {
                 </button>
                 <button
                   type="button"
-                  class="flex h-7 w-7 items-center justify-center rounded-lg text-slate-500 hover:bg-rose-500/15 hover:text-rose-400"
+                  class="flex h-7 w-7 items-center justify-center rounded-lg text-[#7f8fa0] hover:bg-rose-500/15 hover:text-rose-400"
                   title="Xoá nhắc hẹn"
                   @click="crmStore.deleteReminder(rem.id)"
                 >

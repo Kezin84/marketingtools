@@ -187,7 +187,7 @@ const missingUntil: Record<string, number> = {};
 
 async function download(account: string, name: string): Promise<Blob> {
   const base = baseOf(account);
-  if (Date.now() < (missingUntil[base] || 0)) throw new Error('Worker chưa có phần nhãn dán');
+  if (Date.now() < (missingUntil[base] || 0)) throw new Error('Điện thoại chưa có phần nhãn dán');
   const res = await fetchWithAuth(`${getWorkerBaseUrl()}/api/${base}/${name}`);
   if (res.status === 404) missingUntil[base] = Date.now() + 60_000;
   if (!res.ok) throw new Error(`HTTP ${res.status}`);

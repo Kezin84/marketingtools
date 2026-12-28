@@ -26,7 +26,7 @@ async function show(input: { packId?: string; query?: string }): Promise<void> {
     if (res.packs) {
       packs.value = res.packs;
       if (res.packs[0]) return await openPack(res.packs[0].id);
-      error.value = 'Nick này chưa có bộ nhãn dán nào. Gõ từ khóa để tìm.';
+      error.value = 'Nick này chưa có bộ nhãn dán nào. Gõ từ khoá để tìm.';
     } else {
       stickers.value = res.stickers || [];
       if (!stickers.value.length) error.value = 'Không thấy nhãn dán nào';
@@ -52,13 +52,10 @@ onMounted(() => void show({}));
 </script>
 
 <template>
-  <div
-    class="rounded-xl border border-slate-700 bg-slate-900 p-2.5"
-    @keydown.esc.stop="emit('close')"
-  >
+  <div class="rounded-xl bg-[#0e1621] p-2.5" @keydown.esc.stop="emit('close')">
     <div class="flex items-center gap-2">
       <form
-        class="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-lg border border-slate-700 bg-slate-950 px-2.5 focus-within:border-blue-500"
+        class="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-full bg-[#17212b] px-3.5 ring-(--chat-accent) focus-within:ring-1"
         @submit.prevent="search"
       >
         <Search class="h-4 w-4 shrink-0 text-slate-400" />
@@ -67,22 +64,17 @@ onMounted(() => void show({}));
           type="search"
           placeholder="Tìm nhãn dán, ví dụ: cảm ơn"
           aria-label="Tìm nhãn dán"
-          class="min-w-0 flex-1 bg-transparent text-base text-slate-100 outline-none placeholder:text-slate-500 lg:text-sm"
+          class="min-w-0 flex-1 bg-transparent text-base text-slate-100 outline-none placeholder:text-[#7f8fa0] lg:text-sm"
         />
         <button
           type="submit"
           :disabled="!words.trim()"
-          class="cursor-pointer text-xs font-semibold text-sky-400 disabled:cursor-default disabled:opacity-40"
+          class="cursor-pointer text-xs font-semibold text-(--chat-tick) disabled:cursor-default disabled:opacity-40"
         >
           Tìm
         </button>
       </form>
-      <button
-        type="button"
-        class="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-400 hover:bg-slate-800 hover:text-white"
-        aria-label="Đóng bảng nhãn dán"
-        @click="emit('close')"
-      >
+      <button type="button" class="icon-btn" aria-label="Đóng bảng nhãn dán" @click="emit('close')">
         <X class="h-4 w-4" />
       </button>
     </div>
@@ -92,7 +84,7 @@ onMounted(() => void show({}));
         :key="p.id"
         type="button"
         class="h-10 w-10 shrink-0 cursor-pointer rounded-lg p-1"
-        :class="packId === p.id ? 'bg-sky-500/25' : 'hover:bg-slate-800'"
+        :class="packId === p.id ? 'bg-(--chat-own)' : 'hover:bg-white/8'"
         :title="p.name"
         :aria-label="`Bộ nhãn dán ${p.name}`"
         :aria-pressed="packId === p.id"
@@ -125,7 +117,7 @@ onMounted(() => void show({}));
           v-for="s in stickers"
           :key="s.id"
           type="button"
-          class="aspect-square cursor-pointer rounded-lg p-1.5 hover:bg-slate-800"
+          class="aspect-square cursor-pointer rounded-lg p-1.5 hover:bg-white/8"
           :aria-label="`Chọn nhãn dán ${s.label || s.id}`"
           @click="emit('pick', s)"
         >

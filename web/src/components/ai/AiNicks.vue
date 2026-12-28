@@ -81,7 +81,7 @@ async function change(accounts: AiAccount[], mode: AiMode): Promise<void> {
 async function setNoReview(a: AiAccount): Promise<void> {
   if (saving.value) return;
   if (!ai.hasNoReview) {
-    toast.error('Cài bản worker mới trên điện thoại mới dùng được phần này');
+    toast.error('Cài gói cập nhật mới lên điện thoại mới dùng được phần này');
     return;
   }
   saving.value = true;
@@ -121,7 +121,7 @@ async function unmute(m: (typeof muted.value)[number]): Promise<void> {
 
 <template>
   <div class="space-y-5">
-    <p class="text-sm text-slate-400">
+    <p class="text-sm text-[#93a3b4]">
       <b class="text-(--chat-tick)">Chờ duyệt</b>: AI viết câu trả lời, bạn duyệt rồi mới gửi.
       <b class="text-[#7ee0a0]">Tự gửi</b>: AI trả lời khách luôn, câu không chắc thì báo bạn. Chỉ
       áp dụng cho tin nhắn riêng, không trả lời trong nhóm.
@@ -161,10 +161,10 @@ async function unmute(m: (typeof muted.value)[number]): Promise<void> {
     </div>
 
     <section v-for="s in sections" :key="s.platform">
-      <h2 v-if="sections.length > 1" class="mb-2 text-xs font-bold text-slate-400 uppercase">
+      <h2 v-if="sections.length > 1" class="mb-2 text-xs font-bold text-[#93a3b4] uppercase">
         {{ AI_PLATFORM_LABEL[s.platform] }}
       </h2>
-      <ul class="divide-y divide-slate-800/80 overflow-hidden rounded-2xl bg-[#17212b]">
+      <ul class="divide-y divide-white/10 overflow-hidden rounded-2xl bg-[#17212b]">
         <li v-for="a in s.accounts" :key="a.key" class="px-3.5 py-3">
           <div class="flex flex-wrap items-center gap-x-3 gap-y-2.5">
             <label class="flex min-w-0 flex-1 basis-52 cursor-pointer items-center gap-3">
@@ -181,7 +181,7 @@ async function unmute(m: (typeof muted.value)[number]): Promise<void> {
                 <span class="block truncate text-sm font-semibold text-white">{{ a.name }}</span>
                 <span
                   class="block truncate text-xs"
-                  :class="a.ready ? 'text-slate-400' : 'text-[#ffc857]'"
+                  :class="a.ready ? 'text-[#93a3b4]' : 'text-[#ffc857]'"
                 >
                   {{ a.ready ? 'Đang kết nối' : 'Mất kết nối'
                   }}{{ a.sentToday ? `, AI gửi ${a.sentToday} tin trong 24 giờ` : '' }}
@@ -192,7 +192,7 @@ async function unmute(m: (typeof muted.value)[number]): Promise<void> {
               <div
                 role="group"
                 :aria-label="`Chế độ AI của ${a.name}`"
-                class="flex rounded-xl bg-slate-950 p-1 text-xs font-semibold"
+                class="flex rounded-xl bg-[#0e1621] p-1 text-xs font-semibold"
               >
                 <button
                   v-for="m in MODES"
@@ -201,7 +201,7 @@ async function unmute(m: (typeof muted.value)[number]): Promise<void> {
                   :aria-pressed="a.mode === m.id"
                   :disabled="saving"
                   class="rounded-lg px-2.5 py-1.5 whitespace-nowrap transition"
-                  :class="a.mode === m.id ? m.on : 'text-slate-400 hover:text-white'"
+                  :class="a.mode === m.id ? m.on : 'text-[#93a3b4] hover:text-white'"
                   @click="change([a], m.id)"
                 >
                   {{ m.label }}
@@ -209,8 +209,8 @@ async function unmute(m: (typeof muted.value)[number]): Promise<void> {
               </div>
               <button
                 type="button"
-                class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition hover:bg-slate-800"
-                :class="a.note ? 'text-(--chat-tick)' : 'text-slate-400'"
+                class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition hover:bg-white/8"
+                :class="a.note ? 'text-(--chat-tick)' : 'text-[#93a3b4]'"
                 :title="a.note ? 'Sửa lời dặn riêng cho nick này' : 'Dặn riêng cho nick này'"
                 :aria-label="`Dặn riêng cho ${a.name}`"
                 :aria-expanded="noteFor === a.key"
@@ -222,11 +222,11 @@ async function unmute(m: (typeof muted.value)[number]): Promise<void> {
           </div>
           <div
             v-if="a.mode === 'auto'"
-            class="mt-3 flex items-start gap-3 rounded-xl bg-slate-950/60 px-3 py-2.5"
+            class="mt-3 flex items-start gap-3 rounded-xl bg-[#0e1621] px-3 py-2.5"
           >
             <div class="min-w-0 flex-1">
               <p class="text-sm font-semibold text-slate-200">Không cần duyệt</p>
-              <p class="mt-0.5 text-xs text-slate-400">
+              <p class="mt-0.5 text-xs text-[#93a3b4]">
                 {{
                   a.noReview
                     ? 'AI gửi luôn cả câu nó không chắc, lúc đó nó nhắn khách chờ rồi báo bạn. Khách bạn vừa tự trả lời thì AI vẫn chỉ soạn sẵn.'
@@ -262,22 +262,22 @@ async function unmute(m: (typeof muted.value)[number]): Promise<void> {
 
     <p
       v-if="shown.length === 0"
-      class="rounded-2xl px-4 py-8 text-center text-sm text-slate-400 bg-[#17212b]"
+      class="rounded-2xl px-4 py-8 text-center text-sm text-[#93a3b4] bg-[#17212b]"
     >
       Chưa có nick nào ở đây.
     </p>
-    <p v-if="group === 'facebook' && !account" class="text-xs text-slate-500">
+    <p v-if="group === 'facebook' && !account" class="text-xs text-[#7f8fa0]">
       Nick Facebook cá nhân phải bật tin nhắn trong mục Tin nhắn Facebook trước thì mới hiện ở đây.
     </p>
 
     <section v-if="muted.length">
-      <h2 class="mb-2 text-xs font-bold text-slate-400 uppercase">Người AI không trả lời</h2>
+      <h2 class="mb-2 text-xs font-bold text-[#93a3b4] uppercase">Người AI không trả lời</h2>
       <div class="flex flex-wrap gap-2">
         <button
           v-for="m in muted"
           :key="`${m.platform}|${m.account}|${m.chat}`"
           type="button"
-          class="inline-flex max-w-60 items-center gap-1.5 rounded-full border border-black/25 py-1.5 pr-2 pl-3 text-xs text-slate-200 hover:bg-slate-800"
+          class="inline-flex max-w-60 items-center gap-1.5 rounded-full border border-black/25 py-1.5 pr-2 pl-3 text-xs text-slate-200 hover:bg-white/8"
           :title="`Cho AI trả lời ${m.name} lại`"
           @click="unmute(m)"
         >

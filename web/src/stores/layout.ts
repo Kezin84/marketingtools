@@ -11,19 +11,6 @@ interface PersistedLayout {
   accountRailWidth: number;
   inboxListOpen: boolean;
   inboxListWidth: number;
-  composerListOpen: boolean;
-  composerListWidth: number;
-  composerInspectorOpen: boolean;
-  composerInspectorWidth: number;
-  schedulerListOpen: boolean;
-  schedulerListWidth: number;
-  settingsListOpen: boolean;
-  settingsListWidth: number;
-  monitorListOpen: boolean;
-  monitorListWidth: number;
-  monitorLeftWidth?: number;
-  monitorRightOpen: boolean;
-  monitorRightWidth: number;
   outreachRightOpen: boolean;
   outreachRightWidth: number;
 }
@@ -36,18 +23,6 @@ export const LAYOUT_DEFAULTS: PersistedLayout = {
   accountRailWidth: 240,
   inboxListOpen: true,
   inboxListWidth: 336,
-  composerListOpen: true,
-  composerListWidth: 336,
-  composerInspectorOpen: true,
-  composerInspectorWidth: 380,
-  schedulerListOpen: true,
-  schedulerListWidth: 336,
-  settingsListOpen: true,
-  settingsListWidth: 304,
-  monitorListOpen: true,
-  monitorListWidth: 316,
-  monitorRightOpen: true,
-  monitorRightWidth: 352,
   outreachRightOpen: true,
   outreachRightWidth: 420,
 };
@@ -73,43 +48,6 @@ function loadPersisted(): PersistedLayout {
       accountRailWidth: clamp(parsed.accountRailWidth, 172, 340, LAYOUT_DEFAULTS.accountRailWidth),
       inboxListOpen: parsed.inboxListOpen !== false,
       inboxListWidth: clamp(parsed.inboxListWidth, 240, 560, LAYOUT_DEFAULTS.inboxListWidth),
-      composerListOpen: parsed.composerListOpen !== false,
-      composerListWidth: clamp(parsed.composerListWidth, 240, 560, LAYOUT_DEFAULTS.composerListWidth),
-      composerInspectorOpen: parsed.composerInspectorOpen !== false,
-      composerInspectorWidth: clamp(
-        parsed.composerInspectorWidth,
-        280,
-        580,
-        LAYOUT_DEFAULTS.composerInspectorWidth
-      ),
-      schedulerListOpen: parsed.schedulerListOpen !== false,
-      schedulerListWidth: clamp(
-        parsed.schedulerListWidth,
-        240,
-        560,
-        LAYOUT_DEFAULTS.schedulerListWidth
-      ),
-      settingsListOpen: parsed.settingsListOpen !== false,
-      settingsListWidth: clamp(
-        parsed.settingsListWidth,
-        220,
-        460,
-        LAYOUT_DEFAULTS.settingsListWidth
-      ),
-      monitorListOpen: parsed.monitorListOpen !== false,
-      monitorListWidth: clamp(
-        parsed.monitorLeftWidth,
-        250,
-        480,
-        LAYOUT_DEFAULTS.monitorListWidth
-      ),
-      monitorRightOpen: parsed.monitorRightOpen !== false,
-      monitorRightWidth: clamp(
-        parsed.monitorRightWidth,
-        260,
-        520,
-        LAYOUT_DEFAULTS.monitorRightWidth
-      ),
       outreachRightOpen: parsed.outreachRightOpen !== false,
       outreachRightWidth: clamp(
         parsed.outreachRightWidth,
@@ -138,22 +76,6 @@ export const useLayoutStore = defineStore('layout', () => {
   // Middle List Panes (PC)
   const inboxListOpen = ref(initial.inboxListOpen);
   const inboxListWidth = ref(initial.inboxListWidth);
-
-  const composerListOpen = ref(initial.composerListOpen);
-  const composerListWidth = ref(initial.composerListWidth);
-  const composerInspectorOpen = ref(initial.composerInspectorOpen);
-  const composerInspectorWidth = ref(initial.composerInspectorWidth);
-
-  const schedulerListOpen = ref(initial.schedulerListOpen);
-  const schedulerListWidth = ref(initial.schedulerListWidth);
-
-  const settingsListOpen = ref(initial.settingsListOpen);
-  const settingsListWidth = ref(initial.settingsListWidth);
-
-  const monitorListOpen = ref(initial.monitorListOpen);
-  const monitorListWidth = ref(initial.monitorListWidth);
-  const monitorRightOpen = ref(initial.monitorRightOpen);
-  const monitorRightWidth = ref(initial.monitorRightWidth);
 
   const outreachRightOpen = ref(initial.outreachRightOpen);
   const outreachRightWidth = ref(initial.outreachRightWidth);
@@ -202,19 +124,6 @@ export const useLayoutStore = defineStore('layout', () => {
         accountRailWidth: accountRailWidth.value,
         inboxListOpen: inboxListOpen.value,
         inboxListWidth: inboxListWidth.value,
-        composerListOpen: composerListOpen.value,
-        composerListWidth: composerListWidth.value,
-        composerInspectorOpen: composerInspectorOpen.value,
-        composerInspectorWidth: composerInspectorWidth.value,
-        schedulerListOpen: schedulerListOpen.value,
-        schedulerListWidth: schedulerListWidth.value,
-        settingsListOpen: settingsListOpen.value,
-        settingsListWidth: settingsListWidth.value,
-        monitorListOpen: monitorListOpen.value,
-        monitorListWidth: monitorListWidth.value,
-        monitorLeftWidth: monitorListWidth.value,
-        monitorRightOpen: monitorRightOpen.value,
-        monitorRightWidth: monitorRightWidth.value,
         outreachRightOpen: outreachRightOpen.value,
         outreachRightWidth: outreachRightWidth.value,
       };
@@ -235,18 +144,6 @@ export const useLayoutStore = defineStore('layout', () => {
       accountRailWidth,
       inboxListOpen,
       inboxListWidth,
-      composerListOpen,
-      composerListWidth,
-      composerInspectorOpen,
-      composerInspectorWidth,
-      schedulerListOpen,
-      schedulerListWidth,
-      settingsListOpen,
-      settingsListWidth,
-      monitorListOpen,
-      monitorListWidth,
-      monitorRightOpen,
-      monitorRightWidth,
       outreachRightOpen,
       outreachRightWidth,
     ],
@@ -261,18 +158,6 @@ export const useLayoutStore = defineStore('layout', () => {
     accountRailWidth.value = LAYOUT_DEFAULTS.accountRailWidth;
     inboxListOpen.value = LAYOUT_DEFAULTS.inboxListOpen;
     inboxListWidth.value = LAYOUT_DEFAULTS.inboxListWidth;
-    composerListOpen.value = LAYOUT_DEFAULTS.composerListOpen;
-    composerListWidth.value = LAYOUT_DEFAULTS.composerListWidth;
-    composerInspectorOpen.value = LAYOUT_DEFAULTS.composerInspectorOpen;
-    composerInspectorWidth.value = LAYOUT_DEFAULTS.composerInspectorWidth;
-    schedulerListOpen.value = LAYOUT_DEFAULTS.schedulerListOpen;
-    schedulerListWidth.value = LAYOUT_DEFAULTS.schedulerListWidth;
-    settingsListOpen.value = LAYOUT_DEFAULTS.settingsListOpen;
-    settingsListWidth.value = LAYOUT_DEFAULTS.settingsListWidth;
-    monitorListOpen.value = LAYOUT_DEFAULTS.monitorListOpen;
-    monitorListWidth.value = LAYOUT_DEFAULTS.monitorListWidth;
-    monitorRightOpen.value = LAYOUT_DEFAULTS.monitorRightOpen;
-    monitorRightWidth.value = LAYOUT_DEFAULTS.monitorRightWidth;
     outreachRightOpen.value = LAYOUT_DEFAULTS.outreachRightOpen;
     outreachRightWidth.value = LAYOUT_DEFAULTS.outreachRightWidth;
   }
@@ -285,18 +170,6 @@ export const useLayoutStore = defineStore('layout', () => {
     accountRailWidth,
     inboxListOpen,
     inboxListWidth,
-    composerListOpen,
-    composerListWidth,
-    composerInspectorOpen,
-    composerInspectorWidth,
-    schedulerListOpen,
-    schedulerListWidth,
-    settingsListOpen,
-    settingsListWidth,
-    monitorListOpen,
-    monitorListWidth,
-    monitorRightOpen,
-    monitorRightWidth,
     outreachRightOpen,
     outreachRightWidth,
     railCount,

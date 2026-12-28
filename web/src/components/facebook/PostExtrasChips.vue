@@ -29,16 +29,16 @@ const chips = computed(() => {
 </script>
 
 <template>
-  <div v-if="chips.length" class="flex flex-wrap gap-1.5 px-3 pb-2">
+  <div v-if="chips.length" class="flex flex-wrap gap-1.5 pb-2">
     <button
       v-for="c in chips"
       :key="c.key"
       type="button"
-      class="inline-flex max-w-full items-center gap-1.5 rounded-full bg-slate-800 py-1 pr-2 pl-3 text-xs text-slate-200 hover:bg-slate-700"
+      class="chip max-w-full"
       :aria-label="`Bỏ ${c.text}`"
       @click="extras = { ...extras, ...c.next }"
     >
-      <span class="truncate">{{ c.text }}</span><X class="h-3 w-3 shrink-0" />
+      <span class="truncate">{{ c.text }}</span><X class="h-3.5 w-3.5 shrink-0" />
     </button>
   </div>
 </template>

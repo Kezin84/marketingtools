@@ -73,10 +73,10 @@ onMounted(open);
     v-if="problem"
     :title="
       problem === 'outdated'
-        ? `Worker trên điện thoại chưa có phần tự động trả lời ${info.name}`
-        : 'Chưa kết nối được worker'
+        ? `Điện thoại chưa có phần tự động trả lời ${info.name}`
+        : 'Chưa kết nối được điện thoại'
     "
-    :text="problem === 'outdated' ? 'Cài bản worker mới rồi bấm Thử lại.' : problemText"
+    :text="problem === 'outdated' ? 'Cài gói cập nhật mới rồi bấm Thử lại.' : problemText"
   >
     <button type="button" class="pbtn is-main" @click="open">Thử lại</button>
   </PageGate>

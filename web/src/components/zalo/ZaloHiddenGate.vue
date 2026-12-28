@@ -59,21 +59,21 @@ async function submit(id: string, input: HTMLInputElement): Promise<void> {
         <span class="min-w-0 flex-1 truncate text-slate-200">{{ n.name }}: đã mở khóa</span>
         <button
           type="button"
-          class="shrink-0 rounded-lg px-2.5 py-1.5 font-semibold text-slate-300 transition hover:bg-slate-800 hover:text-white"
+          class="shrink-0 rounded-lg px-2.5 py-1.5 font-semibold text-slate-300 transition hover:bg-white/8 hover:text-white"
           :aria-label="`Khóa lại trò chuyện ẩn của ${n.name}`"
           @click="chat.lock(n.id)"
         >
           Khóa lại
         </button>
       </div>
-      <div v-else class="rounded-xl border border-slate-700/80 bg-slate-950/50 p-3">
+      <div v-else class="rounded-xl border border-white/10 bg-[#0e1621] p-3">
         <div class="flex items-center gap-2.5">
           <AccountPicture :src="n.avatarUrl" :name="n.name" size="sm" />
           <div class="min-w-0 flex-1">
             <p class="truncate text-xs font-bold text-white">{{ n.name }}</p>
             <label
               :for="`zalo-pin-${n.id}`"
-              class="flex items-center gap-1 text-[11px] text-slate-400"
+              class="flex items-center gap-1 text-[11px] text-[#93a3b4]"
             >
               <Lock class="h-3 w-3 shrink-0" /> Mã PIN ẩn của nick này
             </label>
@@ -90,15 +90,15 @@ async function submit(id: string, input: HTMLInputElement): Promise<void> {
               :aria-invalid="Boolean(errors[n.id])"
               :aria-describedby="errors[n.id] ? `zalo-pin-error-${n.id}` : undefined"
               placeholder="••••"
-              class="w-20 rounded-lg border bg-slate-950 py-2 text-center text-base font-bold tracking-[0.35em] text-white outline-none [-webkit-text-security:disc] placeholder:text-slate-600 focus:border-blue-500"
-              :class="errors[n.id] ? 'border-rose-500/70' : 'border-slate-700'"
+              class="w-20 rounded-lg border bg-[#0e1621] py-2 text-center text-base font-bold tracking-[0.35em] text-white outline-none [-webkit-text-security:disc] placeholder:text-[#7f8fa0] focus:border-(--chat-main)"
+              :class="errors[n.id] ? 'border-rose-500/70' : 'border-white/10'"
               @input="clean(n.id, $event)"
             />
             <span
               v-if="busy[n.id]"
-              class="absolute inset-0 flex items-center justify-center rounded-lg bg-slate-950/80"
+              class="absolute inset-0 flex items-center justify-center rounded-lg bg-[#0e1621]/80"
             >
-              <Loader2 class="h-4 w-4 animate-spin text-sky-400" />
+              <Loader2 class="h-4 w-4 animate-spin text-(--chat-tick)" />
             </span>
           </span>
         </div>

@@ -181,16 +181,16 @@ onMounted(() => {
 </script>
 
 <template>
-  <div v-if="!authStore.ready" class="flex min-h-dvh items-center justify-center bg-slate-950 text-sm text-slate-400">
+  <div v-if="!authStore.ready" class="flex min-h-dvh items-center justify-center bg-[#0e1621] text-sm text-[#93a3b4]">
     Đang khởi tạo SUPER SONAI...
   </div>
 
-  <div v-else-if="route.meta.public" class="min-h-dvh bg-slate-950">
+  <div v-else-if="route.meta.public" class="min-h-dvh bg-[#0e1621]">
     <RouterView />
     <ToastContainer />
   </div>
 
-  <div v-else class="flex h-dvh w-screen flex-col overflow-hidden bg-slate-950 text-slate-100 lg:flex-row">
+  <div v-else class="flex h-dvh w-screen flex-col overflow-hidden bg-[#0e1621] text-slate-100 lg:flex-row">
     <!-- Global Mobile Safe-Area Status Bar Shield:
          Opaque fixed bar at top:0 suppresses iOS 26 progressive Liquid Glass blur over headers,
          and the flex spacer ensures every view header starts cleanly below the notch/status bar. -->

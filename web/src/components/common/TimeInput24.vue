@@ -23,19 +23,19 @@ const minute = computed({
 });
 
 const selectClass =
-  'min-w-0 cursor-pointer appearance-none rounded bg-transparent px-1.5 text-center tabular-nums outline-none hover:bg-slate-700/50 focus:bg-slate-700/70 disabled:cursor-not-allowed disabled:hover:bg-transparent';
+  'min-w-0 cursor-pointer appearance-none rounded bg-transparent px-1.5 text-center tabular-nums outline-none hover:bg-white/13 focus:bg-white/13 disabled:cursor-not-allowed disabled:hover:bg-transparent';
 </script>
 
 <template>
   <span class="inline-flex items-center" :class="disabled ? 'opacity-45' : ''" role="group">
     <select v-model="hour" :disabled="disabled" aria-label="Giờ" :class="selectClass">
-      <option v-if="!hour" value="" disabled class="bg-slate-900">--</option>
-      <option v-for="h in HOURS" :key="h" :value="h" class="bg-slate-900 text-slate-100">{{ h }}</option>
+      <option v-if="!hour" value="" disabled class="bg-[#1d2935]">--</option>
+      <option v-for="h in HOURS" :key="h" :value="h" class="bg-[#1d2935] text-slate-100">{{ h }}</option>
     </select>
     <span aria-hidden="true">:</span>
     <select v-model="minute" :disabled="disabled || !hour" aria-label="Phút" :class="selectClass">
-      <option v-if="!minute" value="" disabled class="bg-slate-900">--</option>
-      <option v-for="m in MINUTES" :key="m" :value="m" class="bg-slate-900 text-slate-100">{{ m }}</option>
+      <option v-if="!minute" value="" disabled class="bg-[#1d2935]">--</option>
+      <option v-for="m in MINUTES" :key="m" :value="m" class="bg-[#1d2935] text-slate-100">{{ m }}</option>
     </select>
   </span>
 </template>

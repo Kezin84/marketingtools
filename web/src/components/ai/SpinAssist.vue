@@ -247,7 +247,7 @@ onBeforeUnmount(() => {
 const pill =
   'cursor-pointer rounded-lg px-2.5 py-1.5 text-xs font-semibold transition disabled:cursor-default disabled:opacity-50';
 const pillOf = (on: boolean): string =>
-  `${pill} ${on ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'}`;
+  `${pill} ${on ? 'bg-white/13 text-white' : 'text-[#93a3b4] hover:text-white'}`;
 </script>
 
 <template>
@@ -270,12 +270,12 @@ const pillOf = (on: boolean): string =>
     >
       <p
         role="status"
-        class="pointer-events-auto flex items-center gap-3 rounded-full border border-slate-700 bg-slate-900 py-1.5 pr-1.5 pl-4 text-xs text-slate-200 shadow-lg shadow-black/40"
+        class="pointer-events-auto flex items-center gap-3 rounded-full border border-white/10 bg-[#1d2935] py-1.5 pr-1.5 pl-4 text-xs text-slate-200 shadow-lg shadow-black/40"
       >
         Đã đổi nội dung
         <button
           type="button"
-          class="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-slate-700 px-3 py-1.5 font-semibold text-white hover:bg-slate-600"
+          class="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-white/13 px-3 py-1.5 font-semibold text-white hover:bg-white/20"
           @click="runUndo"
         >
           <Undo2 class="h-3.5 w-3.5" /> Hoàn tác
@@ -294,7 +294,7 @@ const pillOf = (on: boolean): string =>
         aria-modal="true"
         aria-label="Spin AI"
         tabindex="-1"
-        class="flex max-h-[88dvh] w-full max-w-xl flex-col rounded-t-3xl border border-slate-800 bg-slate-900 text-sm text-slate-200 outline-none sm:rounded-3xl"
+        class="flex max-h-[88dvh] w-full max-w-xl flex-col rounded-t-3xl border border-white/10 bg-[#1d2935] text-sm text-slate-200 outline-none sm:rounded-3xl"
       >
         <header class="flex items-center gap-2 px-4 pt-4 pb-3">
           <WandSparkles class="h-4 w-4 text-violet-300" />
@@ -302,7 +302,7 @@ const pillOf = (on: boolean): string =>
           <button
             type="button"
             aria-label="Đóng"
-            class="cursor-pointer rounded-full p-2 text-slate-400 hover:bg-slate-800 hover:text-white"
+            class="cursor-pointer rounded-full p-2 text-[#93a3b4] hover:bg-white/8 hover:text-white"
             @click="close"
           >
             <X class="h-4 w-4" />
@@ -310,10 +310,10 @@ const pillOf = (on: boolean): string =>
         </header>
 
         <div
-          class="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-slate-800 px-4 pb-3"
+          class="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-white/10 px-4 pb-3"
         >
           <div role="group" aria-label="Số câu mới" class="flex items-center gap-0.5">
-            <span class="mr-1 text-xs text-slate-400">Số câu</span>
+            <span class="mr-1 text-xs text-[#93a3b4]">Số câu</span>
             <button
               v-for="n in COUNTS"
               :key="n"
@@ -352,7 +352,7 @@ const pillOf = (on: boolean): string =>
               >Mở trang Cài đặt AI</RouterLink
             >
           </p>
-          <p v-if="busy" class="flex items-center justify-center gap-2 py-6 text-slate-400">
+          <p v-if="busy" class="flex items-center justify-center gap-2 py-6 text-[#93a3b4]">
             <Loader2 class="h-4 w-4 animate-spin text-violet-300" /> AI đang viết...
           </p>
           <template v-else>
@@ -362,8 +362,8 @@ const pillOf = (on: boolean): string =>
               class="flex items-start gap-3 rounded-2xl border p-3 transition"
               :class="
                 o.on || !target.many
-                  ? 'border-slate-700 bg-slate-950/60'
-                  : 'border-slate-800 opacity-50'
+                  ? 'border-white/10 bg-[#0e1621]'
+                  : 'border-white/10 opacity-50'
               "
             >
               <input
@@ -374,7 +374,7 @@ const pillOf = (on: boolean): string =>
                 class="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-violet-500"
               />
               <div class="min-w-0 flex-1">
-                <p v-if="target.many && i === 0" class="mb-0.5 text-[11px] text-slate-400">
+                <p v-if="target.many && i === 0" class="mb-0.5 text-[11px] text-[#93a3b4]">
                   Câu gốc
                 </p>
                 <!-- eslint-disable-next-line vue/no-v-html -->
@@ -388,7 +388,7 @@ const pillOf = (on: boolean): string =>
               <button
                 v-if="!target.many || i > 0"
                 type="button"
-                class="shrink-0 cursor-pointer rounded-lg border border-slate-700 px-2.5 py-1.5 text-xs font-semibold transition hover:bg-slate-800"
+                class="shrink-0 cursor-pointer rounded-lg border border-white/10 px-2.5 py-1.5 text-xs font-semibold transition hover:bg-white/8"
                 @click="apply(o.text)"
               >
                 {{ target.many ? 'Chỉ dùng câu này' : 'Dùng câu này' }}
@@ -398,7 +398,7 @@ const pillOf = (on: boolean): string =>
         </div>
 
         <footer
-          class="flex flex-wrap items-center gap-2 border-t border-slate-800 p-4"
+          class="flex flex-wrap items-center gap-2 border-t border-white/10 p-4"
           style="padding-bottom: max(1rem, env(safe-area-inset-bottom))"
         >
           <button
@@ -413,12 +413,12 @@ const pillOf = (on: boolean): string =>
           <button
             type="button"
             :disabled="busy"
-            class="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-slate-700 px-4 py-2 font-semibold transition hover:bg-slate-800 disabled:cursor-default disabled:opacity-50"
+            class="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-white/10 px-4 py-2 font-semibold transition hover:bg-white/8 disabled:cursor-default disabled:opacity-50"
             @click="generate"
           >
             <RefreshCw class="h-4 w-4" /> Viết lại
           </button>
-          <p v-if="target.many && options.length" class="w-full text-xs text-slate-400">
+          <p v-if="target.many && options.length" class="w-full text-xs text-[#93a3b4]">
             Lúc gửi, mỗi người hoặc nhóm nhận ngẫu nhiên một câu.
           </p>
         </footer>

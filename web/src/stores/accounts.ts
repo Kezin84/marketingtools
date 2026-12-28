@@ -7,7 +7,6 @@ import {
   orderBy,
   query,
   setDoc,
-  updateDoc,
   type Unsubscribe,
 } from 'firebase/firestore';
 import { db, getWorkerBaseUrl } from '@/config/firebase';
@@ -17,6 +16,8 @@ import type {
   NativeScheduledItem,
   WorkerHeartbeatDoc,
 } from '@/types';
+import { dispatchWorkerCommand } from '@/utils/commands';
+import { bookDialogs, bookMode, openTelegramBook, type BookMode } from '@/utils/telegramBook';
 
 const ACCOUNT_ORDER_KEY = 'telehub_account_order';
 
@@ -47,7 +48,10 @@ export const useAccountsStore = defineStore('accounts', () => {
   let unsubHeartbeat: Unsubscribe | null = null;
   let unsubUiSettings: Unsubscribe | null = null;
   let healthPollTimer: number | null = null;
+  /** Các nick đang có trang cần danh sách nhóm */
+  const dialogsWanted = new Set<string>();
   const dialogUnsubs = new Map<string, Unsubscribe>();
+  let closeBook: (() => void) | null = null;
   const nativeUnsubs = new Map<string, Unsubscribe>();
 
   function handleFirestoreError(err: unknown) {
@@ -84,8 +88,8 @@ export const useAccountsStore = defineStore('accounts', () => {
         firestoreQuotaExceeded?: boolean;
       };
       workerHealthOnline.value = Boolean(data.ok && data.workerOnline !== false);
-      if (data.firestoreQuotaExceeded) {
-        firestoreQuotaExceeded.value = true;
+      if (data.firestoreQuotaExceeded || bookMode.value === 'direct') {
+        firestoreQuotaExceeded.value = Boolean(data.firestoreQuotaExceeded);
       }
     } catch {
       workerHealthOnline.value = false;
@@ -118,7 +122,8 @@ export const useAccountsStore = defineStore('accounts', () => {
     accounts.value.filter((a) => a.status === 'online')
   );
 
-  function start(): void {
+  /** Bản dự phòng trên Firebase, chỉ đọc khi không gọi được điện thoại */
+  function startReserve(): void {
     if (!unsubAccounts) {
       unsubAccounts = onSnapshot(
         query(collection(db, 'accounts'), orderBy('nick', 'asc')),
@@ -147,6 +152,35 @@ export const useAccountsStore = defineStore('accounts', () => {
         handleFirestoreError
       );
     }
+    for (const id of dialogsWanted) listenDialogs(id);
+  }
+
+  function stopReserve(): void {
+    unsubAccounts?.();
+    unsubAccounts = null;
+    unsubHeartbeat?.();
+    unsubHeartbeat = null;
+    for (const u of dialogUnsubs.values()) u();
+    dialogUnsubs.clear();
+  }
+
+  function onBookMode(mode: BookMode): void {
+    if (mode === 'reserve') startReserve();
+    else stopReserve();
+  }
+
+  function start(): void {
+    closeBook ??= openTelegramBook({
+      onMode: onBookMode,
+      onAccounts: (list) => {
+        accounts.value = [...list].sort((a, b) => a.nick.localeCompare(b.nick));
+      },
+      onDialogs: (ids) => {
+        for (const id of ids.length ? ids : dialogsWanted) {
+          if (dialogsWanted.has(id)) void loadDialogs(id);
+        }
+      },
+    });
 
     if (!healthPollTimer) {
       void probeWorkerHealth();
@@ -169,46 +203,53 @@ export const useAccountsStore = defineStore('accounts', () => {
   }
 
   function stop(): void {
-    unsubAccounts?.();
-    unsubAccounts = null;
-    unsubHeartbeat?.();
-    unsubHeartbeat = null;
+    closeBook?.();
+    closeBook = null;
+    stopReserve();
     unsubUiSettings?.();
     unsubUiSettings = null;
     if (healthPollTimer) {
       window.clearInterval(healthPollTimer);
       healthPollTimer = null;
     }
-    for (const u of dialogUnsubs.values()) u();
-    dialogUnsubs.clear();
+    dialogsWanted.clear();
     for (const u of nativeUnsubs.values()) u();
     nativeUnsubs.clear();
   }
 
-  function watchDialogs(accountId: string): void {
-    if (!accountId || dialogUnsubs.has(accountId)) return;
-    const unsub = onSnapshot(
-      collection(db, 'accounts', accountId, 'dialogs'),
-      (snap) => {
-        const list = snap.docs
-          .map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<DialogDoc, 'id'>),
-          }))
-          .sort((a, b) => a.title.localeCompare(b.title));
-        dialogsByAccount.value = {
-          ...dialogsByAccount.value,
-          [accountId]: list,
-        };
-      }
+  function showDialogs(accountId: string, list: DialogDoc[]): void {
+    dialogsByAccount.value = {
+      ...dialogsByAccount.value,
+      [accountId]: [...list].sort((a, b) => (a.title || '').localeCompare(b.title || '')),
+    };
+  }
+
+  async function loadDialogs(accountId: string): Promise<void> {
+    try {
+      showDialogs(accountId, await bookDialogs(accountId));
+    } catch (err) {
+      console.warn('[Nick] Chưa tải được danh sách nhóm:', (err as Error).message);
+      // Mở lại trang thì hỏi lại
+      dialogsWanted.delete(accountId);
+    }
+  }
+
+  function listenDialogs(accountId: string): void {
+    if (dialogUnsubs.has(accountId)) return;
+    const unsub = onSnapshot(collection(db, 'accounts', accountId, 'dialogs'), (snap) =>
+      showDialogs(
+        accountId,
+        snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<DialogDoc, 'id'>) }))
+      )
     );
     dialogUnsubs.set(accountId, unsub);
   }
 
-  function watchAllDialogs(): void {
-    for (const acc of accounts.value) {
-      watchDialogs(acc.id);
-    }
+  function watchDialogs(accountId: string): void {
+    if (!accountId || dialogsWanted.has(accountId)) return;
+    dialogsWanted.add(accountId);
+    if (bookMode.value === 'direct') void loadDialogs(accountId);
+    else if (bookMode.value === 'reserve') listenDialogs(accountId);
   }
 
   function watchNativeScheduled(accountId: string): void {
@@ -236,21 +277,7 @@ export const useAccountsStore = defineStore('accounts', () => {
     dialogId: string,
     watchInbox: boolean
   ): Promise<void> {
-    await updateDoc(doc(db, 'accounts', accountId, 'dialogs', dialogId), {
-      watchInbox,
-      updatedAt: Date.now(),
-    });
-  }
-
-  async function updateDialogTags(
-    accountId: string,
-    dialogId: string,
-    tags: string[]
-  ): Promise<void> {
-    await updateDoc(doc(db, 'accounts', accountId, 'dialogs', dialogId), {
-      tags,
-      updatedAt: Date.now(),
-    });
+    await dispatchWorkerCommand('set_watch_inbox', { chatId: dialogId, watchInbox }, accountId);
   }
 
   async function saveAccountOrder(orderedIds: string[]): Promise<void> {
@@ -289,10 +316,8 @@ export const useAccountsStore = defineStore('accounts', () => {
     start,
     stop,
     watchDialogs,
-    watchAllDialogs,
     watchNativeScheduled,
     toggleDialogWatchInbox,
-    updateDialogTags,
     saveAccountOrder,
     getAccountById,
     patchAccountLocal,

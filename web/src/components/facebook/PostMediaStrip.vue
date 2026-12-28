@@ -55,20 +55,20 @@ async function save(file: File): Promise<void> {
 </script>
 
 <template>
-  <div v-if="files.length" class="px-3 pb-2">
-    <ul class="flex flex-wrap gap-2.5 pt-1.5">
-      <li v-for="(f, i) in files" :key="f.id" class="relative w-24">
+  <div v-if="files.length" class="pb-2">
+    <ul class="flex gap-2.5 overflow-x-auto pt-1.5 pr-2">
+      <li v-for="(f, i) in files" :key="f.id" class="relative w-24 shrink-0">
         <video
           v-if="isVideo(f)"
           :src="url(f.filename)"
           muted
           preload="metadata"
-          class="h-24 w-24 rounded-xl bg-black object-cover ring-1 ring-slate-700"
+          class="h-24 w-24 rounded-xl bg-black object-cover"
         />
         <button
           v-else
           type="button"
-          class="group relative block h-24 w-24 overflow-hidden rounded-xl ring-1 ring-slate-700"
+          class="group relative block h-24 w-24 overflow-hidden rounded-xl"
           :disabled="uploading"
           :aria-label="`Sửa ảnh ${i + 1}`"
           title="Cắt, chỉnh màu, chèn chữ, vẽ, che mờ"
@@ -76,7 +76,7 @@ async function save(file: File): Promise<void> {
         >
           <img :src="url(f.filename)" :alt="f.originalName" class="h-full w-full object-cover" />
           <span
-            class="absolute inset-x-0 bottom-0 flex items-center justify-center gap-1 bg-black/65 py-1 text-[11px] font-semibold text-white group-hover:bg-blue-600/90"
+            class="absolute inset-x-0 bottom-0 flex items-center justify-center gap-1 bg-black/65 py-1 text-[11px] font-semibold text-white group-hover:bg-(--chat-main)"
           >
             <Loader2 v-if="savingId === f.id" class="h-3 w-3 animate-spin" />
             <WandSparkles v-else class="h-3 w-3" />
@@ -85,16 +85,18 @@ async function save(file: File): Promise<void> {
         </button>
         <button
           type="button"
-          class="absolute -top-1.5 -right-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-slate-700 text-white ring-2 ring-slate-950 hover:bg-rose-500"
+          class="absolute -top-1.5 -right-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-[#42525f] text-white ring-2 ring-[#17212b] hover:bg-[#dc2f2f]"
           :aria-label="`Bỏ tệp ${f.originalName}`"
           @click="files = files.filter((x) => x.id !== f.id)"
         >
           <X class="h-3.5 w-3.5" />
         </button>
-        <div class="mt-1 flex h-6 items-center justify-between text-slate-400">
+        <div
+          class="mt-1 flex h-6 items-center justify-between text-[#93a3b4] [&>button]:cursor-pointer"
+        >
           <button
             type="button"
-            class="rounded p-1 hover:bg-slate-800 hover:text-white disabled:invisible"
+            class="rounded p-1 hover:bg-white/8 hover:text-white disabled:invisible"
             :disabled="i === 0"
             :aria-label="`Đưa ảnh ${i + 1} lên trước`"
             @click="move(i, -1)"
@@ -104,7 +106,7 @@ async function save(file: File): Promise<void> {
           <button
             v-if="f.original"
             type="button"
-            class="rounded p-1 hover:bg-slate-800 hover:text-white"
+            class="rounded p-1 hover:bg-white/8 hover:text-white"
             title="Lấy lại ảnh gốc"
             :aria-label="`Lấy lại ảnh gốc ${i + 1}`"
             @click="patch(f.id, (x) => ({ ...(x.original || x), alt: x.alt }))"
@@ -114,8 +116,8 @@ async function save(file: File): Promise<void> {
           <button
             v-if="allowAlt && !isVideo(f)"
             type="button"
-            class="rounded px-1 py-0.5 text-[10px] font-bold hover:bg-slate-800 hover:text-white"
-            :class="f.alt?.trim() ? 'text-emerald-300' : ''"
+            class="rounded px-1 py-0.5 text-[10px] font-bold hover:bg-white/8 hover:text-white"
+            :class="f.alt?.trim() ? 'text-[#7ee0a0]' : ''"
             title="Mô tả ảnh cho người khiếm thị"
             :aria-label="`Mô tả ảnh ${i + 1}`"
             :aria-pressed="altId === f.id"
@@ -125,7 +127,7 @@ async function save(file: File): Promise<void> {
           </button>
           <button
             type="button"
-            class="rounded p-1 hover:bg-slate-800 hover:text-white disabled:invisible"
+            class="rounded p-1 hover:bg-white/8 hover:text-white disabled:invisible"
             :disabled="i === files.length - 1"
             :aria-label="`Đưa ảnh ${i + 1} ra sau`"
             @click="move(i, 1)"
@@ -135,14 +137,14 @@ async function save(file: File): Promise<void> {
         </div>
       </li>
     </ul>
-    <label v-if="describing" class="mt-2 block text-[11px] text-slate-400">
+    <label v-if="describing" class="mt-2 block text-[13px] text-[#93a3b4]">
       Mô tả ảnh {{ files.indexOf(describing) + 1 }}, chỉ người dùng trình đọc màn hình nghe thấy
       <input
         :value="describing.alt || ''"
         type="text"
         maxlength="1000"
         placeholder="Ví dụ: đĩa cơm sườn trứng ốp la"
-        class="mt-1 w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-base text-slate-100 outline-none focus:border-blue-500 lg:text-xs"
+        class="field mt-1.5"
         @input="patch(altId, (x) => ({ ...x, alt: ($event.target as HTMLInputElement).value }))"
       />
     </label>

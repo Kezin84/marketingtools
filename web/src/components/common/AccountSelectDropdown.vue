@@ -156,11 +156,11 @@ onBeforeUnmount(() => {
     <button
       ref="triggerRef"
       type="button"
-      class="flex w-full items-center justify-between gap-2.5 rounded-xl border bg-slate-950 px-2.5 py-1.5 text-left text-xs transition outline-none"
+      class="flex w-full items-center justify-between gap-2.5 rounded-xl border bg-[#0e1621] px-2.5 py-1.5 text-left text-xs transition outline-none"
       :class="
         open
-          ? 'border-sky-500 ring-2 ring-sky-500/20'
-          : 'border-slate-700 hover:border-slate-600'
+          ? 'border-(--chat-main) ring-2 ring-(--chat-main)/50'
+          : 'border-white/10 hover:border-white/10'
       "
       @click="toggleOpen"
     >
@@ -177,7 +177,7 @@ onBeforeUnmount(() => {
             :class="
               topOption.badgeActive
                 ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30'
-                : 'bg-slate-800 text-slate-400'
+                : 'bg-white/8 text-[#93a3b4]'
             "
           >
             {{ topOption.badge }}
@@ -196,7 +196,7 @@ onBeforeUnmount(() => {
               size="xs"
             />
             <span
-              class="absolute -right-0.5 -bottom-0.5 h-2 w-2 rounded-full ring-1 ring-slate-950"
+              class="absolute -right-0.5 -bottom-0.5 h-2 w-2 rounded-full ring-1 ring-[#1d2935]"
               :class="
                 selectedAccount.status === 'online'
                   ? 'bg-emerald-400'
@@ -217,7 +217,7 @@ onBeforeUnmount(() => {
             :class="
               statusByAccount[selectedAccount.id].active
                 ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30'
-                : 'bg-slate-800 text-slate-400'
+                : 'bg-white/8 text-[#93a3b4]'
             "
           >
             {{
@@ -229,13 +229,13 @@ onBeforeUnmount(() => {
 
         <!-- Empty Placeholder -->
         <template v-else>
-          <span class="truncate py-0.5 text-slate-400">{{ placeholder }}</span>
+          <span class="truncate py-0.5 text-[#93a3b4]">{{ placeholder }}</span>
         </template>
       </div>
 
       <ChevronDown
-        class="h-4 w-4 shrink-0 text-slate-400 transition-transform duration-150"
-        :class="open ? 'rotate-180 text-sky-400' : ''"
+        class="h-4 w-4 shrink-0 text-[#93a3b4] transition-transform duration-150"
+        :class="open ? 'rotate-180 text-(--chat-tick)' : ''"
       />
     </button>
 
@@ -243,23 +243,23 @@ onBeforeUnmount(() => {
     <Teleport to="body">
       <div v-if="open" class="fixed inset-0 z-[70]" @click="close">
         <div
-          class="fixed flex flex-col overflow-hidden rounded-2xl border border-slate-700/90 bg-slate-900/98 shadow-2xl backdrop-blur-md"
+          class="fixed flex flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#1d2935] shadow-2xl backdrop-blur-md"
           :style="menuStyle"
           @click.stop
         >
           <!-- Quick Search Input -->
           <div
             v-if="searchable && accountsStore.orderedAccounts.length >= 6"
-            class="shrink-0 border-b border-slate-800 p-2"
+            class="shrink-0 border-b border-white/10 p-2"
           >
             <div class="relative">
-              <Search class="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+              <Search class="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[#7f8fa0]" />
               <input
                 ref="searchInputRef"
                 v-model="search"
                 type="text"
                 placeholder="Tìm nhanh tên nick hoặc @username..."
-                class="w-full rounded-xl border border-slate-800 bg-slate-950 py-1.5 pr-2.5 pl-8 text-xs text-slate-100 placeholder-slate-500 outline-none focus:border-sky-500"
+                class="w-full rounded-xl border border-white/10 bg-[#0e1621] py-1.5 pr-2.5 pl-8 text-xs text-slate-100 placeholder-slate-500 outline-none focus:border-(--chat-main)"
               />
             </div>
           </div>
@@ -273,8 +273,8 @@ onBeforeUnmount(() => {
                 class="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs transition"
                 :class="
                   modelValue === topOption.value
-                    ? 'bg-sky-500/18 text-white ring-1 ring-inset ring-sky-500/35'
-                    : 'text-slate-200 hover:bg-slate-800/80'
+                    ? 'bg-(--chat-main)/20 text-white ring-1 ring-inset ring-(--chat-main)/50'
+                    : 'text-slate-200 hover:bg-white/8'
                 "
                 @click="selectValue(topOption.value)"
               >
@@ -283,7 +283,7 @@ onBeforeUnmount(() => {
                 </div>
                 <div class="min-w-0 flex-1">
                   <p class="truncate font-semibold">{{ topOption.label }}</p>
-                  <p v-if="topOption.subtitle" class="truncate text-[10.5px] text-slate-400">
+                  <p v-if="topOption.subtitle" class="truncate text-[10.5px] text-[#93a3b4]">
                     {{ topOption.subtitle }}
                   </p>
                 </div>
@@ -293,23 +293,23 @@ onBeforeUnmount(() => {
                   :class="
                     topOption.badgeActive
                       ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30'
-                      : 'bg-slate-800 text-slate-400'
+                      : 'bg-white/8 text-[#93a3b4]'
                   "
                 >
                   {{ topOption.badge }}
                 </span>
                 <Check
                   v-if="modelValue === topOption.value"
-                  class="h-4 w-4 shrink-0 text-sky-400"
+                  class="h-4 w-4 shrink-0 text-(--chat-tick)"
                 />
               </button>
 
-              <div class="my-1 border-t border-slate-800/80" />
+              <div class="my-1 border-t border-white/10" />
             </template>
 
             <p
               v-if="filteredAccounts.length === 0"
-              class="py-6 text-center text-xs text-slate-500"
+              class="py-6 text-center text-xs text-[#7f8fa0]"
             >
               Không tìm thấy tài khoản khớp "{{ search }}"
             </p>
@@ -322,8 +322,8 @@ onBeforeUnmount(() => {
               class="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs transition"
               :class="
                 modelValue === acc.id
-                  ? 'bg-sky-500/18 text-white ring-1 ring-inset ring-sky-500/35'
-                  : 'text-slate-200 hover:bg-slate-800/80'
+                  ? 'bg-(--chat-main)/20 text-white ring-1 ring-inset ring-(--chat-main)/50'
+                  : 'text-slate-200 hover:bg-white/8'
               "
               @click="selectValue(acc.id)"
             >
@@ -337,7 +337,7 @@ onBeforeUnmount(() => {
                   size="sm"
                 />
                 <span
-                  class="absolute right-0 bottom-0 h-2.5 w-2.5 rounded-full ring-2 ring-slate-900"
+                  class="absolute right-0 bottom-0 h-2.5 w-2.5 rounded-full ring-2 ring-[#1d2935]"
                   :class="
                     acc.status === 'online'
                       ? 'bg-emerald-400'
@@ -352,7 +352,7 @@ onBeforeUnmount(() => {
                 <p class="truncate font-semibold leading-tight text-white">
                   {{ acc.nick }}
                 </p>
-                <p class="mt-0.5 truncate text-[10.5px] text-slate-400">
+                <p class="mt-0.5 truncate text-[10.5px] text-[#93a3b4]">
                   <span v-if="acc.username">@{{ acc.username }}</span>
                   <span v-else>{{ acc.status === 'online' ? 'Online' : 'Offline' }}</span>
                 </p>
@@ -364,7 +364,7 @@ onBeforeUnmount(() => {
                 :class="
                   statusByAccount[acc.id].active
                     ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30'
-                    : 'bg-slate-800 text-slate-400'
+                    : 'bg-white/8 text-[#93a3b4]'
                 "
               >
                 {{
@@ -378,7 +378,7 @@ onBeforeUnmount(() => {
                 :class="
                   acc.status === 'online'
                     ? 'bg-emerald-500/15 text-emerald-300'
-                    : 'bg-slate-800 text-slate-400'
+                    : 'bg-white/8 text-[#93a3b4]'
                 "
               >
                 {{ acc.status === 'online' ? 'Online' : acc.status }}
@@ -386,7 +386,7 @@ onBeforeUnmount(() => {
 
               <Check
                 v-if="modelValue === acc.id"
-                class="h-4 w-4 shrink-0 text-sky-400"
+                class="h-4 w-4 shrink-0 text-(--chat-tick)"
               />
             </button>
           </div>

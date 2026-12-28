@@ -1,123 +1,258 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
-import { Loader2 } from 'lucide-vue-next';
-import AccountPicture from '@/components/facebook/FacebookAvatar.vue';
+import { computed, ref } from 'vue';
+import {
+  Check,
+  Loader2,
+  Pause,
+  Phone,
+  Play,
+  Plus,
+  RotateCcw,
+  Trash2,
+  UserPlus,
+  X,
+} from 'lucide-vue-next';
+import MoreMenu from '@/components/layout/MoreMenu.vue';
+import NickPicture from '@/components/nick/NickPicture.vue';
+import ListPane from '@/components/page/ListPane.vue';
+import ListRow from '@/components/page/ListRow.vue';
+import PageColumns from '@/components/page/PageColumns.vue';
+import PageHead from '@/components/page/PageHead.vue';
+import PageRail from '@/components/page/PageRail.vue';
+import SegTabs from '@/components/page/SegTabs.vue';
 import ZaloAddFriend from '@/components/zalo/ZaloAddFriend.vue';
-import ZaloFriendBatch from '@/components/zalo/ZaloFriendBatch.vue';
-import { useZaloStore } from '@/stores/zalo';
-import { useZaloChatStore } from '@/stores/zaloChat';
+import ZaloInviteMany from '@/components/zalo/ZaloInviteMany.vue';
+import ZaloNickGate from '@/components/zalo/ZaloNickGate.vue';
+import NickBody from '@/components/nick/NickBody.vue';
+import { useConfirmStore } from '@/stores/confirm';
+import { useLayoutStore } from '@/stores/layout';
+import type { MoreItem } from '@/utils/moreMenu';
+import { zaloFriendApi, type ZaloFriendItem } from '@/utils/zaloApi';
+import { useZaloFriendQueues } from '@/utils/zaloFriendQueue';
+import { useZaloNickRows } from '@/utils/zaloNickRows';
 
-/** Kết bạn Zalo bằng số điện thoại: từng số một, hoặc cả danh sách gửi cách quãng. */
-const NICK_KEY = 'telehub_zalo_friend_nick';
+/** Kết bạn Zalo bằng số điện thoại: nhiều số gửi cách quãng, hoặc tìm từng số. */
+const MAX_SHOWN = 200;
+const STATES: Record<
+  ZaloFriendItem['state'],
+  { label: string; tone: 'main' | 'good' | 'bad' | 'mute'; sub: 'dim' | 'good' | 'bad' }
+> = {
+  waiting: { label: 'Đang chờ', tone: 'mute', sub: 'dim' },
+  sending: { label: 'Đang gửi', tone: 'main', sub: 'dim' },
+  sent: { label: 'Đã gửi lời mời', tone: 'good', sub: 'good' },
+  friend: { label: 'Đã kết bạn', tone: 'good', sub: 'good' },
+  already: { label: 'Là bạn từ trước', tone: 'mute', sub: 'dim' },
+  failed: { label: 'Lỗi', tone: 'bad', sub: 'bad' },
+};
+const { rows: nicks, nick, pick } = useZaloNickRows('telehub_zalo_friend_nick');
+const nickId = computed(() => nick.value?.id || '');
+const queues = useZaloFriendQueues(() => nickId.value);
+const {
+  queue,
+  open: waitingList,
+  done,
+  waiting,
+  failed,
+  waitingByNick,
+  status,
+  busy,
+  run,
+} = queues;
+const confirm = useConfirmStore();
+const layout = useLayoutStore();
 
-const zalo = useZaloStore();
-const chat = useZaloChatStore();
-
-const nicks = computed(() =>
-  zalo.accounts.map((a) => ({
-    id: a.id,
-    name: chat.nickName(a.id),
-    avatarUrl: a.avatarUrl,
-    ready: chat.states[a.id]?.phase === 'connected',
-  }))
+const rows = computed(() =>
+  nicks.value.map((r) => ({ ...r, count: waitingByNick.value[r.id] || 0 }))
 );
-const picked = ref(localStorage.getItem(NICK_KEY) || '');
-const nick = computed(
-  () =>
-    nicks.value.find((n) => n.id === picked.value) ||
-    nicks.value.find((n) => n.ready) ||
-    nicks.value[0]
-);
+const tab = ref('open');
+const tabs = computed(() => [
+  { id: 'open', label: 'Đang chờ', count: waitingList.value.length },
+  { id: 'done', label: 'Đã xong', count: done.value.length },
+]);
+const search = ref('');
+const localPhone = (phone: string): string => phone.replace(/^84(?=\d{9,10}$)/, '0');
+const shown = computed(() => {
+  const q = search.value.trim().toLowerCase();
+  const list = tab.value === 'open' ? waitingList.value : done.value;
+  return q
+    ? list.filter((i) => `${i.name} ${localPhone(i.phone)} ${i.phone}`.toLowerCase().includes(q))
+    : list;
+});
+const iconOf = (i: ZaloFriendItem) =>
+  i.state === 'failed' ? X : ['sent', 'friend', 'already'].includes(i.state) ? Check : Phone;
+
+/** Phần chính: thêm nhiều số hay tìm một số. Điện thoại chỉ mở khi bấm dấu cộng */
+const pane = ref(false);
+const way = ref('many');
+const WAYS = [
+  { id: 'many', label: 'Nhiều số' },
+  { id: 'one', label: 'Một số' },
+];
 /** Danh sách đang dán dở của từng nick */
 const lists = ref<Record<string, string>>({});
 
-function pick(id: string): void {
-  picked.value = id;
-  localStorage.setItem(NICK_KEY, id);
+const menu = computed<MoreItem[]>(() => [
+  ...(failed.value
+    ? [
+        {
+          label: `Gửi lại ${failed.value} số lỗi`,
+          icon: RotateCcw,
+          run: () => void run(() => zaloFriendApi.control(nickId.value, 'retry')),
+        },
+      ]
+    : []),
+  ...(done.value.length
+    ? [
+        {
+          label: 'Dọn số đã xong',
+          icon: Check,
+          run: () => void run(() => zaloFriendApi.control(nickId.value, 'clear')),
+        },
+      ]
+    : []),
+  ...(waiting.value
+    ? [{ label: 'Bỏ hết số đang chờ', icon: Trash2, run: () => void dropAll() }]
+    : []),
+]);
+async function dropAll(): Promise<void> {
+  const ok = await confirm.ask({
+    title: `Bỏ ${waiting.value} số chưa gửi?`,
+    message: 'Các lời mời đã gửi vẫn giữ nguyên.',
+    confirmText: 'Bỏ hết',
+    variant: 'danger',
+  });
+  if (ok) await run(() => zaloFriendApi.drop(nickId.value));
 }
-onMounted(() => {
-  if (zalo.loadState === 'idle') void zalo.load();
-});
-
-const card = 'rounded-2xl border border-slate-800 bg-slate-900/70 p-4 lg:p-5';
 </script>
 
 <template>
-  <div class="h-full overflow-y-auto bg-slate-950 p-4 text-sm text-slate-200 lg:p-6">
-    <div class="mx-auto max-w-5xl space-y-5">
-      <header>
-        <h1 class="text-lg font-bold text-white">Kết bạn Zalo</h1>
-        <p class="mt-1 text-slate-400">Gửi lời mời kết bạn bằng số điện thoại, kèm lời nhắn.</p>
-      </header>
-
-      <div v-if="!nick" :class="[card, 'py-10 text-center text-slate-400']">
-        <p v-if="zalo.loadState === 'idle' || zalo.loadState === 'loading'">
-          <Loader2 class="mx-auto h-5 w-5 animate-spin text-sky-400" />
-        </p>
-        <template v-else-if="zalo.loadState === 'ready'">
-          <p>Chưa có nick Zalo nào.</p>
-          <RouterLink
-            to="/zalo"
-            class="mt-3 inline-block rounded-xl bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-500"
-            >Thêm nick Zalo</RouterLink
-          >
-        </template>
-        <template v-else>
-          <p>{{ zalo.loadError }}</p>
-          <button
-            type="button"
-            class="mt-3 rounded-xl border border-slate-700 px-4 py-2 font-semibold hover:bg-slate-800"
-            @click="zalo.load()"
-          >
-            Thử lại
-          </button>
-        </template>
-      </div>
-
-      <template v-else>
-        <div role="group" aria-label="Kết bạn bằng nick" class="flex flex-wrap gap-2">
-          <button
-            v-for="n in nicks"
-            :key="n.id"
-            type="button"
-            :aria-pressed="nick.id === n.id"
-            class="flex max-w-60 cursor-pointer items-center gap-2.5 rounded-xl border py-1.5 pr-3.5 pl-2 text-left transition"
-            :class="
-              nick.id === n.id
-                ? 'border-sky-500/60 bg-sky-500/15'
-                : 'border-slate-800 bg-slate-900/70 hover:bg-slate-800'
-            "
-            @click="pick(n.id)"
-          >
-            <AccountPicture :src="n.avatarUrl" :name="n.name" size="sm" />
-            <span class="min-w-0">
-              <span class="block truncate text-xs font-semibold text-white">{{ n.name }}</span>
-              <span class="block text-[11px]" :class="n.ready ? 'text-emerald-300' : 'text-amber-300'">
-                {{ n.ready ? 'Đang kết nối' : 'Mất kết nối' }}
-              </span>
-            </span>
-          </button>
-        </div>
-
-        <div class="grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
-          <section :class="card">
-            <h2 class="mb-3 text-sm font-bold text-white">Một số</h2>
-            <ZaloAddFriend :key="nick.id" :nick="nick.id" />
-          </section>
-          <section :class="card">
-            <h2 class="text-sm font-bold text-white">Nhiều số</h2>
-            <p class="mt-1 mb-3 text-xs text-slate-400">
-              Điện thoại gửi lần lượt từng số, tắt web vẫn chạy.
-            </p>
-            <ZaloFriendBatch
-              :key="nick.id"
-              :model-value="lists[nick.id] || ''"
-              :nick="nick.id"
-              @update:model-value="lists[nick.id] = $event"
-            />
-          </section>
-        </div>
+  <ZaloNickGate :ready="Boolean(nick)">
+    <PageColumns v-if="nick" :open="pane">
+      <template #rail>
+        <PageRail
+          :model-value="nick.id"
+          title="Nick Zalo"
+          add-to="/zalo"
+          :rows="rows"
+          count-title="Số đang chờ gửi lời mời"
+          @update:model-value="pick"
+        />
       </template>
-    </div>
-  </div>
+      <template #list>
+        <ListPane
+          v-model:search="search"
+          rail
+          title="Kết bạn"
+          :sub="nick.name"
+          :placeholder="waitingList.length + done.length > 6 ? 'Tìm số, tên' : ''"
+        >
+          <template #lead><NickPicture :nick="nick" /></template>
+          <template #actions>
+            <MoreMenu v-if="menu.length" :items="menu" label="Thêm" />
+            <button
+              type="button"
+              class="icon-btn lg:hidden"
+              aria-label="Thêm số"
+              @click="pane = true"
+            >
+              <Plus class="h-5 w-5" />
+            </button>
+          </template>
+          <template #filters>
+            <SegTabs v-model="tab" :tabs="tabs" label="Lọc số" class="mx-3 mb-2.5" />
+          </template>
+          <ListRow
+            v-for="i in shown.slice(0, MAX_SHOWN)"
+            :key="i.id"
+            still
+            :title="i.name || localPhone(i.phone)"
+            :right="i.name ? localPhone(i.phone) : ''"
+            :sub="i.error || STATES[i.state].label"
+            :sub-tone="STATES[i.state].sub"
+            :icon="iconOf(i)"
+            :tone="STATES[i.state].tone"
+          >
+            <template v-if="i.state === 'waiting'" #end>
+              <button
+                type="button"
+                class="icon-btn"
+                :disabled="busy"
+                :aria-label="`Bỏ số ${localPhone(i.phone)}`"
+                title="Bỏ số này"
+                @click="run(() => zaloFriendApi.drop(nickId, [i.id]))"
+              >
+                <X class="h-4 w-4" />
+              </button>
+            </template>
+          </ListRow>
+          <p v-if="shown.length > MAX_SHOWN" class="py-3 text-center text-[13px] text-[#93a3b4]">
+            Còn {{ shown.length - MAX_SHOWN }} số nữa.
+          </p>
+          <div v-if="!shown.length" class="px-4 py-10 text-center text-sm text-[#93a3b4]">
+            <p>{{ tab === 'open' ? 'Không có số nào đang chờ.' : 'Chưa có số nào gửi xong.' }}</p>
+            <button
+              v-if="tab === 'open' && !layout.isDesktop"
+              type="button"
+              class="pbtn is-main mt-3"
+              @click="pane = true"
+            >
+              <Plus class="h-4 w-4" /> Thêm số
+            </button>
+          </div>
+          <template v-if="queue && waitingList.length" #foot>
+            <div class="flex items-center gap-2">
+              <p
+                class="min-w-0 flex-1 text-[13px] break-words"
+                :class="queue.paused || queue.offline ? 'text-[#ffc857]' : 'text-[#93a3b4]'"
+              >
+                {{ status }}
+              </p>
+              <button
+                type="button"
+                class="pbtn"
+                :disabled="busy"
+                @click="
+                  run(() => zaloFriendApi.control(nickId, queue?.paused ? 'resume' : 'pause'))
+                "
+              >
+                <Loader2 v-if="busy" class="h-4 w-4 animate-spin" />
+                <Play v-else-if="queue.paused" class="h-4 w-4" />
+                <Pause v-else class="h-4 w-4" />
+                {{ queue.paused ? 'Chạy tiếp' : 'Tạm dừng' }}
+              </button>
+            </div>
+          </template>
+        </ListPane>
+      </template>
+
+      <PageHead back title="Gửi lời mời kết bạn" :sub="nick.name" @back="pane = false">
+        <template #lead>
+          <span
+            class="flex h-10 w-10 items-center justify-center rounded-full bg-(--chat-main) text-white"
+          >
+            <UserPlus class="h-5 w-5" />
+          </span>
+        </template>
+        <SegTabs v-model="way" :tabs="WAYS" label="Cách thêm" class="w-52 max-lg:hidden" />
+      </PageHead>
+      <div class="bg-[#17212b] px-3 pt-1 pb-2.5 lg:hidden">
+        <SegTabs v-model="way" :tabs="WAYS" label="Cách thêm" />
+      </div>
+      <ZaloInviteMany
+        v-if="way === 'many'"
+        :key="nick.id"
+        :model-value="lists[nick.id] || ''"
+        :nick="nick.id"
+        :queues="queues"
+        @update:model-value="lists[nick.id] = $event"
+        @added="
+          tab = 'open';
+          pane = false;
+        "
+      />
+      <NickBody v-else :key="nick.id">
+        <section class="pcard"><ZaloAddFriend :nick="nick.id" /></section>
+      </NickBody>
+    </PageColumns>
+  </ZaloNickGate>
 </template>

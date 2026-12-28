@@ -156,11 +156,11 @@ function handleTagUser() {
       @click.self="emit('close')"
     >
       <div
-        class="w-full max-w-md overflow-hidden rounded-3xl border border-slate-700/90 bg-slate-900 shadow-2xl sm:rounded-2xl"
+        class="w-full max-w-md overflow-hidden rounded-3xl border border-white/10 bg-[#1d2935] shadow-2xl sm:rounded-2xl"
         style="padding-bottom: env(safe-area-inset-bottom)"
       >
         <!-- Header -->
-        <div class="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
+        <div class="flex items-center justify-between border-b border-white/10 px-5 py-3.5">
           <h3 class="truncate text-sm font-bold text-white">
             {{
               profile
@@ -177,15 +177,15 @@ function handleTagUser() {
               v-if="profile"
               type="button"
               :disabled="loading"
-              class="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-sky-300 disabled:opacity-45"
+              class="rounded-lg p-1.5 text-[#93a3b4] transition hover:bg-white/8 hover:text-(--chat-tick) disabled:opacity-45"
               title="Làm mới thông tin từ Telegram"
               @click="loadProfile(true)"
             >
-              <RefreshCw class="h-3.5 w-3.5" :class="loading ? 'animate-spin text-sky-400' : ''" />
+              <RefreshCw class="h-3.5 w-3.5" :class="loading ? 'animate-spin text-(--chat-tick)' : ''" />
             </button>
             <button
               type="button"
-              class="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-white"
+              class="rounded-lg p-1.5 text-[#93a3b4] transition hover:bg-white/8 hover:text-white"
               @click="emit('close')"
             >
               <X class="h-4 w-4" />
@@ -194,8 +194,8 @@ function handleTagUser() {
         </div>
 
         <!-- Loading State -->
-        <div v-if="loading && !profile" class="flex flex-col items-center justify-center gap-2.5 py-14 text-xs text-slate-400">
-          <Loader2 class="h-6 w-6 animate-spin text-sky-400" />
+        <div v-if="loading && !profile" class="flex flex-col items-center justify-center gap-2.5 py-14 text-xs text-[#93a3b4]">
+          <Loader2 class="h-6 w-6 animate-spin text-(--chat-tick)" />
           <span>Đang tải hồ sơ Telegram cho <b class="text-slate-200">{{ target }}</b>...</span>
         </div>
 
@@ -207,7 +207,7 @@ function handleTagUser() {
           <p class="text-xs leading-relaxed text-slate-300">{{ errorMsg }}</p>
           <button
             type="button"
-            class="rounded-xl border border-slate-700 px-4 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800"
+            class="rounded-xl border border-white/10 px-4 py-2 text-xs font-semibold text-slate-200 hover:bg-white/8"
             @click="emit('close')"
           >
             Đóng
@@ -217,7 +217,7 @@ function handleTagUser() {
         <!-- Loaded Profile -->
         <template v-else-if="profile">
           <!-- Identity Banner -->
-          <div class="flex items-center gap-4 border-b border-slate-800/80 bg-slate-950/60 px-5 py-4">
+          <div class="flex items-center gap-4 border-b border-white/10 bg-[#0e1621] px-5 py-4">
             <div class="relative shrink-0">
               <TelegramAvatar
                 :account-id="accountId"
@@ -229,7 +229,7 @@ function handleTagUser() {
               />
               <span
                 v-if="profile.isOnline"
-                class="absolute right-0.5 bottom-0.5 h-3.5 w-3.5 rounded-full bg-emerald-400 ring-2 ring-slate-950"
+                class="absolute right-0.5 bottom-0.5 h-3.5 w-3.5 rounded-full bg-emerald-400 ring-2 ring-[#1d2935]"
                 title="Đang hoạt động"
               />
             </div>
@@ -239,7 +239,7 @@ function handleTagUser() {
                 <h4 class="truncate text-base font-bold text-white">{{ profile.title }}</h4>
                 <BadgeCheck
                   v-if="profile.isVerified"
-                  class="h-4 w-4 shrink-0 text-sky-400"
+                  class="h-4 w-4 shrink-0 text-(--chat-tick)"
                   title="Tài khoản đã xác minh"
                 />
                 <Sparkles
@@ -249,7 +249,7 @@ function handleTagUser() {
                 />
                 <span
                   v-if="profile.isBot"
-                  class="inline-flex items-center gap-0.5 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300"
+                  class="inline-flex items-center gap-0.5 rounded bg-white/8 px-1.5 py-0.5 text-[10px] font-semibold text-(--chat-tick)"
                 >
                   <Bot class="h-2.5 w-2.5" /> BOT
                 </span>
@@ -263,7 +263,7 @@ function handleTagUser() {
 
               <p
                 class="mt-0.5 text-xs font-medium"
-                :class="profile.isOnline ? 'text-emerald-400' : 'text-slate-400'"
+                :class="profile.isOnline ? 'text-emerald-400' : 'text-[#93a3b4]'"
               >
                 <template v-if="profile.kind === 'user'">
                   {{ profile.statusLabel || 'Người dùng Telegram' }}
@@ -286,22 +286,22 @@ function handleTagUser() {
 
           <!-- Metadata Rows -->
           <div class="space-y-2.5 p-5 text-xs">
-            <div class="divide-y divide-slate-800/80 overflow-hidden rounded-2xl border border-slate-800 bg-slate-950/60">
+            <div class="divide-y divide-white/10 overflow-hidden rounded-2xl border border-white/10 bg-[#0e1621]">
               <!-- Username -->
               <div
                 v-if="profile.username"
                 class="flex items-center justify-between gap-2 px-3.5 py-2.5"
               >
                 <div class="flex min-w-0 items-center gap-2.5">
-                  <AtSign class="h-4 w-4 shrink-0 text-sky-400" />
+                  <AtSign class="h-4 w-4 shrink-0 text-(--chat-tick)" />
                   <div class="min-w-0">
-                    <p class="truncate font-semibold text-sky-300">@{{ profile.username }}</p>
-                    <p class="text-[10px] text-slate-500">Username</p>
+                    <p class="truncate font-semibold text-(--chat-tick)">@{{ profile.username }}</p>
+                    <p class="text-[10px] text-[#7f8fa0]">Username</p>
                   </div>
                 </div>
                 <button
                   type="button"
-                  class="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-white"
+                  class="rounded-lg p-1.5 text-[#93a3b4] transition hover:bg-white/8 hover:text-white"
                   title="Sao chép @username"
                   @click="copyText(`@${profile.username}`, `@${profile.username}`)"
                 >
@@ -318,12 +318,12 @@ function handleTagUser() {
                   <Phone class="h-4 w-4 shrink-0 text-emerald-400" />
                   <div class="min-w-0">
                     <p class="truncate font-semibold text-slate-100">{{ profile.phone }}</p>
-                    <p class="text-[10px] text-slate-500">Số điện thoại</p>
+                    <p class="text-[10px] text-[#7f8fa0]">Số điện thoại</p>
                   </div>
                 </div>
                 <button
                   type="button"
-                  class="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-white"
+                  class="rounded-lg p-1.5 text-[#93a3b4] transition hover:bg-white/8 hover:text-white"
                   title="Sao chép số điện thoại"
                   @click="copyText(profile.phone, 'số điện thoại')"
                 >
@@ -334,15 +334,15 @@ function handleTagUser() {
               <!-- Telegram ID -->
               <div class="flex items-center justify-between gap-2 px-3.5 py-2.5">
                 <div class="flex min-w-0 items-center gap-2.5">
-                  <Hash class="h-4 w-4 shrink-0 text-slate-400" />
+                  <Hash class="h-4 w-4 shrink-0 text-[#93a3b4]" />
                   <div class="min-w-0">
                     <p class="truncate font-mono text-slate-200">{{ profile.id }}</p>
-                    <p class="text-[10px] text-slate-500">Telegram ID</p>
+                    <p class="text-[10px] text-[#7f8fa0]">Telegram ID</p>
                   </div>
                 </div>
                 <button
                   type="button"
-                  class="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-white"
+                  class="rounded-lg p-1.5 text-[#93a3b4] transition hover:bg-white/8 hover:text-white"
                   title="Sao chép ID"
                   @click="copyText(profile.id, 'Telegram ID')"
                 >
@@ -355,7 +355,7 @@ function handleTagUser() {
                 v-if="profile.kind === 'user' && profile.commonChatsCount"
                 class="flex items-center gap-2.5 px-3.5 py-2.5 text-slate-300"
               >
-                <Users class="h-4 w-4 shrink-0 text-slate-400" />
+                <Users class="h-4 w-4 shrink-0 text-[#93a3b4]" />
                 <span>{{ profile.commonChatsCount }} nhóm chung với tài khoản này</span>
               </div>
             </div>
@@ -363,9 +363,9 @@ function handleTagUser() {
             <!-- Bio / About -->
             <div
               v-if="profile.bio"
-              class="rounded-2xl border border-slate-800 bg-slate-950/60 px-3.5 py-2.5"
+              class="rounded-2xl border border-white/10 bg-[#0e1621] px-3.5 py-2.5"
             >
-              <p class="mb-1 text-[10px] font-semibold tracking-wide text-slate-500 uppercase">
+              <p class="mb-1 text-[10px] font-semibold tracking-wide text-[#7f8fa0] uppercase">
                 {{ profile.kind === 'user' ? 'Tiểu sử (Bio)' : 'Giới thiệu' }}
               </p>
               <div
@@ -380,7 +380,7 @@ function handleTagUser() {
               <button
                 type="button"
                 :disabled="openingChat"
-                class="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-sky-500 px-4 py-2.5 font-bold text-white shadow-lg shadow-sky-500/20 transition hover:bg-sky-400 disabled:opacity-50"
+                class="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-(--chat-main) px-4 py-2.5 font-bold text-white shadow-lg shadow-black/20 transition hover:brightness-110 disabled:opacity-50"
                 @click="handleOpenChat"
               >
                 <Loader2 v-if="openingChat" class="h-4 w-4 animate-spin" />
@@ -391,7 +391,7 @@ function handleTagUser() {
               <button
                 v-if="allowTag && profile.kind === 'user'"
                 type="button"
-                class="flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3.5 py-2.5 font-semibold text-slate-200 transition hover:bg-slate-800 hover:text-sky-300"
+                class="flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/8 px-3.5 py-2.5 font-semibold text-slate-200 transition hover:bg-white/13 hover:text-(--chat-tick)"
                 @click="handleTagUser"
               >
                 <AtSign class="h-4 w-4" />
@@ -403,7 +403,7 @@ function handleTagUser() {
                 :href="`https://t.me/${profile.username}`"
                 target="_blank"
                 rel="noopener noreferrer"
-                class="flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-2.5 font-semibold text-slate-300 transition hover:bg-slate-800 hover:text-white"
+                class="flex items-center gap-1 rounded-xl border border-white/10 bg-white/8 px-3 py-2.5 font-semibold text-slate-300 transition hover:bg-white/13 hover:text-white"
                 title="Mở bằng ứng dụng Telegram"
               >
                 <ExternalLink class="h-4 w-4" />

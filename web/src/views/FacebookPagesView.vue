@@ -278,10 +278,10 @@ function openInbox(): void {
     :loading="fb.loadState !== 'outdated' && fb.loadState !== 'error'"
     :title="
       fb.loadState === 'outdated'
-        ? 'Worker trên điện thoại chưa có phần Facebook'
-        : 'Chưa kết nối được worker'
+        ? 'Điện thoại chưa có phần Facebook'
+        : 'Chưa kết nối được điện thoại'
     "
-    :text="fb.loadState === 'outdated' ? 'Cài bản worker mới rồi bấm Thử lại.' : fb.loadError"
+    :text="fb.loadState === 'outdated' ? 'Cài gói cập nhật mới rồi bấm Thử lại.' : fb.loadError"
   >
     <button type="button" class="pbtn is-main" @click="fb.loadStatus()">Thử lại</button>
   </PageGate>
@@ -527,7 +527,7 @@ function openInbox(): void {
                   />
                   <p class="mt-1.5 text-[13px] text-[#93a3b4]">
                     Ở trang vừa mở, bấm Hiển thị cạnh "App Secret" rồi chép. Mã được khoá lại và chỉ
-                    nằm trên điện thoại chạy worker.
+                    nằm trên điện thoại.
                   </p>
                 </div>
                 <details>

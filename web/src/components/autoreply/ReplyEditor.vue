@@ -693,7 +693,7 @@ const mode = computed({
       :title="PART_LOOK[part].title"
       :sub="
         part === 'log'
-          ? 'Từ lúc worker chạy tới giờ'
+          ? 'Từ lúc điện thoại chạy tới giờ'
           : `${scopeName}${chatLike ? (partIsOn ? ' · đang bật' : ' · đang tắt') : ''}`
       "
       back
@@ -745,8 +745,8 @@ const mode = computed({
           v-if="outdated"
           class="mx-auto max-w-md rounded-xl bg-[#8a5d10]/40 px-3.5 py-2 text-center text-[13px] text-[#ffe2a6]"
         >
-          Worker trên điện thoại chưa có phần này. Soạn và lưu trước được, cập nhật worker xong mới
-          chạy.
+          Điện thoại chưa có phần này. Soạn và lưu trước được, cài gói cập nhật mới lên
+          điện thoại xong mới chạy.
         </p>
         <div
           v-if="!partIsOn"
@@ -849,7 +849,7 @@ const mode = computed({
     <div v-else class="min-h-0 flex-1 overflow-y-auto bg-[#0e1621] p-3 lg:p-5">
       <template v-if="part === 'log'">
         <p v-if="!stats.recentActivity.length" class="py-16 text-center text-sm text-slate-400">
-          Từ lúc worker chạy tới giờ chưa tự trả lời ai.
+          Từ lúc điện thoại chạy tới giờ chưa tự trả lời ai.
         </p>
         <ul v-else class="mx-auto max-w-3xl space-y-1.5">
           <li

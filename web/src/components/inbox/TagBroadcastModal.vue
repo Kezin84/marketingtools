@@ -274,10 +274,10 @@ async function handleStartBroadcast() {
       @click.self="!sending && emit('close')"
     >
       <div
-        class="flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl border border-slate-700/90 bg-slate-900 shadow-2xl sm:rounded-2xl"
+        class="flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl border border-white/10 bg-[#1d2935] shadow-2xl sm:rounded-2xl"
       >
         <!-- Header -->
-        <div class="flex shrink-0 items-center justify-between gap-2 border-b border-slate-800 px-4 py-3">
+        <div class="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 px-4 py-3">
           <div class="flex min-w-0 items-center gap-2.5">
             <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-purple-500/15 text-purple-400 ring-1 ring-purple-500/30">
               <Megaphone class="h-4.5 w-4.5" />
@@ -286,7 +286,7 @@ async function handleStartBroadcast() {
               <h3 class="truncate text-sm font-bold text-white">
                 Remarketing khách cũ theo Nhãn CRM
               </h3>
-              <p class="truncate text-[11px] text-slate-400">
+              <p class="truncate text-[11px] text-[#93a3b4]">
                 Gửi giãn cách ngẫu nhiên · Hỗ trợ {ten} và Spin-text {A|B} · Tự dừng nếu FloodWait
               </p>
             </div>
@@ -294,7 +294,7 @@ async function handleStartBroadcast() {
           <button
             type="button"
             :disabled="sending"
-            class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-40"
+            class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-[#93a3b4] hover:bg-white/8 hover:text-white disabled:opacity-40"
             @click="emit('close')"
           >
             <X class="h-4 w-4" />
@@ -321,7 +321,7 @@ async function handleStartBroadcast() {
               <select
                 v-model.number="skipRecentHours"
                 :disabled="sending"
-                class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 outline-none focus:border-sky-500"
+                class="w-full rounded-xl border border-white/10 bg-[#0e1621] px-3 py-2 text-xs text-slate-100 outline-none focus:border-(--chat-main)"
               >
                 <option :value="0">Không bỏ qua ai</option>
                 <option :value="6">Bỏ qua khách vừa nhắn trong 6 giờ</option>
@@ -335,12 +335,12 @@ async function handleStartBroadcast() {
           <div class="space-y-1.5">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <label class="text-[11px] font-semibold text-slate-300">Lọc theo nhãn khách hàng</label>
-              <label class="flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-400">
+              <label class="flex cursor-pointer items-center gap-1.5 text-[11px] text-[#93a3b4]">
                 <input
                   v-model="onlyPrivateDm"
                   type="checkbox"
                   :disabled="sending"
-                  class="h-3.5 w-3.5 accent-sky-500"
+                  class="h-3.5 w-3.5 accent-(--chat-main)"
                 />
                 <span>Chỉ gửi tin nhắn riêng (DM)</span>
               </label>
@@ -352,8 +352,8 @@ async function handleStartBroadcast() {
                 class="rounded-full px-2.5 py-1 text-[11px] font-semibold transition"
                 :class="
                   selectedTagId === 'all_tagged'
-                    ? 'bg-sky-500 text-white shadow'
-                    : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                    ? 'bg-(--chat-main) text-white shadow'
+                    : 'bg-white/8 text-slate-300 hover:bg-white/13'
                 "
                 @click="selectedTagId = 'all_tagged'"
               >
@@ -377,7 +377,7 @@ async function handleStartBroadcast() {
                 :class="
                   selectedTagId === tag.id
                     ? ''
-                    : 'bg-slate-950 text-slate-300 ring-1 ring-slate-800 hover:bg-slate-800'
+                    : 'bg-[#0e1621] text-slate-300 ring-1 ring-[#1d2935] hover:bg-white/8'
                 "
                 @click="selectedTagId = tag.id"
               >
@@ -389,7 +389,7 @@ async function handleStartBroadcast() {
           </div>
 
           <!-- Matching Recipients Checklist -->
-          <div class="space-y-1.5 rounded-2xl border border-slate-800 bg-slate-950/70 p-3">
+          <div class="space-y-1.5 rounded-2xl border border-white/10 bg-[#0e1621] p-3">
             <div class="flex items-center justify-between text-[11px]">
               <span class="font-semibold text-slate-200">
                 Danh sách khách nhận ({{ selectedConvIds.length }}/{{ matchingCustomers.length }})
@@ -397,7 +397,7 @@ async function handleStartBroadcast() {
               <button
                 v-if="matchingCustomers.length > 0 && !sending"
                 type="button"
-                class="font-semibold text-sky-400 hover:underline"
+                class="font-semibold text-(--chat-tick) hover:underline"
                 @click="toggleSelectAll"
               >
                 {{
@@ -408,7 +408,7 @@ async function handleStartBroadcast() {
 
             <div
               v-if="matchingCustomers.length === 0"
-              class="py-5 text-center text-[11px] text-slate-500"
+              class="py-5 text-center text-[11px] text-[#7f8fa0]"
             >
               Chưa có khách nào của nick này khớp nhãn & bộ lọc đang chọn. Hãy gắn nhãn cho khách ngay trong mục Tin nhắn!
             </div>
@@ -422,8 +422,8 @@ async function handleStartBroadcast() {
                 class="flex w-full items-center gap-2 rounded-xl px-2 py-1.5 text-left transition"
                 :class="
                   selectedConvIds.includes(cust.convId)
-                    ? 'bg-sky-500/12 ring-1 ring-inset ring-sky-500/30'
-                    : 'hover:bg-slate-800/60'
+                    ? 'bg-(--chat-main)/20 ring-1 ring-inset ring-(--chat-main)/50'
+                    : 'hover:bg-white/8'
                 "
                 @click="toggleRecipient(cust.convId)"
               >
@@ -454,7 +454,7 @@ async function handleStartBroadcast() {
                       {{ crmStore.tagMap[tid]?.label || tid }}
                     </span>
                   </div>
-                  <p v-if="cust.address || cust.phone" class="truncate text-[10px] text-slate-400">
+                  <p v-if="cust.address || cust.phone" class="truncate text-[10px] text-[#93a3b4]">
                     {{ [cust.phone, cust.address].filter(Boolean).join(' · ') }}
                   </p>
                 </div>
@@ -462,8 +462,8 @@ async function handleStartBroadcast() {
                   class="flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-md border"
                   :class="
                     selectedConvIds.includes(cust.convId)
-                      ? 'border-sky-400 bg-sky-500 text-white'
-                      : 'border-slate-600 bg-slate-950 text-transparent'
+                      ? 'border-(--chat-main) bg-(--chat-main) text-white'
+                      : 'border-white/10 bg-[#0e1621] text-transparent'
                   "
                 >
                   <Check class="h-3 w-3 stroke-[3]" />
@@ -474,7 +474,7 @@ async function handleStartBroadcast() {
 
           <!-- Quick Replies Strip -->
           <div v-if="availableQuickReplies.length > 0 && !sending" class="space-y-1.5">
-            <span class="flex items-center gap-1 text-[11px] font-semibold text-sky-400">
+            <span class="flex items-center gap-1 text-[11px] font-semibold text-(--chat-tick)">
               <Zap class="h-3.5 w-3.5" />
               <span>Chèn nhanh từ mẫu Quick Reply</span>
             </span>
@@ -483,10 +483,10 @@ async function handleStartBroadcast() {
                 v-for="qr in availableQuickReplies"
                 :key="qr.id"
                 type="button"
-                class="inline-flex items-center gap-1 rounded-xl border border-slate-700/80 bg-slate-950 px-2.5 py-1 text-[11px] text-slate-200 hover:border-sky-500/50 hover:bg-sky-500/15"
+                class="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-[#0e1621] px-2.5 py-1 text-[11px] text-slate-200 hover:border-(--chat-main)/50 hover:bg-(--chat-main)/20"
                 @click="applyQuickReply(qr)"
               >
-                <span class="font-mono font-bold text-sky-400">/{{ qr.shortcut }}</span>
+                <span class="font-mono font-bold text-(--chat-tick)">/{{ qr.shortcut }}</span>
                 <span>{{ qr.title }}</span>
                 <span v-if="qr.attachments?.length" class="inline-flex items-center gap-0.5 text-[10px] text-amber-300">
                   <ImageIcon class="h-2.5 w-2.5" />
@@ -500,8 +500,8 @@ async function handleStartBroadcast() {
           <div class="space-y-1.5">
             <div class="flex flex-wrap items-center justify-between gap-1">
               <label class="text-[11px] font-semibold text-slate-300">Nội dung gửi khách cũ</label>
-              <span class="text-[10.5px] text-slate-400">
-                Dùng <code class="text-sky-300">{ten}</code> gọi tên khách · <code class="text-amber-300">{Chào|Hello}</code> trộn câu chống spam
+              <span class="text-[10.5px] text-[#93a3b4]">
+                Dùng <code class="text-(--chat-tick)">{ten}</code> gọi tên khách · <code class="text-amber-300">{Chào|Hello}</code> trộn câu chống spam
               </span>
             </div>
             <textarea
@@ -510,7 +510,7 @@ async function handleStartBroadcast() {
               :disabled="sending"
               rows="4"
               placeholder="{Em chào|Chào} {ten} ạ! Hôm nay bên em vừa về thịt tươi & rau sạch VietGAP, anh/chị cần đi chợ gì nhắn em gửi menu nha!"
-              class="w-full resize-y rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs leading-relaxed text-slate-100 placeholder-slate-500 outline-none focus:border-sky-500 disabled:opacity-60"
+              class="w-full resize-y rounded-xl border border-white/10 bg-[#0e1621] px-3 py-2 text-xs leading-relaxed text-slate-100 placeholder-slate-500 outline-none focus:border-(--chat-main) disabled:opacity-60"
             />
           </div>
 
@@ -519,7 +519,7 @@ async function handleStartBroadcast() {
             <div
               v-for="(att, idx) in attachments"
               :key="att.id"
-              class="relative h-13 w-13 overflow-hidden rounded-xl border border-slate-700 bg-slate-950"
+              class="relative h-13 w-13 overflow-hidden rounded-xl border border-white/10 bg-[#0e1621]"
             >
               <img
                 v-if="att.kind === 'photo'"
@@ -554,7 +554,7 @@ async function handleStartBroadcast() {
                 :class="
                   delayMinSec === p.min && delayMaxSec === p.max
                     ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/50'
-                    : 'bg-slate-950 text-slate-400 ring-1 ring-slate-800 hover:text-slate-200'
+                    : 'bg-[#0e1621] text-[#93a3b4] ring-1 ring-[#1d2935] hover:text-slate-200'
                 "
                 @click="delayMinSec = p.min; delayMaxSec = p.max"
               >
@@ -566,10 +566,10 @@ async function handleStartBroadcast() {
           <!-- Live Sending Progress Bar -->
           <div
             v-if="sending || progress.total > 0"
-            class="space-y-2 rounded-2xl border border-sky-500/30 bg-sky-500/10 p-3"
+            class="space-y-2 rounded-2xl border border-(--chat-main)/50 bg-(--chat-main)/20 p-3"
           >
             <div class="flex items-center justify-between text-xs">
-              <span class="font-semibold text-sky-200">
+              <span class="font-semibold text-(--chat-tick)">
                 <template v-if="sending && progress.waitSec > 0">
                   Đang chờ chống spam {{ progress.waitSec }}s trước khách tiếp theo...
                 </template>
@@ -584,7 +584,7 @@ async function handleStartBroadcast() {
                 {{ progress.done }}/{{ progress.total }}
               </span>
             </div>
-            <div class="h-2 overflow-hidden rounded-full bg-slate-950">
+            <div class="h-2 overflow-hidden rounded-full bg-[#0e1621]">
               <div
                 class="h-full rounded-full bg-sky-400 transition-all duration-300"
                 :style="{
@@ -604,7 +604,7 @@ async function handleStartBroadcast() {
 
         <!-- Footer -->
         <div
-          class="flex shrink-0 items-center justify-end gap-2 border-t border-slate-800 bg-slate-900/95 px-4 py-3"
+          class="flex shrink-0 items-center justify-end gap-2 border-t border-white/10 bg-[#1d2935] px-4 py-3"
           style="padding-bottom: max(0.75rem, env(safe-area-inset-bottom))"
         >
           <button
@@ -620,7 +620,7 @@ async function handleStartBroadcast() {
           <template v-else>
             <button
               type="button"
-              class="rounded-xl border border-slate-700 px-3.5 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800"
+              class="rounded-xl border border-white/10 px-3.5 py-2 text-xs font-medium text-slate-300 hover:bg-white/8"
               @click="emit('close')"
             >
               Đóng

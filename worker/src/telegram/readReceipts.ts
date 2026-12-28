@@ -1,8 +1,8 @@
 import bigInt from 'big-integer';
 import { Api, TelegramClient, utils } from 'teleproto';
-import { getDb, isFirestoreQuotaExceeded } from '../db/firebase';
 import { dialogStateOf, noteDialogState } from './dialogState';
 import { accountManager } from './accountManager';
+import { editChat } from './chatBook';
 import {
   entityHasPhoto,
   getCachedDialogMeta,
@@ -59,30 +59,19 @@ export function invalidateReadReceiptsCache(accountId: string, chatId: string): 
 }
 
 /** Người kia đã xem tới tin này. Báo trực tiếp và lấy bù lúc nối lại mạng đều đi qua đây. */
-export async function noteOutboxRead(
-  accountId: string,
-  chatId: string,
-  maxId: number
-): Promise<void> {
+export function noteOutboxRead(accountId: string, chatId: string, maxId: number): void {
   const meta = getCachedDialogMeta(accountId, chatId);
   // Tin trong Archive thì không theo dõi
-  if (meta?.archived || isFirestoreQuotaExceeded()) return;
+  if (meta?.archived) return;
   const readOutboxMaxId = Math.max(meta?.readOutboxMaxId || 0, maxId);
   invalidateReadReceiptsCache(accountId, chatId);
-  await getDb()
-    .collection('conversations')
-    .doc(`${accountId}__${chatId}`)
-    .set(
-      {
-        readOutboxMaxId,
-        ...(meta?.lastMessageOut && meta.lastMessageId
-          ? { lastMessageRead: readOutboxMaxId >= meta.lastMessageId }
-          : {}),
-        updatedAt: Date.now(),
-      },
-      { merge: true }
-    );
-  // Ghi hỏng thì chưa tính, để lượt lấy bù sau ghi lại
+  editChat(`${accountId}__${chatId}`, {
+    readOutboxMaxId,
+    ...(meta?.lastMessageOut && meta.lastMessageId
+      ? { lastMessageRead: readOutboxMaxId >= meta.lastMessageId }
+      : {}),
+    updatedAt: Date.now(),
+  });
   setCachedDialogMeta(accountId, chatId, { readOutboxMaxId });
 }
 

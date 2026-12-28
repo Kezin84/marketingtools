@@ -163,7 +163,7 @@ async function handleAvatarEditedSave(file: File) {
   uploadingAvatar.value = true;
   try {
     const uploaded = await uploadMediaFiles([file]);
-    if (uploaded.length === 0) throw new Error('Tải ảnh lên Worker thất bại.');
+    if (uploaded.length === 0) throw new Error('Chưa tải được ảnh lên điện thoại.');
     const res = await dispatchWorkerCommand<{
       hasPhoto?: boolean;
       avatarUpdatedAt?: number;

@@ -89,44 +89,43 @@ const PARTS: Array<{ title: string; steps: GuideStep[]; numbered: boolean }> = [
 const SYSTEM = [
   ['Trang web', 'Nơi bạn xem và bấm. Chạy trên Cloudflare, mở được ở máy nào cũng được.'],
   ['Điện thoại Android', 'Giữ các nick, gửi và nhận tin. Tắt máy này là mọi nick ngừng chạy.'],
-  ['Firebase', 'Lo đăng nhập, lưu tin Telegram và gửi thông báo về máy bạn.'],
+  ['Firebase', 'Lo đăng nhập, lưu cài đặt và gửi thông báo về máy bạn.'],
 ];
-const input =
-  'h-11 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-base text-slate-100 outline-none placeholder:text-slate-500 focus:border-blue-500 lg:text-sm';
+const input = 'field';
 </script>
 
 <template>
-  <div class="h-full overflow-y-auto bg-slate-950 p-4 text-sm text-slate-300 lg:p-6">
+  <div class="h-full overflow-y-auto bg-[#0e1621] p-4 text-sm text-slate-300 lg:p-6">
     <div class="mx-auto max-w-5xl">
       <header>
         <h1 class="text-lg font-bold text-white">Hướng dẫn</h1>
-        <p class="mt-1 text-slate-400">
+        <p class="mt-1 text-[#93a3b4]">
           Cài SUPER SONAI từ con số không, rồi cập nhật, sao lưu và sửa lỗi hay gặp.
         </p>
       </header>
 
       <section class="mt-5 grid gap-x-6 gap-y-3 sm:grid-cols-3" aria-label="Hệ thống gồm">
-        <div v-for="[name, what] in SYSTEM" :key="name" class="border-t border-slate-700 pt-3">
+        <div v-for="[name, what] in SYSTEM" :key="name" class="border-t border-black/25 pt-3">
           <h2 class="font-semibold text-white">{{ name }}</h2>
-          <p class="mt-1 text-slate-400">{{ what }}</p>
+          <p class="mt-1 text-[#93a3b4]">{{ what }}</p>
         </div>
       </section>
 
-      <section class="mt-6 rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
+      <section class="mt-6 rounded-2xl bg-[#17212b] p-4">
         <h2 class="font-semibold text-white">Điền một lần để lệnh có sẵn thông tin</h2>
-        <p class="mt-0.5 text-xs text-slate-400">
+        <p class="mt-0.5 text-xs text-[#93a3b4]">
           Chỉ lưu trên máy này. Chưa có thì để trống, bước 4 chỉ cách lấy.
         </p>
         <div class="mt-3 grid gap-3 sm:grid-cols-3">
-          <label class="text-xs text-slate-300"
+          <label class="text-[13px] text-[#93a3b4]"
             ><span class="mb-1.5 block">IP điện thoại (Tailscale)</span
             ><input v-model="values.ip" :class="input" placeholder="100.x.x.x" autocomplete="off"
           /></label>
-          <label class="text-xs text-slate-300"
+          <label class="text-[13px] text-[#93a3b4]"
             ><span class="mb-1.5 block">Tên người dùng Termux</span
             ><input v-model="values.user" :class="input" placeholder="u0_a123" autocomplete="off"
           /></label>
-          <label class="text-xs text-slate-300"
+          <label class="text-[13px] text-[#93a3b4]"
             ><span class="mb-1.5 block">Số bản của gói cài</span
             ><input v-model="values.ban" :class="input" inputmode="numeric" autocomplete="off"
           /></label>
@@ -142,13 +141,13 @@ const input =
                 v-for="(s, i) in part.steps"
                 :key="s.id"
                 type="button"
-                class="flex w-full cursor-pointer items-start gap-2 rounded-lg px-2 py-1.5 text-left text-slate-300 hover:bg-slate-800 hover:text-white"
+                class="flex w-full cursor-pointer items-start gap-2 rounded-lg px-2 py-1.5 text-left text-slate-300 hover:bg-white/8 hover:text-white"
                 @click="goTo(s.id)"
               >
-                <span v-if="part.numbered" class="w-4 shrink-0 text-slate-400 tabular-nums">
+                <span v-if="part.numbered" class="w-4 shrink-0 text-[#93a3b4] tabular-nums">
                   <Check
                     v-if="done.includes(s.id)"
-                    class="mt-0.5 h-4 w-4 text-emerald-400"
+                    class="mt-0.5 h-4 w-4 text-[#7ee0a0]"
                     aria-label="Đã xong"
                   />
                   <template v-else>{{ i + 1 }}</template>
@@ -163,7 +162,7 @@ const input =
           <section v-for="part in PARTS" :key="part.title">
             <div class="mb-3 flex items-baseline justify-between gap-3">
               <h2 class="text-base font-bold text-white">{{ part.title }}</h2>
-              <p v-if="part.numbered" class="text-xs text-slate-400 tabular-nums">
+              <p v-if="part.numbered" class="text-xs text-[#93a3b4] tabular-nums">
                 Xong {{ doneCount }}/{{ part.steps.length }} bước
               </p>
             </div>
@@ -172,13 +171,13 @@ const input =
                 v-for="(s, i) in part.steps"
                 :id="`buoc-${s.id}`"
                 :key="s.id"
-                class="scroll-mt-2 rounded-2xl border border-slate-800 bg-slate-900/70"
+                class="scroll-mt-2 rounded-2xl bg-[#17212b]"
               >
                 <h3>
                   <button
                     type="button"
                     :aria-expanded="opened.includes(s.id)"
-                    class="flex w-full cursor-pointer items-center gap-3 rounded-2xl p-4 text-left hover:bg-slate-800/50"
+                    class="flex w-full cursor-pointer items-center gap-3 rounded-2xl p-4 text-left hover:bg-white/5"
                     @click="toggle(s.id)"
                   >
                     <span
@@ -186,8 +185,8 @@ const input =
                       class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-bold tabular-nums"
                       :class="
                         done.includes(s.id)
-                          ? 'bg-emerald-600 text-white'
-                          : 'bg-slate-800 text-slate-200'
+                          ? 'bg-[#1f7a45] text-white'
+                          : 'bg-white/10 text-slate-200'
                       "
                     >
                       <Check v-if="done.includes(s.id)" class="h-4 w-4" aria-label="Đã xong" />
@@ -195,19 +194,19 @@ const input =
                     </span>
                     <span class="min-w-0 flex-1">
                       <span class="block font-semibold text-white">{{ s.title }}</span>
-                      <span class="mt-0.5 block text-xs font-normal text-slate-400">{{
+                      <span class="mt-0.5 block text-xs font-normal text-[#93a3b4]">{{
                         s.goal
                       }}</span>
                     </span>
                     <ChevronDown
-                      class="h-5 w-5 shrink-0 text-slate-400 transition-transform"
+                      class="h-5 w-5 shrink-0 text-[#93a3b4] transition-transform"
                       :class="opened.includes(s.id) ? 'rotate-180' : ''"
                     />
                   </button>
                 </h3>
                 <div
                   v-if="opened.includes(s.id)"
-                  class="space-y-3.5 border-t border-slate-800 p-4 leading-relaxed"
+                  class="space-y-3.5 border-t border-black/25 p-4 leading-relaxed"
                 >
                   <template v-for="(b, n) in s.blocks" :key="n">
                     <h4 v-if="b.kind === 'title'" class="pt-2 font-semibold text-white">
@@ -216,15 +215,15 @@ const input =
                     <p v-else-if="b.kind === 'text'"><GuideText :text="fill(b.text)" /></p>
                     <p
                       v-else-if="b.kind === 'warn'"
-                      class="flex items-start gap-2.5 rounded-xl bg-amber-500/10 px-3 py-2.5 text-amber-100"
+                      class="flex items-start gap-2.5 rounded-xl bg-[#8a5d10]/30 px-3 py-2.5 text-[#ffd685]"
                     >
-                      <TriangleAlert class="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+                      <TriangleAlert class="mt-0.5 h-4 w-4 shrink-0 text-[#ffd685]" />
                       <GuideText :text="fill(b.text)" />
                     </p>
                     <component
                       :is="b.ordered ? 'ol' : 'ul'"
                       v-else-if="b.kind === 'list'"
-                      class="space-y-2 pl-5 marker:text-slate-400"
+                      class="space-y-2 pl-5 marker:text-[#93a3b4]"
                       :class="b.ordered ? 'list-decimal' : 'list-disc'"
                     >
                       <li v-for="(it, k) in b.items" :key="k" class="pl-1">
@@ -232,14 +231,14 @@ const input =
                       </li>
                     </component>
                     <figure v-else-if="b.kind === 'code'">
-                      <div class="overflow-hidden rounded-xl border border-slate-700 bg-slate-950">
+                      <div class="overflow-hidden rounded-xl border border-black/25 bg-[#0e1621]">
                         <div
-                          class="flex items-center justify-between gap-2 border-b border-slate-800 pr-1 pl-3 text-xs text-slate-300"
+                          class="flex items-center justify-between gap-2 border-b border-black/25 pr-1 pl-3 text-xs text-slate-300"
                         >
                           {{ b.where }}
                           <button
                             type="button"
-                            class="inline-flex min-h-10 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 font-semibold text-sky-400 hover:bg-slate-800"
+                            class="inline-flex min-h-10 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 font-semibold text-(--chat-tick) hover:bg-white/8"
                             @click="copy(`${s.id}-${n}`, b.code)"
                           >
                             <component
@@ -252,7 +251,7 @@ const input =
                           class="overflow-x-auto p-3 text-[13px] leading-6 whitespace-pre-wrap break-all text-slate-100"
                           >{{ fill(b.code) }}</pre>
                       </div>
-                      <p v-if="b.note" class="mt-1.5 text-xs text-slate-400">{{ b.note }}</p>
+                      <p v-if="b.note" class="mt-1.5 text-xs text-[#93a3b4]">{{ b.note }}</p>
                     </figure>
                     <table v-else class="block w-full text-left sm:table">
                       <thead class="hidden sm:table-header-group">
@@ -260,7 +259,7 @@ const input =
                           <th
                             v-for="h in b.head"
                             :key="h"
-                            class="border-b border-slate-700 py-2 pr-4 text-xs font-semibold text-slate-300"
+                            class="border-b border-black/25 py-2 pr-4 text-xs font-semibold text-slate-300"
                           >
                             {{ h }}
                           </th>
@@ -270,7 +269,7 @@ const input =
                         <tr
                           v-for="(row, r) in b.rows"
                           :key="r"
-                          class="block border-b border-slate-800 py-3 last:border-0 sm:table-row sm:py-0"
+                          class="block border-b border-black/25 py-3 last:border-0 sm:table-row sm:py-0"
                         >
                           <td
                             v-for="(cell, c) in row"
@@ -280,7 +279,7 @@ const input =
                           >
                             <span
                               v-if="c > 0 && b.head.length > 2"
-                              class="mr-1.5 text-xs text-slate-400 sm:hidden"
+                              class="mr-1.5 text-xs text-[#93a3b4] sm:hidden"
                               >{{ b.head[c] }}:</span
                             ><GuideText :text="fill(cell)" />
                           </td>
@@ -294,8 +293,8 @@ const input =
                     class="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-xl px-4 font-semibold transition"
                     :class="
                       done.includes(s.id)
-                        ? 'border border-slate-700 text-slate-200 hover:bg-slate-800'
-                        : 'bg-blue-600 text-white hover:bg-blue-500'
+                        ? 'bg-white/8 text-slate-200 hover:bg-white/13'
+                        : 'bg-(--chat-main) text-white hover:brightness-110'
                     "
                     @click="toggleDone(s.id)"
                   >

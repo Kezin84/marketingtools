@@ -32,7 +32,7 @@ export function useMessengerSwitch() {
     const ok = await confirm.ask({
       title: `Tắt tin nhắn của ${messenger.nickName(id)}?`,
       message:
-        'Tin đã lưu trên điện thoại chạy worker sẽ bị xoá. Tin nhắn trên Facebook vẫn còn nguyên.',
+        'Tin đã lưu trên điện thoại sẽ bị xoá. Tin nhắn trên Facebook vẫn còn nguyên.',
       confirmText: 'Tắt và xoá',
       variant: 'danger',
     });

@@ -38,6 +38,7 @@ import { startOutreach } from '../outreach/outreachEngine';
 import { createOutreachRouter } from '../outreach/outreachRoutes';
 import { startStories } from '../facebook/storyQueue';
 import { accountManager } from '../telegram/accountManager';
+import { createChatBookRouter } from '../telegram/chatBookRoutes';
 import { entityHasPhoto } from '../telegram/dialogSync';
 import {
   getBatchMainOutboxStatus,
@@ -379,6 +380,8 @@ export function startMediaServer(): void {
   // Nick Zalo cá nhân: đăng nhập, đọc và trả lời tin nhắn
   app.use('/api/zalo', requireFirebaseAuth, createZaloRouter());
 
+  // Danh sách trò chuyện và tin gần đây của các nick Telegram
+  app.use('/api/telegram/book', requireFirebaseAuth, createChatBookRouter());
   // Nhãn dán, icon động và GIF của từng nick Telegram
   app.use('/api/telegram/stickers', requireFirebaseAuth, createStickerRouter());
   // Nhãn dán và GIF của Zalo, Messenger, Instagram, WhatsApp và Trang

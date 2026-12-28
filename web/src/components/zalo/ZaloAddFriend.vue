@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { Check, Loader2, MessageCircle, Phone, UserPlus } from 'lucide-vue-next';
+import { Check, Loader2, MessageCircle, UserPlus } from 'lucide-vue-next';
 import AccountPicture from '@/components/facebook/FacebookAvatar.vue';
 import { useToastStore } from '@/stores/toast';
 import { useZaloChatStore } from '@/stores/zaloChat';
@@ -20,7 +20,7 @@ const RELATIONS: Record<ZaloPerson['relation'], string> = {
   self: 'Đây là chính nick này',
   friend: 'Đã là bạn bè',
   sent: 'Đã gửi lời mời, chờ người này đồng ý',
-  incoming: 'Người này đã gửi lời mời kết bạn cho bạn',
+  incoming: 'Người này đã gửi lời mời cho anh',
   none: 'Chưa kết bạn',
 };
 
@@ -34,6 +34,7 @@ const person = ref<ZaloPerson | null>(null);
 const busy = ref<'' | 'find' | 'add' | 'open'>('');
 const error = ref('');
 
+const settled = computed(() => ['friend', 'sent'].includes(person.value?.relation || ''));
 const canFind = computed(() => phone.value.replace(/\D/g, '').length >= 8 && !busy.value);
 
 watch(
@@ -95,96 +96,77 @@ function openChat(): void {
     await router.push('/zalo/chat');
   });
 }
-
 </script>
 
 <template>
-  <div class="space-y-3">
+  <div class="space-y-3.5">
     <form class="flex gap-2" @submit.prevent="find">
-      <label
-        class="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 focus-within:border-blue-500"
-      >
-        <Phone class="h-4 w-4 shrink-0 text-slate-500" />
-        <input
-          v-model="phone"
-          type="tel"
-          inputmode="tel"
-          autocomplete="off"
-          maxlength="24"
-          :readonly="busy !== ''"
-          aria-label="Số điện thoại"
-          placeholder="Số điện thoại"
-          class="w-full min-w-0 bg-transparent text-base text-slate-100 outline-none placeholder:text-slate-500 lg:text-sm"
-        />
-      </label>
+      <input
+        v-model="phone"
+        type="tel"
+        inputmode="tel"
+        autocomplete="off"
+        maxlength="24"
+        :readonly="busy !== ''"
+        aria-label="Số điện thoại"
+        placeholder="Số điện thoại"
+        class="field flex-1"
+      />
       <button
         type="submit"
         :disabled="!canFind"
-        class="flex min-w-16 shrink-0 items-center justify-center rounded-xl bg-slate-800 px-4 text-sm font-semibold text-white transition hover:bg-slate-700 disabled:opacity-40"
+        class="pbtn min-w-20"
+        :class="person ? '' : 'is-main'"
       >
         <Loader2 v-if="busy === 'find'" class="h-4 w-4 animate-spin" aria-label="Đang tìm" />
         <template v-else>Tìm</template>
       </button>
     </form>
 
-    <p v-if="error" role="alert" class="rounded-xl bg-rose-500/10 p-3 text-xs text-rose-200">
+    <p v-if="error" role="alert" class="rounded-xl bg-[#a03434]/30 px-3 py-2.5 text-[#ffb4a8]">
       {{ error }}
     </p>
 
     <template v-if="person">
-      <div class="flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+      <div class="flex items-center gap-3 rounded-xl bg-white/4 p-3">
         <AccountPicture :src="person.avatar" :name="person.name" />
         <div class="min-w-0 flex-1">
-          <p class="truncate text-sm font-semibold text-slate-100">{{ person.name }}</p>
+          <p class="truncate font-semibold text-white">{{ person.name }}</p>
           <p
-            class="flex items-center gap-1 text-xs"
-            :class="
-              ['friend', 'sent'].includes(person.relation)
-                ? 'text-emerald-300'
-                : 'text-slate-400'
-            "
+            class="flex items-center gap-1 text-[13px]"
+            :class="settled ? 'text-[#7ee0a0]' : 'text-[#93a3b4]'"
           >
-            <Check
-              v-if="['friend', 'sent'].includes(person.relation)"
-              class="h-3.5 w-3.5 shrink-0"
-            />
+            <Check v-if="settled" class="h-3.5 w-3.5 shrink-0" />
             {{ RELATIONS[person.relation] }}
           </p>
         </div>
       </div>
 
-      <div v-if="person.relation === 'none'">
-        <div class="mb-1.5 flex justify-between text-xs text-slate-400">
-          <label for="zalo-friend-message">Lời nhắn kết bạn</label>
-          <span>{{ message.length }}/{{ MAX_FRIEND_MESSAGE }}</span>
-        </div>
+      <label v-if="person.relation === 'none'" class="block text-[13px] text-[#93a3b4]">
+        <span class="flex justify-between">
+          Lời nhắn
+          <span class="tabular-nums">{{ message.length }}/{{ MAX_FRIEND_MESSAGE }}</span>
+        </span>
         <textarea
-          id="zalo-friend-message"
-          data-spin="one"
           v-model="message"
+          data-spin="one"
           rows="3"
           :maxlength="MAX_FRIEND_MESSAGE"
           :readonly="busy !== ''"
-          class="w-full resize-none rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-base text-slate-100 outline-none focus:border-blue-500 lg:text-sm"
+          class="field mt-1.5 resize-none"
         />
-      </div>
+      </label>
 
-      <div v-if="person.relation !== 'self'" class="flex gap-2">
-        <button
-          type="button"
-          :disabled="busy !== ''"
-          class="flex flex-1 items-center justify-center gap-2 rounded-xl border border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-200 transition hover:bg-slate-800 disabled:opacity-60"
-          @click="openChat"
-        >
+      <div v-if="person.relation !== 'self'" class="flex gap-2 [&>*]:flex-1">
+        <button type="button" :disabled="busy !== ''" class="pbtn" @click="openChat">
           <Loader2 v-if="busy === 'open'" class="h-4 w-4 animate-spin" />
-          <MessageCircle v-else class="h-4 w-4" />
-          Nhắn tin
+          <MessageCircle v-else class="h-4 w-4" /> Nhắn tin
         </button>
         <button
           v-if="person.relation === 'none' || person.relation === 'incoming'"
           type="button"
           :disabled="busy !== ''"
-          class="flex flex-1 items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-500 disabled:opacity-60"
+          class="pbtn is-main"
           @click="add"
         >
           <Loader2 v-if="busy === 'add'" class="h-4 w-4 animate-spin" />

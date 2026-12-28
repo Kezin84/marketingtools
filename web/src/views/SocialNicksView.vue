@@ -172,12 +172,12 @@ function openInbox(): void {
     v-if="store.accountsState === 'outdated' || store.accountsState === 'error'"
     :title="
       store.accountsState === 'outdated'
-        ? `Worker trên điện thoại chưa có phần ${info.name}`
-        : 'Chưa kết nối được worker'
+        ? `Điện thoại chưa có phần ${info.name}`
+        : 'Chưa kết nối được điện thoại'
     "
     :text="
       store.accountsState === 'outdated'
-        ? 'Cài bản worker mới rồi bấm Thử lại.'
+        ? 'Cài gói cập nhật mới rồi bấm Thử lại.'
         : store.accountsError
     "
   >
@@ -345,7 +345,7 @@ function openInbox(): void {
           </InfoRow>
           <InfoRow
             title="Proxy"
-            :sub="acc.proxySummary || 'Đang dùng chung mạng của điện thoại chạy worker'"
+            :sub="acc.proxySummary || 'Đang dùng chung mạng của điện thoại'"
           >
             <button type="button" class="pbtn" @click="editing = true">
               <Globe class="h-4 w-4" /> {{ acc.proxySummary ? 'Đổi proxy' : 'Gắn proxy' }}

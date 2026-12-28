@@ -298,11 +298,11 @@ const menu = computed<MoreItem[]>(() => [
     v-if="personal.loadState === 'outdated' || personal.loadState === 'error'"
     :title="
       personal.loadState === 'outdated'
-        ? 'Worker trên điện thoại chưa có phần nick cá nhân'
-        : 'Chưa kết nối được worker'
+        ? 'Điện thoại chưa có phần nick cá nhân'
+        : 'Chưa kết nối được điện thoại'
     "
     :text="
-      personal.loadState === 'outdated' ? 'Cài bản worker mới rồi bấm Thử lại.' : personal.loadError
+      personal.loadState === 'outdated' ? 'Cài gói cập nhật mới rồi bấm Thử lại.' : personal.loadError
     "
   >
     <button type="button" class="pbtn is-main" @click="personal.load()">Thử lại</button>
@@ -591,7 +591,7 @@ const menu = computed<MoreItem[]>(() => [
                 ? acc.proxySummary
                 : personal.directIpCount > 1
                   ? `${personal.directIpCount} nick đang dùng chung một mạng, dễ bị Facebook bắt xác minh cùng lúc`
-                  : 'Đang dùng chung mạng của điện thoại chạy worker'
+                  : 'Đang dùng chung mạng của điện thoại'
             "
             :tone="!acc.proxyEnabled && personal.directIpCount > 1 ? 'wait' : 'dim'"
           >

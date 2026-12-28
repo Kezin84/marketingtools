@@ -35,7 +35,7 @@ export async function dispatchWorkerCommand<T = Record<string, unknown>>(
       unsub();
       reject(
         new Error(
-          'Hết thời gian chờ Worker phản hồi. Hãy kiểm tra Worker đang chạy và cấu hình Worker URL (hoặc kiểm tra hạn mức Firebase Firestore).'
+          'Điện thoại chưa trả lời. Xem điện thoại còn bật và có mạng không, hoặc Firebase đã hết lượt trong ngày chưa.'
         )
       );
     }, timeoutMs);
@@ -52,7 +52,7 @@ export async function dispatchWorkerCommand<T = Record<string, unknown>>(
         } else if (data.status === 'error') {
           clearTimeout(timer);
           unsub();
-          reject(new Error(data.error || 'Worker trả về lỗi không xác định'));
+          reject(new Error(data.error || 'Điện thoại báo lỗi, chưa rõ lý do'));
         }
       },
       (err) => {
@@ -103,14 +103,14 @@ async function tryDirectHttpCommand<T>(
     }
     return {
       handled: true,
-      error: new Error(data.error || `Worker trả về lỗi (HTTP ${res.status})`),
+      error: new Error(data.error || `Điện thoại báo lỗi (HTTP ${res.status})`),
     };
   } catch (err) {
     window.clearTimeout(timer);
     if (err instanceof DOMException && err.name === 'AbortError') {
       return {
         handled: true,
-        error: new Error('Hết thời gian chờ Worker xử lý lệnh trên Telegram.'),
+        error: new Error('Chờ lâu quá mà Telegram chưa làm xong.'),
       };
     }
     // Network / CORS unreachable -> fall back to Firestore queue

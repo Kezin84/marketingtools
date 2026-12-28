@@ -392,7 +392,7 @@ export const useCallsStore = defineStore('calls', () => {
     const now = list.find((c) => c.id === s.call.id);
     if (!now) {
       if (restarted)
-        closeSession({ end: 'failed', note: 'Worker trên điện thoại vừa khởi động lại' });
+        closeSession({ end: 'failed', note: 'Điện thoại vừa khởi động lại' });
       return;
     }
     // Danh sách cũ, lấy từ trước lúc bấm nghe

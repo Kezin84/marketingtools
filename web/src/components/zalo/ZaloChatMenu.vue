@@ -139,7 +139,7 @@ const itemClass = computed(() => [
   'flex w-full items-center rounded-xl text-left font-medium transition',
   sheet.value ? 'gap-3 px-3.5 py-3 text-sm' : 'gap-2.5 px-2.5 py-2 text-xs',
 ]);
-const normal = 'text-slate-100 hover:bg-slate-800';
+const normal = 'text-slate-100 hover:bg-white/8';
 </script>
 
 <template>
@@ -155,7 +155,7 @@ const normal = 'text-slate-100 hover:bg-slate-800';
         ref="panel"
         role="menu"
         :aria-label="`Tuỳ chọn cho ${row.name}`"
-        class="overflow-y-auto border-slate-700/90 bg-slate-900 p-1.5 shadow-2xl"
+        class="overflow-y-auto border-white/10 bg-[#1d2935] p-1.5 shadow-2xl"
         :class="
           sheet
             ? 'max-h-[85dvh] w-full rounded-t-3xl border-t px-3 pt-2.5'
@@ -167,12 +167,12 @@ const normal = 'text-slate-100 hover:bg-slate-800';
             : { left: `${pos.x}px`, top: `${pos.y}px` }
         "
       >
-        <div v-if="sheet" class="mx-auto mb-2 h-1 w-10 rounded-full bg-slate-700" />
-        <div class="mb-1 flex items-center gap-2.5 border-b border-slate-800 px-2.5 py-2">
+        <div v-if="sheet" class="mx-auto mb-2 h-1 w-10 rounded-full bg-white/13" />
+        <div class="mb-1 flex items-center gap-2.5 border-b border-white/10 px-2.5 py-2">
           <AccountPicture :src="row.avatar" :name="row.name" size="sm" />
           <div class="min-w-0 flex-1">
             <p class="truncate text-xs font-bold text-white">{{ row.name }}</p>
-            <p class="truncate text-[11px] text-slate-400">
+            <p class="truncate text-[11px] text-[#93a3b4]">
               {{ row.dm ? 'Tin nhắn riêng' : 'Nhóm' }} · nick {{ row.accountName }}
             </p>
           </div>
@@ -185,7 +185,7 @@ const normal = 'text-slate-100 hover:bg-slate-800';
           :class="[itemClass, normal]"
           @click="openChat"
         >
-          <MessageCircle class="h-4 w-4 shrink-0 text-sky-400" /> Xem tin, không báo đã xem
+          <MessageCircle class="h-4 w-4 shrink-0 text-(--chat-tick)" /> Xem tin, không báo đã xem
         </button>
         <button
           type="button"
@@ -211,7 +211,7 @@ const normal = 'text-slate-100 hover:bg-slate-800';
           :class="[itemClass, normal]"
           @click="flag({ unread: true }, 'Đã đánh dấu chưa đọc')"
         >
-          <Mail class="h-4 w-4 shrink-0 text-sky-400" /> Đánh dấu chưa đọc
+          <Mail class="h-4 w-4 shrink-0 text-(--chat-tick)" /> Đánh dấu chưa đọc
         </button>
         <button
           type="button"
@@ -219,7 +219,7 @@ const normal = 'text-slate-100 hover:bg-slate-800';
           :class="[itemClass, normal]"
           @click="flag({ pinned: !row.pinned }, row.pinned ? 'Đã bỏ ghim' : 'Đã ghim lên đầu')"
         >
-          <PinOff v-if="row.pinned" class="h-4 w-4 shrink-0 text-sky-400" />
+          <PinOff v-if="row.pinned" class="h-4 w-4 shrink-0 text-(--chat-tick)" />
           <Pin v-else class="h-4 w-4 shrink-0 text-slate-300" />
           {{ row.pinned ? 'Bỏ ghim' : 'Ghim lên đầu' }}
         </button>
@@ -247,17 +247,17 @@ const normal = 'text-slate-100 hover:bg-slate-800';
             <BellOff class="h-4 w-4 shrink-0 text-amber-400" />
             <span class="flex-1">Tắt thông báo</span>
             <ChevronRight
-              class="h-3.5 w-3.5 text-slate-400 transition-transform"
+              class="h-3.5 w-3.5 text-[#93a3b4] transition-transform"
               :class="muteOpen ? 'rotate-90' : ''"
             />
           </button>
-          <div v-if="muteOpen" class="my-1 grid grid-cols-2 gap-1 rounded-xl bg-slate-950/80 p-1.5">
+          <div v-if="muteOpen" class="my-1 grid grid-cols-2 gap-1 rounded-xl bg-[#0e1621] p-1.5">
             <button
               v-for="o in MUTE_OPTIONS"
               :key="o.id"
               type="button"
               role="menuitem"
-              class="rounded-lg bg-slate-800/80 px-2 text-slate-200 transition hover:bg-sky-500/20 hover:text-sky-300"
+              class="rounded-lg bg-white/8 px-2 text-slate-200 transition hover:bg-(--chat-main)/20 hover:text-(--chat-tick)"
               :class="sheet ? 'py-2.5 text-sm' : 'py-1.5 text-xs'"
               @click="flag({ mute: o.id }, 'Đã tắt thông báo')"
             >
@@ -274,7 +274,7 @@ const normal = 'text-slate-100 hover:bg-slate-800';
           <Copy class="h-4 w-4 shrink-0 text-slate-300" /> Sao chép tên
         </button>
 
-        <div class="my-1 border-t border-slate-800" />
+        <div class="my-1 border-t border-white/10" />
         <button
           v-if="row.dm"
           type="button"

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { Facebook, Loader2 } from 'lucide-vue-next';
+import PageGate from '@/components/page/PageGate.vue';
 import { useFacebookStore } from '@/stores/facebook';
 import { useToastStore } from '@/stores/toast';
 
@@ -25,8 +26,8 @@ const notice = computed<Notice | null>(() => {
   if (props.skip) return null;
   if (fb.loadState === 'outdated') {
     return {
-      title: 'Worker trên điện thoại chưa có phần Facebook',
-      text: 'Cập nhật worker lên bản mới rồi mở lại trang này.',
+      title: 'Điện thoại chưa có phần Facebook',
+      text: 'Cài bản mới trên điện thoại rồi bấm Thử lại.',
       action: 'retry',
     };
   }
@@ -43,7 +44,7 @@ const notice = computed<Notice | null>(() => {
   }
   if (fb.status.needsReconnect) {
     return {
-      title: 'Facebook đã hủy phiên kết nối',
+      title: 'Facebook đã huỷ phiên kết nối',
       text: 'Đăng nhập lại để dùng tiếp.',
       action: 'pages',
     };
@@ -58,8 +59,8 @@ const notice = computed<Notice | null>(() => {
   if (!props.need) return null;
   if (fb.postsOutdated) {
     return {
-      title: 'Worker trên điện thoại chưa có phần này',
-      text: 'Cài bản worker mới rồi bấm Thử lại.',
+      title: 'Điện thoại chưa có phần này',
+      text: 'Cài bản mới trên điện thoại rồi bấm Thử lại.',
       action: 'retry',
     };
   }
@@ -86,25 +87,20 @@ async function grant(): Promise<void> {
 </script>
 
 <template>
-  <div
+  <PageGate
     v-if="notice"
-    class="flex h-full flex-col items-center justify-center gap-3 overflow-y-auto p-6 text-center"
+    :loading="fb.loadState !== 'error' && !fb.status && !notice.action"
+    :title="notice.title"
+    :text="notice.text"
   >
-    <Facebook class="h-10 w-10 text-blue-400" />
-    <h1 class="text-base font-bold text-white">{{ notice.title }}</h1>
-    <p class="max-w-md text-sm text-slate-400">{{ notice.text }}</p>
-    <RouterLink
-      v-if="notice.action === 'pages'"
-      to="/facebook/pages"
-      class="mt-1 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-500"
-    >
-      Mở Trang &amp; kết nối
+    <RouterLink v-if="notice.action === 'pages'" to="/facebook/pages" class="pbtn is-main">
+      Mở Trang và nick
     </RouterLink>
     <button
       v-else-if="notice.action === 'grant'"
       type="button"
+      class="pbtn is-main"
       :disabled="opening"
-      class="mt-1 inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
       @click="grant"
     >
       <Loader2 v-if="opening" class="h-4 w-4 animate-spin" />
@@ -114,12 +110,12 @@ async function grant(): Promise<void> {
     <button
       v-else-if="notice.action === 'retry'"
       type="button"
-      class="mt-1 rounded-xl border border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-200 hover:bg-slate-800"
+      class="pbtn is-main"
       @click="fb.loadStatus()"
     >
       Thử lại
     </button>
     <slot name="extra" />
-  </div>
+  </PageGate>
   <slot v-else />
 </template>

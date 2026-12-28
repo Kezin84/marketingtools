@@ -14,6 +14,17 @@ import { localVault } from '../db/localStore';
 import type { DialogDoc, ForumTopicInfo } from '../types';
 import { accountManager, delay } from './accountManager';
 import { isChatMessage, textOf } from './callMessage';
+import {
+  clearChat,
+  convIdOf,
+  dropChat,
+  dropDialog,
+  editChat,
+  fillDialogs,
+  getDialogs,
+  putChat,
+  putDialog,
+} from './chatBook';
 import { buildSnippet, entitiesToTelegramHtml, SAVED_MESSAGES_TITLE } from './formatHelper';
 
 export interface CachedDialogMeta {
@@ -122,11 +133,12 @@ export function entityHasPhoto(entity: unknown): boolean {
  */
 export async function syncAccountDialogs(
   accountId: string,
-  limitPerFolder = 200
+  limitPerFolder = 200,
+  /** Lập sổ lần đầu: chỉ cần danh sách trò chuyện, khỏi hỏi chủ đề của từng nhóm */
+  chatsOnly = false
 ): Promise<{ total: number; mainCount: number; archivedCount: number }> {
   const client = accountManager.requireOnlineClient(accountId);
-  const db = getDb();
-  const dialogsRef = db.collection('accounts').doc(accountId).collection('dialogs');
+  if (!chatsOnly && !getDialogs(accountId)) fillDialogs(accountId, []);
   const vaultAcc = localVault.getById(accountId);
   const accountNick = vaultAcc?.nick || accountId;
   const accountColor = vaultAcc?.color || '#0ea5e9';
@@ -163,9 +175,6 @@ export async function syncAccountDialogs(
     combined.push({ dialog: d, archived: true });
   }
 
-  const batchSize = 180; // 2 writes per dialog (dialogs + conversations) => <= 360 ops/batch (< 500 limit)
-  let batch = db.batch();
-  let ops = 0;
   let mainCount = 0;
   let archivedCount = 0;
   let mainPinSeq = 0;
@@ -195,7 +204,7 @@ export async function syncAccountDialogs(
       if (!entity.megagroup && !entity.creator && !entity.adminRights?.postMessages) {
         canSendMessages = false;
       }
-      if (isForum) {
+      if (isForum && !chatsOnly) {
         try {
           const forumRes = await client.getForumTopics(entity, { limit: 40 });
           for (const t of forumRes.topics || []) {
@@ -310,14 +319,10 @@ export async function syncAccountDialogs(
       updatedAt: Date.now(),
     };
 
-    const convId = `${accountId}__${chatId}`;
-    const convRef = db.collection('conversations').doc(convId);
-
-    batch.set(dialogsRef.doc(chatId), docData, { merge: true });
-    batch.set(
-      convRef,
+    if (!chatsOnly) putDialog(accountId, chatId, { ...docData });
+    putChat(
+      convIdOf(accountId, chatId),
       {
-        id: convId,
         accountId,
         accountNick,
         accountColor,
@@ -344,25 +349,16 @@ export async function syncAccountDialogs(
         lastMessageRead,
         updatedAt: Date.now(),
       },
-      { merge: true }
+      { local: chatsOnly }
     );
 
-    ops++;
     if (archived) archivedCount++;
     else mainCount++;
 
-    if (ops >= batchSize) {
-      await batch.commit();
-      batch = db.batch();
-      ops = 0;
-    }
-  }
-
-  if (ops > 0) {
-    await batch.commit();
   }
 
   const total = mainCount + archivedCount;
+  if (chatsOnly) return { total, mainCount, archivedCount };
   const now = Date.now();
   accountLastSyncCache.set(accountId, now);
   saveDialogMetaCacheToDisk();
@@ -402,20 +398,9 @@ export async function setChatArchived(
   );
 
   setCachedDialogMeta(accountId, chatId, { archived }, true);
-  const db = getDb();
-  const convId = `${accountId}__${chatId}`;
-  await Promise.all([
-    db
-      .collection('accounts')
-      .doc(accountId)
-      .collection('dialogs')
-      .doc(chatId)
-      .set({ archived, folderId, updatedAt: Date.now() }, { merge: true }),
-    db
-      .collection('conversations')
-      .doc(convId)
-      .set({ archived, folderId, updatedAt: Date.now() }, { merge: true }),
-  ]);
+  const patch = { archived, folderId, updatedAt: Date.now() };
+  putDialog(accountId, chatId, patch);
+  editChat(convIdOf(accountId, chatId), patch);
 }
 
 /**
@@ -438,20 +423,9 @@ export async function setChatPinned(
 
   const pinnedOrder = pinned ? -Date.now() : null;
   setCachedDialogMeta(accountId, chatId, { pinned, pinnedOrder }, true);
-  const db = getDb();
-  const convId = `${accountId}__${chatId}`;
-  await Promise.all([
-    db
-      .collection('accounts')
-      .doc(accountId)
-      .collection('dialogs')
-      .doc(chatId)
-      .set({ pinned, pinnedOrder, updatedAt: Date.now() }, { merge: true }),
-    db
-      .collection('conversations')
-      .doc(convId)
-      .set({ pinned, pinnedOrder, updatedAt: Date.now() }, { merge: true }),
-  ]);
+  const patch = { pinned, pinnedOrder, updatedAt: Date.now() };
+  putDialog(accountId, chatId, patch);
+  editChat(convIdOf(accountId, chatId), patch);
 }
 
 /**
@@ -484,20 +458,9 @@ export async function setChatMuted(
   const normalizedUntil = muted ? muteUntil : null;
   setCachedDialogMeta(accountId, chatId, { muted, muteUntil: normalizedUntil }, true);
 
-  const db = getDb();
-  const convId = `${accountId}__${chatId}`;
-  await Promise.all([
-    db
-      .collection('accounts')
-      .doc(accountId)
-      .collection('dialogs')
-      .doc(chatId)
-      .set({ muted, muteUntil: normalizedUntil, updatedAt: Date.now() }, { merge: true }),
-    db
-      .collection('conversations')
-      .doc(convId)
-      .set({ muted, muteUntil: normalizedUntil, updatedAt: Date.now() }, { merge: true }),
-  ]);
+  const patch = { muted, muteUntil: normalizedUntil, updatedAt: Date.now() };
+  putDialog(accountId, chatId, patch);
+  editChat(convIdOf(accountId, chatId), patch);
 
   return { muted, muteUntil: normalizedUntil };
 }
@@ -520,25 +483,9 @@ export async function setChatUnread(
     })
   );
 
-  if (!isFirestoreQuotaExceeded()) {
-    const db = getDb();
-    const convId = `${accountId}__${chatId}`;
-    const nextCount = unread ? 1 : 0;
-    void Promise.all([
-      db
-        .collection('accounts')
-        .doc(accountId)
-        .collection('dialogs')
-        .doc(chatId)
-        .set({ unreadCount: nextCount, updatedAt: Date.now() }, { merge: true }),
-      db
-        .collection('conversations')
-        .doc(convId)
-        .set({ unreadCount: nextCount, updatedAt: Date.now() }, { merge: true }),
-    ]).catch((err) => {
-      if (isQuotaError(err)) markFirestoreQuotaExceeded();
-    });
-  }
+  const patch = { unreadCount: unread ? 1 : 0, updatedAt: Date.now() };
+  putDialog(accountId, chatId, patch);
+  editChat(convIdOf(accountId, chatId), patch);
 
   return { unread };
 }
@@ -553,18 +500,7 @@ export async function setChatWatchInbox(
 ): Promise<{ watchInbox: boolean }> {
   setCachedDialogMeta(accountId, chatId, { watchInbox }, true);
 
-  if (!isFirestoreQuotaExceeded()) {
-    const db = getDb();
-    void db
-      .collection('accounts')
-      .doc(accountId)
-      .collection('dialogs')
-      .doc(chatId)
-      .set({ watchInbox, updatedAt: Date.now() }, { merge: true })
-      .catch((err) => {
-        if (isQuotaError(err)) markFirestoreQuotaExceeded();
-      });
-  }
+  putDialog(accountId, chatId, { watchInbox, updatedAt: Date.now() });
 
   return { watchInbox };
 }
@@ -589,30 +525,7 @@ export async function clearChatHistory(
     })
   );
 
-  if (!isFirestoreQuotaExceeded()) {
-    const db = getDb();
-    const convId = `${accountId}__${chatId}`;
-    void (async () => {
-      try {
-        const msgSnap = await db
-          .collection('conversations')
-          .doc(convId)
-          .collection('messages')
-          .limit(400)
-          .get();
-        const batch = db.batch();
-        for (const d of msgSnap.docs) batch.delete(d.ref);
-        batch.set(
-          db.collection('conversations').doc(convId),
-          { lastMessageText: '', unreadCount: 0, updatedAt: Date.now() },
-          { merge: true }
-        );
-        await batch.commit();
-      } catch (err) {
-        if (isQuotaError(err)) markFirestoreQuotaExceeded();
-      }
-    })();
-  }
+  clearChat(convIdOf(accountId, chatId));
 
   return { cleared: true };
 }
@@ -673,29 +586,8 @@ export async function deleteOrLeaveChat(
   dialogMetaCache.delete(`${accountId}__${chatId}`);
   saveDialogMetaCacheToDisk();
 
-  if (!isFirestoreQuotaExceeded()) {
-    const db = getDb();
-    const convId = `${accountId}__${chatId}`;
-    void (async () => {
-      try {
-        const msgSnap = await db
-          .collection('conversations')
-          .doc(convId)
-          .collection('messages')
-          .limit(400)
-          .get();
-        const batch = db.batch();
-        for (const d of msgSnap.docs) batch.delete(d.ref);
-        batch.delete(db.collection('conversations').doc(convId));
-        batch.delete(
-          db.collection('accounts').doc(accountId).collection('dialogs').doc(chatId)
-        );
-        await batch.commit();
-      } catch (err) {
-        if (isQuotaError(err)) markFirestoreQuotaExceeded();
-      }
-    })();
-  }
+  dropChat(convIdOf(accountId, chatId));
+  dropDialog(accountId, chatId);
 
   return { action };
 }

@@ -104,7 +104,7 @@ async function submit() {
           rel="noopener noreferrer"
           class="text-(--chat-tick) underline"
           >my.telegram.org</a
-        >. Hai mã này được khoá lại và chỉ nằm trên điện thoại chạy worker.
+        >. Hai mã này được khoá lại và chỉ nằm trên điện thoại.
       </p>
       <div>
         <p class="text-[13px] text-[#93a3b4]">Màu của nick</p>

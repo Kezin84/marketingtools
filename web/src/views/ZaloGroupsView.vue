@@ -1,17 +1,23 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { ArrowLeft, Download, Loader2, Lock, RefreshCw, Search, Send } from 'lucide-vue-next';
+import { Check, Download, Loader2, Lock, RefreshCw, ScanSearch, Send } from 'lucide-vue-next';
 import AccountPicture from '@/components/facebook/FacebookAvatar.vue';
+import NickPicture from '@/components/nick/NickPicture.vue';
+import ListPane from '@/components/page/ListPane.vue';
+import ListRow from '@/components/page/ListRow.vue';
+import PageColumns from '@/components/page/PageColumns.vue';
+import PageGate from '@/components/page/PageGate.vue';
+import PageHead from '@/components/page/PageHead.vue';
+import PageRail from '@/components/page/PageRail.vue';
+import ZaloNickGate from '@/components/zalo/ZaloNickGate.vue';
 import { OUTREACH_NICK_KEY, scopeKey, useOutreachStore } from '@/stores/outreach';
-import { useZaloStore } from '@/stores/zalo';
-import { useZaloChatStore } from '@/stores/zaloChat';
 import { downloadCsv } from '@/utils/csv';
 import { WorkerOutdatedError } from '@/utils/facebookApi';
+import { useZaloNickRows } from '@/utils/zaloNickRows';
 import { zaloGroupApi, type ZaloGroup, type ZaloGroupMember } from '@/utils/zaloApi';
 
-/** Quét thành viên của các nhóm Zalo mà nick đang tham gia, rồi tải về hoặc đưa sang Chào khách. */
-const NICK_KEY = 'telehub_zalo_group_nick';
+/** Quét thành viên của các nhóm Zalo mà nick đang tham gia, rồi tải về hoặc đưa sang Nhắn hàng loạt. */
 const MAX_SHOWN = 300;
 /** Bằng giới hạn một chiến dịch chào khách */
 const MAX_GREET = 1000;
@@ -22,29 +28,8 @@ const ROLE: Record<ZaloGroupMember['role'], string> = {
 };
 
 const router = useRouter();
-const zalo = useZaloStore();
-const chat = useZaloChatStore();
 const outreach = useOutreachStore();
-
-const nicks = computed(() =>
-  zalo.accounts.map((a) => ({
-    id: a.id,
-    name: chat.nickName(a.id),
-    avatarUrl: a.avatarUrl,
-    ready: chat.states[a.id]?.phase === 'connected',
-  }))
-);
-const pickedNick = ref(localStorage.getItem(NICK_KEY) || '');
-const nick = computed(
-  () =>
-    nicks.value.find((n) => n.id === pickedNick.value) ||
-    nicks.value.find((n) => n.ready) ||
-    nicks.value[0]
-);
-function pickNick(id: string): void {
-  pickedNick.value = id;
-  localStorage.setItem(NICK_KEY, id);
-}
+const { rows: nicks, nick, pick: pickNick } = useZaloNickRows('telehub_zalo_group_nick');
 
 // ---- Nhóm ----
 const groups = ref<ZaloGroup[]>([]);
@@ -135,6 +120,11 @@ const selected = computed(() => matched.value.filter((m) => chosen.value.has(m.u
 const allOn = computed(
   () => matched.value.length > 0 && selected.value.length === matched.value.length
 );
+const headSub = computed(() => {
+  if (!members.value.length) return `${group.value?.total || 0} người`;
+  const got = `Quét được ${members.value.length}/${group.value?.total || 0} người`;
+  return selected.value.length ? `Đã chọn ${selected.value.length}, ${got.toLowerCase()}` : got;
+});
 function toggle(uid: string): void {
   const next = new Set(chosen.value);
   if (!next.delete(uid)) next.add(uid);
@@ -155,7 +145,13 @@ function exportCsv(): void {
   downloadCsv(
     'thanh-vien-nhom.csv',
     ['Tên', 'Vai trò', 'Bạn bè', 'UID', 'Nhóm'],
-    list.map((m) => [m.name, ROLE[m.role], m.friend ? 'Có' : 'Không', m.uid, group.value?.name || ''])
+    list.map((m) => [
+      m.name,
+      ROLE[m.role],
+      m.friend ? 'Có' : 'Không',
+      m.uid,
+      group.value?.name || '',
+    ])
   );
 }
 function greet(): void {
@@ -181,288 +177,246 @@ function greet(): void {
 
 // Nick vừa nối lại thì đọc nhóm luôn, khỏi phải bấm
 watch(
-  () => `${nick.value?.id || ''}|${nick.value?.ready || false}`,
+  () => `${nick.value?.id || ''}|${nick.value?.live || false}`,
   (now, before) => {
     if (now.split('|')[0] !== before?.split('|')[0]) {
       close();
       groups.value = [];
       groupsError.value = '';
     }
-    if (nick.value?.ready && groups.value.length === 0) void loadGroups();
+    if (nick.value?.live && groups.value.length === 0) void loadGroups();
   },
   { immediate: true }
 );
-onMounted(() => {
-  if (zalo.loadState === 'idle') void zalo.load();
-});
-
-const card = 'rounded-2xl border border-slate-800 bg-slate-900/70 p-4';
-const field =
-  'flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-3 focus-within:border-blue-500';
-const input =
-  'w-full min-w-0 bg-transparent py-2 text-base text-slate-100 outline-none placeholder:text-slate-500 lg:text-sm';
-const iconBtn =
-  'shrink-0 cursor-pointer rounded-xl border border-slate-700 p-2.5 text-slate-200 transition hover:bg-slate-800 disabled:cursor-default disabled:opacity-50';
 </script>
 
 <template>
-  <div class="h-full overflow-y-auto bg-slate-950 p-4 text-sm text-slate-200 lg:p-6">
-    <div class="mx-auto max-w-6xl space-y-5">
-      <header>
-        <h1 class="text-lg font-bold text-white">Quét nhóm Zalo</h1>
-        <p class="mt-1 text-slate-400">
-          Lấy danh sách thành viên của nhóm mà nick đang ở trong. Zalo không cho xem số điện thoại của
-          họ.
-        </p>
-      </header>
-
-      <div v-if="!nick" :class="[card, 'py-10 text-center text-slate-400']">
-        <p v-if="zalo.loadState === 'idle' || zalo.loadState === 'loading'">
-          <Loader2 class="mx-auto h-5 w-5 animate-spin text-sky-400" />
-        </p>
-        <template v-else-if="zalo.loadState === 'ready'">
-          <p>Chưa có nick Zalo nào.</p>
-          <RouterLink
-            to="/zalo"
-            class="mt-3 inline-block rounded-xl bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-500"
-            >Thêm nick Zalo</RouterLink
+  <ZaloNickGate :ready="Boolean(nick)">
+    <PageGate
+      v-if="outdated"
+      title="Điện thoại chưa có phần quét nhóm"
+      text="Cài bản mới trên điện thoại rồi bấm Thử lại."
+    >
+      <button type="button" class="pbtn is-main" @click="loadGroups">Thử lại</button>
+    </PageGate>
+    <PageColumns v-else-if="nick" :open="Boolean(group)">
+      <template #rail>
+        <PageRail
+          :model-value="nick.id"
+          title="Nick Zalo"
+          add-to="/zalo"
+          :rows="nicks"
+          @update:model-value="pickNick"
+        />
+      </template>
+      <template #list>
+        <ListPane
+          v-model:search="groupSearch"
+          rail
+          title="Quét nhóm"
+          :sub="groups.length ? `${groups.length} nhóm của ${nick.name}` : nick.name"
+          placeholder="Tìm nhóm"
+        >
+          <template #lead><NickPicture :nick="nick" /></template>
+          <template #actions>
+            <button
+              type="button"
+              class="icon-btn"
+              title="Tải lại"
+              aria-label="Tải lại danh sách nhóm"
+              :disabled="groupsLoading"
+              @click="loadGroups"
+            >
+              <RefreshCw class="h-4.5 w-4.5" :class="groupsLoading ? 'animate-spin' : ''" />
+            </button>
+          </template>
+          <p
+            v-if="groupsError"
+            role="alert"
+            class="mx-1 mb-2 rounded-xl bg-[#a03434]/30 px-3 py-2.5 text-[13px] text-[#ffb4a8]"
           >
-        </template>
-        <template v-else>
-          <p>{{ zalo.loadError }}</p>
-          <button
-            type="button"
-            class="mt-3 cursor-pointer rounded-xl border border-slate-700 px-4 py-2 font-semibold hover:bg-slate-800"
-            @click="zalo.load()"
+            {{ groupsError }}
+          </p>
+          <p v-if="groupsLoading && !groups.length" class="py-10 text-center">
+            <Loader2 class="mx-auto h-5 w-5 animate-spin text-(--chat-tick)" />
+          </p>
+          <p
+            v-else-if="!shownGroups.length && !groupsError"
+            class="px-4 py-10 text-center text-sm text-[#93a3b4]"
           >
-            Thử lại
-          </button>
-        </template>
-      </div>
-
-      <template v-else>
-        <div role="group" aria-label="Quét bằng nick" class="flex flex-wrap gap-2">
-          <button
-            v-for="n in nicks"
-            :key="n.id"
-            type="button"
-            :aria-pressed="nick.id === n.id"
-            class="flex max-w-60 cursor-pointer items-center gap-2.5 rounded-xl border py-1.5 pr-3.5 pl-2 text-left transition"
-            :class="
-              nick.id === n.id
-                ? 'border-sky-500/60 bg-sky-500/15'
-                : 'border-slate-800 bg-slate-900/70 hover:bg-slate-800'
-            "
-            @click="pickNick(n.id)"
+            {{
+              groups.length
+                ? 'Không có nhóm nào khớp.'
+                : nick.live
+                  ? 'Nick này chưa ở trong nhóm nào.'
+                  : 'Nick đang mất kết nối tới Zalo.'
+            }}
+          </p>
+          <ListRow
+            v-for="g in shownGroups"
+            :key="g.chat"
+            :title="g.name"
+            :sub="`${g.total} người${g.admin ? ', nick này quản lý' : ''}`"
+            :on="group?.chat === g.chat"
+            style="content-visibility: auto; contain-intrinsic-size: auto 60px"
+            @click="scan(g)"
           >
-            <AccountPicture :src="n.avatarUrl" :name="n.name" size="sm" />
-            <span class="min-w-0">
-              <span class="block truncate text-xs font-semibold text-white">{{ n.name }}</span>
-              <span class="block text-[11px]" :class="n.ready ? 'text-emerald-300' : 'text-amber-300'">
-                {{ n.ready ? 'Đang kết nối' : 'Mất kết nối' }}
+            <template #lead><AccountPicture :src="g.avatar" :name="g.name" size="rail" /></template>
+            <template v-if="g.locked" #end>
+              <span title="Trưởng nhóm khoá xem thành viên" class="text-[#ffc857]">
+                <Lock class="h-4 w-4" role="img" aria-label="Trưởng nhóm khoá xem thành viên" />
               </span>
-            </span>
+            </template>
+          </ListRow>
+        </ListPane>
+      </template>
+
+      <div v-if="!group" class="m-auto max-w-sm p-6 text-center text-sm">
+        <ScanSearch class="mx-auto h-10 w-10 text-[#42525f]" />
+        <p class="mt-3 font-semibold text-white">Chọn một nhóm để quét</p>
+        <p class="mt-1 text-[#93a3b4]">
+          Lấy danh sách thành viên để nhắn hàng loạt hoặc tải về. Zalo không cho xem số điện thoại.
+        </p>
+      </div>
+      <template v-else>
+        <PageHead back :title="group.name" :sub="headSub" @back="close">
+          <template #lead>
+            <AccountPicture :src="group.avatar" :name="group.name" size="rail" />
+          </template>
+          <button
+            type="button"
+            class="icon-btn"
+            aria-label="Quét lại"
+            title="Quét lại"
+            :disabled="scanning"
+            @click="scan(group)"
+          >
+            <RefreshCw class="h-4.5 w-4.5" :class="scanning ? 'animate-spin' : ''" />
+          </button>
+        </PageHead>
+
+        <div
+          v-if="members.length"
+          class="flex shrink-0 flex-wrap items-center gap-2 border-b border-black/30 bg-[#17212b] px-3 py-2.5 lg:px-4"
+        >
+          <input
+            v-model="search"
+            type="search"
+            placeholder="Tìm theo tên"
+            aria-label="Tìm theo tên"
+            class="field !w-auto min-w-40 flex-1 !py-1.5"
+          />
+          <button
+            type="button"
+            class="chip"
+            :class="hideAdmins ? 'is-on' : ''"
+            :aria-pressed="hideAdmins"
+            @click="hideAdmins = !hideAdmins"
+          >
+            Ẩn trưởng, phó nhóm
+          </button>
+          <button
+            type="button"
+            class="chip"
+            :class="hideFriends ? 'is-on' : ''"
+            :aria-pressed="hideFriends"
+            @click="hideFriends = !hideFriends"
+          >
+            Ẩn bạn bè
           </button>
         </div>
 
-        <div v-if="outdated" :class="card">
-          <p class="font-semibold text-white">Worker trên điện thoại chưa có phần quét nhóm</p>
-          <p class="mt-1 text-slate-400">Cài bản worker mới rồi bấm Thử lại.</p>
-          <button
-            type="button"
-            class="mt-3 cursor-pointer rounded-xl border border-slate-700 px-4 py-2 font-semibold hover:bg-slate-800"
-            @click="loadGroups"
+        <div class="min-h-0 flex-1 overflow-y-auto bg-[#0e1621] p-2 text-sm lg:p-3">
+          <p
+            v-if="scanError"
+            role="alert"
+            class="m-1 rounded-xl bg-[#a03434]/30 px-3 py-2.5 text-[#ffb4a8]"
           >
-            Thử lại
-          </button>
-        </div>
-        <div v-else class="grid grid-cols-1 items-start gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
-          <section :class="[card, group ? 'hidden lg:block' : '']">
-            <h2 class="mb-3 text-sm font-bold text-white">
-              Nhóm <span class="font-normal text-slate-400">{{ groups.length || '' }}</span>
-            </h2>
-            <div class="flex items-center gap-2">
-              <label :class="field">
-                <Search class="h-4 w-4 shrink-0 text-slate-500" />
-                <input v-model="groupSearch" placeholder="Tìm nhóm" aria-label="Tìm nhóm" :class="input" />
-              </label>
+            {{ scanError }}
+          </p>
+          <p v-if="scanning && !members.length" class="py-16 text-center text-[#93a3b4]">
+            <Loader2 class="mx-auto mb-3 h-6 w-6 animate-spin text-(--chat-tick)" />
+            Đang quét. Nhóm đông có thể mất hơn một phút.
+          </p>
+          <p v-else-if="!members.length && !scanError" class="py-16 text-center text-[#93a3b4]">
+            Zalo không trả về thành viên nào của nhóm này.
+          </p>
+          <template v-else-if="members.length">
+            <p v-if="nameless && !scanning" class="px-3 pb-2 text-[13px] text-[#ffc857]">
+              {{ nameless }} người chưa đọc được tên. Bấm nút quét lại để đọc tiếp.
+            </p>
+            <p v-if="!matched.length" class="py-16 text-center text-[#93a3b4]">Không có ai khớp.</p>
+            <div class="grid gap-0.5 xl:grid-cols-2">
               <button
+                v-for="m in matched.slice(0, MAX_SHOWN)"
+                :key="m.uid"
                 type="button"
-                aria-label="Tải lại danh sách nhóm"
-                title="Tải lại"
-                :disabled="groupsLoading"
-                :class="iconBtn"
-                @click="loadGroups"
+                role="checkbox"
+                :aria-checked="chosen.has(m.uid)"
+                class="flex min-w-0 cursor-pointer items-center gap-3 rounded-xl px-3 py-2 text-left transition"
+                :class="chosen.has(m.uid) ? 'bg-(--chat-own)/45' : 'hover:bg-white/5'"
+                @click="toggle(m.uid)"
               >
-                <RefreshCw class="h-4 w-4" :class="groupsLoading ? 'animate-spin' : ''" />
+                <AccountPicture :src="m.avatar" :name="m.name" size="sm" />
+                <span class="min-w-0 flex-1">
+                  <span class="block truncate font-semibold text-white">{{
+                    m.name || 'Chưa rõ tên'
+                  }}</span>
+                  <span
+                    v-if="m.role !== 'member' || m.friend"
+                    class="block truncate text-[13px] text-[#93a3b4]"
+                    >{{
+                      [m.role !== 'member' && ROLE[m.role], m.friend && 'Bạn bè']
+                        .filter(Boolean)
+                        .join(', ')
+                    }}</span
+                  >
+                </span>
+                <span
+                  class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full"
+                  :class="
+                    chosen.has(m.uid) ? 'bg-(--chat-main) text-white' : 'border-2 border-white/25'
+                  "
+                  ><Check v-if="chosen.has(m.uid)" class="h-3.5 w-3.5"
+                /></span>
               </button>
             </div>
-            <p v-if="groupsError" role="alert" class="mt-3 rounded-xl bg-rose-500/10 p-3 text-xs text-rose-200">
-              {{ groupsError }}
+            <p
+              v-if="matched.length > MAX_SHOWN"
+              class="py-3 text-center text-[13px] text-[#93a3b4]"
+            >
+              Còn {{ matched.length - MAX_SHOWN }} người nữa, gõ tên để tìm. Chọn tất cả vẫn tính
+              đủ.
             </p>
-            <p v-if="groupsLoading && !groups.length" class="py-8 text-center">
-              <Loader2 class="mx-auto h-5 w-5 animate-spin text-sky-400" />
-            </p>
-            <p v-else-if="!shownGroups.length && !groupsError" class="py-8 text-center text-xs text-slate-400">
-              {{
-                groups.length
-                  ? 'Không có nhóm nào khớp.'
-                  : nick.ready
-                    ? 'Nick này chưa ở trong nhóm nào.'
-                    : 'Nick đang mất kết nối tới Zalo.'
-              }}
-            </p>
-            <ul v-else class="mt-3 max-h-[60vh] space-y-0.5 overflow-y-auto">
-              <li v-for="g in shownGroups" :key="g.chat">
-                <button
-                  type="button"
-                  :aria-pressed="group?.chat === g.chat"
-                  class="flex w-full cursor-pointer items-center gap-3 rounded-xl px-2 py-2 text-left transition"
-                  :class="group?.chat === g.chat ? 'bg-sky-500/15' : 'hover:bg-slate-800/60'"
-                  @click="scan(g)"
-                >
-                  <AccountPicture :src="g.avatar" :name="g.name" size="sm" />
-                  <span class="min-w-0 flex-1">
-                    <span class="block truncate font-medium text-slate-100">{{ g.name }}</span>
-                    <span class="block text-[11px] text-slate-400"
-                      >{{ g.total }} thành viên{{ g.admin ? ' · nick này quản trị' : '' }}</span
-                    >
-                  </span>
-                  <Lock
-                    v-if="g.locked"
-                    class="h-3.5 w-3.5 shrink-0 text-amber-300"
-                    role="img"
-                    aria-label="Trưởng nhóm khóa xem thành viên"
-                  />
-                </button>
-              </li>
-            </ul>
-          </section>
-
-          <section :class="[card, group ? '' : 'hidden lg:block']">
-            <p v-if="!group" class="py-16 text-center text-slate-400">Bấm một nhóm để quét thành viên.</p>
-            <div v-else class="space-y-3">
-              <div class="flex items-center gap-3">
-                <button type="button" aria-label="Quay lại danh sách nhóm" :class="[iconBtn, 'lg:hidden']" @click="close">
-                  <ArrowLeft class="h-4 w-4" />
-                </button>
-                <div class="min-w-0 flex-1">
-                  <h2 class="truncate text-sm font-bold text-white">{{ group.name }}</h2>
-                  <p class="text-xs text-slate-400">
-                    {{
-                      members.length
-                        ? `Quét được ${members.length} người, không tính nick này. Nhóm có ${group.total} thành viên.`
-                        : `${group.total} thành viên`
-                    }}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  aria-label="Quét lại"
-                  title="Quét lại"
-                  :disabled="scanning"
-                  :class="iconBtn"
-                  @click="scan(group)"
-                >
-                  <RefreshCw class="h-4 w-4" :class="scanning ? 'animate-spin' : ''" />
-                </button>
-              </div>
-
-              <p v-if="scanError" role="alert" class="rounded-xl bg-rose-500/10 p-3 text-xs text-rose-200">
-                {{ scanError }}
-              </p>
-              <p v-if="scanning && !members.length" class="py-12 text-center text-slate-400">
-                <Loader2 class="mx-auto mb-2 h-5 w-5 animate-spin text-sky-400" />
-                Đang quét. Nhóm đông có thể mất hơn một phút.
-              </p>
-              <p
-                v-else-if="!members.length && !scanError"
-                class="py-12 text-center text-xs text-slate-400"
-              >
-                Zalo không trả về thành viên nào của nhóm này.
-              </p>
-              <template v-else-if="members.length">
-                <p v-if="nameless && !scanning" class="text-xs text-amber-200">
-                  {{ nameless }} người chưa đọc được tên. Bấm Quét lại để đọc tiếp.
-                </p>
-                <label :class="field">
-                  <Search class="h-4 w-4 shrink-0 text-slate-500" />
-                  <input v-model="search" placeholder="Tìm theo tên" aria-label="Tìm theo tên" :class="input" />
-                </label>
-                <div class="flex flex-wrap gap-x-4 gap-y-1.5 text-xs text-slate-300">
-                  <label class="flex cursor-pointer items-center gap-2">
-                    <input v-model="hideAdmins" type="checkbox" class="accent-sky-500" /> Ẩn trưởng, phó
-                    nhóm
-                  </label>
-                  <label class="flex cursor-pointer items-center gap-2">
-                    <input v-model="hideFriends" type="checkbox" class="accent-sky-500" /> Ẩn người đã
-                    kết bạn
-                  </label>
-                </div>
-                <p v-if="!matched.length" class="py-8 text-center text-xs text-slate-400">
-                  Không có ai khớp bộ lọc.
-                </p>
-                <template v-else>
-                  <label
-                    class="flex cursor-pointer items-center gap-3 border-b border-slate-800 px-1 pb-2 text-xs font-semibold"
-                  >
-                    <input type="checkbox" class="accent-sky-500" :checked="allOn" @change="toggleAll" />
-                    Chọn tất cả {{ matched.length }} người
-                  </label>
-                  <ul class="max-h-[50vh] overflow-y-auto">
-                    <li v-for="m in matched.slice(0, MAX_SHOWN)" :key="m.uid">
-                      <label
-                        class="flex cursor-pointer items-center gap-3 rounded-lg px-1 py-1.5 hover:bg-slate-800/60"
-                      >
-                        <input
-                          type="checkbox"
-                          class="accent-sky-500"
-                          :checked="chosen.has(m.uid)"
-                          @change="toggle(m.uid)"
-                        />
-                        <AccountPicture :src="m.avatar" :name="m.name" size="sm" />
-                        <span class="min-w-0 flex-1 truncate text-slate-100">{{
-                          m.name || 'Chưa rõ tên'
-                        }}</span>
-                        <span v-if="m.role !== 'member'" class="shrink-0 text-[11px] text-amber-300">{{
-                          ROLE[m.role]
-                        }}</span>
-                        <span v-if="m.friend" class="shrink-0 text-[11px] text-emerald-300">Bạn bè</span>
-                      </label>
-                    </li>
-                  </ul>
-                  <p v-if="matched.length > MAX_SHOWN" class="text-center text-xs text-slate-400">
-                    Còn {{ matched.length - MAX_SHOWN }} người nữa, gõ tên để tìm. Chọn tất cả vẫn tính
-                    đủ.
-                  </p>
-                  <div class="flex flex-wrap items-center gap-2 border-t border-slate-800 pt-3">
-                    <button
-                      type="button"
-                      :disabled="!selected.length || selected.length > MAX_GREET"
-                      class="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 font-semibold text-white transition hover:bg-blue-500 disabled:cursor-default disabled:opacity-40"
-                      @click="greet"
-                    >
-                      <Send class="h-4 w-4" />
-                      {{ selected.length ? `Chào ${selected.length} người` : 'Nhắn hàng loạt' }}
-                    </button>
-                    <button
-                      type="button"
-                      class="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-slate-700 px-4 py-2 font-semibold transition hover:bg-slate-800"
-                      @click="exportCsv"
-                    >
-                      <Download class="h-4 w-4" />
-                      Tải CSV {{ selected.length || matched.length }} người
-                    </button>
-                    <span v-if="selected.length > MAX_GREET" class="text-xs text-amber-200"
-                      >Mỗi lần chào tối đa {{ MAX_GREET }} người.</span
-                    >
-                  </div>
-                </template>
-              </template>
-            </div>
-          </section>
+          </template>
         </div>
+
+        <footer
+          v-if="members.length"
+          class="flex shrink-0 flex-wrap items-center gap-2 border-t border-black/30 bg-[#17212b] px-3 py-3 lg:px-4"
+        >
+          <button type="button" class="chip" :disabled="!matched.length" @click="toggleAll">
+            {{ allOn ? 'Bỏ chọn hết' : `Chọn tất cả ${matched.length} người` }}
+          </button>
+          <span v-if="selected.length > MAX_GREET" class="text-[13px] text-[#ffc857]"
+            >Mỗi lần nhắn tối đa {{ MAX_GREET }} người</span
+          >
+          <div class="flex flex-wrap gap-2 max-lg:w-full max-lg:[&>*]:flex-1 lg:ml-auto">
+            <button type="button" class="pbtn" :disabled="!matched.length" @click="exportCsv">
+              <Download class="h-4 w-4" /> Tải về {{ selected.length || matched.length }} người
+            </button>
+            <button
+              type="button"
+              class="pbtn is-main"
+              :disabled="!selected.length || selected.length > MAX_GREET"
+              @click="greet"
+            >
+              <Send class="h-4 w-4" />
+              {{ selected.length ? `Nhắn ${selected.length} người` : 'Nhắn hàng loạt' }}
+            </button>
+          </div>
+        </footer>
       </template>
-    </div>
-  </div>
+    </PageColumns>
+  </ZaloNickGate>
 </template>

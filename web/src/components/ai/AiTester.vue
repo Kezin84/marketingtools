@@ -66,7 +66,7 @@ async function test(): Promise<void> {
     <h2 class="flex items-center gap-2 text-sm font-bold text-white">
       <FlaskConical class="h-4 w-4 text-(--chat-tick)" /> Thử hỏi AI
     </h2>
-    <p class="mt-1 text-xs text-slate-400">
+    <p class="mt-1 text-xs text-[#93a3b4]">
       Đóng vai khách hỏi
       <b v-if="nick" class="text-slate-200">{{ aiNickLabel(nick.platform, nick.name) }}</b><template
         v-else
@@ -87,8 +87,8 @@ async function test(): Promise<void> {
         class="flex max-w-full cursor-pointer items-center gap-1.5 rounded-full border py-0.5 pr-3 pl-0.5 text-xs font-semibold transition"
         :class="
           nick?.key === a.key
-            ? 'border-sky-500/60 bg-sky-500/15 text-sky-200'
-            : 'border-black/25 text-slate-300 hover:bg-slate-800'
+            ? 'border-(--chat-main)/50 bg-(--chat-main)/20 text-(--chat-tick)'
+            : 'border-black/25 text-slate-300 hover:bg-white/8'
         "
         @click="picked = a.key"
       >
@@ -121,15 +121,15 @@ async function test(): Promise<void> {
       >
       <p
         v-if="result.text"
-        class="rounded-2xl rounded-tr-md bg-sky-600/90 px-3.5 py-2 text-sm break-words whitespace-pre-line text-white"
+        class="rounded-2xl rounded-tr-md bg-(--chat-main)/20 px-3.5 py-2 text-sm break-words whitespace-pre-line text-white"
       >
         {{ result.text }}
       </p>
-      <p v-if="result.reason" class="text-xs text-slate-400">{{ result.reason }}</p>
+      <p v-if="result.reason" class="text-xs text-[#93a3b4]">{{ result.reason }}</p>
       <p v-if="ai.hasScripts" class="text-xs text-violet-300">
         {{ result.script ? `Theo kịch bản: ${result.script}` : 'Không dùng kịch bản nào' }}
       </p>
-      <p class="text-xs text-slate-500 tabular-nums">
+      <p class="text-xs text-[#7f8fa0] tabular-nums">
         {{ (result.ms / 1000).toFixed(1) }} giây, {{ result.tokensIn }} token vào,
         {{ result.tokensOut }} token ra
       </p>

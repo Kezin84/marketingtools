@@ -181,7 +181,7 @@ onBeforeUnmount(() => {
       <p>
         {{
           messenger.loadState === 'outdated'
-            ? 'Worker trên điện thoại chưa có phần tin nhắn cá nhân. Cài gói cập nhật mới rồi bấm Thử lại.'
+            ? 'Điện thoại chưa có phần tin nhắn cá nhân. Cài gói cập nhật mới rồi bấm Thử lại.'
             : messenger.loadError
         }}
       </p>

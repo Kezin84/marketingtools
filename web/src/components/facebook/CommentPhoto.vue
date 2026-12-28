@@ -40,7 +40,7 @@ function save(file: File): void {
     <div class="relative w-fit">
       <button
         type="button"
-        class="block overflow-hidden rounded-xl ring-1 ring-slate-700"
+        class="block overflow-hidden rounded-xl ring-1 ring-white/10"
         aria-label="Sửa ảnh"
         title="Cắt, chỉnh màu, chèn chữ, vẽ, che mờ"
         @click="editing = true"
@@ -54,7 +54,7 @@ function save(file: File): void {
       </button>
       <button
         type="button"
-        class="absolute -top-1.5 -right-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-slate-700 text-white ring-2 ring-slate-950 hover:bg-rose-500"
+        class="absolute -top-1.5 -right-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-[#42525f] text-white ring-2 ring-[#17212b] hover:bg-[#dc2f2f]"
         aria-label="Bỏ ảnh"
         @click="photo = null"
       >
@@ -64,7 +64,7 @@ function save(file: File): void {
     <button
       v-if="original"
       type="button"
-      class="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-800"
+      class="chip"
       @click="photo = original"
     >
       <Undo2 class="h-3.5 w-3.5" />Lấy lại ảnh gốc

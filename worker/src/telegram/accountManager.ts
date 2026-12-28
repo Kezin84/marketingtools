@@ -24,6 +24,7 @@ import {
   localVault,
   maskPhone,
 } from '../db/localStore';
+import { dropAccount, putAccount } from './chatBook';
 import { invalidateAvatarCache } from '../server/mediaServer';
 import type {
   AccountAuthState,
@@ -221,6 +222,7 @@ class AccountManager {
       updatedAt: Date.now(),
     };
 
+    putAccount(acc.id, { ...doc });
     await this.enqueuePublicDocWrite(accountId, async () => {
       if (isFirestoreQuotaExceeded()) return;
       try {
@@ -552,6 +554,7 @@ class AccountManager {
     await this.cancelAuth(accountId);
     await this.disconnectAccount(accountId, false);
     localVault.delete(accountId);
+    dropAccount(accountId);
     this.runtime.delete(accountId);
     const db = getDb();
     await db.collection('accounts').doc(accountId).delete();

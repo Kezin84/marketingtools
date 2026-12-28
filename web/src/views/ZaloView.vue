@@ -167,10 +167,10 @@ function openInbox(): void {
     v-if="zalo.loadState === 'outdated' || zalo.loadState === 'error'"
     :title="
       zalo.loadState === 'outdated'
-        ? 'Worker trên điện thoại chưa có phần Zalo'
-        : 'Chưa kết nối được worker'
+        ? 'Điện thoại chưa có phần Zalo'
+        : 'Chưa kết nối được điện thoại'
     "
-    :text="zalo.loadState === 'outdated' ? 'Cài bản worker mới rồi bấm Thử lại.' : zalo.loadError"
+    :text="zalo.loadState === 'outdated' ? 'Cài gói cập nhật mới rồi bấm Thử lại.' : zalo.loadError"
   >
     <button type="button" class="pbtn is-main" @click="zalo.load()">Thử lại</button>
   </PageGate>

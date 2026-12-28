@@ -1,4 +1,3 @@
-import admin from 'firebase-admin';
 import { Api, TelegramClient, utils } from 'teleproto';
 import {
   MessageRead,
@@ -7,13 +6,7 @@ import {
   type MessageReadEvent,
   type NewMessageEvent,
 } from 'teleproto/events';
-import {
-  getDb,
-  getNotificationSettings,
-  isFirestoreQuotaExceeded,
-  isQuotaError,
-  markFirestoreQuotaExceeded,
-} from '../db/firebase';
+import { getNotificationSettings } from '../db/firebase';
 import { localVault } from '../db/localStore';
 import { accountManager } from './accountManager';
 import {
@@ -22,6 +15,18 @@ import {
 } from './autoReplyEngine';
 import { handleKeywordMonitorIncomingGroupMessage } from './keywordMonitorEngine';
 import { callField, callOf, isChatMessage, textOf } from './callMessage';
+import {
+  allChats,
+  convIdOf,
+  editChat,
+  getChat,
+  getDialogs,
+  noteGap,
+  noteWhole,
+  putChat,
+  putDialog,
+  putMessage,
+} from './chatBook';
 import { applyDialogStateChange, confirmDialogState, isDialogMuted, muteStateOf } from './dialogState';
 import {
   detectMediaKind,
@@ -43,18 +48,16 @@ import { extractMessageReactions } from './messageSender';
 import { attachPresenceListener, clearTyping } from './presence';
 import { invalidateReadReceiptsCache, noteOutboxRead } from './readReceipts';
 import { markSaved } from './savedMessages';
-import { noteRead, noteUnread, onReadElsewhere } from './unreadChats';
+import { noteUnread, onReadElsewhere } from './unreadChats';
 import { isHeard } from '../utils/callInfo';
 import { pushChat } from '../utils/chatPush';
 
 const attachedClients = new WeakSet<TelegramClient>();
 /** Tracks conversations recently opened on Web UI so live replies appear even in unwatchlisted groups */
 const recentlyOpenedChats = new Map<string, number>();
-let lastQuotaWarnAt = 0;
 
 export function markChatActiveInUi(accountId: string, chatId: string): void {
   recentlyOpenedChats.set(`${accountId}__${chatId}`, Date.now());
-  takePendingGroupUnread(`${accountId}__${chatId}`);
 }
 
 /** Nhiều nick cùng ở một nhóm: mỗi tin nhóm chỉ báo 1 lần, nick nào nhận trước thì báo. */
@@ -89,95 +92,21 @@ function isOwnManagedSender(senderId: string | undefined): boolean {
     .some((acc) => accountManager.getRuntime(acc.id).telegramUserId === senderId);
 }
 
-/**
- * Nhóm đông tin: gộp cập nhật hội thoại, tối đa 1 lượt ghi mỗi 15 giây cho mỗi nhóm để giữ hạn mức
- * Firestore. Push vẫn gửi ngay từng tin vì không đi qua Firestore.
- */
-const GROUP_WRITE_GAP_MS = 15_000;
-interface PendingGroupWrite {
-  data: Record<string, unknown>;
-  unread: number;
-  timer: NodeJS.Timeout;
-}
-const pendingGroupWrites = new Map<string, PendingGroupWrite>();
-const lastGroupWriteAt = new Map<string, number>();
 
-/** Huỷ lượt ghi đang chờ và trả về số tin chưa đọc mà nó đang giữ. */
-function takePendingGroupUnread(convId: string): number {
-  const pending = pendingGroupWrites.get(convId);
-  if (!pending) return 0;
-  clearTimeout(pending.timer);
-  pendingGroupWrites.delete(convId);
-  return pending.unread;
-}
 
-async function writeGroupConversation(
-  convId: string,
-  data: Record<string, unknown>,
-  unread: number
-): Promise<void> {
-  lastGroupWriteAt.set(convId, Date.now());
-  await getDb()
-    .collection('conversations')
-    .doc(convId)
-    .set(
-      {
-        ...data,
-        unreadCount: admin.firestore.FieldValue.increment(unread),
-        updatedAt: Date.now(),
-      },
-      { merge: true }
-    );
-}
-
-async function queueGroupConversationWrite(
-  accountId: string,
-  chatId: string,
-  data: Record<string, unknown>
-): Promise<void> {
-  const convId = `${accountId}__${chatId}`;
-  const pending = pendingGroupWrites.get(convId);
-  if (pending) {
-    pending.data = data;
-    pending.unread++;
-    return;
-  }
-  const waitMs = (lastGroupWriteAt.get(convId) || 0) + GROUP_WRITE_GAP_MS - Date.now();
-  if (waitMs <= 0) {
-    await writeGroupConversation(convId, data, 1);
-    return;
-  }
-  const timer = setTimeout(() => {
-    const item = pendingGroupWrites.get(convId);
-    pendingGroupWrites.delete(convId);
-    if (!item || isFirestoreQuotaExceeded()) return;
-    // Nhóm vừa bị archive/tắt tiếng trong lúc chờ: bỏ, kẻo ghi đè trạng thái cũ
-    const meta = getCachedDialogMeta(accountId, chatId);
-    if (meta?.archived || meta?.muted) return;
-    writeGroupConversation(convId, item.data, item.unread).catch((err) => {
-      if (isQuotaError(err)) markFirestoreQuotaExceeded();
-      else console.warn(`[Inbox][${accountId}] Lỗi ghi hội thoại nhóm:`, (err as Error).message);
-    });
-  }, waitMs);
-  pendingGroupWrites.set(convId, { data, unread: 1, timer });
-}
 
 /** Sửa tên hội thoại Saved Messages đã lưu trước đây dưới tên của chính nick. */
-export async function fixSavedMessagesTitle(accountId: string): Promise<void> {
+export function fixSavedMessagesTitle(accountId: string): void {
   const selfId = accountManager.getRuntime(accountId).telegramUserId;
-  if (!selfId || isFirestoreQuotaExceeded()) return;
-  const db = getDb();
-  const convRef = db.collection('conversations').doc(`${accountId}__${selfId}`);
-  const snap = await convRef.get();
-  if (!snap.exists || snap.get('chatTitle') === SAVED_MESSAGES_TITLE) return;
-  await convRef.update({ chatTitle: SAVED_MESSAGES_TITLE, unreadCount: 0, updatedAt: Date.now() });
-  await db
-    .collection('accounts')
-    .doc(accountId)
-    .collection('dialogs')
-    .doc(selfId)
-    .update({ title: SAVED_MESSAGES_TITLE, unreadCount: 0, updatedAt: Date.now() })
-    .catch(() => undefined); // Có thể chưa từng đồng bộ dialog này
+  if (!selfId) return;
+  const convId = convIdOf(accountId, selfId);
+  const row = getChat(convId);
+  if (!row || row.chatTitle === SAVED_MESSAGES_TITLE) return;
+  const patch = { unreadCount: 0, updatedAt: Date.now() };
+  editChat(convId, { chatTitle: SAVED_MESSAGES_TITLE, ...patch });
+  if (getDialogs(accountId)?.some((d) => d.id === selfId)) {
+    putDialog(accountId, selfId, { title: SAVED_MESSAGES_TITLE, ...patch });
+  }
 }
 
 function isChatRecentlyOpened(accountId: string, chatId: string): boolean {
@@ -195,14 +124,6 @@ export function attachInboxListener(accountId: string, client: TelegramClient): 
       await handleIncomingMessage(accountId, client, msg, isPrivate);
     } catch (err) {
       const reason = (err as Error).message || String(err);
-      if (isQuotaError(err)) {
-        markFirestoreQuotaExceeded();
-        if (Date.now() - lastQuotaWarnAt > 60_000) {
-          lastQuotaWarnAt = Date.now();
-          console.warn('[Inbox] ⚠️ Firestore tạm hết hạn mức (RESOURCE_EXHAUSTED). Tạm bỏ qua ghi cho tới khi quota phục hồi.');
-        }
-        return;
-      }
       console.warn(`[Inbox][${accountId}] Lỗi xử lý tin nhắn mới:`, reason);
     }
   };
@@ -260,26 +181,18 @@ export function attachInboxListener(accountId: string, client: TelegramClient): 
         : utils.getPeerId(update.peer).toString();
       const isPrivate = !channel && update.peer instanceof Api.PeerUser;
       const left = update.stillUnreadCount || 0;
-      onReadElsewhere(accountId, chatId, { left, maxId: update.maxId, isPrivate }, () => {
-        const waiting = pendingGroupWrites.get(`${accountId}__${chatId}`);
-        if (waiting) waiting.unread = 0;
-      });
+      onReadElsewhere(accountId, chatId, { left, maxId: update.maxId, isPrivate });
     },
     new Raw({ types: [Api.UpdateReadHistoryInbox, Api.UpdateReadChannelInbox] })
   );
 
   // Realtime outbox read receipts for non-archived (Main / Bên ngoài) chats
   client.addEventHandler(
-    async (event: MessageReadEvent) => {
-      try {
-        if (!event.outbox || !event.chatId || !event.maxId) return;
-        const chatId = event.chatId.toString();
-        const maxId = Number(event.maxId);
-        if (Number.isFinite(maxId) && maxId > 0) await noteOutboxRead(accountId, chatId, maxId);
-      } catch (err) {
-        if (isQuotaError(err)) {
-          markFirestoreQuotaExceeded();
-        }
+    (event: MessageReadEvent) => {
+      if (!event.outbox || !event.chatId || !event.maxId) return;
+      const maxId = Number(event.maxId);
+      if (Number.isFinite(maxId) && maxId > 0) {
+        noteOutboxRead(accountId, event.chatId.toString(), maxId);
       }
     },
     new MessageRead({ inbox: false })
@@ -287,58 +200,33 @@ export function attachInboxListener(accountId: string, client: TelegramClient): 
 
   // Realtime Telegram reactions listener for non-archived (Main) chats
   client.addEventHandler(
-    async (update: Api.TypeUpdate) => {
-      try {
-        if (!(update instanceof Api.UpdateMessageReactions) || !update.peer || !update.msgId) {
-          return;
-        }
-        const chatId = utils.getPeerId(update.peer).toString();
-        const meta = getCachedDialogMeta(accountId, chatId);
-        if (meta?.archived || isFirestoreQuotaExceeded()) return;
-
-        const reactions = extractMessageReactions(update.reactions);
-        const convId = `${accountId}__${chatId}`;
-        await getDb()
-          .collection('conversations')
-          .doc(convId)
-          .collection('messages')
-          .doc(String(update.msgId))
-          .set({ reactions }, { merge: true });
-      } catch (err) {
-        if (isQuotaError(err)) markFirestoreQuotaExceeded();
-      }
+    (update: Api.TypeUpdate) => {
+      if (!(update instanceof Api.UpdateMessageReactions) || !update.peer || !update.msgId) return;
+      const chatId = utils.getPeerId(update.peer).toString();
+      if (getCachedDialogMeta(accountId, chatId)?.archived) return;
+      const reactions = extractMessageReactions(update.reactions);
+      putMessage(convIdOf(accountId, chatId), update.msgId, { reactions });
     },
     new Raw({ types: [Api.UpdateMessageReactions] })
   );
 
   // Realtime Telegram Channel post views listener for non-archived (Main) chats
   client.addEventHandler(
-    async (update: Api.TypeUpdate) => {
-      try {
-        if (
-          !(update instanceof Api.UpdateChannelMessageViews) ||
-          !update.channelId ||
-          !update.id ||
-          typeof update.views !== 'number'
-        ) {
-          return;
-        }
-        const chatId = `-100${update.channelId.toString()}`;
-        const meta = getCachedDialogMeta(accountId, chatId);
-        if (meta?.archived || isFirestoreQuotaExceeded()) return;
-        // Only persist live view ticks if this chat was opened recently or is watched (keeps Firestore writes lean)
-        if (!meta?.watchInbox && !isChatRecentlyOpened(accountId, chatId)) return;
-
-        const convId = `${accountId}__${chatId}`;
-        await getDb()
-          .collection('conversations')
-          .doc(convId)
-          .collection('messages')
-          .doc(String(update.id))
-          .set({ views: update.views }, { merge: true });
-      } catch (err) {
-        if (isQuotaError(err)) markFirestoreQuotaExceeded();
+    (update: Api.TypeUpdate) => {
+      if (
+        !(update instanceof Api.UpdateChannelMessageViews) ||
+        !update.channelId ||
+        !update.id ||
+        typeof update.views !== 'number'
+      ) {
+        return;
       }
+      const chatId = `-100${update.channelId.toString()}`;
+      const meta = getCachedDialogMeta(accountId, chatId);
+      if (meta?.archived) return;
+      // Kênh không ai mở gần đây thì bỏ qua, lượt xem nhảy liên tục
+      if (!meta?.watchInbox && !isChatRecentlyOpened(accountId, chatId)) return;
+      putMessage(convIdOf(accountId, chatId), update.id, { views: update.views });
     },
     new Raw({ types: [Api.UpdateChannelMessageViews] })
   );
@@ -361,8 +249,7 @@ async function handleIncomingMessage(
   const vaultAcc = localVault.getById(accountId);
   const accountNick = vaultAcc?.nick || accountId;
   const accountColor = vaultAcc?.color || '#0ea5e9';
-  const db = getDb();
-  const convId = `${accountId}__${chatId}`;
+  const convId = convIdOf(accountId, chatId);
 
   // Use local RAM/disk cache ONLY — NEVER read Firestore on every incoming group message!
   let meta = getCachedDialogMeta(accountId, chatId);
@@ -509,9 +396,6 @@ async function handleIncomingMessage(
   // Skip untargeted noisy chatter in unwatched groups to protect Firestore free quota
   if (!triggerReason) return;
 
-  // Outgoing messages never notify, so skip them early while quota cooldown is active
-  if (isOutgoing && isFirestoreQuotaExceeded()) return;
-
   const chat = await msg.getChat().catch(() => undefined);
   const sender = await msg.getSender().catch(() => undefined);
   const chatTitle = isSaved ? SAVED_MESSAGES_TITLE : chatTitleOf(chat, chatId);
@@ -585,12 +469,6 @@ async function handleIncomingMessage(
     }
   }
 
-  // Avoid piling up 600s Firestore retries while quota cooldown is active
-  if (isFirestoreQuotaExceeded()) return;
-
-  const convRef = db.collection('conversations').doc(convId);
-  const msgRef = convRef.collection('messages').doc(String(msg.id));
-
   setCachedDialogMeta(accountId, chatId, {
     lastMessageId: msg.id,
     lastMessageOut: isOutgoing,
@@ -598,7 +476,6 @@ async function handleIncomingMessage(
   invalidateReadReceiptsCache(accountId, chatId);
 
   const convData = {
-    id: convId,
     accountId,
     accountNick,
     accountColor,
@@ -626,21 +503,19 @@ async function handleIncomingMessage(
     lastMessageId: msg.id,
     ...(isOutgoing ? { lastMessageRead: isSaved } : {}),
     lastTriggerReason: triggerReason,
+    updatedAt: Date.now(),
   };
 
   // Tin nhóm thường: chỉ cập nhật hội thoại, nội dung được tải từ Telegram khi mở nhóm
   if (triggerReason === 'group') {
     noteUnread(accountId, chatId, msg.id);
-    await queueGroupConversationWrite(accountId, chatId, convData);
+    putChat(convId, convData, { add: 1 });
+    noteGap(convId);
     return;
   }
-  const carriedUnread = takePendingGroupUnread(convId);
-  if (isOutgoing) noteRead(accountId, chatId);
-  else if (!heard) noteUnread(accountId, chatId, msg.id);
+  if (!isOutgoing && !heard) noteUnread(accountId, chatId, msg.id);
 
-  await Promise.all([
-    msgRef.set(
-      {
+  putMessage(convId, msg.id, {
         id: String(msg.id),
         telegramMsgId: msg.id,
         accountId,
@@ -665,18 +540,12 @@ async function handleIncomingMessage(
         ...telegramSentBy(accountId, chatId, msg.id, { mine: isOutgoing, text, at: timestampMs }),
         triggerReason,
         createdAt: timestampMs,
-      },
-      { merge: true }
-    ),
-    convRef.set(
-      {
-        ...convData,
-        unreadCount: isOutgoing ? 0 : admin.firestore.FieldValue.increment((heard ? 0 : 1) + carriedUnread),
-        updatedAt: Date.now(),
-      },
-      { merge: true }
-    ),
-  ]);
+  });
+  putChat(
+    convId,
+    isOutgoing ? { ...convData, unreadCount: 0 } : convData,
+    isOutgoing || heard ? {} : { add: 1 }
+  );
   markSaved(accountId, chatId, [msg.id]);
 }
 
@@ -698,8 +567,7 @@ export async function fetchChatHistoryToFirestore(
   const vaultAcc = localVault.getById(accountId);
   const accountNick = vaultAcc?.nick || accountId;
   const accountColor = vaultAcc?.color || '#0ea5e9';
-  const convId = `${accountId}__${chatId}`;
-  const db = getDb();
+  const convId = convIdOf(accountId, chatId);
 
   markChatActiveInUi(accountId, chatId);
 
@@ -743,8 +611,6 @@ export async function fetchChatHistoryToFirestore(
         : 'group';
 
   const meta = getCachedDialogMeta(accountId, chatId);
-  const convRef = db.collection('conversations').doc(convId);
-  const batch = db.batch();
   const collectedMessages: Array<Record<string, unknown>> = [];
   let newest: { snippet: string; senderName: string; out: boolean; createdAt: number; msgId: number } | null =
     null;
@@ -762,7 +628,7 @@ export async function fetchChatHistoryToFirestore(
       };
     }
     collectedMessages.push(msgDoc);
-    batch.set(convRef.collection('messages').doc(String(m.id)), msgDoc, { merge: true });
+    putMessage(convId, m.id, msgDoc, true);
   }
 
   const convDocPayload = {
@@ -796,21 +662,9 @@ export async function fetchChatHistoryToFirestore(
     updatedAt: Date.now(),
   };
 
-  batch.set(convRef, convDocPayload, { merge: true });
-
-  if (!isFirestoreQuotaExceeded()) {
-    try {
-      await Promise.race([
-        batch.commit(),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error('fetchHistory Firestore commit timeout')), 6_000)
-        ),
-      ]);
-      markSaved(accountId, chatId, [...messageMap.keys()]);
-    } catch (err) {
-      if (isQuotaError(err)) markFirestoreQuotaExceeded();
-    }
-  }
+  putChat(convId, convDocPayload);
+  noteWhole(convId);
+  markSaved(accountId, chatId, [...messageMap.keys()]);
 
   collectedMessages.sort((a, b) => Number(a.createdAt || 0) - Number(b.createdAt || 0));
   return {
@@ -899,7 +753,6 @@ export async function recordOutgoingMessagesToFirestore(params: {
   const { accountId, chatId, messageIds, text, html } = params;
   if (!messageIds || messageIds.length === 0) return;
 
-  const db = getDb();
   const vaultAcc = localVault.getById(accountId);
   const accountNick = vaultAcc?.nick || accountId;
   const accountColor = vaultAcc?.color || '#0ea5e9';
@@ -908,9 +761,6 @@ export async function recordOutgoingMessagesToFirestore(params: {
   const createdAt = params.createdAtMs || Date.now();
   const mediaKinds = params.mediaKinds || [];
 
-  const convRef = db.collection('conversations').doc(convId);
-  const batch = db.batch();
-
   messageIds.forEach((msgId, idx) => {
     const isPrimary = idx === 0;
     const part = params.parts?.[idx];
@@ -918,9 +768,7 @@ export async function recordOutgoingMessagesToFirestore(params: {
     const itemHtml = part ? part.html : isPrimary ? html : '';
     const itemMediaKind = mediaKinds[idx] ?? null;
 
-    batch.set(
-      convRef.collection('messages').doc(String(msgId)),
-      {
+    putMessage(convId, msgId, {
         id: String(msgId),
         telegramMsgId: msgId,
         accountId,
@@ -942,9 +790,7 @@ export async function recordOutgoingMessagesToFirestore(params: {
         ...telegramSentBy(accountId, chatId, msgId),
         triggerReason: 'outgoing',
         createdAt: createdAt + idx,
-      },
-      { merge: true }
-    );
+    });
   });
 
   const lastPart = params.parts?.at(-1);
@@ -961,13 +807,8 @@ export async function recordOutgoingMessagesToFirestore(params: {
     invalidateReadReceiptsCache(accountId, chatId);
   }
 
-  if (isFirestoreQuotaExceeded()) return;
-
   const chatMeta = params.chatMeta;
-  batch.set(
-    convRef,
-    {
-      id: convId,
+  putChat(convId, {
       accountId,
       accountNick,
       accountColor,
@@ -986,21 +827,8 @@ export async function recordOutgoingMessagesToFirestore(params: {
       lastMessageRead: accountManager.isSavedMessages(accountId, chatId),
       unreadCount: 0,
       updatedAt: Date.now(),
-    },
-    { merge: true }
-  );
-
-  try {
-    await Promise.race([
-      batch.commit(),
-      new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error('recordOutgoing Firestore commit timeout')), 6_000)
-      ),
-    ]);
-    markSaved(accountId, chatId, messageIds);
-  } catch (err) {
-    if (isQuotaError(err)) markFirestoreQuotaExceeded();
-  }
+  });
+  markSaved(accountId, chatId, messageIds);
 }
 
 export async function markAllConversationsRead(params: {
@@ -1008,26 +836,12 @@ export async function markAllConversationsRead(params: {
   folder?: 'all' | 'main' | 'archived';
   syncTelegram?: boolean;
 }): Promise<{ cleared: number }> {
-  const db = getDb();
   const accountId = params.accountId && params.accountId !== 'all' ? params.accountId : null;
   const folder = params.folder || 'all';
 
-  let snap;
-  if (accountId) {
-    snap = await db
-      .collection('conversations')
-      .where('accountId', '==', accountId)
-      .get();
-  } else {
-    snap = await db
-      .collection('conversations')
-      .where('unreadCount', '>', 0)
-      .get();
-  }
-
   const targets: Array<{ accountId: string; chatId: string; convId: string }> = [];
-  for (const doc of snap.docs) {
-    const d = doc.data();
+  for (const d of allChats()) {
+    if (accountId && d.accountId !== accountId) continue;
     const unread = Number(d.unreadCount || 0);
     const mentions = Number(d.unreadMentionsCount || 0);
     if (unread <= 0 && mentions <= 0) continue;
@@ -1040,7 +854,7 @@ export async function markAllConversationsRead(params: {
       targets.push({
         accountId: String(d.accountId),
         chatId: String(d.chatId),
-        convId: doc.id,
+        convId: String(d.id),
       });
     }
   }
@@ -1049,27 +863,12 @@ export async function markAllConversationsRead(params: {
     return { cleared: 0 };
   }
 
-  // 1. Immediately clear unread badges in Firestore in batches (<500 ops each)
-  const now = Date.now();
-  const batchLimit = 200; // 2 writes per target => 400 ops
-  for (let i = 0; i < targets.length; i += batchLimit) {
-    const chunk = targets.slice(i, i + batchLimit);
-    const batch = db.batch();
-    for (const t of chunk) {
-      batch.set(
-        db.collection('conversations').doc(t.convId),
-        { unreadCount: 0, unreadMentionsCount: 0, updatedAt: now },
-        { merge: true }
-      );
-      batch.set(
-        db.collection('accounts').doc(t.accountId).collection('dialogs').doc(t.chatId),
-        { unreadCount: 0, unreadMentionsCount: 0, updatedAt: now },
-        { merge: true }
-      );
-    }
-    await batch.commit();
+  // 1. Xóa số chưa đọc trên SUPER SONAI trước
+  const patch = { unreadCount: 0, unreadMentionsCount: 0, updatedAt: Date.now() };
+  for (const t of targets) {
+    putChat(t.convId, patch);
+    putDialog(t.accountId, t.chatId, patch);
   }
-  for (const t of targets) takePendingGroupUnread(t.convId);
 
   // 2. Sync markAsRead to Telegram gently in background (paced to avoid FloodWait)
   if (params.syncTelegram !== false) {
@@ -1097,7 +896,6 @@ export async function markConversationRead(
   chatId: string,
   sync = true
 ): Promise<void> {
-  takePendingGroupUnread(`${accountId}__${chatId}`);
   const client = accountManager.getClient(accountId);
   if (sync && client && client.connected) {
     try {
@@ -1108,28 +906,7 @@ export async function markConversationRead(
     }
   }
 
-  if (isFirestoreQuotaExceeded()) return;
-  const db = getDb();
-  const convId = `${accountId}__${chatId}`;
-  try {
-    await Promise.race([
-      Promise.all([
-        db
-          .collection('conversations')
-          .doc(convId)
-          .set({ unreadCount: 0, unreadMentionsCount: 0, updatedAt: Date.now() }, { merge: true }),
-        db
-          .collection('accounts')
-          .doc(accountId)
-          .collection('dialogs')
-          .doc(chatId)
-          .set({ unreadCount: 0, unreadMentionsCount: 0, updatedAt: Date.now() }, { merge: true }),
-      ]),
-      new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error('markConversationRead Firestore timeout')), 5_000)
-      ),
-    ]);
-  } catch (err) {
-    if (isQuotaError(err)) markFirestoreQuotaExceeded();
-  }
+  const patch = { unreadCount: 0, unreadMentionsCount: 0, updatedAt: Date.now() };
+  editChat(convIdOf(accountId, chatId), patch);
+  putDialog(accountId, chatId, patch);
 }

@@ -175,10 +175,10 @@ onBeforeUnmount(() => {
     v-else-if="ai.loadState !== 'ready'"
     :title="
       ai.loadState === 'outdated'
-        ? 'Worker trên điện thoại chưa có phần phản hồi AI'
-        : 'Chưa kết nối được worker'
+        ? 'Điện thoại chưa có phần phản hồi AI'
+        : 'Chưa kết nối được điện thoại'
     "
-    :text="ai.loadState === 'outdated' ? 'Cài bản worker mới rồi bấm Thử lại.' : ai.loadError"
+    :text="ai.loadState === 'outdated' ? 'Cài gói cập nhật mới rồi bấm Thử lại.' : ai.loadError"
   >
     <button type="button" class="pbtn is-main" @click="ai.load()">Thử lại</button>
   </PageGate>
@@ -322,7 +322,7 @@ onBeforeUnmount(() => {
             v-if="!ai.hasScripts"
             class="rounded-2xl px-4 py-10 text-center text-slate-400 bg-[#17212b]"
           >
-            Worker trên điện thoại chưa có phần này. Cài bản worker mới là dùng được.
+            Điện thoại chưa có phần này. Cài gói cập nhật mới là dùng được.
           </p>
           <AiScripts
             v-else-if="tab === 'scripts'"

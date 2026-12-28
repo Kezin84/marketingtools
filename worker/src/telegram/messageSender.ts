@@ -3,17 +3,12 @@ import path from 'node:path';
 import { Api, errors, utils } from 'teleproto';
 import { trackSent } from '../autoReply/sentBy';
 import { env } from '../config/env';
-import {
-  getDb,
-  isFirestoreQuotaExceeded,
-  isQuotaError,
-  markFirestoreQuotaExceeded,
-} from '../db/firebase';
 import { localVault } from '../db/localStore';
 import { invalidateTelegramMediaCache } from '../server/mediaServer';
 import type { MediaAttachment, PostPayload } from '../types';
 import { telegramScope, telegramSentBy } from './messageDoc';
 import { accountManager } from './accountManager';
+import { convIdOf, dropMessages, putMessage } from './chatBook';
 import { detectMediaKind } from './dialogSync';
 import {
   applyVariables,
@@ -482,37 +477,14 @@ export async function editTelegramMessage(
 
     const updatedMedia = edited instanceof Api.Message ? mediaField(edited.media) : {};
 
-    if (!isFirestoreQuotaExceeded()) {
-      try {
-        const db = getDb();
-        const convId = `${accountId}__${chatId}`;
-        const patchDoc: Record<string, unknown> = {
-          text: parsed.text,
-          html: syncedHtml,
-          editedAt: now,
-          ...updatedMedia,
-        };
-        if (updatedHasMedia !== undefined) {
-          patchDoc.hasMedia = updatedHasMedia;
-        }
-        if (updatedMediaKind !== undefined) {
-          patchDoc.mediaKind = updatedMediaKind;
-        }
-        await Promise.race([
-          db
-            .collection('conversations')
-            .doc(convId)
-            .collection('messages')
-            .doc(String(messageId))
-            .set(patchDoc, { merge: true }),
-          new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error('editMessage Firestore timeout')), 5_000)
-          ),
-        ]);
-      } catch (fsErr) {
-        if (isQuotaError(fsErr)) markFirestoreQuotaExceeded();
-      }
-    }
+    putMessage(convIdOf(accountId, chatId), messageId, {
+      text: parsed.text,
+      html: syncedHtml,
+      editedAt: now,
+      ...updatedMedia,
+      hasMedia: updatedHasMedia,
+      mediaKind: updatedMediaKind,
+    });
 
     return {
       ok: true,
@@ -541,24 +513,7 @@ export async function deleteTelegramMessages(
   try {
     await client.deleteMessages(peer, messageIds, { revoke });
 
-    if (!isFirestoreQuotaExceeded()) {
-      try {
-        const db = getDb();
-        const convRef = db.collection('conversations').doc(`${accountId}__${chatId}`);
-        const batch = db.batch();
-        for (const id of messageIds) {
-          batch.delete(convRef.collection('messages').doc(String(id)));
-        }
-        await Promise.race([
-          batch.commit(),
-          new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error('deleteMessage Firestore timeout')), 5_000)
-          ),
-        ]);
-      } catch (fsErr) {
-        if (isQuotaError(fsErr)) markFirestoreQuotaExceeded();
-      }
-    }
+    dropMessages(convIdOf(accountId, chatId), messageIds);
 
     return { ok: true, deleted: messageIds.length };
   } catch (err) {
@@ -655,25 +610,7 @@ export async function sendTelegramReaction(
       }
     }
 
-    if (!isFirestoreQuotaExceeded()) {
-      try {
-        const db = getDb();
-        const convId = `${accountId}__${chatId}`;
-        await Promise.race([
-          db
-            .collection('conversations')
-            .doc(convId)
-            .collection('messages')
-            .doc(String(messageId))
-            .set({ reactions }, { merge: true }),
-          new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error('sendReaction Firestore timeout')), 5_000)
-          ),
-        ]);
-      } catch (fsErr) {
-        if (isQuotaError(fsErr)) markFirestoreQuotaExceeded();
-      }
-    }
+    putMessage(convIdOf(accountId, chatId), messageId, { reactions });
 
     return { ok: true, messageId, reactions };
   } catch (err) {

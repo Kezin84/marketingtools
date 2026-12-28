@@ -1,12 +1,7 @@
 import { Api, type TelegramClient } from 'teleproto';
-import {
-  getDb,
-  isFirestoreQuotaExceeded,
-  isQuotaError,
-  markFirestoreQuotaExceeded,
-} from '../db/firebase';
 import { onWake } from '../utils/wakeWatch';
 import { accountManager } from './accountManager';
+import { editChat, putDialog } from './chatBook';
 import { getCachedDialogMeta, setCachedDialogMeta } from './dialogSync';
 
 /**
@@ -46,8 +41,6 @@ export const isDialogMuted = (meta?: { muted: boolean; muteUntil: number | null 
   Boolean(meta?.muted && (!meta.muteUntil || meta.muteUntil > Math.floor(Date.now() / 1000)));
 
 const checkedAt = new Map<string, number>();
-/** Đã đổi mà Firestore đang hết hạn mức nên web chưa biết */
-const unsaved = new Set<string>();
 const keyOf = (accountId: string, chatId: string): string => `${accountId}__${chatId}`;
 onWake(() => checkedAt.clear());
 
@@ -58,29 +51,13 @@ export function applyDialogStateChange(
   patch: DialogState
 ): void {
   setCachedDialogMeta(accountId, chatId, patch, true);
-  const key = keyOf(accountId, chatId);
-  if (isFirestoreQuotaExceeded()) {
-    unsaved.add(key);
-    return;
-  }
-  unsaved.delete(key);
   const data = {
     ...patch,
     ...(patch.archived !== undefined ? { folderId: patch.archived ? 1 : 0 } : {}),
     updatedAt: Date.now(),
   };
-  const db = getDb();
-  // update() chỉ sửa document đã có, không tạo hội thoại rỗng
-  for (const ref of [
-    db.collection('conversations').doc(key),
-    db.collection('accounts').doc(accountId).collection('dialogs').doc(chatId),
-  ]) {
-    ref.update(data).catch((err) => {
-      if (!isQuotaError(err)) return;
-      unsaved.add(key);
-      markFirestoreQuotaExceeded();
-    });
-  }
+  editChat(keyOf(accountId, chatId), data);
+  putDialog(accountId, chatId, data);
 }
 
 /** Trạng thái vừa đọc từ Telegram: khác với đang nhớ thì sửa lại */
@@ -96,7 +73,7 @@ export function noteDialogState(
     Boolean(meta?.archived) === state.archived &&
     isDialogMuted(meta) === state.muted &&
     (!state.muted || (meta?.muteUntil || FOREVER) === state.muteUntil);
-  if (same && !unsaved.has(key)) return;
+  if (same) return;
   applyDialogStateChange(accountId, chatId, state);
 }
 

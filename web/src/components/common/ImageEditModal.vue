@@ -808,11 +808,11 @@ onBeforeUnmount(() => {
       class="fixed inset-0 z-[60] flex items-center justify-center bg-black/85 p-2.5 backdrop-blur-md sm:p-5"
       @click.self="emit('close')"
     >
-      <div class="flex max-h-[94dvh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl border border-slate-700/90 bg-slate-900 shadow-2xl">
+      <div class="flex max-h-[94dvh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl border border-white/10 bg-[#1d2935] shadow-2xl">
         <!-- Header -->
-        <div class="flex shrink-0 items-center justify-between gap-2 border-b border-slate-800 px-4 py-3">
+        <div class="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 px-4 py-3">
           <div class="flex items-center gap-2">
-            <SlidersHorizontal class="h-4 w-4 text-sky-400" />
+            <SlidersHorizontal class="h-4 w-4 text-(--chat-tick)" />
             <h3 class="text-sm font-bold text-white">Bộ Toolkit Chỉnh sửa ảnh</h3>
           </div>
           <div class="flex items-center gap-2">
@@ -825,7 +825,7 @@ onBeforeUnmount(() => {
             />
             <button
               type="button"
-              class="flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-sky-300 transition hover:bg-slate-700"
+              class="flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/8 px-3 py-1.5 text-xs font-semibold text-(--chat-tick) transition hover:bg-white/13"
               @click="replaceInputRef?.click()"
             >
               <ImagePlus class="h-3.5 w-3.5" />
@@ -833,7 +833,7 @@ onBeforeUnmount(() => {
             </button>
             <button
               type="button"
-              class="rounded-xl p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-white"
+              class="rounded-xl p-1.5 text-[#93a3b4] transition hover:bg-white/8 hover:text-white"
               @click="emit('close')"
             >
               <X class="h-4 w-4" />
@@ -842,9 +842,9 @@ onBeforeUnmount(() => {
         </div>
 
         <!-- Interactive Canvas Preview Stage -->
-        <div class="relative flex min-h-[240px] flex-1 items-center justify-center overflow-hidden bg-slate-950 p-3 sm:p-4">
-          <div v-if="loading" class="flex items-center gap-2 text-xs text-slate-400">
-            <Loader2 class="h-5 w-5 animate-spin text-sky-400" />
+        <div class="relative flex min-h-[240px] flex-1 items-center justify-center overflow-hidden bg-[#0e1621] p-3 sm:p-4">
+          <div v-if="loading" class="flex items-center gap-2 text-xs text-[#93a3b4]">
+            <Loader2 class="h-5 w-5 animate-spin text-(--chat-tick)" />
             <span>Đang tải ảnh gốc...</span>
           </div>
           <p v-else-if="loadError" class="text-center text-xs text-rose-400">
@@ -853,7 +853,7 @@ onBeforeUnmount(() => {
           <canvas
             v-show="!loading && !loadError"
             ref="canvasRef"
-            class="max-h-[46dvh] max-w-full rounded-xl object-contain shadow-2xl ring-1 ring-slate-800 select-none"
+            class="max-h-[46dvh] max-w-full rounded-xl object-contain shadow-2xl ring-1 ring-[#1d2935] select-none"
             :class="canvasCursorClass"
             style="touch-action: none"
             @pointerdown="handleCanvasPointerDown"
@@ -865,7 +865,7 @@ onBeforeUnmount(() => {
           <!-- Contextual Interaction Hint -->
           <div
             v-if="!loading && !loadError"
-            class="pointer-events-none absolute bottom-2.5 left-1/2 -translate-x-1/2 rounded-full bg-slate-900/85 px-3 py-1 text-[10.5px] font-medium text-slate-300 ring-1 ring-slate-700/80 backdrop-blur-xs"
+            class="pointer-events-none absolute bottom-2.5 left-1/2 -translate-x-1/2 rounded-full bg-[#1d2935] px-3 py-1 text-[10.5px] font-medium text-slate-300 ring-1 ring-slate-700/80 backdrop-blur-xs"
           >
             <span v-if="activeTab === 'draw'">
               {{
@@ -893,7 +893,7 @@ onBeforeUnmount(() => {
         </div>
 
         <!-- 4-Tab Toolkit Switcher -->
-        <div class="grid shrink-0 grid-cols-4 border-t border-slate-800 bg-slate-950/90 text-[11px] font-semibold">
+        <div class="grid shrink-0 grid-cols-4 border-t border-white/10 bg-[#0e1621] text-[11px] font-semibold">
           <button
             v-for="tab in [
               { id: 'transform', label: 'Cắt & Xoay', icon: Crop },
@@ -906,8 +906,8 @@ onBeforeUnmount(() => {
             class="flex items-center justify-center gap-1.5 border-b-2 py-2.5 transition"
             :class="
               activeTab === tab.id
-                ? 'border-sky-400 bg-slate-900 text-sky-300'
-                : 'border-transparent text-slate-400 hover:text-slate-200'
+                ? 'border-(--chat-main) bg-[#1d2935] text-(--chat-tick)'
+                : 'border-transparent text-[#93a3b4] hover:text-slate-200'
             "
             @click="activeTab = tab.id as EditorTab"
           >
@@ -917,14 +917,14 @@ onBeforeUnmount(() => {
         </div>
 
         <!-- Active Toolkit Panel -->
-        <div class="shrink-0 space-y-3 border-t border-slate-800/80 bg-slate-900/95 p-3.5 text-xs sm:p-4">
+        <div class="shrink-0 space-y-3 border-t border-white/10 bg-[#1d2935] p-3.5 text-xs sm:p-4">
           <!-- TAB 1: TRANSFORM & CROP -->
           <template v-if="activeTab === 'transform'">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="flex items-center gap-1.5">
                 <button
                   type="button"
-                  class="flex items-center gap-1 rounded-xl border border-slate-700/80 bg-slate-950 px-2.5 py-1.5 text-slate-200 transition hover:border-sky-500/50 hover:text-sky-300"
+                  class="flex items-center gap-1 rounded-xl border border-white/10 bg-[#0e1621] px-2.5 py-1.5 text-slate-200 transition hover:border-(--chat-main)/50 hover:text-(--chat-tick)"
                   title="Xoay trái 90°"
                   @click="rotation = (rotation + 270) % 360"
                 >
@@ -933,7 +933,7 @@ onBeforeUnmount(() => {
                 </button>
                 <button
                   type="button"
-                  class="flex items-center gap-1 rounded-xl border border-slate-700/80 bg-slate-950 px-2.5 py-1.5 text-slate-200 transition hover:border-sky-500/50 hover:text-sky-300"
+                  class="flex items-center gap-1 rounded-xl border border-white/10 bg-[#0e1621] px-2.5 py-1.5 text-slate-200 transition hover:border-(--chat-main)/50 hover:text-(--chat-tick)"
                   title="Xoay phải 90°"
                   @click="rotation = (rotation + 90) % 360"
                 >
@@ -945,8 +945,8 @@ onBeforeUnmount(() => {
                   class="rounded-xl border px-2.5 py-1.5 transition"
                   :class="
                     flipH
-                      ? 'border-sky-500/50 bg-sky-500/15 text-sky-300'
-                      : 'border-slate-700/80 bg-slate-950 text-slate-200 hover:text-sky-300'
+                      ? 'border-(--chat-main)/50 bg-(--chat-main)/20 text-(--chat-tick)'
+                      : 'border-white/10 bg-[#0e1621] text-slate-200 hover:text-(--chat-tick)'
                   "
                   title="Lật ngang"
                   @click="flipH = !flipH"
@@ -958,8 +958,8 @@ onBeforeUnmount(() => {
                   class="rounded-xl border px-2.5 py-1.5 transition"
                   :class="
                     flipV
-                      ? 'border-sky-500/50 bg-sky-500/15 text-sky-300'
-                      : 'border-slate-700/80 bg-slate-950 text-slate-200 hover:text-sky-300'
+                      ? 'border-(--chat-main)/50 bg-(--chat-main)/20 text-(--chat-tick)'
+                      : 'border-white/10 bg-[#0e1621] text-slate-200 hover:text-(--chat-tick)'
                   "
                   title="Lật dọc"
                   @click="flipV = !flipV"
@@ -969,7 +969,7 @@ onBeforeUnmount(() => {
               </div>
 
               <div class="flex flex-wrap items-center gap-1">
-                <Crop class="mr-0.5 h-3.5 w-3.5 text-slate-400" />
+                <Crop class="mr-0.5 h-3.5 w-3.5 text-[#93a3b4]" />
                 <button
                   v-for="r in [
                     { id: 'original', label: 'Gốc' },
@@ -986,8 +986,8 @@ onBeforeUnmount(() => {
                   class="rounded-lg px-2 py-1 text-[11px] font-semibold transition"
                   :class="
                     aspectRatio === r.id
-                      ? 'bg-sky-500 text-white'
-                      : 'bg-slate-800 text-slate-400 hover:text-white'
+                      ? 'bg-(--chat-main) text-white'
+                      : 'bg-white/8 text-[#93a3b4] hover:text-white'
                   "
                   @click="aspectRatio = r.id as AspectPreset; cropPanX = 0; cropPanY = 0"
                 >
@@ -998,24 +998,24 @@ onBeforeUnmount(() => {
 
             <div class="flex flex-wrap items-center gap-3">
               <label class="flex min-w-[200px] flex-1 items-center gap-2.5 text-[11px] text-slate-300">
-                <span class="w-16 shrink-0 text-slate-400">Phóng to</span>
+                <span class="w-16 shrink-0 text-[#93a3b4]">Phóng to</span>
                 <input
                   v-model.number="cropZoom"
                   type="range"
                   min="1"
                   max="2.5"
                   step="0.02"
-                  class="flex-1 accent-sky-500"
+                  class="flex-1 accent-(--chat-main)"
                 />
                 <span class="w-10 text-right font-mono text-slate-300">{{ cropZoom.toFixed(1) }}x</span>
               </label>
               <button
                 v-if="canPanCrop"
                 type="button"
-                class="flex items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1 text-[11px] text-slate-300 hover:text-white"
+                class="flex items-center gap-1 rounded-lg bg-white/8 px-2.5 py-1 text-[11px] text-slate-300 hover:text-white"
                 @click="cropZoom = 1; cropPanX = 0; cropPanY = 0"
               >
-                <Move class="h-3 w-3 text-sky-400" />
+                <Move class="h-3 w-3 text-(--chat-tick)" />
                 <span>Căn giữa lại</span>
               </button>
             </div>
@@ -1031,8 +1031,8 @@ onBeforeUnmount(() => {
                 class="rounded-xl px-2.5 py-1.5 text-[11px] font-semibold transition"
                 :class="
                   filterPreset === p.id
-                    ? 'bg-sky-500 text-white shadow'
-                    : 'bg-slate-800 text-slate-300 hover:bg-slate-700 hover:text-white'
+                    ? 'bg-(--chat-main) text-white shadow'
+                    : 'bg-white/8 text-slate-300 hover:bg-white/13 hover:text-white'
                 "
                 @click="filterPreset = p.id"
               >
@@ -1042,19 +1042,19 @@ onBeforeUnmount(() => {
 
             <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
               <label class="flex items-center gap-2 text-[11px] text-slate-300">
-                <span class="w-16 shrink-0 text-slate-400">Độ sáng</span>
-                <input v-model.number="brightness" type="range" min="60" max="145" class="flex-1 accent-sky-500" />
-                <span class="w-9 text-right font-mono text-slate-400">{{ brightness }}%</span>
+                <span class="w-16 shrink-0 text-[#93a3b4]">Độ sáng</span>
+                <input v-model.number="brightness" type="range" min="60" max="145" class="flex-1 accent-(--chat-main)" />
+                <span class="w-9 text-right font-mono text-[#93a3b4]">{{ brightness }}%</span>
               </label>
               <label class="flex items-center gap-2 text-[11px] text-slate-300">
-                <span class="w-16 shrink-0 text-slate-400">Tương phản</span>
-                <input v-model.number="contrast" type="range" min="65" max="150" class="flex-1 accent-sky-500" />
-                <span class="w-9 text-right font-mono text-slate-400">{{ contrast }}%</span>
+                <span class="w-16 shrink-0 text-[#93a3b4]">Tương phản</span>
+                <input v-model.number="contrast" type="range" min="65" max="150" class="flex-1 accent-(--chat-main)" />
+                <span class="w-9 text-right font-mono text-[#93a3b4]">{{ contrast }}%</span>
               </label>
               <label class="flex items-center gap-2 text-[11px] text-slate-300">
-                <span class="w-16 shrink-0 text-slate-400">Bão hoà</span>
-                <input v-model.number="saturation" type="range" min="0" max="180" class="flex-1 accent-sky-500" />
-                <span class="w-9 text-right font-mono text-slate-400">{{ saturation }}%</span>
+                <span class="w-16 shrink-0 text-[#93a3b4]">Bão hoà</span>
+                <input v-model.number="saturation" type="range" min="0" max="180" class="flex-1 accent-(--chat-main)" />
+                <span class="w-9 text-right font-mono text-[#93a3b4]">{{ saturation }}%</span>
               </label>
             </div>
           </template>
@@ -1067,20 +1067,20 @@ onBeforeUnmount(() => {
                 v-model="selectedTextItem.text"
                 type="text"
                 placeholder="Sửa nội dung chữ đang chọn..."
-                class="min-w-[180px] flex-1 rounded-xl border border-sky-500/60 bg-slate-950 px-3 py-1.5 text-xs font-semibold text-white outline-none"
+                class="min-w-[180px] flex-1 rounded-xl border border-(--chat-main)/50 bg-[#0e1621] px-3 py-1.5 text-xs font-semibold text-white outline-none"
               />
               <input
                 v-else
                 v-model="draftText"
                 type="text"
                 placeholder="Nhập chữ / giá / nhãn chèn lên ảnh..."
-                class="min-w-[180px] flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white outline-none focus:border-sky-500"
+                class="min-w-[180px] flex-1 rounded-xl border border-white/10 bg-[#0e1621] px-3 py-1.5 text-xs text-white outline-none focus:border-(--chat-main)"
                 @keydown.enter.prevent="addTextOverlay"
               />
 
               <button
                 type="button"
-                class="flex items-center gap-1 rounded-xl bg-sky-500 px-3 py-1.5 text-xs font-bold text-white hover:bg-sky-400"
+                class="flex items-center gap-1 rounded-xl bg-(--chat-main) px-3 py-1.5 text-xs font-bold text-white hover:brightness-110"
                 @click="addTextOverlay"
               >
                 <Plus class="h-3.5 w-3.5" />
@@ -1101,7 +1101,7 @@ onBeforeUnmount(() => {
             <div class="flex flex-wrap items-center justify-between gap-2.5">
               <!-- Text Color Swatches -->
               <div class="flex items-center gap-1.5">
-                <span class="text-[11px] text-slate-400">Màu:</span>
+                <span class="text-[11px] text-[#93a3b4]">Màu:</span>
                 <button
                   v-for="c in COLOR_SWATCHES"
                   :key="c"
@@ -1110,8 +1110,8 @@ onBeforeUnmount(() => {
                   :style="{ backgroundColor: c }"
                   :class="
                     (selectedTextItem ? selectedTextItem.color : draftTextColor) === c
-                      ? 'scale-110 border-sky-400 ring-2 ring-sky-400/50'
-                      : 'border-slate-600'
+                      ? 'scale-110 border-(--chat-main) ring-2 ring-(--chat-main)/50'
+                      : 'border-white/10'
                   "
                   @click="
                     if (selectedTextItem) selectedTextItem.color = c;
@@ -1134,8 +1134,8 @@ onBeforeUnmount(() => {
                   class="rounded-lg px-2 py-1 transition"
                   :class="
                     (selectedTextItem ? selectedTextItem.bgStyle : draftTextBg) === st.id
-                      ? 'bg-sky-500 text-white'
-                      : 'bg-slate-800 text-slate-400 hover:text-white'
+                      ? 'bg-(--chat-main) text-white'
+                      : 'bg-white/8 text-[#93a3b4] hover:text-white'
                   "
                   @click="
                     if (selectedTextItem) selectedTextItem.bgStyle = st.id as TextBoxStyle;
@@ -1161,7 +1161,7 @@ onBeforeUnmount(() => {
                   :class="
                     (selectedTextItem ? selectedTextItem.size : draftTextSize) === sz.id
                       ? 'bg-fuchsia-500 text-white'
-                      : 'bg-slate-800 text-slate-400 hover:text-white'
+                      : 'bg-white/8 text-[#93a3b4] hover:text-white'
                   "
                   @click="
                     if (selectedTextItem) selectedTextItem.size = sz.id as TextOverlayItem['size'];
@@ -1181,7 +1181,7 @@ onBeforeUnmount(() => {
                 <button
                   type="button"
                   class="flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[11px] font-semibold transition"
-                  :class="drawTool === 'pen' ? 'bg-sky-500 text-white' : 'bg-slate-800 text-slate-300 hover:text-white'"
+                  :class="drawTool === 'pen' ? 'bg-(--chat-main) text-white' : 'bg-white/8 text-slate-300 hover:text-white'"
                   @click="drawTool = 'pen'"
                 >
                   <Pencil class="h-3.5 w-3.5" />
@@ -1190,7 +1190,7 @@ onBeforeUnmount(() => {
                 <button
                   type="button"
                   class="flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[11px] font-semibold transition"
-                  :class="drawTool === 'arrow' ? 'bg-sky-500 text-white' : 'bg-slate-800 text-slate-300 hover:text-white'"
+                  :class="drawTool === 'arrow' ? 'bg-(--chat-main) text-white' : 'bg-white/8 text-slate-300 hover:text-white'"
                   @click="drawTool = 'arrow'"
                 >
                   <ArrowUpRight class="h-3.5 w-3.5" />
@@ -1199,7 +1199,7 @@ onBeforeUnmount(() => {
                 <button
                   type="button"
                   class="flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[11px] font-semibold transition"
-                  :class="drawTool === 'mosaic' ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 text-slate-300 hover:text-white'"
+                  :class="drawTool === 'mosaic' ? 'bg-amber-500 text-slate-950' : 'bg-white/8 text-slate-300 hover:text-white'"
                   title="Che mờ số điện thoại, tên khách, thông tin nhạy cảm"
                   @click="drawTool = 'mosaic'"
                 >
@@ -1212,7 +1212,7 @@ onBeforeUnmount(() => {
                 <button
                   type="button"
                   :disabled="strokes.length === 0"
-                  class="flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-40"
+                  class="flex items-center gap-1 rounded-xl border border-white/10 bg-[#0e1621] px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 hover:bg-white/8 disabled:opacity-40"
                   @click="undoLastStroke"
                 >
                   <Undo2 class="h-3.5 w-3.5" />
@@ -1232,7 +1232,7 @@ onBeforeUnmount(() => {
 
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div v-if="drawTool !== 'mosaic'" class="flex items-center gap-1.5">
-                <span class="text-[11px] text-slate-400">Màu nét:</span>
+                <span class="text-[11px] text-[#93a3b4]">Màu nét:</span>
                 <button
                   v-for="c in COLOR_SWATCHES"
                   :key="c"
@@ -1241,15 +1241,15 @@ onBeforeUnmount(() => {
                   :style="{ backgroundColor: c }"
                   :class="
                     drawColor === c
-                      ? 'scale-110 border-sky-400 ring-2 ring-sky-400/50'
-                      : 'border-slate-600'
+                      ? 'scale-110 border-(--chat-main) ring-2 ring-(--chat-main)/50'
+                      : 'border-white/10'
                   "
                   @click="drawColor = c"
                 />
               </div>
               <label class="flex min-w-[180px] flex-1 items-center gap-2 text-[11px] text-slate-300">
-                <span class="shrink-0 text-slate-400">Cỡ nét:</span>
-                <input v-model.number="drawSize" type="range" min="1" max="5" step="0.5" class="flex-1 accent-sky-500" />
+                <span class="shrink-0 text-[#93a3b4]">Cỡ nét:</span>
+                <input v-model.number="drawSize" type="range" min="1" max="5" step="0.5" class="flex-1 accent-(--chat-main)" />
                 <span class="w-7 text-right font-mono text-slate-300">{{ drawSize }}</span>
               </label>
             </div>
@@ -1257,10 +1257,10 @@ onBeforeUnmount(() => {
         </div>
 
         <!-- Footer -->
-        <div class="flex shrink-0 items-center justify-between gap-2 border-t border-slate-800 bg-slate-950/60 px-4 py-3">
+        <div class="flex shrink-0 items-center justify-between gap-2 border-t border-white/10 bg-[#0e1621] px-4 py-3">
           <button
             type="button"
-            class="rounded-xl px-3 py-2 text-xs font-medium text-slate-400 transition hover:bg-slate-800 hover:text-white"
+            class="rounded-xl px-3 py-2 text-xs font-medium text-[#93a3b4] transition hover:bg-white/8 hover:text-white"
             @click="resetTransforms"
           >
             Đặt lại tất cả
@@ -1268,7 +1268,7 @@ onBeforeUnmount(() => {
           <div class="flex items-center gap-2">
             <button
               type="button"
-              class="rounded-xl border border-slate-700 px-3.5 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800"
+              class="rounded-xl border border-white/10 px-3.5 py-2 text-xs font-semibold text-slate-200 hover:bg-white/8"
               @click="emit('close')"
             >
               Huỷ
@@ -1276,7 +1276,7 @@ onBeforeUnmount(() => {
             <button
               type="button"
               :disabled="loading || saving || Boolean(loadError)"
-              class="flex items-center gap-1.5 rounded-xl bg-sky-500 px-4 py-2 text-xs font-bold text-white shadow-lg shadow-sky-500/20 hover:bg-sky-400 disabled:opacity-45"
+              class="flex items-center gap-1.5 rounded-xl bg-(--chat-main) px-4 py-2 text-xs font-bold text-white shadow-lg shadow-black/20 hover:brightness-110 disabled:opacity-45"
               @click="handleApply"
             >
               <Loader2 v-if="saving" class="h-3.5 w-3.5 animate-spin" />

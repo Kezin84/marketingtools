@@ -22,7 +22,7 @@ const pieces = computed<Piece[]>(() => {
   if (at < props.text.length) out.push({ kind: 'text', text: props.text.slice(at), to: '' });
   return out;
 });
-const link = 'font-semibold text-sky-400 underline-offset-2 hover:underline';
+const link = 'font-semibold text-(--chat-tick) underline-offset-2 hover:underline';
 </script>
 
 <template>
@@ -31,7 +31,7 @@ const link = 'font-semibold text-sky-400 underline-offset-2 hover:underline';
       ><b v-if="p.kind === 'bold'" class="font-semibold text-white">{{ p.text }}</b
       ><code
         v-else-if="p.kind === 'code'"
-        class="rounded bg-slate-950 px-1.5 py-0.5 text-[0.9em] break-all text-slate-100"
+        class="rounded bg-[#0e1621] px-1.5 py-0.5 text-[0.9em] break-all text-slate-100"
         >{{ p.text }}</code
       ><RouterLink v-else-if="p.kind === 'page'" :to="p.to" :class="link">{{ p.text }}</RouterLink
       ><a

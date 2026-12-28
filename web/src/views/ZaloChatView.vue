@@ -240,12 +240,12 @@ const primaryBtn =
       <h1 class="text-base font-bold text-white">
         {{
           chat.loadState === 'outdated'
-            ? 'Worker trên điện thoại chưa có tin nhắn Zalo'
-            : 'Chưa kết nối được worker'
+            ? 'Điện thoại chưa có tin nhắn Zalo'
+            : 'Chưa kết nối được điện thoại'
         }}
       </h1>
       <p class="max-w-md text-sm text-slate-400">
-        {{ chat.loadState === 'outdated' ? 'Cài bản worker mới rồi bấm Thử lại.' : chat.loadError }}
+        {{ chat.loadState === 'outdated' ? 'Cài gói cập nhật mới rồi bấm Thử lại.' : chat.loadError }}
       </p>
       <button type="button" :class="primaryBtn" @click="chat.nudge()">Thử lại</button>
     </template>

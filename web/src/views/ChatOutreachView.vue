@@ -167,10 +167,10 @@ onBeforeUnmount(() => store.setViewing(null));
     v-else-if="load !== 'ready'"
     :title="
       load === 'outdated'
-        ? 'Worker trên điện thoại chưa có phần nhắn hàng loạt'
-        : 'Chưa kết nối được worker'
+        ? 'Điện thoại chưa có phần nhắn hàng loạt'
+        : 'Chưa kết nối được điện thoại'
     "
-    :text="load === 'outdated' ? 'Cài bản worker mới rồi bấm Thử lại.' : store.loadError"
+    :text="load === 'outdated' ? 'Cài gói cập nhật mới rồi bấm Thử lại.' : store.loadError"
   >
     <button type="button" class="pbtn is-main" @click="store.load(group)">Thử lại</button>
   </PageGate>

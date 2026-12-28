@@ -4,6 +4,7 @@ import { waitForEvents } from '../facebook/facebookWatcher';
 import { messengerInbox } from '../facebook/personalInbox';
 import type { NickInbox } from '../inbox/nickInbox';
 import { instagramNicks } from '../instagram/instagram';
+import { waitForBook } from '../telegram/chatBook';
 import { threadsNicks } from '../threads/threads';
 import { whatsappNicks } from '../whatsapp/whatsapp';
 import { waitForZaloEvents } from '../zalo/zaloChat';
@@ -33,6 +34,7 @@ const WAITS = new Map<string, Wait>([
   ],
   ['facebook/personal/inbox/events', nicks(messengerInbox)],
   ['instagram/inbox/events', nicks(instagramNicks.inbox)],
+  ['telegram/events', (q, end) => waitForBook(Number(q.since) || 0, q.boot || '', end)],
   ['threads/inbox/events', nicks(threadsNicks.inbox)],
   ['whatsapp/inbox/events', nicks(whatsappNicks.inbox)],
   [

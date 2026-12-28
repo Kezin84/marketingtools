@@ -11,6 +11,7 @@ import { useZaloStore } from '@/stores/zalo';
 import { useZaloChatStore } from '@/stores/zaloChat';
 import { currentPlatform, lastPlatformPath, type PlatformTab } from '@/utils/platform';
 import { SOCIAL_IDS, SOCIALS } from '@/utils/socialApi';
+import { bookMode } from '@/utils/telegramBook';
 
 interface Running {
   on: number;
@@ -53,7 +54,7 @@ export function usePlatformTabs() {
     if (!known || !accounts.workerChecked) {
       return {
         text: '–',
-        hint: 'Đang hỏi worker',
+        hint: 'Đang hỏi điện thoại',
         on: 0,
         all,
         known: false,
@@ -61,7 +62,7 @@ export function usePlatformTabs() {
       };
     }
     const now = accounts.isWorkerOnline ? on : 0;
-    const off = accounts.isWorkerOnline ? '' : ', worker không chạy';
+    const off = accounts.isWorkerOnline ? '' : ', điện thoại không chạy';
     return {
       text: `${now}/${all}`,
       hint: all ? `${now}/${all} ${unit} đang chạy${off}` : `Chưa có ${unit} nào`,
@@ -126,7 +127,8 @@ export function usePlatformTabs() {
 
   /** Chỉ có khi đang có chuyện */
   const trouble = computed(() => {
-    if (accounts.firestoreQuotaExceeded) {
+    // Tin Telegram đang đi thẳng từ điện thoại thì hết lượt Firebase không ảnh hưởng tới tin nhắn
+    if (accounts.firestoreQuotaExceeded && bookMode.value !== 'direct') {
       return {
         text: 'Hết Quota Firebase',
         hint: 'Firebase Firestore đã hết hạn mức miễn phí ngày (RESOURCE_EXHAUSTED). Nâng cấp Blaze hoặc đợi 15:00 giờ VN để reset.',
@@ -135,8 +137,8 @@ export function usePlatformTabs() {
     }
     if (!accounts.workerChecked || accounts.isWorkerOnline) return null;
     return {
-      text: 'Worker không chạy',
-      hint: 'Không liên lạc được với worker trên điện thoại',
+      text: 'Điện thoại không chạy',
+      hint: 'Không liên lạc được với điện thoại',
       bad: false,
     };
   });

@@ -142,11 +142,11 @@ async function submitForward() {
       class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
       @click.self="emit('close')"
     >
-      <div class="flex max-h-[85dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl">
+      <div class="flex max-h-[85dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#1d2935] shadow-2xl">
         <!-- Header -->
-        <div class="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
+        <div class="flex items-center justify-between border-b border-white/10 px-5 py-3.5">
           <div class="flex items-center gap-2">
-            <Forward class="h-4 w-4 text-sky-400" />
+            <Forward class="h-4 w-4 text-(--chat-tick)" />
             <h3 class="text-sm font-bold text-white">
               {{
                 orderedMessages.length > 1
@@ -155,15 +155,15 @@ async function submitForward() {
               }}
             </h3>
           </div>
-          <button type="button" class="text-slate-400 hover:text-white" @click="emit('close')">
+          <button type="button" class="text-[#93a3b4] hover:text-white" @click="emit('close')">
             <X class="h-4 w-4" />
           </button>
         </div>
 
         <!-- Source Preview -->
-        <div class="border-b border-slate-800 bg-slate-950/70 px-5 py-2.5 text-xs">
+        <div class="border-b border-white/10 bg-[#0e1621] px-5 py-2.5 text-xs">
           <template v-if="orderedMessages.length === 1">
-            <p class="font-semibold text-sky-400">
+            <p class="font-semibold text-(--chat-tick)">
               Tin từ {{ firstMessage.senderName }} ({{ accountsStore.getAccountById(firstMessage.accountId)?.nick }})
             </p>
             <p class="mt-0.5 line-clamp-2 text-slate-300">
@@ -171,7 +171,7 @@ async function submitForward() {
             </p>
           </template>
           <template v-else>
-            <p class="font-semibold text-sky-400">
+            <p class="font-semibold text-(--chat-tick)">
               {{ orderedMessages.length }} tin nhắn đã chọn ({{ accountsStore.getAccountById(firstMessage.accountId)?.nick }})
             </p>
             <div class="mt-1 space-y-0.5 text-[11px] text-slate-300">
@@ -180,10 +180,10 @@ async function submitForward() {
                 :key="m.id"
                 class="truncate"
               >
-                <span class="font-medium text-slate-400">{{ m.senderName }}:</span>
+                <span class="font-medium text-[#93a3b4]">{{ m.senderName }}:</span>
                 {{ m.text || `[${m.mediaKind || 'Media'}]` }}
               </p>
-              <p v-if="orderedMessages.length > 2" class="text-slate-500">
+              <p v-if="orderedMessages.length > 2" class="text-[#7f8fa0]">
                 + {{ orderedMessages.length - 2 }} tin nhắn khác...
               </p>
             </div>
@@ -191,18 +191,18 @@ async function submitForward() {
         </div>
 
         <!-- Search + Folder Tabs -->
-        <div class="space-y-2.5 border-b border-slate-800 p-3.5 text-xs">
+        <div class="space-y-2.5 border-b border-white/10 p-3.5 text-xs">
           <div class="relative">
-            <Search class="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+            <Search class="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[#7f8fa0]" />
             <input
               v-model="search"
               type="text"
               placeholder="Tìm nhóm / khách hàng cần chuyển tiếp..."
-              class="w-full rounded-xl border border-slate-700 bg-slate-950 py-2 pr-3 pl-8 text-slate-100 outline-none focus:border-sky-500"
+              class="w-full rounded-xl border border-white/10 bg-[#0e1621] py-2 pr-3 pl-8 text-slate-100 outline-none focus:border-(--chat-main)"
             />
           </div>
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="flex rounded-lg bg-slate-950 p-0.5 text-[11px] font-semibold">
+            <div class="flex rounded-lg bg-[#0e1621] p-0.5 text-[11px] font-semibold">
               <button
                 v-for="f in [
                   { id: 'main', label: 'Bên ngoài' },
@@ -214,8 +214,8 @@ async function submitForward() {
                 class="rounded-md px-2.5 py-1 transition"
                 :class="
                   folderFilter === f.id
-                    ? 'bg-sky-500 text-white'
-                    : 'text-slate-400 hover:text-slate-200'
+                    ? 'bg-(--chat-main) text-white'
+                    : 'text-[#93a3b4] hover:text-slate-200'
                 "
                 @click="folderFilter = f.id as typeof folderFilter"
               >
@@ -223,7 +223,7 @@ async function submitForward() {
               </button>
             </div>
             <label class="flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-300">
-              <input v-model="dropAuthor" type="checkbox" class="accent-sky-500" />
+              <input v-model="dropAuthor" type="checkbox" class="accent-(--chat-main)" />
               <span>Ẩn tên người gửi gốc</span>
             </label>
           </div>
@@ -231,7 +231,7 @@ async function submitForward() {
 
         <!-- Destinations List -->
         <div class="flex-1 space-y-1 overflow-y-auto p-2.5">
-          <p v-if="dialogs.length === 0" class="py-8 text-center text-xs text-slate-500">
+          <p v-if="dialogs.length === 0" class="py-8 text-center text-xs text-[#7f8fa0]">
             Không tìm thấy nhóm/chat nào phù hợp.
           </p>
 
@@ -241,8 +241,8 @@ async function submitForward() {
             class="rounded-xl border transition"
             :class="
               selectedChatIds.includes(dlg.id)
-                ? 'border-sky-500/50 bg-sky-500/10'
-                : 'border-transparent hover:bg-slate-800/60'
+                ? 'border-(--chat-main)/50 bg-(--chat-main)/20'
+                : 'border-transparent hover:bg-white/8'
             "
           >
             <button
@@ -263,13 +263,13 @@ async function submitForward() {
                     <span class="truncate">{{ dlg.title }}</span>
                     <span
                       v-if="dlg.archived"
-                      class="inline-flex shrink-0 items-center gap-0.5 rounded bg-slate-800 px-1 py-0.5 text-[10px] text-slate-400"
+                      class="inline-flex shrink-0 items-center gap-0.5 rounded bg-white/8 px-1 py-0.5 text-[10px] text-[#93a3b4]"
                     >
                       <Archive class="h-2.5 w-2.5" />
                       Archive
                     </span>
                   </p>
-                  <p class="text-[11px] text-slate-500">
+                  <p class="text-[11px] text-[#7f8fa0]">
                     {{ dlg.type }}{{ dlg.isForum ? ` · Forum (${dlg.topics.length} topics)` : '' }}
                   </p>
                 </div>
@@ -279,8 +279,8 @@ async function submitForward() {
                 class="flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition"
                 :class="
                   selectedChatIds.includes(dlg.id)
-                    ? 'border-sky-500 bg-sky-500 text-white'
-                    : 'border-slate-600'
+                    ? 'border-(--chat-main) bg-(--chat-main) text-white'
+                    : 'border-white/10'
                 "
               >
                 <Check v-if="selectedChatIds.includes(dlg.id)" class="h-3.5 w-3.5" />
@@ -290,11 +290,11 @@ async function submitForward() {
             <!-- Optional Forum Topic Picker when selected -->
             <div
               v-if="selectedChatIds.includes(dlg.id) && dlg.isForum && dlg.topics.length > 0"
-              class="border-t border-slate-800/70 px-3 py-2 text-[11px]"
+              class="border-t border-white/10 px-3 py-2 text-[11px]"
             >
               <select
                 v-model.number="selectedTopics[dlg.id]"
-                class="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-slate-200"
+                class="w-full rounded-lg border border-white/10 bg-[#0e1621] px-2.5 py-1 text-slate-200"
               >
                 <option v-for="t in dlg.topics" :key="t.id" :value="t.id">
                   Topic: # {{ t.title }}
@@ -305,14 +305,14 @@ async function submitForward() {
         </div>
 
         <!-- Footer -->
-        <div class="flex items-center justify-between border-t border-slate-800 px-5 py-3.5">
-          <span class="text-xs text-slate-400">
+        <div class="flex items-center justify-between border-t border-white/10 px-5 py-3.5">
+          <span class="text-xs text-[#93a3b4]">
             Đã chọn <strong class="text-white">{{ selectedChatIds.length }}</strong> đích
           </span>
           <div class="flex gap-2">
             <button
               type="button"
-              class="rounded-xl border border-slate-700 px-3.5 py-2 text-xs text-slate-300 hover:bg-slate-800"
+              class="rounded-xl border border-white/10 px-3.5 py-2 text-xs text-slate-300 hover:bg-white/8"
               @click="emit('close')"
             >
               Huỷ
@@ -320,7 +320,7 @@ async function submitForward() {
             <button
               type="button"
               :disabled="forwarding || selectedChatIds.length === 0"
-              class="flex items-center gap-1.5 rounded-xl bg-sky-500 px-4 py-2 text-xs font-bold text-white hover:bg-sky-400 disabled:opacity-50"
+              class="flex items-center gap-1.5 rounded-xl bg-(--chat-main) px-4 py-2 text-xs font-bold text-white hover:brightness-110 disabled:opacity-50"
               @click="submitForward"
             >
               <Loader2 v-if="forwarding" class="h-3.5 w-3.5 animate-spin" />

@@ -46,7 +46,7 @@ interface Opened {
   setReading: (on: boolean) => void;
   close: () => void;
 }
-const WORKER_OFF = 'Chưa kết nối được worker';
+const WORKER_OFF = 'Chưa kết nối được điện thoại';
 const LOADING = 'Đang mở...';
 
 function openTelegram(): Opened {

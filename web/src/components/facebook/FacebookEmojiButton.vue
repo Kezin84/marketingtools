@@ -24,8 +24,8 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onOutside));
       class="flex h-9 w-9 items-center justify-center rounded-full transition active:scale-95"
       :class="
         open
-          ? 'bg-sky-500/20 text-amber-300'
-          : 'text-slate-400 hover:bg-slate-800/90 hover:text-amber-300'
+          ? 'bg-white/10 text-white'
+          : 'cursor-pointer text-[#93a3b4] hover:bg-white/8 hover:text-white'
       "
       title="Chèn biểu cảm"
       aria-label="Chèn biểu cảm"
@@ -36,14 +36,14 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onOutside));
     </button>
     <div
       v-if="open"
-      class="absolute right-0 z-20 grid w-[232px] grid-cols-6 gap-0.5 rounded-2xl border border-slate-700 bg-slate-900 p-1.5 shadow-2xl"
+      class="absolute right-0 z-20 grid w-[232px] grid-cols-6 gap-0.5 rounded-2xl border border-white/10 bg-[#1d2935] p-1.5 shadow-2xl"
       :class="placement === 'up' ? 'bottom-full mb-2' : 'top-full mt-2'"
     >
       <button
         v-for="em in COMPOSER_EMOJIS"
         :key="em"
         type="button"
-        class="flex h-9 w-9 items-center justify-center rounded-lg hover:bg-slate-800"
+        class="flex h-9 w-9 items-center justify-center rounded-lg hover:bg-white/10"
         :aria-label="`Chèn ${em}`"
         @mousedown.prevent
         @click="emit('pick', em)"

@@ -76,7 +76,7 @@ const val = (e: Event): string => (e.target as HTMLInputElement).value;
           ]"
         />
         <p v-if="send === 'later'" class="mt-2.5 text-[13px] text-slate-400">
-          Worker trên điện thoại phải đang chạy lúc tới giờ.
+          Điện thoại phải đang bật lúc tới giờ.
         </p>
       </div>
 

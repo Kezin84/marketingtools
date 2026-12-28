@@ -36,7 +36,7 @@ const NOTE = {
   now: 'Đăng lần lượt từng nhóm. Giữ trang này mở tới khi đăng xong.',
   native_schedule: 'Bài nằm sẵn trên Telegram, tắt máy vẫn đăng. Mỗi nhóm chứa tối đa 100 bài hẹn.',
   recurring_campaign:
-    'Lặp lại lâu dài, không giới hạn số bài. Worker trên điện thoại phải đang chạy lúc tới giờ.',
+    'Lặp lại lâu dài, không giới hạn số bài. Điện thoại phải đang bật lúc tới giờ.',
 };
 const DAYS = [
   [1, 'Hôm nay'],

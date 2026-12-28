@@ -36,7 +36,7 @@ onBeforeUnmount(() => {
         <div
           role="dialog"
           aria-modal="true"
-          class="confirm-card w-full max-w-md overflow-hidden rounded-3xl border border-slate-700/90 bg-slate-900 shadow-2xl sm:rounded-2xl"
+          class="confirm-card w-full max-w-md overflow-hidden rounded-3xl border border-white/10 bg-[#1d2935] shadow-2xl sm:rounded-2xl"
           style="padding-bottom: env(safe-area-inset-bottom)"
         >
           <!-- Top Body -->
@@ -50,7 +50,7 @@ onBeforeUnmount(() => {
                     confirmStore.options.variant === 'danger',
                   'bg-amber-500/15 text-amber-400 ring-1 ring-amber-500/30':
                     confirmStore.options.variant === 'warning',
-                  'bg-sky-500/15 text-sky-400 ring-1 ring-sky-500/30':
+                  'bg-(--chat-main)/20 text-(--chat-tick) ring-1 ring-(--chat-main)/50':
                     confirmStore.options.variant === 'primary',
                 }"
               >
@@ -70,7 +70,7 @@ onBeforeUnmount(() => {
                   </h3>
                   <button
                     type="button"
-                    class="-mt-1 -mr-1 rounded-lg p-1 text-slate-400 transition hover:bg-slate-800 hover:text-white"
+                    class="-mt-1 -mr-1 rounded-lg p-1 text-[#93a3b4] transition hover:bg-white/8 hover:text-white"
                     @click="confirmStore.respond(false)"
                   >
                     <X class="h-4 w-4" />
@@ -92,8 +92,8 @@ onBeforeUnmount(() => {
                       confirmStore.selectedChoice === ch.value
                         ? confirmStore.options.variant === 'danger'
                           ? 'border-rose-500/60 bg-rose-500/12 text-white ring-1 ring-inset ring-rose-500/25'
-                          : 'border-sky-500/60 bg-sky-500/12 text-white ring-1 ring-inset ring-sky-500/25'
-                        : 'border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700 hover:bg-slate-900'
+                          : 'border-(--chat-main)/50 bg-(--chat-main)/20 text-white ring-1 ring-inset ring-(--chat-main)/50'
+                        : 'border-white/10 bg-[#0e1621] text-slate-300 hover:border-white/10 hover:bg-[#1d2935]'
                     "
                     @click="confirmStore.selectedChoice = ch.value"
                   >
@@ -103,8 +103,8 @@ onBeforeUnmount(() => {
                         confirmStore.selectedChoice === ch.value
                           ? confirmStore.options.variant === 'danger'
                             ? 'border-rose-400 bg-rose-500'
-                            : 'border-sky-400 bg-sky-500'
-                          : 'border-slate-600 bg-slate-950'
+                            : 'border-(--chat-main) bg-(--chat-main)'
+                          : 'border-white/10 bg-[#0e1621]'
                       "
                     >
                       <span
@@ -114,7 +114,7 @@ onBeforeUnmount(() => {
                     </span>
                     <div class="min-w-0 flex-1">
                       <p class="text-xs font-semibold">{{ ch.label }}</p>
-                      <p v-if="ch.description" class="mt-0.5 text-[11px] leading-snug text-slate-400">
+                      <p v-if="ch.description" class="mt-0.5 text-[11px] leading-snug text-[#93a3b4]">
                         {{ ch.description }}
                       </p>
                     </div>
@@ -123,7 +123,7 @@ onBeforeUnmount(() => {
 
                 <p
                   v-if="confirmStore.options.detail"
-                  class="mt-2.5 rounded-xl border border-slate-800 bg-slate-950/75 px-3 py-2 text-[11px] leading-relaxed text-slate-400"
+                  class="mt-2.5 rounded-xl border border-white/10 bg-[#0e1621] px-3 py-2 text-[11px] leading-relaxed text-[#93a3b4]"
                 >
                   {{ confirmStore.options.detail }}
                 </p>
@@ -132,10 +132,10 @@ onBeforeUnmount(() => {
           </div>
 
           <!-- Footer Actions -->
-          <div class="flex flex-col-reverse gap-2 border-t border-slate-800/90 bg-slate-950/50 px-5 py-3.5 sm:flex-row sm:justify-end">
+          <div class="flex flex-col-reverse gap-2 border-t border-white/10 bg-[#0e1621] px-5 py-3.5 sm:flex-row sm:justify-end">
             <button
               type="button"
-              class="rounded-xl border border-slate-700/90 bg-slate-800/70 px-4 py-2.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-800 active:scale-[0.98] sm:py-2"
+              class="rounded-xl border border-white/10 bg-white/8 px-4 py-2.5 text-xs font-semibold text-slate-200 transition hover:bg-white/13 active:scale-[0.98] sm:py-2"
               @click="confirmStore.respond(false)"
             >
               {{ confirmStore.options.cancelText }}
@@ -149,7 +149,7 @@ onBeforeUnmount(() => {
                   confirmStore.options.variant === 'danger',
                 'bg-amber-500 text-slate-950 shadow-amber-500/20 hover:bg-amber-400':
                   confirmStore.options.variant === 'warning',
-                'bg-sky-500 text-white shadow-sky-500/20 hover:bg-sky-400':
+                'bg-(--chat-main) text-white shadow-black/20 hover:brightness-110':
                   confirmStore.options.variant === 'primary',
               }"
               @click="confirmStore.respond(true)"

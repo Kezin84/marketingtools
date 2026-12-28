@@ -169,7 +169,7 @@ export const useFacebookPostsStore = defineStore('facebookPosts', () => {
         pageId: p.id,
         pageName: p.name,
         state: 'running',
-        step: 'Đang gửi tới worker',
+        step: 'Đang gửi tới điện thoại',
         postId: '',
         error: '',
         unsure: false,

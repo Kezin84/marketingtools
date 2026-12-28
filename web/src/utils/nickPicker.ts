@@ -1,13 +1,12 @@
 import { computed, type Component } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { Check, Layers, Repeat, Send } from 'lucide-vue-next';
+import { Check, Layers, Send } from 'lucide-vue-next';
 import { useAccountsStore } from '@/stores/accounts';
 import { useBulkDmStore } from '@/stores/bulkDm';
 import { useFacebookStore } from '@/stores/facebook';
 import { useInboxStore } from '@/stores/inbox';
 import { useMessengerStore } from '@/stores/messenger';
 import { useMobileAccountStore } from '@/stores/mobileAccount';
-import { useSchedulesStore } from '@/stores/schedules';
 import type { AccountDoc } from '@/types';
 import { useChatNicks } from '@/utils/chatNicks';
 import { useChatPlatform } from '@/utils/chatPlatform';
@@ -50,7 +49,6 @@ export function useNickPicker() {
   const inbox = useInboxStore();
   const messenger = useMessengerStore();
   const mobile = useMobileAccountStore();
-  const schedules = useSchedulesStore();
   const { scope } = useFacebookInbox();
   const messengerPlatform = useChatPlatform('messenger');
   const chatOf = (id: 'zalo' | SocialId) => ({
@@ -78,9 +76,8 @@ export function useNickPicker() {
     icon: Layers,
   });
 
-  /** Telegram: Chào khách, Đăng bài, Lịch hẹn mỗi trang nhớ nick riêng */
+  /** Telegram: Nhắn hàng loạt nhớ nick riêng, không theo nick đang xem tin */
   const telegram = computed<Picker>(() => {
-    const page = ['/outreach', '/composer', '/scheduler'].find((p) => route.path.startsWith(p));
     const base = {
       rows: [] as PickRow[],
       addTo: '/accounts',
@@ -93,7 +90,7 @@ export function useNickPicker() {
         count: counts[acc.id] || 0,
         acc,
       }));
-    if (page === '/outreach') {
+    if (route.path.startsWith('/outreach')) {
       return {
         ...base,
         title: 'Chọn nick để nhắn',
@@ -109,49 +106,6 @@ export function useNickPicker() {
         picked: mobile.outreachAccountId || '__multi__',
         rows: rows(bulkDm.runningCountByAccount),
         pick: (id) => mobile.pickOutreachAccount(id),
-      };
-    }
-    if (page === '/composer') {
-      return {
-        ...base,
-        title: 'Chọn nick để đăng bài',
-        sub: `Đã chọn ${mobile.composerTargetCountTotal} nhóm đích`,
-        top: {
-          id: '__selected__',
-          name: 'Đích đã chọn',
-          short: 'Đã chọn',
-          sub: 'Xem mọi nhóm, kênh đã chọn',
-          count: mobile.composerTargetCountTotal,
-          icon: Check,
-        },
-        picked: mobile.composerAccountId,
-        rows: rows(mobile.composerTargetCountByAccount),
-        pick: (id) => mobile.pickComposerAccount(id),
-      };
-    }
-    if (page === '/scheduler') {
-      return {
-        ...base,
-        title: 'Chọn nick để xem lịch',
-        sub: `${accounts.onlineAccounts.length}/${accounts.orderedAccounts.length} nick đang chạy`,
-        top: {
-          id: 'all',
-          name: 'Tất cả lịch lặp',
-          short: 'Lịch lặp',
-          sub: 'Lịch đăng hàng ngày, hàng tuần, nhiều nhóm',
-          count: schedules.campaigns.length,
-          icon: Repeat,
-        },
-        picked: mobile.schedulerAccountId,
-        rows: rows(
-          Object.fromEntries(
-            Object.entries(accounts.nativeScheduledByAccount).map(([id, list]) => [id, list.length])
-          )
-        ),
-        pick: (id) =>
-          id === 'all'
-            ? mobile.pickSchedulerAccount('all', 'recurring')
-            : mobile.pickSchedulerAccount(id),
       };
     }
     return {

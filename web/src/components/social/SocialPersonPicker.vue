@@ -89,14 +89,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
         role="dialog"
         aria-modal="true"
         aria-label="Nhắn người khác"
-        class="flex h-[85dvh] w-full max-w-md flex-col rounded-t-3xl border border-slate-700 bg-slate-950 sm:h-[min(640px,85dvh)] sm:rounded-3xl"
+        class="flex h-[85dvh] w-full max-w-md flex-col rounded-t-3xl border border-white/10 bg-[#0e1621] sm:h-[min(640px,85dvh)] sm:rounded-3xl"
       >
-        <div class="shrink-0 space-y-3 border-b border-slate-800 p-4">
+        <div class="shrink-0 space-y-3 border-b border-white/10 p-4">
           <div class="flex items-center justify-between">
             <h2 class="text-sm font-bold text-white">Nhắn người khác</h2>
             <button
               type="button"
-              class="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+              class="rounded-lg p-1.5 text-[#93a3b4] hover:bg-white/8 hover:text-white"
               aria-label="Đóng"
               @click="emit('close')"
             >
@@ -104,7 +104,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
             </button>
           </div>
           <div v-if="nicks.length > 1">
-            <p class="mb-1.5 text-xs text-slate-400">Nhắn bằng nick</p>
+            <p class="mb-1.5 text-xs text-[#93a3b4]">Nhắn bằng nick</p>
             <div class="flex gap-1.5 overflow-x-auto pb-1 lg:max-h-[72px] lg:flex-wrap">
               <button
                 v-for="n in nicks"
@@ -114,8 +114,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
                 class="flex max-w-44 shrink-0 items-center gap-1.5 rounded-full border py-1 pr-3 pl-1 text-xs font-semibold transition"
                 :class="
                   nick === n.id
-                    ? 'border-sky-500/60 bg-sky-500/15 text-sky-200'
-                    : 'border-slate-700 text-slate-300 hover:bg-slate-800'
+                    ? 'border-(--chat-main)/50 bg-(--chat-main)/20 text-(--chat-tick)'
+                    : 'border-white/10 text-slate-300 hover:bg-white/8'
                 "
                 @click="nick = n.id"
               >
@@ -126,9 +126,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
           </div>
           <form class="flex gap-2" @submit.prevent="find">
             <label
-              class="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 focus-within:border-blue-500"
+              class="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-white/10 bg-[#1d2935] px-3 py-2 focus-within:border-(--chat-main)"
             >
-              <Search class="h-4 w-4 shrink-0 text-slate-500" />
+              <Search class="h-4 w-4 shrink-0 text-[#7f8fa0]" />
               <input
                 ref="searchRef"
                 v-model="search"
@@ -136,13 +136,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
                 autocapitalize="off"
                 :placeholder="info.findHint"
                 aria-label="Người cần tìm"
-                class="w-full min-w-0 bg-transparent text-base text-slate-100 outline-none placeholder:text-slate-500 lg:text-sm"
+                class="w-full min-w-0 bg-transparent text-base text-slate-100 outline-none placeholder:text-[#7f8fa0] lg:text-sm"
               />
             </label>
             <button
               type="submit"
               :disabled="loading || !search.trim()"
-              class="shrink-0 cursor-pointer rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white transition hover:bg-blue-500 disabled:cursor-default disabled:opacity-50"
+              class="shrink-0 cursor-pointer rounded-xl bg-(--chat-main) px-4 text-sm font-semibold text-white transition hover:brightness-110 disabled:cursor-default disabled:opacity-50"
             >
               Tìm
             </button>
@@ -162,13 +162,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
           </p>
           <p
             v-if="loading"
-            class="flex items-center justify-center gap-2 py-10 text-xs text-slate-400"
+            class="flex items-center justify-center gap-2 py-10 text-xs text-[#93a3b4]"
           >
-            <Loader2 class="h-4 w-4 animate-spin text-sky-400" /> Đang tìm trên {{ info.name }}...
+            <Loader2 class="h-4 w-4 animate-spin text-(--chat-tick)" /> Đang tìm trên {{ info.name }}...
           </p>
           <p
             v-else-if="!error && people.length === 0"
-            class="px-6 py-10 text-center text-xs text-slate-400"
+            class="px-6 py-10 text-center text-xs text-[#93a3b4]"
           >
             {{
               searched
@@ -183,7 +183,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
             :key="c.id"
             type="button"
             :disabled="opening !== ''"
-            class="flex w-full cursor-pointer items-center gap-3 rounded-xl px-2.5 py-2 text-left transition hover:bg-slate-800/60 disabled:opacity-60"
+            class="flex w-full cursor-pointer items-center gap-3 rounded-xl px-2.5 py-2 text-left transition hover:bg-white/8 disabled:opacity-60"
             @click="pick(c)"
           >
             <AccountPicture :src="platform.mediaUrl(nick, c.avatar)" :name="c.name || c.username" />
@@ -193,11 +193,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
               }}</span>
               <span
                 v-if="c.username && c.username !== c.name"
-                class="block truncate text-[11px] text-slate-400"
+                class="block truncate text-[11px] text-[#93a3b4]"
                 >{{ socialHandle(props.platform, c.username) }}</span
               >
             </span>
-            <Loader2 v-if="opening === c.id" class="h-4 w-4 animate-spin text-sky-400" />
+            <Loader2 v-if="opening === c.id" class="h-4 w-4 animate-spin text-(--chat-tick)" />
           </button>
         </div>
       </div>

@@ -89,12 +89,12 @@ const copyBtn = 'icon-btn ml-auto';
         role="dialog"
         aria-modal="true"
         aria-label="Đã gửi gì cho AI và nhận gì về"
-        class="flex max-h-[92dvh] w-full max-w-5xl flex-col rounded-t-3xl border border-black/25 bg-slate-950 sm:rounded-3xl"
+        class="flex max-h-[92dvh] w-full max-w-5xl flex-col rounded-t-3xl border border-black/25 bg-[#0e1621] sm:rounded-3xl"
       >
         <header class="flex items-start gap-3 border-b border-black/25 px-4 py-3">
           <div class="min-w-0 flex-1">
             <h2 class="truncate text-sm font-bold text-white">{{ data?.name || 'Lượt hỏi AI' }}</h2>
-            <p v-if="data" class="text-xs text-slate-400">
+            <p v-if="data" class="text-xs text-[#93a3b4]">
               {{ nick }} · {{ KIND[data.kind] }} · {{ formatDateTimeVN(data.at) }}
             </p>
           </div>
@@ -108,7 +108,7 @@ const copyBtn = 'icon-btn ml-auto';
         </p>
         <p
           v-else-if="!data"
-          class="flex items-center justify-center gap-2 py-16 text-sm text-slate-400"
+          class="flex items-center justify-center gap-2 py-16 text-sm text-[#93a3b4]"
         >
           <Loader2 class="h-4 w-4 animate-spin text-(--chat-tick)" /> Đang tải...
         </p>
@@ -120,7 +120,7 @@ const copyBtn = 'icon-btn ml-auto';
           <section class="min-w-0 space-y-3">
             <h3 :class="heading">
               <ArrowUpRight class="h-4 w-4 text-(--chat-tick)" /> Gửi đi
-              <span class="text-xs font-normal text-slate-400 tabular-nums"
+              <span class="text-xs font-normal text-[#93a3b4] tabular-nums"
                 >{{ data.model }}{{ data.tokensIn ? ` · ${data.tokensIn} token` : '' }}</span
               >
             </h3>
@@ -136,8 +136,8 @@ const copyBtn = 'icon-btn ml-auto';
                   class="max-w-[85%] rounded-2xl px-3 py-2 text-sm break-words whitespace-pre-line"
                   :class="
                     t.role === 'assistant'
-                      ? 'rounded-br-md bg-sky-600/90 text-white'
-                      : 'rounded-bl-md bg-slate-800 text-slate-100'
+                      ? 'rounded-br-md bg-(--chat-main)/20 text-white'
+                      : 'rounded-bl-md bg-white/8 text-slate-100'
                   "
                 >
                   {{ t.text }}
@@ -150,7 +150,7 @@ const copyBtn = 'icon-btn ml-auto';
                 <pre :class="[pre, 'font-sans']">{{ s.text }}</pre>
               </details>
               <details>
-                <summary :class="[summary, 'text-slate-400']">
+                <summary :class="[summary, 'text-[#93a3b4]']">
                   Nguyên văn gửi đi (không kèm khóa API)
                 </summary>
                 <pre :class="pre">{{ data.request }}</pre>
@@ -171,7 +171,7 @@ const copyBtn = 'icon-btn ml-auto';
           <section class="min-w-0 space-y-3">
             <h3 :class="heading">
               <ArrowDownLeft class="h-4 w-4 text-[#7ee0a0]" /> Nhận về
-              <span class="text-xs font-normal text-slate-400 tabular-nums"
+              <span class="text-xs font-normal text-[#93a3b4] tabular-nums"
                 >{{ (data.ms / 1000).toFixed(1) }} giây{{
                   data.tokensOut ? ` · ${data.tokensOut} token` : ''
                 }}{{ data.tries > 1 ? ` · gọi ${data.tries} lần` : '' }}</span
@@ -186,7 +186,7 @@ const copyBtn = 'icon-btn ml-auto';
             </p>
             <dl v-if="data.action" :class="[box, 'space-y-3 p-3.5 text-sm']">
               <div>
-                <dt class="text-xs text-slate-400">AI quyết định</dt>
+                <dt class="text-xs text-[#93a3b4]">AI quyết định</dt>
                 <dd class="mt-1">
                   <span
                     class="inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold"
@@ -196,16 +196,16 @@ const copyBtn = 'icon-btn ml-auto';
                 </dd>
               </div>
               <div v-if="data.text">
-                <dt class="text-xs text-slate-400">Câu trả lời</dt>
+                <dt class="text-xs text-[#93a3b4]">Câu trả lời</dt>
                 <dd class="mt-1 break-words whitespace-pre-line text-white">{{ data.text }}</dd>
               </div>
               <div v-if="data.reason">
-                <dt class="text-xs text-slate-400">Lý do</dt>
+                <dt class="text-xs text-[#93a3b4]">Lý do</dt>
                 <dd class="mt-1 break-words text-slate-200">{{ data.reason }}</dd>
               </div>
               <div>
-                <dt class="text-xs text-slate-400">Kịch bản đã dùng</dt>
-                <dd class="mt-1" :class="data.script ? 'text-violet-300' : 'text-slate-400'">
+                <dt class="text-xs text-[#93a3b4]">Kịch bản đã dùng</dt>
+                <dd class="mt-1" :class="data.script ? 'text-violet-300' : 'text-[#93a3b4]'">
                   {{ data.script || 'Không dùng' }}
                 </dd>
               </div>

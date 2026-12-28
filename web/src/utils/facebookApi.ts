@@ -390,7 +390,7 @@ export class WorkerUnreachableError extends Error {}
 /** Worker trên điện thoại đang chạy bản cũ, chưa có phần được gọi. */
 export class WorkerOutdatedError extends Error {
   constructor() {
-    super('Worker trên điện thoại đang là bản cũ, chưa có phần này');
+    super('Điện thoại đang chạy bản cũ, chưa có phần này');
   }
 }
 
@@ -421,13 +421,13 @@ export async function callWorker<T>(
     ]);
   } catch {
     window.clearTimeout(timer);
-    throw new WorkerUnreachableError('Không kết nối được worker trên điện thoại');
+    throw new WorkerUnreachableError('Không kết nối được điện thoại');
   }
   const data = (await res.json().catch(() => null)) as { result?: T; error?: string } | null;
   window.clearTimeout(timer);
   if (res.status === 404 && !data) throw new WorkerOutdatedError();
-  if (!data) throw new WorkerUnreachableError(`Worker báo lỗi HTTP ${res.status}`);
-  if (!res.ok) throw new Error(data.error || `Worker báo lỗi HTTP ${res.status}`);
+  if (!data) throw new WorkerUnreachableError(`Điện thoại báo lỗi HTTP ${res.status}`);
+  if (!res.ok) throw new Error(data.error || `Điện thoại báo lỗi HTTP ${res.status}`);
   rememberTook(data.result, res);
   return data.result as T;
 }

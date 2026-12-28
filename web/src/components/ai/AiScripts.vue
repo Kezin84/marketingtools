@@ -149,13 +149,13 @@ const chipCls = (on: boolean): string => (on ? 'is-on' : '');
     {{ loadError }}
     <button type="button" class="ml-1 font-semibold underline" @click="load">Thử lại</button>
   </p>
-  <p v-else-if="!all" class="flex items-center justify-center gap-2 py-12 text-sm text-slate-400">
+  <p v-else-if="!all" class="flex items-center justify-center gap-2 py-12 text-sm text-[#93a3b4]">
     <Loader2 class="h-4 w-4 animate-spin text-(--chat-tick)" /> Đang tải...
   </p>
   <div v-else class="grid grid-cols-1 items-start gap-5 xl:grid-cols-[1fr_320px]">
     <div class="min-w-0 space-y-3">
       <div class="flex items-start gap-3">
-        <p class="min-w-0 flex-1 text-sm text-slate-400">
+        <p class="min-w-0 flex-1 text-sm text-[#93a3b4]">
           Dặn AI gặp tình huống nào thì trả lời ra sao. Danh sách này chỉ dùng cho
           {{ nickName ? `nick ${nickName}` : AI_GROUP_LABEL[group] }}.
         </p>
@@ -166,7 +166,7 @@ const chipCls = (on: boolean): string => (on ? 'is-on' : '');
 
       <form
         v-if="form"
-        class="space-y-4 rounded-2xl border border-sky-500/40 bg-slate-900/70 p-4"
+        class="space-y-4 rounded-2xl border border-(--chat-main)/50 bg-[#1d2935] p-4"
         @submit.prevent="save"
       >
         <h2 class="text-sm font-bold text-white">
@@ -198,7 +198,7 @@ const chipCls = (on: boolean): string => (on ? 'is-on' : '');
         </div>
         <div>
           <label :class="label" for="script-steps">AI làm gì</label>
-          <p class="mt-1 text-xs text-slate-400">
+          <p class="mt-1 text-xs text-[#93a3b4]">
             Viết như dặn nhân viên. Nhiều bước thì ghi Bước 1, Bước 2, AI tự xem đã tới bước nào.
             Muốn tự tay trả lời ở đoạn nào thì ghi "chuyển cho người thật".
           </p>
@@ -239,7 +239,7 @@ const chipCls = (on: boolean): string => (on ? 'is-on' : '');
             <label
               v-for="a in nicks"
               :key="a.key"
-              class="flex min-w-0 cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-slate-800/60"
+              class="flex min-w-0 cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-white/8"
             >
               <input
                 v-model="form.accounts"
@@ -255,7 +255,7 @@ const chipCls = (on: boolean): string => (on ? 'is-on' : '');
         <div class="flex justify-end gap-2">
           <button
             type="button"
-            class="rounded-xl px-4 py-2 text-sm font-semibold text-slate-300 hover:bg-slate-800"
+            class="rounded-xl px-4 py-2 text-sm font-semibold text-slate-300 hover:bg-white/8"
             @click="form = null"
           >
             Hủy
@@ -271,7 +271,7 @@ const chipCls = (on: boolean): string => (on ? 'is-on' : '');
           <div class="flex items-center gap-1">
             <h3
               class="min-w-0 flex-1 truncate text-sm font-bold"
-              :class="s.enabled ? 'text-white' : 'text-slate-400'"
+              :class="s.enabled ? 'text-white' : 'text-[#93a3b4]'"
             >
               {{ s.name }}
             </h3>
@@ -304,16 +304,16 @@ const chipCls = (on: boolean): string => (on ? 'is-on' : '');
           <div :class="s.enabled ? '' : 'opacity-60'">
             <p class="text-xs text-violet-300">{{ scopeOf(s) }}</p>
             <p class="mt-2 text-sm break-words whitespace-pre-line text-slate-300">
-              <b class="text-slate-400">Khi:</b> {{ s.when }}
+              <b class="text-[#93a3b4]">Khi:</b> {{ s.when }}
             </p>
             <p class="mt-1 line-clamp-4 text-sm break-words whitespace-pre-line text-slate-100">
-              <b class="text-slate-400">Làm:</b> {{ s.steps }}
+              <b class="text-[#93a3b4]">Làm:</b> {{ s.steps }}
             </p>
           </div>
         </li>
       </ul>
       <div v-else-if="!form" class="rounded-2xl px-5 py-8 text-center bg-[#17212b]">
-        <p class="text-sm text-slate-400">
+        <p class="text-sm text-[#93a3b4]">
           Chưa có kịch bản nào. Bấm Thêm kịch bản, hoặc bắt đầu từ mẫu rồi sửa lại:
         </p>
         <div class="mt-3 flex flex-wrap justify-center gap-2">

@@ -12,7 +12,7 @@ defineProps<{ option: AccountOption }>();
 <template>
   <span
     v-if="option.kind === 'all'"
-    class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-700 text-slate-200"
+    class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-(--chat-main) text-white"
     ><Layers class="h-4 w-4"
   /></span>
   <MessengerNickAvatar v-else-if="option.kind === 'nick'" :id="option.id" size="sm" />

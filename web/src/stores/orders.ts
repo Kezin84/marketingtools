@@ -106,7 +106,7 @@ export const useOrdersStore = defineStore('orders', () => {
     } catch (err) {
       const message = (err as Error).message;
       loadError.value = message.includes('không được hỗ trợ')
-        ? 'Worker đang chạy bản cũ, chưa có phần đơn hàng. Hãy cập nhật rồi khởi động lại worker.'
+        ? 'Điện thoại đang chạy bản cũ, chưa có phần đơn hàng. Hãy cài gói cập nhật mới.'
         : message;
     } finally {
       loading.value = false;

@@ -430,7 +430,7 @@ const errorRows = computed(() =>
         v-if="fb.workerOutdated"
         class="mb-2 rounded-xl bg-sky-500/12 p-2.5 text-xs text-sky-200"
       >
-        Worker trên điện thoại đang chạy bản cũ nên chưa có số tin, thông báo và tin đến ngay. Cài bản
+        Điện thoại đang chạy bản cũ nên chưa có số tin, thông báo và tin đến ngay. Cài bản
         mới là có.
       </p>
       <p

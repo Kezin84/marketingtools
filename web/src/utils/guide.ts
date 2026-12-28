@@ -1,6 +1,6 @@
 /**
  * Nội dung trang Hướng dẫn. Tệp này nằm trong web nên ai có địa chỉ web cũng tải được:
- * KHÔNG ghi IP, email, mật khẩu, khóa hay mã đường hầm thật vào đây, chỉ dùng các chỗ {điền} bên dưới.
+ * KHÔNG ghi IP, email, mật khẩu, khoá hay mã đường hầm thật vào đây, chỉ dùng các chỗ {điền} bên dưới.
  *
  * Chữ dùng được **đậm**, `lệnh` và [chữ](đường dẫn).
  * {ip} {user} {email} {web} {ban} được thay bằng giá trị của người đang xem.
@@ -23,7 +23,7 @@ export interface GuideStep {
 }
 
 /** Bản gói điện thoại mới nhất lúc viết */
-export const GUIDE_PACKAGE = '75';
+export const GUIDE_PACKAGE = '76';
 
 const text = (t: string): GuideBlock => ({ kind: 'text', text: t });
 const title = (t: string): GuideBlock => ({ kind: 'title', text: t });
@@ -62,7 +62,7 @@ export const SETUP_STEPS: GuideStep[] = [
   {
     id: 'firebase',
     title: 'Tạo Firebase',
-    goal: 'Có chỗ đăng nhập, chỗ lưu tin Telegram và đường gửi thông báo về máy bạn.',
+    goal: 'Có chỗ đăng nhập, chỗ lưu cài đặt, bản dự phòng tin Telegram và đường gửi thông báo về máy bạn.',
     blocks: [
       steps(
         'Mở [Firebase Console](https://console.firebase.google.com/), tạo một dự án.',
@@ -79,8 +79,8 @@ export const SETUP_STEPS: GuideStep[] = [
       ),
       title('Lấy ba thứ để dùng ở các bước sau'),
       list(
-        '**Khóa cho điện thoại:** Project settings, tab **Service accounts**, bấm **Generate new private key**. Đổi tên tệp tải về thành `serviceAccountKey.json` và để vào `C:\\marketingtool\\worker`. Tệp này mở được toàn bộ dữ liệu, không gửi cho ai.',
-        '**Khóa thông báo:** Project settings, tab **Cloud Messaging**, mục **Web Push certificates**, bấm **Generate key pair** rồi chép lại.',
+        '**Khoá cho điện thoại:** Project settings, tab **Service accounts**, bấm **Generate new private key**. Đổi tên tệp tải về thành `serviceAccountKey.json` và để vào `C:\\marketingtool\\worker`. Tệp này mở được toàn bộ dữ liệu, không gửi cho ai.',
+        '**Khoá thông báo:** Project settings, tab **Cloud Messaging**, mục **Web Push certificates**, bấm **Generate key pair** rồi chép lại.',
         '**Thông số web:** Project settings, tab **General**, mục **Your apps**, thêm một app **Web** rồi chép phần `firebaseConfig`.'
       ),
       title('Tạo chỉ mục cho Firestore'),
@@ -103,7 +103,7 @@ export const SETUP_STEPS: GuideStep[] = [
       title('Tạo đường nối tới điện thoại'),
       steps(
         'Mở [Cloudflare](https://dash.cloudflare.com/), vào **Workers VPC**, tab **Tunnels**, bấm **Create**, đặt tên rồi lưu.',
-        'Cloudflare hiện một lệnh cài có chuỗi rất dài bắt đầu bằng `eyJ`. Chép riêng chuỗi đó, bước 5 cần dùng. Đây là chìa khóa của đường nối, không gửi cho ai.',
+        'Cloudflare hiện một lệnh cài có chuỗi rất dài bắt đầu bằng `eyJ`. Chép riêng chuỗi đó, bước 5 cần dùng. Đây là chìa khoá của đường nối, không gửi cho ai.',
         'Sang tab **VPC Services**, bấm **Create**: loại **HTTP**, chọn tunnel vừa tạo, host ghi `localhost`, chọn tự nhập cổng và ghi cổng HTTP `3847`.',
         'Chép **Service ID** vừa có, dán vào chỗ `service_id` trong cả hai tệp `wrangler.jsonc` và `web/wrangler.jsonc`, rồi đẩy code lên GitHub.'
       ),
@@ -228,10 +228,10 @@ export const SETUP_STEPS: GuideStep[] = [
     goal: 'Vào được web, thấy điện thoại đang chạy và nhận được thông báo.',
     blocks: [
       steps(
-        'Mở địa chỉ web, bấm **Lần đầu cài đặt? Tạo tài khoản Email/Password**. Dùng đúng email đã ghi ở Rules và ở `ALLOWED_ADMIN_EMAIL`.',
+        'Mở địa chỉ web, bấm **Lần đầu cài đặt? Tạo tài khoản**. Dùng đúng email đã ghi ở Rules và ở `ALLOWED_ADMIN_EMAIL`.',
         'Vào Firebase, **Authentication**, tab **Settings**, mục **User actions**, bỏ tick **Enable create (sign-up)** để người khác không tự tạo tài khoản được.',
-        'Vào [Cài đặt](/settings), thấy **Worker Online** là web đã nối được điện thoại.',
-        'Vẫn ở Cài đặt, mở mục thông báo, dán **khóa thông báo** đã chép ở bước 2, rồi bấm **Bật thông báo đẩy** và **Gửi thông báo thử**.'
+        'Vào [Cài đặt](/settings), mở mục **Kết nối điện thoại chạy app**, thấy đang chạy là web đã nối được điện thoại.',
+        'Vẫn ở Cài đặt, mở mục **Thông báo trên máy này**, dán khoá thông báo đã chép ở bước 2 rồi bấm **Lưu**. Sau đó bấm **Bật** và **Gửi thử**.'
       ),
       text(
         'Trên iPhone phải mở web bằng Safari, bấm Chia sẻ, chọn **Thêm vào MH chính**, rồi mở app từ màn hình chính mới bật được thông báo.'
@@ -249,7 +249,7 @@ export const SETUP_STEPS: GuideStep[] = [
         rows: [
           [
             '**Telegram**',
-            'Lấy api_id và api_hash ở [my.telegram.org](https://my.telegram.org/). Bấm Thêm tài khoản, điền số điện thoại, bấm Đăng nhập OTP. Xong bấm Đồng bộ nhóm.',
+            'Lấy api_id và api_hash ở [my.telegram.org](https://my.telegram.org/). Bấm Thêm nick Telegram, điền số điện thoại, rồi bấm Đăng nhập và điền mã Telegram gửi về.',
             '[Nick Telegram](/accounts)',
           ],
           [
@@ -282,7 +282,7 @@ export const SETUP_STEPS: GuideStep[] = [
         'Muốn Trang bình luận bài ngoài Trang, gửi video hay nhãn dán thì cần thêm một nick cá nhân đang quản lý Trang đó.'
       ),
       warn(
-        'Trừ Trang Facebook, các cách đăng nhập trên đều không chính thức và có thể làm nick bị khóa. Thử bằng nick phụ trước. Từ 2 nick trở lên thì nên gắn Proxy riêng cho từng nick, riêng Zalo chưa gắn được.'
+        'Trừ Trang Facebook, các cách đăng nhập trên đều không chính thức và có thể làm nick bị khoá. Thử bằng nick phụ trước. Từ 2 nick trở lên thì nên gắn Proxy riêng cho từng nick, riêng Zalo chưa gắn được.'
       ),
     ],
   },
@@ -292,9 +292,9 @@ export const SETUP_STEPS: GuideStep[] = [
     goal: 'Khách nhắn là có người trả lời, kể cả lúc bạn không ở máy.',
     blocks: [
       steps(
-        'Vào [Cài đặt AI](/ai-settings), bấm **Thêm model**, dán lệnh curl của bên cung cấp. App tự lấy địa chỉ, khóa và tên model. Ghi số token được miễn phí để app tự dừng trước khi hết.',
+        'Vào [Cài đặt AI](/ai-settings), bấm **Thêm model**, dán lệnh curl của bên cung cấp. App tự lấy địa chỉ, khoá và tên model. Ghi số token được miễn phí để app tự dừng trước khi hết.',
         'Vào [Trả lời tự động, tab AI](/ai-reply), ghi **Thông tin shop**: hàng bán, giá, phí giao, giờ làm. AI chỉ trả lời theo phần này.',
-        'Bật AI cho từng nick. Mới dùng thì chọn **Soạn sẵn** để bạn duyệt trước khi gửi, thấy ổn hãy chuyển sang **Tự gửi**.',
+        'Bật AI cho từng nick. Mới dùng thì chọn **Chờ duyệt** để bạn xem trước khi gửi, thấy ổn hãy chuyển sang **Tự gửi**.',
         'Sang tab [Theo mẫu](/auto-reply) để đặt lời chào khách mới và menu chọn nhanh. Phần này không tốn token.'
       ),
       text(
@@ -503,20 +503,20 @@ export const DAILY_STEPS: GuideStep[] = [
         head: ['Thấy gì', 'Làm gì'],
         rows: [
           [
-            '**Worker không chạy**',
+            '**Điện thoại không chạy**',
             'Xem điện thoại còn pin và Wi-Fi không. Mở Termux gõ `telehub status`, đang tắt thì gõ `telehub start`.',
           ],
           [
-            '**Không kết nối được worker trên điện thoại**',
+            '**Không kết nối được điện thoại**',
             'Phần mềm có thể vẫn chạy nhưng đường nối bị rớt. Trong Termux gõ `pgrep -l cloudflared`, không hiện gì thì gõ `nohup sh ~/.termux/boot/tunnel.sh > ~/tunnel.log 2>&1 &`.',
           ],
           [
-            '**Worker trên điện thoại chưa có phần...**',
+            '**Điện thoại chưa có phần này**',
             'Web mới hơn điện thoại. Làm mục **Cập nhật bản mới**.',
           ],
           [
             '**Gửi tin, gửi ảnh chậm**',
-            'Vào **Cài đặt**, **Kết nối Worker & Server**, bật **Đi thẳng tới điện thoại** (máy phải mở Tailscale). Tin nào chậm thì dưới tin có ghi chậm ở đâu.',
+            'Vào [Cài đặt](/settings), mục **Kết nối điện thoại chạy app**, bật **Đi thẳng tới điện thoại** (máy phải mở Tailscale). Tin nào chậm thì dưới tin có ghi chậm ở đâu.',
           ],
           [
             '**Connection timed out** khi chạy lệnh',
@@ -529,7 +529,7 @@ export const DAILY_STEPS: GuideStep[] = [
           ],
           [
             '**Hết Quota Firebase**',
-            'Hết lượt miễn phí trong ngày. Chờ qua 15 giờ là có lại, hoặc nâng gói Blaze.',
+            'Hết lượt miễn phí trong ngày. Từ gói 76, tin Telegram đi thẳng từ điện thoại nên vẫn nhắn bình thường. Chỉ phần cài đặt, lịch đăng và bài mẫu phải chờ qua 15 giờ mới có lại, hoặc nâng gói Blaze.',
           ],
           [
             '**Zalo hay mất kết nối**',
@@ -541,11 +541,11 @@ export const DAILY_STEPS: GuideStep[] = [
           ],
           [
             '**Trang không bình luận được**',
-            'Trong Up bài, bấm **Kiểm tra nick nào quản lý** rồi chọn nick có nhãn **Quản lý Trang**.',
+            'Trong [Up bài](/facebook/bump), bấm **Ai chấm**, rồi **Kiểm tra nick nào quản lý** và chọn nick có nhãn **Quản lý Trang**.',
           ],
           [
             '**Gọi không có tiếng**',
-            'Bấm hình ổ khóa cạnh địa chỉ web, cho phép **Micro**. Kiểm tra máy đang chọn đúng micro và loa.',
+            'Bấm hình ổ khoá cạnh địa chỉ web, cho phép **Micro**. Kiểm tra máy đang chọn đúng micro và loa.',
           ],
           [
             '**Hai máy không nối được với nhau**',
@@ -557,7 +557,7 @@ export const DAILY_STEPS: GuideStep[] = [
           ],
           [
             '**Không nhận được thông báo**',
-            'Vào [Cài đặt](/settings), bấm **Gửi thông báo thử** và làm theo dòng báo lỗi.',
+            'Vào [Cài đặt](/settings), mục **Thông báo trên máy này**, bấm **Gửi thử** và làm theo dòng báo lỗi.',
           ],
         ],
       },

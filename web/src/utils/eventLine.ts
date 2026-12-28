@@ -48,7 +48,7 @@ async function fly(): Promise<void> {
     settle((waiter, name) => {
       const answer = answers?.[name];
       if (answer && answer.error === undefined) waiter.resolve(answer.result);
-      else waiter.reject(new Error(answer?.error || 'Worker chưa trả lời phần này'));
+      else waiter.reject(new Error(answer?.error || 'Điện thoại chưa trả lời phần này'));
     });
   } catch (err) {
     if (flight !== mine) return;

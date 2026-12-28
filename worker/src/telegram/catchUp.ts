@@ -1,17 +1,12 @@
 import admin from 'firebase-admin';
 import { Api, type TelegramClient } from 'teleproto';
 import type { Dialog } from 'teleproto/tl/custom/dialog';
-import {
-  getDb,
-  getNotificationSettings,
-  isFirestoreQuotaExceeded,
-  isQuotaError,
-  markFirestoreQuotaExceeded,
-} from '../db/firebase';
+import { getNotificationSettings } from '../db/firebase';
 import { localVault } from '../db/localStore';
 import { onWake } from '../utils/wakeWatch';
 import { accountManager, delay } from './accountManager';
 import { isChatMessage, textOf } from './callMessage';
+import { convIdOf, noteGap, putChat, putMessage } from './chatBook';
 import { muteStateOf, noteDialogState } from './dialogState';
 import {
   detectMediaKind,
@@ -81,12 +76,12 @@ async function catchUpChat(
   // Đã đọc ở app Telegram lúc worker không nghe được, trừ khi tự đánh dấu chưa đọc
   const flagged = dialog.dialog instanceof Api.Dialog && Boolean(dialog.dialog.unreadMark);
   if (!dialog.unreadCount && !flagged && top.id <= (meta?.lastMessageId || top.id)) {
-    await readElsewhere(accountId, chatId, 0);
+    readElsewhere(accountId, chatId, 0);
   }
   // Người kia đã xem lúc worker mất mạng
   const seenTo = dialog.dialog instanceof Api.Dialog ? dialog.dialog.readOutboxMaxId : 0;
   if (!archived && top.out && seenTo > (meta?.readOutboxMaxId || 0)) {
-    await noteOutboxRead(accountId, chatId, seenTo);
+    noteOutboxRead(accountId, chatId, seenTo);
   }
   if (syncedTo !== undefined && top.id <= syncedTo) return 0;
   if (Date.now() / 1000 - top.date < TOO_NEW_S) return 0;
@@ -110,8 +105,7 @@ async function catchUpChat(
 
   const accountNick = localVault.getById(accountId)?.nick || accountId;
   const chatTitle = self ? SAVED_MESSAGES_TITLE : chatTitleOf(entity, dialog.title || chatId);
-  const convRef = getDb().collection('conversations').doc(`${accountId}__${chatId}`);
-  const batch = getDb().batch();
+  const convId = convIdOf(accountId, chatId);
   const unread = dialog.unreadCount || 0;
   let fresh = 0;
   let missed = 0;
@@ -135,7 +129,7 @@ async function catchUpChat(
         chatTitle,
         self,
       });
-      batch.set(convRef.collection('messages').doc(doc.id), doc, { merge: true });
+      putMessage(convId, doc.id, doc);
       missed++;
       if (doc.isOutgoing) {
         answered = true;
@@ -155,10 +149,10 @@ async function catchUpChat(
   fresh = Math.min(fresh, unread);
   const sender = await top.getSender().catch(() => undefined);
   const quiet = archived || muted;
-  batch.set(
-    convRef,
+  if (type !== 'private') noteGap(convId);
+  putChat(
+    convId,
     {
-      id: convRef.id,
       accountId,
       accountNick,
       accountColor: localVault.getById(accountId)?.color || '#0ea5e9',
@@ -186,12 +180,13 @@ async function catchUpChat(
         ? { unreadCount: 0 }
         : quiet
           ? {}
-          : { unreadCount: answered ? fresh : admin.firestore.FieldValue.increment(fresh) }),
+          : answered
+            ? { unreadCount: fresh }
+            : {}),
       updatedAt: Date.now(),
     },
-    { merge: true }
+    !out && unread > 0 && !quiet && !answered ? { add: fresh } : {}
   );
-  await batch.commit();
   if (!out && unread > 0 && !quiet) noteUnread(accountId, chatId, top.id);
   setCachedDialogMeta(accountId, chatId, {
     archived,
@@ -207,7 +202,7 @@ async function catchUpChat(
 
 async function run(accountId: string): Promise<number> {
   const client = accountManager.getClient(accountId);
-  if (!client?.connected || isFirestoreQuotaExceeded()) return 0;
+  if (!client?.connected) return 0;
   const [main, archived] = await Promise.all([
     client.getDialogs({ archived: false, limit: MAIN_CHATS }),
     client.getDialogs({ archived: true, limit: ARCHIVED_CHATS }),
@@ -218,16 +213,12 @@ async function run(accountId: string): Promise<number> {
     [archived, true],
   ] as const) {
     for (const dialog of list) {
-      if (isFirestoreQuotaExceeded() || total >= MAX_WRITES) return total;
+      if (total >= MAX_WRITES) return total;
       try {
         const missed = await catchUpChat(client, accountId, dialog, isArchive);
         total += missed;
         if (missed > 0) await delay(catchUpTiming.betweenChats);
       } catch (err) {
-        if (isQuotaError(err)) {
-          markFirestoreQuotaExceeded();
-          return total;
-        }
         // Một cuộc trò chuyện hỏng thì lượt sau thử lại, không chặn các cuộc khác
         console.warn(`[CatchUp][${accountId}] Chưa lấy bù được:`, (err as Error).message);
       }

@@ -46,6 +46,17 @@ import { createChatCache } from '@/utils/outgoing';
 import { createReadQueue, pageVisible } from '@/utils/readQueue';
 import { DEFAULT_RINGTONE_ID, playRingtone } from '@/utils/sound';
 import {
+  bookChat,
+  bookChats,
+  bookMessages,
+  bookMode,
+  isBookWatched,
+  openTelegramBook,
+  saveBookChat,
+  watchBookAccount,
+  type BookMessages,
+} from '@/utils/telegramBook';
+import {
   detectIsAppleWebKit,
   detectIsIos,
   detectIsStandalone,
@@ -62,6 +73,7 @@ const FCM_RECHECK_GAP_MS = 5 * 60 * 1000;
 const MAX_CACHED_MESSAGES = 60;
 /** Số tin mới nhất nghe trực tiếp từ cơ sở dữ liệu */
 const DB_PAGE = 25;
+const RECENT = 150;
 /** Đường nghe cơ sở dữ liệu bị ngắt vì lỗi thì sau chừng này tự nghe lại */
 const LISTEN_AGAIN_MS = 30_000;
 const LISTEN_AGAIN_QUOTA_MS = 5 * 60_000;
@@ -275,7 +287,9 @@ export const useInboxStore = defineStore('inbox', () => {
   let unsubQuickReplies: Unsubscribe | null = null;
   let unsubSettings: Unsubscribe | null = null;
   let unsubAutoReply: Unsubscribe | null = null;
+  const accountsWanted = new Set<string>();
   const accountConvUnsubs = new Map<string, Unsubscribe>();
+  let closeBook: (() => void) | null = null;
   let initialConvsLoaded = false;
   /** Đã có danh sách gần đây */
   const listsReady = ref(false);
@@ -357,6 +371,8 @@ export const useInboxStore = defineStore('inbox', () => {
     /** Ô mở khách cũ không còn trong các danh sách đang tải */
     const saved = ref<ConversationDoc | null>(null);
     let unsubMsgs: Unsubscribe | null = null;
+    /** Đang hiện bản nhớ, chưa có trang tin mới nhất */
+    let fromCache = false;
 
     const activeConversation = computed(() => {
       if (!activeConversationId.value) return null;
@@ -463,13 +479,39 @@ export const useInboxStore = defineStore('inbox', () => {
       unsubMsgs?.();
       unsubMsgs = null;
       messages.value = convId ? cachedMessages(convId) : [];
-      let fromCache = messages.value.length > 0;
+      fromCache = messages.value.length > 0;
       if (messages.value.length >= DB_PAGE) {
         historyFloor = Math.min(...messages.value.map((m) => m.telegramMsgId));
       }
 
-      if (!convId) return;
+      attach();
+    }
 
+    /** Trang tin mới nhất vừa tới, từ điện thoại hoặc từ bản dự phòng */
+    function showPage(convId: string, latest: MessageDoc[]): void {
+      const before = new Set(messages.value.map((m) => m.telegramMsgId));
+      const page = latest.filter((m) => m.telegramMsgId >= historyFloor);
+      if (fromCache && page.length > 0) {
+        fromCache = false;
+        dropGoneMessages(convId, page);
+      }
+      // Trang đủ tin mà không nối với phần đang hiện nghĩa là vừa bù nhiều tin, giữa còn thiếu
+      mergeLatestPage(convId, page, before, page.length === DB_PAGE);
+    }
+
+    /** Lấy tin của hội thoại đang mở, theo đường đang dùng */
+    function attach(): void {
+      const convId = activeConversationId.value;
+      unsubMsgs?.();
+      unsubMsgs = null;
+      if (!convId) return;
+      if (bookMode.value === 'direct') {
+        bookMessages(convId)
+          .then((page) => activeConversationId.value === convId && showPage(convId, page))
+          .catch(() => undefined); // Khung chat tự tải từ Telegram
+        return;
+      }
+      if (bookMode.value === 'asking') return;
       const page = query(
         collection(db, 'conversations', convId, 'messages'),
         orderBy('createdAt', 'desc'),
@@ -479,24 +521,33 @@ export const useInboxStore = defineStore('inbox', () => {
         onSnapshot(
           page,
           (snap) => {
-            const before = new Set(messages.value.map((m) => m.telegramMsgId));
-            const fromDb = snap.docs
-              .map((d) => ({
-                id: d.id,
-                ...(d.data() as Omit<MessageDoc, 'id'>),
-              }))
-              .filter((m) => m.telegramMsgId >= historyFloor)
-              .reverse();
-            if (fromCache && fromDb.length > 0) {
-              fromCache = false;
-              dropGoneMessages(convId, fromDb);
-            }
-            // Trang đủ tin mà không nối với phần đang hiện nghĩa là vừa bù nhiều tin, giữa còn thiếu
-            mergeLatestPage(convId, fromDb, before, fromDb.length === DB_PAGE);
+            const latest = snap.docs.map((d) => ({
+              id: d.id,
+              ...(d.data() as Omit<MessageDoc, 'id'>),
+            }));
+            showPage(convId, latest.reverse());
           },
           onError
         )
       );
+    }
+
+    /** Điện thoại vừa báo tin mới, tin sửa hoặc tin bị xóa */
+    function applyChange({ conv, put, gone, cleared }: BookMessages): void {
+      if (activeConversationId.value !== conv) return;
+      if (cleared) messages.value = [];
+      if (gone.length) {
+        const ids = new Set(gone);
+        messages.value = messages.value.filter((m) => !ids.has(m.id));
+      }
+      const known = new Set(messages.value.map((m) => m.id));
+      const full: MessageDoc[] = [];
+      for (const m of put) {
+        if (m.telegramMsgId && (known.has(m.id) || m.telegramMsgId >= historyFloor)) {
+          full.push(m as MessageDoc);
+        } else if (known.has(m.id)) patchLocalMessage(conv, Number(m.id), m);
+      }
+      mergeLocalMessages(conv, full);
     }
 
     function peekConversation(convId: string): void {
@@ -611,11 +662,10 @@ export const useInboxStore = defineStore('inbox', () => {
     /** Lấy một lần thông tin khách cũ mà các danh sách đang tải không có */
     async function loadSaved(convId: string): Promise<void> {
       try {
-        const snap = await getDoc(doc(db, 'conversations', convId));
+        const found = await readConversation(convId);
         if (activeConversationId.value !== convId || findConversation(convId)) return;
-        if (snap.exists()) {
-          saved.value = { id: snap.id, ...(snap.data() as Omit<ConversationDoc, 'id'>) };
-        } else onGone?.();
+        if (found) saved.value = found;
+        else onGone?.();
       } catch (err) {
         console.warn('[Inbox] Không đọc được cuộc trò chuyện:', (err as Error).message);
       }
@@ -650,6 +700,8 @@ export const useInboxStore = defineStore('inbox', () => {
       isReading,
       gone: onGone || (() => selectConversation(null)),
       appendMessages,
+      attach,
+      applyChange,
       halt,
       empty,
       patchSaved,
@@ -779,36 +831,61 @@ export const useInboxStore = defineStore('inbox', () => {
     }
   }
 
-  function start(): void {
+  async function readConversation(convId: string): Promise<ConversationDoc | null> {
+    if (bookMode.value === 'direct') return bookChat(convId);
+    const snap = await getDoc(doc(db, 'conversations', convId));
+    if (!snap.exists()) return null;
+    return { id: snap.id, ...(snap.data() as Omit<ConversationDoc, 'id'>) };
+  }
+
+  function showRecent(next: ConversationDoc[]): void {
+    // Trigger foreground chime + desktop notification on truly new incoming messages
+    if (initialConvsLoaded) {
+      for (const c of next) {
+        const prevTs = lastSeenTimestamps.get(c.id) || 0;
+        if (c.lastMessageAt > prevTs && !c.lastMessageOut && (c.unreadCount || 0) > 0) {
+          triggerLocalAlert(c);
+        }
+      }
+    }
+    for (const c of next) lastSeenTimestamps.set(c.id, c.lastMessageAt || 0);
+    initialConvsLoaded = true;
+    recentConversations.value = withWatched(next);
+    listsReady.value = true;
+  }
+
+  const byTime = (a: ConversationDoc, b: ConversationDoc): number =>
+    (b.lastMessageAt || 0) - (a.lastMessageAt || 0);
+
+  /** Danh sách lấy thẳng từ điện thoại vừa đổi */
+  function showBook(): void {
+    const all = bookChats().sort(byTime);
+    showRecent(all.slice(0, RECENT));
+    pinnedConversations.value = withWatched(all.filter((c) => c.pinned));
+    unreadConversations.value = withWatched(all.filter((c) => c.unreadCount > 0));
+    const next = { ...conversationsByAccount.value };
+    for (const id of accountsWanted) {
+      if (isBookWatched(id)) next[id] = withWatched(all.filter((c) => c.accountId === id));
+    }
+    conversationsByAccount.value = next;
+  }
+
+  /** Bản dự phòng trên Firebase, chỉ đọc khi không gọi được điện thoại */
+  function startReserve(): void {
     const accountsStore = useAccountsStore();
 
     if (!unsubConvs) {
       unsubConvs = keepListening(
         (onError) =>
           onSnapshot(
-            query(collection(db, 'conversations'), orderBy('lastMessageAt', 'desc'), limit(150)),
+            query(collection(db, 'conversations'), orderBy('lastMessageAt', 'desc'), limit(RECENT)),
             (snap) => {
-              const next = snap.docs.map((d) => ({
-                id: d.id,
-                ...(d.data() as Omit<ConversationDoc, 'id'>),
-              }));
-
-              // Trigger foreground chime + desktop notification on truly new incoming messages
-              if (initialConvsLoaded) {
-                for (const c of next) {
-                  const prevTs = lastSeenTimestamps.get(c.id) || 0;
-                  if (c.lastMessageAt > prevTs && !c.lastMessageOut && (c.unreadCount || 0) > 0) {
-                    triggerLocalAlert(c);
-                  }
-                }
-              }
-
-              for (const c of next) {
-                lastSeenTimestamps.set(c.id, c.lastMessageAt || 0);
-              }
-              initialConvsLoaded = true;
-              recentConversations.value = withWatched(next);
-              listsReady.value = true;
+              showRecent(
+                snap.docs.map((d) => ({
+                  id: d.id,
+                  ...(d.data() as Omit<ConversationDoc, 'id'>),
+                }))
+              );
             },
             onError
           ),
@@ -853,6 +930,41 @@ export const useInboxStore = defineStore('inbox', () => {
         (err) => accountsStore.handleFirestoreError(err)
       );
     }
+    for (const id of accountsWanted) listenAccount(id);
+  }
+
+  function stopReserve(): void {
+    unsubConvs?.();
+    unsubConvs = null;
+    unsubPinned?.();
+    unsubPinned = null;
+    unsubUnread?.();
+    unsubUnread = null;
+    for (const u of accountConvUnsubs.values()) u();
+    accountConvUnsubs.clear();
+  }
+
+  function start(): void {
+    closeBook ??= openTelegramBook({
+      onMode: (mode) => {
+        if (mode === 'reserve') startReserve();
+        else stopReserve();
+        if (mode === 'direct') {
+          // Các nick bấm xem lúc còn đọc bản dự phòng
+          for (const id of accountsWanted) void watchBookAccount(id);
+        } else for (const x of sessions.value) x.attach();
+      },
+      onChats: showBook,
+      onMessages: (changes) => {
+        for (const change of changes) {
+          if (change.cleared || change.gone.length) messageCache.drop(change.conv);
+          for (const x of openIn(change.conv)) x.applyChange(change);
+        }
+      },
+      onReload: () => {
+        for (const x of sessions.value) x.attach();
+      },
+    });
 
     if (!unsubQuickReplies) {
       unsubQuickReplies = onSnapshot(
@@ -917,7 +1029,14 @@ export const useInboxStore = defineStore('inbox', () => {
   }
 
   function watchAccountConversations(accountId: string): void {
-    if (!accountId || accountId === 'all' || accountConvUnsubs.has(accountId)) return;
+    if (!accountId || accountId === 'all') return;
+    accountsWanted.add(accountId);
+    if (bookMode.value === 'reserve') listenAccount(accountId);
+    else void watchBookAccount(accountId);
+  }
+
+  function listenAccount(accountId: string): void {
+    if (accountConvUnsubs.has(accountId)) return;
     const unsub = keepListening((onError) =>
       onSnapshot(
         query(collection(db, 'conversations'), where('accountId', '==', accountId)),
@@ -942,12 +1061,10 @@ export const useInboxStore = defineStore('inbox', () => {
   function stop(): void {
     document.removeEventListener('visibilitychange', onAppVisible);
     window.removeEventListener('pageshow', onAppVisible);
-    unsubConvs?.();
-    unsubConvs = null;
-    unsubPinned?.();
-    unsubPinned = null;
-    unsubUnread?.();
-    unsubUnread = null;
+    closeBook?.();
+    closeBook = null;
+    stopReserve();
+    accountsWanted.clear();
     for (const x of sessions.value) x.halt();
     messageCache.clear();
     reads.clear();
@@ -958,13 +1075,19 @@ export const useInboxStore = defineStore('inbox', () => {
     unsubAutoReply?.();
     unsubAutoReply = null;
     sentRows.clear();
-    for (const u of accountConvUnsubs.values()) u();
-    accountConvUnsubs.clear();
     initialConvsLoaded = false;
     listsReady.value = false;
     fcmTokenRegistered.value = false;
     lastSyncedVapidKey = '';
     useMessagePopupStore().dismissAll();
+  }
+
+  async function saveConversation(
+    convId: string,
+    patch: { note?: string; unreadCount?: number }
+  ): Promise<void> {
+    if (bookMode.value === 'direct') await saveBookChat(convId, patch);
+    else await updateDoc(doc(db, 'conversations', convId), { ...patch, updatedAt: Date.now() });
   }
 
   /** Bỏ trống convId là bỏ hết */
@@ -977,8 +1100,8 @@ export const useInboxStore = defineStore('inbox', () => {
   function restoreKeptUnread(convId: string, unreadCount = keptUnread.value[convId]): void {
     if (!unreadCount) return;
     patchLocalConversation(convId, { unreadCount });
-    updateDoc(doc(db, 'conversations', convId), { unreadCount, updatedAt: Date.now() }).catch(
-      (err) => console.warn('[Inbox] Không giữ được số chưa đọc:', (err as Error).message)
+    saveConversation(convId, { unreadCount }).catch((err) =>
+      console.warn('[Inbox] Không giữ được số chưa đọc:', (err as Error).message)
     );
   }
 
@@ -1450,10 +1573,7 @@ export const useInboxStore = defineStore('inbox', () => {
   }
 
   async function saveConversationNote(convId: string, note: string): Promise<void> {
-    await updateDoc(doc(db, 'conversations', convId), {
-      note,
-      updatedAt: Date.now(),
-    });
+    await saveConversation(convId, { note });
   }
 
   return {

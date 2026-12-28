@@ -78,6 +78,8 @@ import {
   startOrderReminders,
   stopOrderReminders,
 } from './telegram/orderEngine';
+import { closeBook, loadBook } from './telegram/chatBook';
+import { finishBook, openBook } from './telegram/chatBookStart';
 import {
   catchUpTelegram,
   catchUpTiming,
@@ -97,6 +99,7 @@ async function main(): Promise<void> {
   // 1. Load encrypted local vault & local dialog/auto-reply/keyword caches (0 Firestore reads!)
   localVault.load();
   loadDialogMetaCacheFromDisk();
+  loadBook();
   loadAutoReplyFromDisk();
   loadKeywordMonitorFromDisk();
   loadCrmFromDisk();
@@ -149,10 +152,7 @@ async function main(): Promise<void> {
     attachInboxListener(accountId, client);
     attachCallListener(accountId, client);
     setTimeout(() => void catchUpTelegram(accountId), catchUpTiming.afterConnect);
-    fixSavedMessagesTitle(accountId).catch((err) => {
-      if (isQuotaError(err)) markFirestoreQuotaExceeded();
-      else console.warn(`[Inbox][${accountId}] Lỗi sửa tên Saved Messages:`, (err as Error).message);
-    });
+    fixSavedMessagesTitle(accountId);
     const lastSyncedLocal = getAccountLastSyncedAtLocal(accountId);
     if (lastSyncedLocal === 0) {
       setTimeout(() => {
@@ -212,7 +212,9 @@ async function main(): Promise<void> {
   }, 120_000);
 
   // 8. Connect saved Telegram accounts gently (staggered) & start recurring schedulers
+  await openBook();
   await accountManager.connectSavedAccountsStaggered();
+  void finishBook();
   accountManager.startPeriodicProfileSync();
   accountManager.startConnectionWatchdog();
   startTelegramCatchUp();
@@ -231,6 +233,7 @@ async function main(): Promise<void> {
     stopWakeWatch();
     stopTelegramCatchUp();
     saveDialogMetaCacheToDisk();
+    await closeBook();
     stopRecurringScheduler();
     stopAutoReplyEngine();
     stopCrmReminderScheduler();

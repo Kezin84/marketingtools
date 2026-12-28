@@ -73,16 +73,16 @@ async function check(): Promise<void> {
       :options="options"
       :disabled="disabled || checking"
     />
-    <p v-if="noneManages" class="mt-1.5 text-xs text-rose-300">
+    <p v-if="noneManages" class="mt-1.5 text-[13px] text-[#ffb4a8]">
       Không nick nào ở đây quản lý Trang này. Thêm nick quản lý ở mục Nick cá nhân.
     </p>
-    <p v-else-if="model && roleOf(model) === false" class="mt-1.5 text-xs text-rose-300">
+    <p v-else-if="model && roleOf(model) === false" class="mt-1.5 text-[13px] text-[#ffb4a8]">
       Nick này không quản lý Trang, hãy chọn nick khác.
     </p>
     <button
       type="button"
       :disabled="disabled || Boolean(personal.roleCheck)"
-      class="-ml-2 inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-sky-400 hover:bg-slate-800 disabled:cursor-default disabled:opacity-60"
+      class="chip mt-2"
       @click="check"
     >
       <Loader2 v-if="checking" class="h-4 w-4 animate-spin" />
@@ -92,7 +92,7 @@ async function check(): Promise<void> {
       >
       <template v-else>{{ allKnown ? 'Kiểm tra lại' : 'Kiểm tra nick nào quản lý' }}</template>
     </button>
-    <p v-for="f in failed" :key="f.id" class="text-xs break-words text-amber-300">
+    <p v-for="f in failed" :key="f.id" class="mt-1.5 text-[13px] break-words text-[#ffc857]">
       {{ messenger.nickName(f.id) }}: {{ f.error }}
     </p>
   </div>
