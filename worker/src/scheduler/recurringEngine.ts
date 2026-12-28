@@ -3,6 +3,7 @@ import { getDb, keepWatching } from '../db/firebase';
 import type { ScheduledCampaignDoc } from '../types';
 import { accountManager, delay } from '../telegram/accountManager';
 import { sendTelegramPost, type TelegramSendError } from '../telegram/messageSender';
+import { trackCampaign } from '../telegram/postRuns';
 import { expandSpin } from '../utils/spintax';
 
 const runningCampaignIds = new Set<string>();
@@ -86,6 +87,7 @@ async function executeCampaign(
   const startedAt = Date.now();
   let sent = 0;
   let failed = 0;
+  let track: ReturnType<typeof trackCampaign> | null = null;
   const targetResults: Array<{
     accountId: string;
     chatId: string;
@@ -181,8 +183,25 @@ async function executeCampaign(
     const minSec = Math.max(2, Number(campaign.delayMinSec || 10));
     const maxSec = Math.max(minSec, Number(campaign.delayMaxSec || 30));
 
+    if (targets.length) {
+      track = trackCampaign({
+        campaign: campaign.id,
+        name: campaign.name,
+        post: {
+          html: activeHtml,
+          attachments: activeAttachments,
+          linkPreview: activeLinkPreview,
+          silent: activeSilent,
+          invertMedia: activeInvertMedia,
+        },
+        targets,
+        minSec,
+        maxSec,
+      });
+    }
     for (let i = 0; i < targets.length; i++) {
       const target = targets[i];
+      track?.sending(i);
       try {
         // Check if account is currently in flood wait
         const runtime = accountManager.getRuntime(target.accountId);
@@ -218,6 +237,7 @@ async function executeCampaign(
           status: 'sent',
           messageIds: res.messageIds,
         });
+        track?.sent(i, res.messageIds[0]);
       } catch (err) {
         const tgErr = (err as { telegramError?: TelegramSendError }).telegramError;
         failed++;
@@ -228,6 +248,7 @@ async function executeCampaign(
           status: 'failed',
           error: tgErr?.message || (err as Error).message,
         });
+        track?.failed(i, tgErr?.message || (err as Error).message);
       }
 
       // Natural delay between multiple targets
@@ -262,6 +283,7 @@ async function executeCampaign(
     console.log(`[Scheduler] ${campaign.name}: ${summary}`);
     return { sent, failed, summary };
   } finally {
+    track?.finish();
     runningCampaignIds.delete(campaign.id);
   }
 }

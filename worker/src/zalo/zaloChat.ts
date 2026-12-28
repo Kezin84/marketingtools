@@ -17,6 +17,7 @@ import { getNotificationSettings } from '../db/firebase';
 import { resolveUpload, type UploadedFile } from '../facebook/facebookService';
 import type { InboxMember, InboxMention } from '../inbox/nickInbox';
 import { findLast, readState } from '../inbox/readState';
+import { bulkKnows, bulkTalk } from '../outreach/bulkReplies';
 import { isHeard } from '../utils/callInfo';
 import { pushChat, type ChatPush } from '../utils/chatPush';
 import { onWake } from '../utils/wakeWatch';
@@ -230,6 +231,24 @@ function bump(account: string, chat = ''): void {
 function changed(account: string, thread: ZaloThread): void {
   touchThread(account, thread.id);
   bump(account, thread.id);
+  noteBulk(account, thread);
+}
+/** Khách vừa được nhắn hàng loạt thì xem họ có nhắn lại chưa, ai đã trả lời */
+function noteBulk(account: string, thread: ZaloThread): void {
+  if (!bulkKnows('zalo', account, thread.id)) return;
+  const talks = thread.messages.slice(-30).flatMap((m) => {
+    if (m.kind === 'notice' || m.deleted) return [];
+    const { sentBy } = sentByField(scopeOf(account, thread.id), {
+      id: m.id,
+      mine: m.mine,
+      text: m.text,
+      at: m.ts,
+    });
+    if (sentBy === 'greet') return [];
+    const auto = Boolean(sentBy && sentBy !== 'ai-ok');
+    return [{ mine: m.mine, text: previewOf(m), at: m.ts, auto }];
+  });
+  bulkTalk('zalo', account, thread.id, talks);
 }
 function setState(id: string, phase: Phase, error = ''): void {
   const before = states.get(id);

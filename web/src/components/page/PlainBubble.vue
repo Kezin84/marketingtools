@@ -6,8 +6,8 @@ import type { OutreachFile } from '@/utils/outreachApi';
 
 /** Bong bóng xem trước cho tin chữ thường kèm tệp */
 const props = withDefaults(
-  defineProps<{ text: string; files?: OutreachFile[]; tag?: string; on?: boolean; press?: boolean }>(),
-  { files: () => [], tag: '' }
+  defineProps<{ text: string; files?: OutreachFile[]; tag?: string; time?: string; on?: boolean; press?: boolean }>(),
+  { files: () => [], tag: '', time: '' }
 );
 defineSlots<{ avatar?(): unknown }>();
 const html = computed(() =>
@@ -30,7 +30,7 @@ const media = computed<MediaAttachment[]>(() =>
 </script>
 
 <template>
-  <TelegramBubble :html="html" :files="media" :tag="tag" :on="on" :press="press">
+  <TelegramBubble :html="html" :files="media" :tag="tag" :time="time" :on="on" :press="press">
     <template v-if="$slots.avatar" #avatar><slot name="avatar" /></template>
   </TelegramBubble>
 </template>

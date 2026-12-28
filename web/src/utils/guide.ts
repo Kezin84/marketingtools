@@ -23,7 +23,7 @@ export interface GuideStep {
 }
 
 /** Bản gói điện thoại mới nhất lúc viết */
-export const GUIDE_PACKAGE = '85';
+export const GUIDE_PACKAGE = '91';
 
 const text = (t: string): GuideBlock => ({ kind: 'text', text: t });
 const title = (t: string): GuideBlock => ({ kind: 'title', text: t });
@@ -295,7 +295,8 @@ export const SETUP_STEPS: GuideStep[] = [
         'Vào [Cài đặt AI](/ai-settings), bấm **Thêm model**, dán lệnh curl của bên cung cấp. App tự lấy địa chỉ, khoá và tên model. Ghi số token được miễn phí để app tự dừng trước khi hết.',
         'Vào [Trả lời tự động, tab AI](/ai-reply), ghi **Thông tin shop**: hàng bán, giá, phí giao, giờ làm. AI chỉ trả lời theo phần này.',
         'Bật AI cho từng nick. Mới dùng thì chọn **Chờ duyệt** để bạn xem trước khi gửi, thấy ổn hãy chuyển sang **Tự gửi**.',
-        'Sang tab [Theo mẫu](/auto-reply) để đặt lời chào khách mới và menu chọn nhanh. Phần này không tốn token.'
+        'Sang tab [Theo mẫu](/auto-reply) để đặt lời chào khách mới và menu chọn nhanh. Phần này không tốn token.',
+        'Muốn đổi riêng một khách thì mở cuộc trò chuyện, bấm nút cạnh tên khách: chọn **Theo mẫu**, **AI**, **Cả hai** hoặc **Tôi**, tắt từng phần, hay cho máy tạm nghỉ.'
       ),
       text(
         'Facebook, Zalo, Instagram, Threads và WhatsApp có trang riêng, chọn nền tảng ở sáu ô đầu cột nick (điện thoại thì bấm nút Nick ở thanh dưới).'
@@ -330,7 +331,7 @@ export const DAILY_STEPS: GuideStep[] = [
           [
             '**Đưa bài vào nhóm**',
             '[Đăng bài](/composer)',
-            '[Share vào nhóm](/facebook/groups)',
+            '[Đăng bài](/facebook/posts), chọn Vào nhóm',
             '[Đăng bài](/zalo/posts)',
           ],
           ['**Làm bài cũ nổi lên**', '', '[Up bài](/facebook/bump)', ''],
@@ -417,7 +418,7 @@ export const DAILY_STEPS: GuideStep[] = [
         '**Ô có viền màu** là ô đang chọn. Chỉ ô này tính là đã xem, ô khác có tin mới thì hiện số đỏ.',
         '**Chờ trả lời** ở cột trái xếp khách chờ lâu nhất lên đầu, tính tin riêng trong 3 ngày qua. Khách không cần trả lời thì bấm dấu tích để bỏ ra.',
         '**Khách chờ** (hình người màu vàng) trong ô: bấm là khách chờ lâu nhất hiện ngay ở ô đó. Trả lời xong bấm tiếp để qua khách sau.',
-        '**Nút ba chấm** trong ô: gọi điện, hồ sơ khách, hẹn nhắc, trả lời AI.',
+        '**Nút ba chấm** trong ô: gọi điện, hồ sơ khách, hẹn nhắc.',
         '**Dấu cộng** ở góc trên bên trái: thêm màn khác, ví dụ một màn khách sỉ, một màn khách lẻ. Bấm đúp vào tên màn để đổi tên.',
         '**Kéo vạch giữa hai cột** để đổi độ rộng, bấm đúp để chia đều.'
       ),
@@ -445,6 +446,26 @@ export const DAILY_STEPS: GuideStep[] = [
       ),
       text(
         'Muốn xem hết kho của mọi nick thì vào [Cài đặt, Kho nội dung](/settings?muc=quick). Threads chỉ gửi được chữ nên ảnh và ghi âm trong kho bị mờ.'
+      ),
+    ],
+  },
+  {
+    id: 'nhan-hang-loat',
+    title: 'Nhắn cho nhiều khách một lượt',
+    goal: 'Soạn một lần, máy tự gửi lần lượt cho từng khách.',
+    blocks: [
+      text(
+        'Vào mục **Nhắn hàng loạt** của từng nền tảng. Trang có ba phần làm từ trên xuống: gửi cho ai, nhắn gì, gửi thế nào.'
+      ),
+      list(
+        '**Chọn khách**: lấy từ người đã nhắn, từ nhãn trong mục Khách hàng, từ nhóm hoặc dán danh sách. Mỗi nền tảng có các nguồn khác nhau.',
+        '**Nhiều mẫu tin**: soạn vài mẫu, máy đổi mẫu qua từng khách để tin đỡ giống nhau.',
+        '**Gửi thử**: gửi trước cho chính bạn để xem tin trông ra sao.',
+        '**Hẹn giờ**: chọn ngày giờ, tới lúc đó điện thoại tự gửi, không cần mở web.',
+        '**Khách trả lời**: lúc đang gửi và sau khi gửi xong, trang đếm có bao nhiêu khách đã nhắn lại.'
+      ),
+      text(
+        'Trang Facebook chỉ nhắn được cho khách đã nhắn tới trong 24 giờ qua, đây là quy định của Facebook. Với nick cá nhân thì đừng nhắn quá nhiều người lạ một ngày để tránh bị khoá.'
       ),
     ],
   },

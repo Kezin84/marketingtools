@@ -5,7 +5,14 @@ import { crmPlatformOf } from '@/utils/crmTarget';
 import { usePane } from '@/utils/splitPane';
 
 /** Cột bên phải khung chat trên máy tính, bảng kéo từ dưới lên trên điện thoại. */
-const props = defineProps<{ open: boolean; label: string; convId: string; wide?: boolean }>();
+const props = defineProps<{
+  open: boolean;
+  label: string;
+  convId: string;
+  wide?: boolean;
+  /** Khung chat rộng từ mức này thì cột đứng cạnh, hẹp hơn thì nổi lên trên */
+  dockAt?: number;
+}>();
 const emit = defineEmits<{ close: [] }>();
 
 /** Hẹp hơn mức này mà chen thêm cột thì không còn chỗ đọc tin, nên cho nổi lên trên */
@@ -24,7 +31,7 @@ onMounted(() => {
   const parent = mark.value?.parentElement;
   if (!parent) return;
   watcher = new ResizeObserver(() => {
-    narrow.value = parent.clientWidth < MIN_PANE;
+    narrow.value = parent.clientWidth < (props.dockAt ?? MIN_PANE);
   });
   watcher.observe(parent);
 });

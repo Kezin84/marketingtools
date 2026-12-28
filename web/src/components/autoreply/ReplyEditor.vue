@@ -13,10 +13,11 @@ import {
   SlidersHorizontal,
   XCircle,
 } from 'lucide-vue-next';
+import ReplyContent from '@/components/autoreply/ReplyContent.vue';
 import ReplyForm from '@/components/autoreply/ReplyForm.vue';
 import ReplyStage from '@/components/autoreply/ReplyStage.vue';
+import ChatSidePanel from '@/components/common/ChatSidePanel.vue';
 import TelegramAvatar from '@/components/common/TelegramAvatar.vue';
-import TelegramEditor from '@/components/composer/TelegramEditor.vue';
 import AccountPicture from '@/components/facebook/FacebookAvatar.vue';
 import PageTabs from '@/components/layout/PageTabs.vue';
 import ListPane from '@/components/page/ListPane.vue';
@@ -24,7 +25,6 @@ import ListRow from '@/components/page/ListRow.vue';
 import PageColumns from '@/components/page/PageColumns.vue';
 import PageHead from '@/components/page/PageHead.vue';
 import PageRail from '@/components/page/PageRail.vue';
-import PlainBar from '@/components/page/PlainBar.vue';
 import SegTabs from '@/components/page/SegTabs.vue';
 import SidePanel from '@/components/page/SidePanel.vue';
 import SwitchToggle from '@/components/page/SwitchToggle.vue';
@@ -54,18 +54,21 @@ import {
   badDraft,
   canSwitch,
   firstDraft,
+  menuSeen,
   PART_LOOK,
   partOn,
   partSub,
   readDraft,
   setPart,
+  whyNotSent,
   writeDraft,
   type ReplyPart,
+  type SendLabel,
 } from '@/utils/replyParts';
 import { textOnlyName, type SocialId } from '@/utils/socialApi';
 import { formatDateTimeVN } from '@/utils/time';
 
-/** Trang Trả lời theo mẫu của mọi nền tảng: cột nick có nút gạt, các phần, khung xem trước kèm ô soạn. */
+/** Trang Trả lời theo mẫu của mọi nền tảng: cột nick có nút gạt, các phần, khung xem trước, cột nhập nội dung. */
 const props = defineProps<{
   platform: 'telegram' | 'facebook' | 'zalo' | SocialId;
   accounts: AutoReplyAccount[];
@@ -196,12 +199,14 @@ watch(
   }
 );
 
-function isAccountEnabled(accountId: string): boolean {
-  const r = localSettings.value.byAccount[accountId];
+type Rules = Pick<AutoReplySettingsDoc, 'defaultRule' | 'byAccount'>;
+function enabledIn(doc: Rules, accountId: string): boolean {
+  const r = doc.byAccount[accountId];
   // Facebook, Zalo phải bật tay từng cái, Mẫu chung không tự bật cho ai
-  if (!r) return !isPlain.value && Boolean(localSettings.value.defaultRule.enabled);
+  if (!r) return !isPlain.value && Boolean(doc.defaultRule.enabled);
   return Boolean(r.enabled);
 }
+const isAccountEnabled = (accountId: string): boolean => enabledIn(localSettings.value, accountId);
 
 function ensureAccountRule(accountId: string): AutoReplyRuleConfig {
   if (!localSettings.value.byAccount[accountId]) {
@@ -339,7 +344,10 @@ function showMenuProblem(): boolean {
     part.value = menuProblem ? 'menu' : askProblem ? 'ask' : 'follow';
     pane.value = true;
     // Chọn sẵn đúng tin còn thiếu, chờ phần vừa mở xong đã
-    void nextTick(() => (editKey.value = badDraft(rule, part.value) || editKey.value));
+    void nextTick(() => {
+      editKey.value = badDraft(rule, part.value) || editKey.value;
+      editing.value = true;
+    });
     toast.error(`Chưa lưu được. ${name}: ${problem} Sửa chỗ đó hoặc tắt phần đó rồi lưu lại.`);
     return true;
   }
@@ -459,6 +467,8 @@ const part = ref<ReplyPart>('new');
 const pane = ref(false);
 const panel = ref(false);
 const editKey = ref('greeting');
+/** Đang mở cột nhập nội dung */
+const editing = ref(false);
 
 /** Nick theo Mẫu chung thì xem nội dung của Mẫu chung */
 const viewRule = computed(() =>
@@ -488,14 +498,57 @@ const draftFiles = computed({
   get: () => draft.value?.files || [],
   set: (files) => writeDraft(activeRule.value, editKey.value, { files }),
 });
-const telegramBar = ref<InstanceType<typeof TelegramEditor> | null>(null);
-const plainBar = ref<InstanceType<typeof PlainBar> | null>(null);
-function insert(token: string): void {
-  if (draft.value?.files) telegramBar.value?.insertToken(token);
-  else plainBar.value?.insert(token);
+function edit(key: string): void {
+  editKey.value = key;
+  editing.value = true;
 }
+
+/** Bản đang lưu trên điện thoại, để biết tin nào sửa rồi mà chưa lưu */
+const savedRules = computed<Rules | null>(() =>
+  savedSnapshot.value ? (JSON.parse(savedSnapshot.value) as Rules) : null
+);
+/** Lý do khách không nhận được tin này, rỗng = được gửi */
+function blockedIn(doc: Rules, key: string): string {
+  const scope = selectedScope.value;
+  const own = scope === 'default' ? undefined : doc.byAccount[scope];
+  const rule = own?.useDefault === false ? own : doc.defaultRule;
+  if (!canSwitch(part.value)) return '';
+  const why = whyNotSent(rule, part.value, key, channel.value === 'page');
+  if (why) return why;
+  if (outdated.value) return 'Điện thoại chưa có phần này nên chưa gửi';
+  if (scope === 'default') {
+    const users = props.accounts.filter(
+      (a) => enabledIn(doc, a.id) && doc.byAccount[a.id]?.useDefault !== false
+    );
+    if (!users.length) return `Chưa có ${who.value} nào bật và dùng Mẫu chung`;
+    return users.some((a) => a.live !== false) ? '' : 'Đang mất kết nối nên chưa gửi';
+  }
+  if (!enabledIn(doc, scope)) return `Tự trả lời của ${who.value} này đang tắt`;
+  return activeAccountMeta.value?.live === false ? 'Đang mất kết nối nên chưa gửi' : '';
+}
+/** Nội dung khách sẽ thấy ở tin này */
+function contentIn(doc: Rules, key: string): string {
+  const own = selectedScope.value === 'default' ? undefined : doc.byAccount[selectedScope.value];
+  const rule = own?.useDefault === false ? own : doc.defaultRule;
+  const d = readDraft(rule, key);
+  return JSON.stringify([d?.html, d?.files, menuSeen(rule, key)]);
+}
+function sendState(key: string): SendLabel {
+  const why = blockedIn(localSettings.value, key);
+  if (why) return { text: why, tone: 'no' };
+  const saved = savedRules.value;
+  const same =
+    !isDirty.value ||
+    !saved ||
+    (!blockedIn(saved, key) && contentIn(saved, key) === contentIn(localSettings.value, key));
+  return same
+    ? { text: 'Tin này sẽ được gửi', tone: 'yes' }
+    : { text: 'Bấm Lưu thì tin này mới được gửi', tone: 'wait' };
+}
+
 watch([part, selectedScope, isUsingSharedTemplate], () => {
   editKey.value = firstDraft(viewRule.value, part.value);
+  editing.value = false;
 });
 watch(parts, (list) => {
   if (!list.includes(part.value)) part.value = 'menu';
@@ -508,6 +561,7 @@ watch(draft, (d) => {
 function open(p: ReplyPart): void {
   part.value = p;
   panel.value = false;
+  editing.value = false;
   pane.value = true;
 }
 function flip(p: ReplyPart, on: boolean): void {
@@ -733,87 +787,81 @@ const mode = computed({
     </PageHead>
 
     <template v-if="chatLike">
-      <ReplyStage
-        v-model="editKey"
-        :rule="viewRule"
-        :part="part"
-        :nick="activeAccountMeta?.name || accounts[0]?.name || 'shop'"
-        :channel="channel"
-        :locked="isUsingSharedTemplate"
-      >
-        <p
-          v-if="outdated"
-          class="mx-auto max-w-md rounded-xl bg-[#8a5d10]/40 px-3.5 py-2 text-center text-[13px] text-[#ffe2a6]"
-        >
-          Điện thoại chưa có phần này. Soạn và lưu trước được, cài gói cập nhật mới lên
-          điện thoại xong mới chạy.
-        </p>
-        <div
-          v-if="!partIsOn"
-          class="mx-auto flex items-center gap-3 rounded-full bg-[#1c2935] py-1.5 pr-1.5 pl-4 text-[13px]"
-        >
-          Phần này đang tắt, khách chưa nhận tin
-          <button
-            v-if="!isUsingSharedTemplate"
-            type="button"
-            class="chip is-on"
-            @click="flip(part, true)"
+      <div class="relative flex min-h-0 flex-1">
+        <div class="flex min-w-0 flex-1 flex-col">
+          <ReplyStage
+            :picked="editing ? editKey : ''"
+            :state-of="sendState"
+            :rule="viewRule"
+            :part="part"
+            :nick="activeAccountMeta?.name || accounts[0]?.name || 'shop'"
+            :channel="channel"
+            :locked="isUsingSharedTemplate"
+            @pick="edit"
           >
-            Bật lên
-          </button>
-        </div>
-      </ReplyStage>
-      <footer class="shrink-0 border-t border-black/30 bg-[#17212b] px-3 py-3 lg:px-4">
-        <div
-          v-if="isUsingSharedTemplate"
-          class="flex flex-wrap items-center justify-between gap-2.5"
-        >
-          <span class="text-[13px] text-slate-300">
-            {{ scopeName }} đang theo Mẫu chung nên không sửa ở đây.
-          </span>
-          <span class="flex flex-wrap gap-2">
-            <button type="button" class="pbtn" @click="selectedScope = 'default'">
-              Sửa Mẫu chung
-            </button>
-            <button type="button" class="pbtn is-main" @click="copyDefaultIntoActiveAccount">
-              Soạn riêng cho {{ who }} này
-            </button>
-          </span>
-        </div>
-        <template v-else-if="draft">
-          <div class="mb-2 flex items-center gap-1.5">
-            <span class="min-w-0 flex-1 truncate text-[13px] text-[#93a3b4]"
-              >Đang sửa {{ draft.label }}</span
+            <p
+              v-if="outdated"
+              class="mx-auto max-w-md rounded-xl bg-[#8a5d10]/40 px-3.5 py-2 text-center text-[13px] text-[#ffe2a6]"
             >
-            <button type="button" class="chip" @mousedown.prevent @click="insert('{name}')">
-              Tên khách
-            </button>
-            <button type="button" class="chip" @mousedown.prevent @click="insert('{nick}')">
-              Tên {{ channel === 'page' ? 'Trang' : 'nick' }}
-            </button>
-          </div>
-          <TelegramEditor
-            v-if="draft.files"
-            ref="telegramBar"
-            :key="`${selectedScope}/${draft.key}`"
-            v-model="draftHtml"
-            v-model:attachments="draftFiles"
-            bar
-            compact
-            :placeholder="draft.hint"
+              Điện thoại chưa có phần này. Soạn và lưu trước được, cài gói cập nhật mới lên điện
+              thoại xong mới chạy.
+            </p>
+            <div
+              v-if="!partIsOn"
+              class="mx-auto flex items-center gap-3 rounded-full bg-[#1c2935] py-1.5 pr-1.5 pl-4 text-[13px]"
+            >
+              Phần này đang tắt, khách chưa nhận tin
+              <button
+                v-if="!isUsingSharedTemplate"
+                type="button"
+                class="chip is-on"
+                @click="flip(part, true)"
+              >
+                Bật lên
+              </button>
+            </div>
+          </ReplyStage>
+          <footer
+            v-if="isUsingSharedTemplate"
+            class="shrink-0 border-t border-black/30 bg-[#17212b] px-3 py-3 lg:px-4"
+          >
+            <div class="flex flex-wrap items-center justify-between gap-2.5">
+              <span class="text-[13px] text-slate-300">
+                {{ scopeName }} đang theo Mẫu chung nên không sửa ở đây.
+              </span>
+              <span class="flex flex-wrap gap-2">
+                <button type="button" class="pbtn" @click="selectedScope = 'default'">
+                  Sửa Mẫu chung
+                </button>
+                <button type="button" class="pbtn is-main" @click="copyDefaultIntoActiveAccount">
+                  Soạn riêng cho {{ who }} này
+                </button>
+              </span>
+            </div>
+          </footer>
+        </div>
+        <ChatSidePanel
+          :open="editing && Boolean(draft)"
+          label="Nhập nội dung tin"
+          :conv-id="platform === 'telegram' ? '' : `${platform}:`"
+          :dock-at="520"
+          @close="editing = false"
+        >
+          <ReplyContent
+            v-if="draft"
+            v-model:html="draftHtml"
+            v-model:files="draftFiles"
+            :draft="draft"
+            :scope="selectedScope"
+            :state="sendState(draft.key)"
+            :page="channel === 'page'"
+            :dirty="isDirty"
+            :saving="saving"
+            @close="editing = false"
+            @save="saveAll"
           />
-          <PlainBar
-            v-else
-            ref="plainBar"
-            :key="`${selectedScope}/say/${draft.key}`"
-            v-model="draftHtml"
-            text-only
-            :maxlength="3000"
-            :label="draft.label"
-            :placeholder="draft.hint"
-          />
-        </template>
-      </footer>
+        </ChatSidePanel>
+      </div>
       <SidePanel
         v-if="panel"
         :title="PART_LOOK[part].title"

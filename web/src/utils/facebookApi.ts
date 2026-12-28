@@ -615,6 +615,9 @@ export const facebookApi = {
       'id' | 'accountId' | 'mode' | 'text' | 'files' | 'audience' | 'at' | 'extras'
     >
   ) => call<PersonalPost>('personal/posts/create', input),
+  /** Chỉ sửa được bài chưa tới giờ */
+  updatePersonalPost: (id: string, patch: { at?: number; text?: string }) =>
+    call<PersonalPost>('personal/posts/update', { id, ...patch }),
   deletePersonalPost: (id: string) => call<null>('personal/posts/delete', { id }),
   donePersonalPost: (id: string) => call<null>('personal/posts/done', { id }),
   bump: () => call<BumpState>('bump'),

@@ -4,7 +4,7 @@ import { UserRoundSearch } from 'lucide-vue-next';
 import SplitPane from '@/components/split/SplitPane.vue';
 import { paneKey, useSplitStore } from '@/stores/split';
 import { useSplitChats } from '@/utils/splitChats';
-import { NARROW_PANE, SHORT_PANE, TINY_PANE } from '@/utils/splitPane';
+import { NARROW_PANE, TINY_PANE } from '@/utils/splitPane';
 
 /** Một ô: chọn ô, thả khách vào, đo cỡ để biết nên cất nút nào. */
 const props = defineProps<{
@@ -31,9 +31,7 @@ const chat = computed(() => split.shown[props.index]);
 const selected = computed(() => split.index === props.index);
 const narrow = computed(() => size.value.w > 0 && size.value.w < NARROW_PANE);
 const quiet = computed(() => props.slim && !selected.value);
-const showAuto = computed(
-  () => !quiet.value && (more.value || (!narrow.value && size.value.h >= SHORT_PANE))
-);
+const showAuto = computed(() => !quiet.value && (more.value || size.value.w >= TINY_PANE));
 watch([() => chat.value && paneKey(chat.value), quiet, narrow], () => (more.value = false));
 
 let pickedAt = 0;

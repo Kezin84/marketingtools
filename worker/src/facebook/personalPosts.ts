@@ -1,21 +1,13 @@
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { env } from '../config/env';
 import { decryptJson, encryptJson, type EncryptedBlob } from '../crypto/vault';
 import { dispatchPushNotification } from '../db/firebase';
-import { getPersonalRecord, type PersonalAccountRecord } from './facebookPersonalStore';
+import { getPersonalRecord } from './facebookPersonalStore';
 import { resolveUpload, type UploadedFile } from './facebookService';
 import type { PostExtras } from './postExtras';
-import {
-  dig,
-  mutate,
-  mutationError,
-  openSession,
-  relayVars,
-  UnsureError,
-  uploadPhoto,
-} from './personalWeb';
+import { createStory } from './personalStory';
+import { openSession, UnsureError, uploadPhoto } from './personalWeb';
 import { expandSpin } from '../utils/spintax';
 
 /**
@@ -60,48 +52,6 @@ const DAY_MS = 24 * 60 * 60_000;
 /** Worker tắt đúng lúc tới giờ: trễ hơn chừng này thì không tự đăng nữa */
 const LATE_MS = 60 * 60_000;
 
-// Lấy từ mã nguồn trang web Facebook ngày 2026-12-23, Facebook đổi thì phải cập nhật
-const POST_DOC_ID = '29185817177780299';
-const RELAY_PROVIDERS: Record<string, boolean | number | string> = {
-  ...Object.fromEntries(
-    [
-      'CometFeedShareMedia_shouldPrefetchShareImage',
-      'CometFeedStory_enable_post_permalink_white_space_click',
-      'CometFeedStory_enable_reactor_facepile',
-      'CometImmersivePhotoCanUserDisable3DMotion',
-      'CometUFICommentActionLinkStableIDs',
-      'CometUFICommentActionLinksRewriteEnabled',
-      'CometUFICommentAvatarStickerAnimatedImage',
-      'CometUFIReactionsEnableShortName',
-      'CometUFIShareActionMigration',
-      'CometUFISingleLineUFI',
-      'CometUFI_dedicated_comment_routable_dialog_gk',
-      'FBReelsIFUTileContent_reelsIFUPlayOnHover',
-      'FBReelsMediaFooter_comet_enable_reels_ads_gk',
-      'FBReels_deprecate_short_form_video_context_gk',
-      'FBReels_enable_view_dubbed_audio_type_gk',
-      'GHLShouldChangeAdIdFieldName',
-      'GHLShouldChangeSponsoredAuctionDistanceFieldName',
-      'GHLShouldChangeSponsoredDataFieldName',
-      'GHLShouldUseSponsoredAuctionLabelFieldNameV1',
-      'GHLShouldUseSponsoredAuctionLabelFieldNameV2',
-      'GeminiUFISaveToKnowledgeHubGK',
-      'IsMergQAPolls',
-      'IsWorkUser',
-      'ShouldEnableBakedInTextStories',
-      'ShowWorkplaceAgentAttribution',
-      'StoriesShouldEnablePhotosensitiveContentWarning',
-      'StoriesShouldIncludeFbNotes',
-      'TestPilotShouldIncludeDemoAdUseCase',
-      'WorkCometIsEmployeeGKProvider',
-      'groups_comet_use_glv',
-      'relay_provider_comet_ufi_ssr_seo_defer',
-    ].map((name) => [name, false])
-  ),
-  CometUFICommentAutoTranslationType: 'ORIGINAL',
-  GroupsCometGYSJFeedItemHeight: 206,
-};
-
 const filePath = path.join(env.dataDir, 'facebook-personal-posts.enc');
 let posts: PersonalPost[] | null = null;
 let timer: NodeJS.Timeout | null = null;
@@ -140,16 +90,20 @@ export const listPersonalPosts = (): PersonalPost[] =>
   [...load()].sort((a, b) => (b.doneAt || b.at) - (a.doneAt || a.at));
 
 /** Bài chắc chắn chưa lên thì không tính vào giới hạn */
-function assertAutoPace(accountId: string, at: number): void {
+function assertAutoPace(accountId: string, at: number, self = ''): void {
   const others = load().filter(
-    (p) => p.mode === 'auto' && p.accountId === accountId && (p.state !== 'failed' || p.unsure)
+    (p) =>
+      p.id !== self &&
+      p.mode === 'auto' &&
+      p.accountId === accountId &&
+      (p.state !== 'failed' || p.unsure)
   );
   const when = (p: PersonalPost) => p.doneAt || p.at;
   if (others.some((p) => Math.abs(when(p) - at) < AUTO_GAP_MS)) {
     throw new Error('Hai bài tự đăng của cùng một nick phải cách nhau ít nhất 30 phút');
   }
   if (others.filter((p) => Math.abs(when(p) - at) < DAY_MS).length >= AUTO_PER_DAY) {
-    throw new Error(`Mỗi nick chỉ tự đăng tối đa ${AUTO_PER_DAY} bài trong 24 giờ để tránh bị khóa`);
+    throw new Error(`Mỗi nick chỉ tự đăng tối đa ${AUTO_PER_DAY} bài trong 24 giờ để tránh bị khoá`);
   }
 }
 
@@ -219,10 +173,32 @@ export async function createPersonalPost(input: NewPersonalPost): Promise<Person
   return post;
 }
 
+/** Đổi giờ hoặc sửa chữ của bài còn đang chờ. */
+export function updatePersonalPost(
+  id: string,
+  change: { text?: string; at?: number }
+): PersonalPost {
+  const post = load().find((p) => p.id === id);
+  if (!post) throw new Error('Không tìm thấy bài này');
+  if (post.state !== 'scheduled') throw new Error('Bài này đã tới giờ, không sửa được nữa');
+  const now = Date.now();
+  const at = change.at || post.at;
+  if (at !== post.at) {
+    if (at < now) throw new Error('Giờ hẹn đã qua');
+    if (at > now + MAX_AHEAD_MS) throw new Error('Chỉ hẹn trước được tối đa 60 ngày');
+    if (post.mode === 'auto') assertAutoPace(post.accountId, at, id);
+  }
+  const text = change.text === undefined ? post.text : expandSpin(change.text).trim();
+  if (!text && !post.files.length) throw new Error('Bài chưa có nội dung');
+  if (text.length > MAX_TEXT) throw new Error('Nội dung quá dài');
+  patch(id, { at, text });
+  return { ...post, at, text };
+}
+
 export function deletePersonalPost(id: string): void {
   const post = load().find((p) => p.id === id);
   if (!post) return;
-  if (post.state === 'running') throw new Error('Bài đang đăng, chờ xong rồi mới xóa được');
+  if (post.state === 'running') throw new Error('Bài đang đăng, chờ xong rồi mới xoá được');
   save(load().filter((p) => p.id !== id));
 }
 
@@ -258,7 +234,7 @@ function tick(): void {
       const preview = post.text.slice(0, 120) || '[Ảnh hoặc video]';
       notify(post, `Tới giờ đăng bài: ${nickOf(post.accountId)}`, preview);
     } else if (now - post.at > LATE_MS) {
-      fail(post, 'Worker không chạy lúc tới giờ nên bài chưa đăng. Hãy hẹn lại.', false);
+      fail(post, 'Lúc tới giờ hẹn điện thoại đang tắt nên bài chưa đăng. Hãy hẹn lại.', false);
     } else {
       patch(post.id, { state: 'running' });
       queue = queue.then(() => run(post));
@@ -284,84 +260,22 @@ async function publish(post: PersonalPost): Promise<string> {
   const rec = await openSession(post.accountId);
   const photoIds: string[] = [];
   for (const file of post.files) photoIds.push(await uploadPhoto(rec, file));
-  return sendPost(rec, post, photoIds);
-}
-
-async function sendPost(
-  rec: PersonalAccountRecord,
-  post: PersonalPost,
-  photoIds: string[]
-): Promise<string> {
-  const { tags, place } = post.extras || {};
-  const variables = {
-    input: {
-      composer_entry_point: 'inline_composer',
-      composer_source_surface: 'newsfeed',
-      idempotence_token: `${post.id}_FEED`,
-      source: 'WWW',
-      attachments: photoIds.map((id) => ({ photo: { id } })),
-      audience: {
-        privacy: {
-          allow: [],
-          base_state: post.audience,
-          deny: [],
-          tag_expansion_state: 'UNSPECIFIED',
-        },
-      },
-      message: { ranges: [], text: post.text },
-      with_tags_ids: tags?.length ? tags.map((t) => t.id) : null,
-      ...(place ? { explicit_place_id: place.id } : {}),
-      inline_activities: [],
-      text_format_preset_id: '0',
-      logging: { composer_session_id: crypto.randomUUID() },
-      tracking: [null],
-      actor_id: rec.uid,
-      client_mutation_id: '1',
-    },
-    feedLocation: 'NEWSFEED',
-    feedbackSource: 1,
-    focusCommentID: null,
-    gridMediaWidth: null,
-    groupID: null,
-    scale: 1,
-    privacySelectorRenderLocation: 'COMET_STREAM',
-    checkPhotosToReelsUpsellEligibility: false,
-    renderLocation: 'homepage_stream',
-    useDefaultActor: false,
-    inviteShortLinkKey: null,
-    isFeed: true,
-    isFundraiser: false,
-    isFunFactPost: false,
-    isGroup: false,
-    isEvent: false,
-    isTimeline: false,
-    isSocialLearning: false,
-    isPageNewsFeed: false,
-    isProfileReviews: false,
-    isWorkSharedDraft: false,
-    hashtag: null,
-    canUserManageOffers: false,
-    ...relayVars(RELAY_PROVIDERS),
-  };
-  const { lines, res } = await mutate(rec, 'ComposerStoryCreateMutation', POST_DOC_ID, variables);
-  for (const line of lines) {
-    const created = dig(line, 'data', 'story_create');
-    const story = dig(created, 'story');
-    if (story) {
-      const url = dig(story, 'url');
-      return typeof url === 'string' && url.startsWith('https://') ? url : rec.profileUrl;
-    }
-    // Facebook còn đang xử lý ảnh: chưa có bài nhưng đã nhận
-    if (dig(created, 'story_id')) return rec.profileUrl;
-  }
-  throw mutationError(lines, res);
+  const { url } = await createStory(rec, {
+    token: post.id,
+    text: post.text,
+    photoIds,
+    privacy: post.audience,
+    tagIds: post.extras?.tags?.map((t) => t.id),
+    placeId: post.extras?.place?.id,
+  });
+  return url || rec.profileUrl;
 }
 
 export function startPersonalPosts(): void {
   if (!env.allowedAdminEmail || timer) return;
   // Tắt giữa lúc đang đăng thì không biết bài đã lên chưa, không tự đăng lại
   for (const post of load().filter((p) => p.state === 'running')) {
-    fail(post, 'Worker khởi động lại lúc đang đăng.', true);
+    fail(post, 'Điện thoại khởi động lại lúc đang đăng.', true);
   }
   timer = setInterval(tick, TICK_MS);
 }

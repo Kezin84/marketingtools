@@ -38,7 +38,7 @@ import {
 import CallButtons from '@/components/calls/CallButtons.vue';
 import WebCallButton from '@/components/calls/WebCallButton.vue';
 import AppleEmoji from '@/components/common/AppleEmoji.vue';
-import ChatAutoBar from '@/components/common/ChatAutoBar.vue';
+import ChatAutoButton from '@/components/common/ChatAutoButton.vue';
 import ChatBubble from '@/components/common/ChatBubble.vue';
 import ChatSkeleton from '@/components/common/ChatSkeleton.vue';
 import SendProgress from '@/components/common/SendProgress.vue';
@@ -623,6 +623,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
           </span>
         </p>
       </div>
+      <ChatAutoButton
+        v-if="row.dm && !row.hidden && !row.blocked && (!pane || pane.showAuto.value)"
+        :platform="props.platform"
+        :account="row.account"
+        :chat="row.id"
+        :name="row.name"
+        :nick="row.accountName"
+        :last-message="messenger.messages.at(-1)?.id"
+      />
       <div class="chat-extra contents">
       <CallButtons v-if="callTarget" :target="callTarget" />
       <WebCallButton
@@ -658,15 +667,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
       </div>
       <PaneTools v-if="pane" />
     </header>
-    <ChatAutoBar
-      v-if="row.dm && !row.hidden && !row.blocked && (!pane || pane.showAuto.value)"
-      :platform="props.platform"
-      :account="row.account"
-      :chat="row.id"
-      :name="row.name"
-      :nick="row.accountName"
-      :last-message="messenger.messages.at(-1)?.id"
-    />
 
     <div class="relative min-h-0 flex-1 overflow-hidden">
       <div

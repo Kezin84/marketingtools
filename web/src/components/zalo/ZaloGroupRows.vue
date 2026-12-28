@@ -3,13 +3,11 @@ import { Loader2 } from 'lucide-vue-next';
 import AccountPicture from '@/components/facebook/FacebookAvatar.vue';
 import ListRow from '@/components/page/ListRow.vue';
 import NickTick from '@/components/page/NickTick.vue';
-import { useZaloChatStore } from '@/stores/zaloChat';
 import type { ZaloGroupPick } from '@/utils/zaloGroupPick';
 
 /** Các dòng nhóm có ô chọn */
 const props = defineProps<{ pick: ZaloGroupPick }>();
-const chat = useZaloChatStore();
-const { source, all, shown, mine, others, toggle, reload } = props.pick;
+const { source, all, shown, mine, toggle, reload } = props.pick;
 </script>
 
 <template>
@@ -33,12 +31,7 @@ const { source, all, shown, mine, others, toggle, reload } = props.pick;
     v-for="g in shown"
     :key="g.chat"
     :title="g.name"
-    :sub="
-      others.has(g.chat)
-        ? `Đã chọn ở ${chat.nickName(others.get(g.chat)!)}`
-        : `${g.total} người${g.admin ? ', mình quản lý' : ''}`
-    "
-    :sub-tone="others.has(g.chat) ? 'wait' : 'dim'"
+    :sub="`${g.total} người${g.admin ? ', mình quản lý' : ''}`"
     style="content-visibility: auto; contain-intrinsic-size: auto 60px"
     @click="toggle(g)"
   >

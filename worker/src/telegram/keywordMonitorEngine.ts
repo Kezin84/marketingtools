@@ -10,6 +10,7 @@ import {
 } from '../db/firebase';
 import { localVault } from '../db/localStore';
 import type {
+  IgnoredSender,
   KeywordHitDoc,
   KeywordMonitorAccountRule,
   KeywordMonitorSettingsDoc,
@@ -39,6 +40,7 @@ export function createDefaultMonitorSettings(): KeywordMonitorSettingsDoc {
     enabled: true,
     globalKeywords: [],
     globalExcludeKeywords: [],
+    ignoredSenders: [],
     dedupeAcrossAccounts: true,
     botAlertEnabled: true,
     botToken: DEFAULT_MONITOR_BOT_TOKEN,
@@ -62,6 +64,17 @@ function cleanKeywords(arr: unknown): string[] {
     out.push(kw);
   }
   return out;
+}
+
+/** Giữ 1000 người mới thêm gần nhất, mỗi người một dòng */
+function cleanSenders(arr: unknown): IgnoredSender[] {
+  if (!Array.isArray(arr)) return [];
+  const byId = new Map<string, IgnoredSender>();
+  for (const raw of arr as Array<Partial<IgnoredSender> | null>) {
+    const id = String(raw?.id || '').trim();
+    if (id) byId.set(id, { id, name: String(raw?.name || '').trim() || id });
+  }
+  return [...byId.values()].slice(-1000);
 }
 
 function normalizeAccountRule(
@@ -99,6 +112,7 @@ function normalizeSettings(
     enabled: raw.enabled !== false,
     globalKeywords: cleanKeywords(raw.globalKeywords),
     globalExcludeKeywords: cleanKeywords(raw.globalExcludeKeywords),
+    ignoredSenders: cleanSenders(raw.ignoredSenders),
     dedupeAcrossAccounts: raw.dedupeAcrossAccounts !== false,
     botAlertEnabled: raw.botAlertEnabled !== false,
     botToken:
@@ -535,6 +549,7 @@ export async function handleKeywordMonitorIncomingGroupMessage(params: {
 
   // Skip messages from our own 11 managed accounts if skipOwnMessages is enabled
   const senderIdStr = msg.senderId?.toString() || null;
+  if (senderIdStr && currentSettings.ignoredSenders.some((s) => s.id === senderIdStr)) return null;
   if (rule.skipOwnMessages && senderIdStr) {
     for (const acc of localVault.getAll()) {
       const rt = accountManager.getRuntime(acc.id);

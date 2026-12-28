@@ -3,11 +3,12 @@ import { Api, type TelegramClient } from 'teleproto';
 import type { Dialog } from 'teleproto/tl/custom/dialog';
 import { getNotificationSettings } from '../db/firebase';
 import { localVault } from '../db/localStore';
+import { bulkTalk } from '../outreach/bulkReplies';
 import { onWake } from '../utils/wakeWatch';
 import { accountManager, delay } from './accountManager';
 import { isChatMessage, textOf } from './callMessage';
 import { convIdOf, getChat, noteGap, putChat, putMessage } from './chatBook';
-import { muteStateOf, noteDialogState } from './dialogState';
+import { muteStateOf, noteDialogState, noteOwnMute } from './dialogState';
 import {
   detectMediaKind,
   entityHasPhoto,
@@ -102,6 +103,9 @@ export async function catchUpChat(
   if (!chatId) return 0;
   // Lưu trữ, tắt thông báo ở app Telegram lúc worker không nghe được, kể cả khi không có tin mới
   const mute = muteOf(dialog);
+  if (dialog.dialog instanceof Api.Dialog) {
+    noteOwnMute(accountId, chatId, dialog.dialog.notifySettings);
+  }
   noteDialogState(accountId, chatId, { archived: inArchive, ...mute }, asOf);
   const lastAt = (dialog.message?.date || 0) * 1000;
   if (moved && !isChatMessage(top)) {
@@ -186,6 +190,16 @@ export async function catchUpChat(
         self,
       });
       putMessage(convId, doc.id, doc);
+      if (doc.sentBy !== 'greet') {
+        bulkTalk('telegram', accountId, chatId, [
+          {
+            mine: doc.isOutgoing,
+            text: buildSnippet(doc.text, detectMediaKind(m.media)),
+            at: doc.createdAt,
+            auto: Boolean(doc.sentBy && doc.sentBy !== 'ai-ok'),
+          },
+        ]);
+      }
       missed++;
       if (doc.isOutgoing) {
         answered = true;

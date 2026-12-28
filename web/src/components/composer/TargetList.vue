@@ -6,7 +6,6 @@ import {
   CheckCheck,
   ChevronDown,
   Hash,
-  Layers,
   ListPlus,
   Loader2,
   RefreshCw,
@@ -16,7 +15,6 @@ import {
 } from 'lucide-vue-next';
 import TelegramAvatar from '@/components/common/TelegramAvatar.vue';
 import MoreMenu from '@/components/layout/MoreMenu.vue';
-import PageTabs from '@/components/layout/PageTabs.vue';
 import ListPane from '@/components/page/ListPane.vue';
 import ListRow from '@/components/page/ListRow.vue';
 import { useAccountsStore } from '@/stores/accounts';
@@ -29,11 +27,7 @@ import { parseBulkTargetText } from '@/utils/targetParser';
 const props = defineProps<{
   selectedAccountId: string;
   targets: CampaignTarget[];
-  /** Nằm trong cửa sổ khác, không phải cột của trang */
-  embedded?: boolean;
 }>();
-
-defineSlots<{ foot?(): unknown }>();
 const emit = defineEmits<{
   (e: 'toggle-target', target: CampaignTarget): void;
   (e: 'add-targets', targets: CampaignTarget[]): void;
@@ -396,27 +390,17 @@ const menu = computed<MoreItem[]>(() =>
 <template>
   <ListPane
     v-model:search="search"
-    title="Đăng bài"
+    :title="isSelectedOverview ? 'Nhóm đã chọn' : activeAccount?.nick || 'Chọn một nick'"
     :sub="
       isSelectedOverview
-        ? `Đã chọn ${targets.length} nhóm`
-        : `${activeAccount?.nick || 'Chọn một nick'} · chọn ${accountSelectedCount} nhóm`
+        ? `${targets.length} nhóm`
+        : accountSelectedCount
+          ? `Đã chọn ${accountSelectedCount} nhóm`
+          : 'Chưa chọn nhóm nào'
     "
-    :rail="!embedded"
+    inside
     :placeholder="isSelectedOverview ? 'Tìm trong nhóm đã chọn' : 'Tìm nhóm, kênh, chủ đề'"
   >
-    <template v-if="!embedded" #lead>
-      <TelegramAvatar
-        v-if="activeAccount"
-        :account-id="activeAccount.id"
-        entity-id="me"
-        :has-photo="activeAccount.hasPhoto"
-        :name="activeAccount.nick"
-        :fallback-color="activeAccount.color"
-        size="rail"
-      />
-      <span v-else class="rail-all"><Layers class="h-1/2 w-1/2" /></span>
-    </template>
     <template #actions>
       <button
         v-if="!isSelectedOverview"
@@ -431,7 +415,6 @@ const menu = computed<MoreItem[]>(() =>
       </button>
       <MoreMenu :items="menu" />
     </template>
-    <template v-if="!embedded" #top><PageTabs embedded class="px-3 pb-2.5" /></template>
     <template v-if="!isSelectedOverview" #filters>
       <div class="no-scrollbar flex gap-1.5 overflow-x-auto px-3 pb-2.5">
         <button
@@ -579,8 +562,6 @@ const menu = computed<MoreItem[]>(() =>
         }}
       </p>
     </template>
-
-    <template v-if="$slots.foot" #foot><slot name="foot" /></template>
 
     <Teleport to="body">
       <div

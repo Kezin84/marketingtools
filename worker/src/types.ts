@@ -389,10 +389,17 @@ export interface KeywordMonitorAccountRule {
   skipOwnMessages: boolean;
 }
 
+export interface IgnoredSender {
+  id: string;
+  name: string;
+}
+
 export interface KeywordMonitorSettingsDoc {
   enabled: boolean;
   globalKeywords: string[];
   globalExcludeKeywords: string[];
+  /** Người nhắn trong nhóm mà chủ shop đã bấm bỏ qua, không bắt tin của họ nữa */
+  ignoredSenders: IgnoredSender[];
   dedupeAcrossAccounts: boolean;
   botAlertEnabled: boolean;
   botToken: string;
@@ -525,6 +532,13 @@ export interface BulkDmRecipientItem {
   skipReason?: string | null;
   sentAt?: number | null;
   updatedAt: number;
+  /** Khách chọn từ hồ sơ hoặc cuộc trò chuyện: chỉ nick này nhắn, theo đúng mã này */
+  boundAccountId?: string;
+  boundChatId?: string;
+  /** Tin mới nhất khách nhắn lại */
+  reply?: string;
+  replyAt?: number;
+  answered?: '' | 'auto' | 'me';
 }
 
 export interface BulkDmAccountState {
@@ -534,6 +548,8 @@ export interface BulkDmAccountState {
   failedCount: number;
   floodWaitUntil?: number | null;
   lastError?: string | null;
+  /** Đã gửi bao nhiêu trước lượt này, để đếm lại giới hạn mỗi lượt */
+  roundFrom?: number;
 }
 
 export interface BulkDmCampaignDoc {
@@ -542,7 +558,13 @@ export interface BulkDmCampaignDoc {
   mode: 'single' | 'multi';
   ownerAccountId: string;
   accountIds: string[];
-  status: 'running' | 'paused' | 'completed' | 'stopped';
+  status: 'scheduled' | 'running' | 'paused' | 'completed' | 'stopped';
+  /** Giờ hẹn gửi */
+  startAt?: number | null;
+  /** Giới hạn mỗi lượt áp dụng cả khi gửi bằng một nick */
+  capEach?: boolean;
+  /** Chỉ bỏ người đã nhắn trong chừng này ngày, 0 = từ trước tới giờ */
+  skipDays?: number;
   variants: BulkDmMessageVariant[];
   variantStrategy: 'round_robin' | 'random';
   delayMinSec: number;
@@ -1081,6 +1103,8 @@ export interface CommandDoc {
     | 'get_bulk_dm_state'
     | 'create_bulk_dm_campaign'
     | 'control_bulk_dm_campaign'
+    | 'get_bulk_dm_sent'
+    | 'test_bulk_dm'
     | 'clear_bulk_dm_history'
     | 'open_chat_by_target'
     | 'resolve_composer_targets'

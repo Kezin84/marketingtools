@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import { Check, Clock, X } from 'lucide-vue-next';
 import ChatStage from '@/components/page/ChatStage.vue';
 import StageBubble from '@/components/page/StageBubble.vue';
 import TelegramBubble from '@/components/page/TelegramBubble.vue';
 import type { AutoReplyMenuOption, AutoReplyRuleConfig, MediaAttachment } from '@/types';
 import { menuButtons, type AutoReplyChannel } from '@/utils/autoReplyMenu';
-import { waitText, type ReplyPart } from '@/utils/replyParts';
+import { waitText, type ReplyPart, type SendLabel } from '@/utils/replyParts';
 
 /** Xem trước như khách: khách nhắn gì thì máy trả lời gì. Bấm vào tin của mình để sửa tin đó. */
 const props = defineProps<{
@@ -15,8 +16,17 @@ const props = defineProps<{
   channel: AutoReplyChannel;
   /** Đang theo Mẫu chung nên không sửa được */
   locked: boolean;
+  /** Tin đang mở để nhập nội dung, rỗng = không có */
+  picked: string;
+  /** Khách có nhận được tin này không */
+  stateOf: (key: string) => SendLabel;
 }>();
-const picked = defineModel<string>({ required: true });
+const emit = defineEmits<{ pick: [key: string] }>();
+const TONES = {
+  yes: { icon: Check, look: 'bg-[#1f7a45] text-white' },
+  wait: { icon: Clock, look: 'bg-[#8a5d10] text-[#ffe2a6]' },
+  no: { icon: X, look: 'bg-[#1c2935] text-slate-300' },
+} as const;
 
 type Step =
   | { id: string; kind: 'note'; text: string }
@@ -58,7 +68,7 @@ function own(
     html: fill(html),
     files,
     lines: extra.lines || '',
-    empty: extra.empty || 'Chưa soạn, bấm vào đây rồi gõ ở ô bên dưới',
+    empty: extra.empty || 'Chưa soạn, bấm vào đây để nhập nội dung',
     buttons: extra.buttons || [],
   };
 }
@@ -178,7 +188,7 @@ const steps = computed<Step[]>(() => {
           tag="tự động"
           :press="!locked"
           :on="!locked && picked === s.key"
-          @click="!locked && (picked = s.key)"
+          @click="!locked && emit('pick', s.key)"
         >
           <p v-if="!s.html.trim() && !s.files.length" class="opacity-75">{{ s.empty }}</p>
           <p v-if="s.lines" class="mt-1.5 break-words whitespace-pre-line">{{ s.lines }}</p>
@@ -191,6 +201,15 @@ const steps = computed<Step[]>(() => {
             >{{ b }}</span
           >
         </div>
+        <span
+          v-for="state in [stateOf(s.key)]"
+          :key="state.text"
+          :data-send="state.tone"
+          class="-mt-1 flex w-fit max-w-full items-center gap-1 self-end rounded-full px-2.5 py-0.5 text-xs font-semibold"
+          :class="TONES[state.tone].look"
+        >
+          <component :is="TONES[state.tone].icon" class="h-3.5 w-3.5 shrink-0" /> {{ state.text }}
+        </span>
       </template>
     </template>
   </ChatStage>

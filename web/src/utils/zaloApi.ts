@@ -208,8 +208,12 @@ export const zaloPostApi = {
       { ...post, ...(from ? { from: { ...from, ...keyOf(from.id) } } : {}) },
       120_000
     ),
-  control: (post: string, action: 'pause' | 'resume' | 'now' | 'retry' | 'delete') =>
-    callWorker<ZaloPost[]>('zalo/posts/control', { post, action }),
+  control: (
+    post: string,
+    action: 'pause' | 'resume' | 'now' | 'retry' | 'stop' | 'delete',
+    /** "nick|nhóm" = chỉ gửi lại nhóm đó */
+    target = ''
+  ) => callWorker<ZaloPost[]>('zalo/posts/control', { post, action, target }),
 };
 
 export interface ZaloContact {

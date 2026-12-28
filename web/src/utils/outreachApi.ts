@@ -29,6 +29,11 @@ export interface OutreachCampaign {
   name: string;
   state: 'running' | 'paused' | 'completed' | 'stopped';
   reason: string;
+  /** Giờ hẹn gửi, 0 hoặc không có là gửi luôn */
+  startAt?: number;
+  /** Bao nhiêu khách đã nhắn lại, trong đó còn bao nhiêu chưa được trả lời */
+  replied?: number;
+  open?: number;
   createdAt: number;
   finishedAt: number;
   variants: Array<{ text: string; files: OutreachFile[] }>;
@@ -67,6 +72,11 @@ export interface OutreachRecipient {
   note: string;
   chat: string;
   at: number;
+  /** Trang: mã cuộc trò chuyện */
+  ref?: string;
+  reply?: string;
+  replyAt?: number;
+  answered?: '' | 'auto' | 'me';
 }
 export interface OutreachPerson {
   to: string;
@@ -76,6 +86,9 @@ export interface OutreachPerson {
   until: number;
   unanswered: boolean;
   greetedAt: number;
+  /** Giờ tin cuối, gói cũ trên điện thoại không gửi */
+  at?: number;
+  ref?: string;
 }
 export interface OutreachFile {
   filename: string;
@@ -86,26 +99,40 @@ export interface NewOutreach {
   platform: OutreachPlatform;
   name: string;
   nicks: string[];
-  recipients: Array<{ to: string; name: string; account: string; until: number }>;
+  recipients: Array<{ to: string; name: string; account: string; until: number; ref?: string }>;
   variants: Array<{ text: string; files: OutreachFile[] }>;
   order: 'round' | 'random';
   minSec: number;
   maxSec: number;
   perNick: number;
   skipSent: boolean;
+  skipDays: number;
   skipKnown: boolean;
+  skipBad: boolean;
+  tags: string[];
+  startAt: number;
 }
-export type OutreachAction = 'pause' | 'resume' | 'stop' | 'retry' | 'delete';
+export type OutreachAction = 'pause' | 'resume' | 'now' | 'stop' | 'retry' | 'delete';
 
 const call = <T>(path: string, body: unknown, timeoutMs?: number): Promise<T> =>
   callWorker<T>(`outreach/${path}`, body, timeoutMs);
 
 export const outreachApi = {
   state: (platforms: OutreachPlatform[]) =>
-    call<{ platforms: OutreachPlatformState[] }>('state', { platforms }),
+    call<{ platforms: OutreachPlatformState[]; version?: number }>('state', { platforms }),
   recipients: (id: string) => call<OutreachRecipient[]>('recipients', { id }),
   people: (platform: OutreachPlatform, account: string) =>
     call<OutreachPerson[]>('people', { platform, account }, 120_000),
+  /** Lần nhắn hàng loạt gần nhất của từng người, 0 = chưa nhắn */
+  sentTo: (platform: OutreachPlatform, people: Array<{ to: string; account: string }>) =>
+    call<number[]>('sent', { platform, people }),
+  test: (input: {
+    platform: OutreachPlatform;
+    account: string;
+    to: string;
+    name: string;
+    variant: { text: string; files: OutreachFile[] };
+  }) => call<{ name: string }>('test', input, 120_000),
   create: (input: NewOutreach) => call<{ id: string; ignored: number }>('create', input),
   control: (id: string, action: OutreachAction) => call<null>('control', { id, action }),
 };

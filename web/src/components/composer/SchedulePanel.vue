@@ -29,6 +29,8 @@ const props = defineProps<{
   sub?: string;
   /** Bài do điện thoại đăng, không cần mở trang này */
   byWorker?: boolean;
+  /** Điện thoại tự đăng tới hết, đóng trang cũng được */
+  kept?: boolean;
 }>();
 defineEmits<{ close: [] }>();
 
@@ -161,7 +163,9 @@ const val = (e: Event): string => (e.target as HTMLInputElement).value;
           {{
             byWorker && draft.dispatchMode === 'now'
               ? 'Tới lượt việc này thì đăng lần lượt từng nhóm.'
-              : NOTE[draft.dispatchMode]
+              : kept && draft.dispatchMode === 'now'
+                ? 'Đăng lần lượt từng nhóm. Đóng trang này điện thoại vẫn đăng tiếp.'
+                : NOTE[draft.dispatchMode]
           }}
         </p>
       </div>

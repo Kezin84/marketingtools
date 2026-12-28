@@ -780,10 +780,11 @@ tg-cemoji.is-shown > :not(.tg-sticker-layer) {
 .split-pane .tg-chat-bg {
   padding: 10px 12px;
 }
-/* Ô hẹp: gọi, hồ sơ khách, trả lời AI cất vào nút ba chấm, bấm thì mở thành hàng riêng */
+/* Ô hẹp: gọi, hồ sơ khách, hẹn nhắc cất vào nút ba chấm, bấm thì mở thành hàng riêng */
 .split-pane:not(.is-narrow) .pane-more {
   display: none;
 }
+.chat-head[data-tight] .chat-auto-text,
 .split-pane.is-narrow .chat-extra,
 .split-pane.is-narrow .pane-next-text {
   display: none;
@@ -843,12 +844,32 @@ tg-cemoji.is-shown > :not(.tg-sticker-layer) {
     max-height: 490px;
   }
 }
+/* Khung chat hẹp trên máy tính: thu nhỏ nút cho tên khách còn chỗ */
+@media (min-width: 1024px) {
+  .chat-head[data-tight] {
+    gap: 6px;
+    padding-inline: 10px 6px;
+  }
+  .chat-head[data-tight] .chat-extra {
+    gap: 0;
+  }
+  .chat-head[data-tight] .chat-extra > button {
+    width: 30px;
+    height: 32px;
+  }
+  .chat-head[data-tight] .chat-extra > [aria-label='Hẹn nhắc'] {
+    display: none;
+  }
+}
 /* Đang mở bảng bên phải thì đầu khung chat chật: nhường chỗ cho tên cuộc trò chuyện.
    Hẹn nhắc có sẵn trong hồ sơ khách nên cất bớt */
 @media (min-width: 1024px) and (max-width: 1720px) {
   :has(~ aside[data-chat]) > .chat-head {
     gap: 8px;
     padding-inline: 12px 8px;
+  }
+  :has(~ aside[data-chat]) > .chat-head .chat-auto-text {
+    display: none;
   }
   :has(~ aside[data-chat]) > .chat-head .chat-extra {
     gap: 0;

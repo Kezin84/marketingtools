@@ -31,8 +31,15 @@ import type {
   AutoReplySettingsDoc,
 } from '../types';
 import { expandSpin } from '../utils/spintax';
-
+import {
+  chatParts,
+  partOfKind,
+  withoutParts,
+  type ChatPart,
+  type ChatPartState,
+} from './chatParts';
 import { sendingAs } from './sentBy';
+
 /**
  * Phần tự động trả lời dùng chung cho Telegram và Facebook: khi nào chào, trả lời gì, nhắc ai, hỏi lại lúc nào.
  * Cách đọc và gửi tin của từng nơi nằm ở AutoReplyChannel.
@@ -154,6 +161,10 @@ export interface PeerAutoReplyState {
   followSeqAt?: number;
   /** Tắt riêng cho khách này */
   off?: boolean;
+  /** Các phần tắt riêng cho khách này, phần khác vẫn chạy */
+  offParts?: ChatPart[];
+  /** Nghỉ với khách này tới lúc nào */
+  restUntil?: number;
   /** Lần cuối bật lại bằng tay, các lần nghỉ trước đó hết hiệu lực */
   resumedAt?: number;
 }
@@ -168,6 +179,9 @@ export interface ChatAutoState {
   pausedUntil: number;
   /** Cài đặt của nick làm khách này bị bỏ qua */
   skip: '' | 'excluded' | 'archived';
+  /** Chủ nick cho máy nghỉ với khách này tới lúc nào, 0 = không nghỉ */
+  restUntil: number;
+  parts: ChatPartState[];
 }
 
 interface FollowProgress {
@@ -517,6 +531,8 @@ function isExcludedPeer(
   );
 }
 
+const resting = (st: PeerAutoReplyState | undefined): boolean => (st?.restUntil || 0) > Date.now();
+
 function isMenuKind(kind: AutoReplyKind): boolean {
   return kind === 'menu' || kind === 'menu_human' || kind === 'ask';
 }
@@ -751,10 +767,12 @@ export function createAutoReplyEngine(channel: AutoReplyChannel) {
     return accRule;
   }
 
-  /** Khách bị tắt riêng thì coi như nick đang tắt */
+  /** Khách bị tắt riêng hoặc đang nghỉ thì coi như nick đang tắt, tắt phần nào thì bỏ phần đó */
   function ruleFor(accountId: string, key: string): AutoReplyRuleConfig {
     const rule = getEffectiveRuleForAccount(accountId);
-    return peerStates.get(key)?.off ? { ...rule, enabled: false } : rule;
+    const st = peerStates.get(key);
+    if (st?.off || resting(st)) return { ...rule, enabled: false };
+    return withoutParts(rule, st?.offParts);
   }
 
   /** Bỏ tin đang chờ gửi */
@@ -1489,7 +1507,7 @@ export function createAutoReplyEngine(channel: AutoReplyChannel) {
           await new Promise((resolve) => setTimeout(resolve, MULTI_PART_GAP_MS));
           // Chủ nick vừa rep tay hoặc vừa tắt giữa hai tin thì thôi phần còn lại
           const st = peerStates.get(key);
-          if (st?.off || (st?.lastManualAt || 0) >= startedAt) break;
+          if (st?.off || resting(st) || (st?.lastManualAt || 0) >= startedAt) break;
         }
         const isLast = i === job.parts.length - 1;
         const buttons = isLast && channel.hasButtons?.(accountId) ? job.buttons : [];
@@ -1591,10 +1609,14 @@ export function createAutoReplyEngine(channel: AutoReplyChannel) {
   function chatState(accountId: string, chatId: string): ChatAutoState {
     const rule = getEffectiveRuleForAccount(accountId);
     const st = peerStates.get(`${accountId}__${chatId}`) || emptyPeerState();
+    const now = Date.now();
+    const on = withoutParts(rule, st.offParts);
     return {
       account: rule.enabled,
       chat: !st.off,
-      pausedUntil: rule.menuEnabled || rule.askEnabled ? menuPausedUntil(st, rule, Date.now()) : 0,
+      pausedUntil: on.menuEnabled || on.askEnabled ? menuPausedUntil(st, rule, now) : 0,
+      restUntil: resting(st) ? st.restUntil! : 0,
+      parts: chatParts(rule, st.offParts),
       skip: isExcluded(rule, chatId, st.username, st.peerName)
         ? 'excluded'
         : rule.skipArchived && channel.isArchived(accountId, chatId)
@@ -1616,11 +1638,37 @@ export function createAutoReplyEngine(channel: AutoReplyChannel) {
     clearFollow(key);
   }
 
+  /** Bật, tắt một phần cho riêng một khách */
+  function setChatPart(accountId: string, chatId: string, part: ChatPart, on: boolean): void {
+    const key = `${accountId}__${chatId}`;
+    const rest = (peerStates.get(key)?.offParts || []).filter((p) => p !== part);
+    const offParts = on ? rest : [...rest, part];
+    updatePeerState(key, { offParts: offParts.length > 0 ? offParts : undefined });
+    if (on) return;
+    const pending = pendingJobs.get(key);
+    // Tin chào đang chờ có thể đã gộp thêm câu trả lời từ khoá hoặc mục menu
+    const merged = (part === 'ask' || part === 'menu') && pending && pending.choiceIds.length > 0;
+    if (pending && (merged || partOfKind(pending.kind) === part)) dropPending(key);
+    if (part === 'follow') clearFollow(key);
+  }
+
+  /** Cho máy nghỉ với một khách tới lúc nào, 0 = chạy lại. Khách nhắn trong lúc nghỉ thì chủ nick tự trả lời */
+  function restChat(accountId: string, chatId: string, until: number): void {
+    const key = `${accountId}__${chatId}`;
+    updatePeerState(key, { restUntil: until || undefined });
+    if (!until) return;
+    dropPending(key);
+    clearWaiting(key);
+    clearFollow(key);
+  }
+
   return {
     load,
     stop,
     chatState,
     setChat,
+    setChatPart,
+    restChat,
     applySettings,
     snapshot,
     incoming,

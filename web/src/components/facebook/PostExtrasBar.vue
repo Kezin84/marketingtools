@@ -15,13 +15,17 @@ import { FEELINGS, plainText } from '@/utils/postExtras';
 
 /** Ba nút Gắn thẻ, Cảm xúc, Vị trí của ô soạn bài và bảng chọn đi kèm. */
 const props = defineProps<{
-  /** Nick đang soạn, rỗng = đang soạn cho Trang */
-  accountId?: string;
+  /** Có đăng lên Trang */
+  pages: boolean;
+  /** Các nick cũng đăng bài này */
+  nicks: Array<{ id: string; name: string }>;
   /** Lý do chưa dùng được cảm xúc */
   feelingBlocked?: string;
   placeBlocked?: string;
 }>();
 const extras = defineModel<PostExtras>({ required: true });
+/** Bạn bè được gắn thẻ của từng nick */
+const friendTags = defineModel<Record<string, PostExtras['tags']>>('friends', { required: true });
 /** Trang gắn thẻ bằng cách chèn "@Tên" vào chỗ con trỏ */
 const emit = defineEmits<{ mention: [name: string] }>();
 
@@ -38,6 +42,15 @@ const searching = ref(false);
 const searchRef = ref<HTMLInputElement | null>(null);
 let turn = 0;
 
+/** Gắn thẻ cho bài của Trang (rỗng) hay của nick nào */
+const who = ref('');
+const whos = computed(() => [
+  ...(props.pages || !props.nicks.length ? [{ id: '', name: 'Bài của Trang' }] : []),
+  ...props.nicks,
+]);
+const accountId = computed(() => (panel.value === 'tag' ? who.value : ''));
+const mine = computed(() => friendTags.value[accountId.value] || []);
+
 const TOOLS = [
   { id: 'tag', label: 'Gắn thẻ', icon: UserPlus },
   { id: 'feeling', label: 'Cảm xúc', icon: SmilePlus },
@@ -45,22 +58,23 @@ const TOOLS = [
 ] as const;
 
 const active = computed<Record<Panel, boolean>>(() => ({
-  tag: extras.value.tags.length > 0,
+  tag:
+    (props.pages && extras.value.tags.length > 0) ||
+    props.nicks.some((n) => friendTags.value[n.id]?.length),
   feeling: Boolean(extras.value.feeling),
   place: Boolean(extras.value.place),
 }));
 const title = computed(
   () =>
     ({
-      tag: props.accountId ? 'Gắn thẻ bạn bè' : 'Gắn thẻ Trang khác',
+      tag: accountId.value ? 'Gắn thẻ bạn bè' : 'Gắn thẻ Trang khác',
       feeling: 'Đang cảm thấy thế nào?',
       place: 'Đang ở đâu?',
       '': '',
     })[panel.value]
 );
 const blocked = computed(() => {
-  if (fb.extrasOutdated)
-    return 'Điện thoại chưa có phần này. Cài gói cập nhật mới rồi mở lại.';
+  if (fb.extrasOutdated) return 'Điện thoại chưa có phần này. Cài gói cập nhật mới rồi mở lại.';
   if (panel.value === 'feeling') return props.feelingBlocked || '';
   if (panel.value === 'place') return props.placeBlocked || '';
   return '';
@@ -78,28 +92,29 @@ function recentPlaces(): FoundPage[] {
 }
 /** Mã phòng chat hai người của Messenger có sẵn mã Facebook của người kia */
 const friends = computed<FoundPage[]>(() =>
-  (messenger.chats[props.accountId || ''] || []).flatMap((c) => {
+  (messenger.chats[accountId.value] || []).flatMap((c) => {
     const id = c.dm ? c.id.match(/^!(\d{5,25})\./)?.[1] : '';
-    return id && id !== props.accountId ? [{ id, name: c.name, address: '' }] : [];
+    return id && id !== accountId.value ? [{ id, name: c.name, address: '' }] : [];
   })
 );
 const inboxOff = computed(
-  () => Boolean(props.accountId) && !messenger.enabledIds.includes(props.accountId || '')
+  () => Boolean(accountId.value) && !messenger.enabledIds.includes(accountId.value)
 );
 const rows = computed<FoundPage[]>(() => {
   const local =
     panel.value === 'place'
       ? recentPlaces()
-      : props.accountId
+      : accountId.value
         ? friends.value
         : fb.enabledPages.map((p) => ({ id: p.id, name: p.name, address: '' }));
   const all = [...local.filter((x) => match(x.name)), ...found.value];
   return all.filter((x, i) => all.findIndex((y) => y.id === x.id) === i);
 });
-const canSearch = computed(() => panel.value === 'place' || !props.accountId);
+const canSearch = computed(() => panel.value === 'place' || !accountId.value);
 
-function open(next: Panel): void {
+function open(next: Panel, forWho = whos.value[0]!.id): void {
   panel.value = next;
+  who.value = forWho;
   q.value = '';
   found.value = [];
   note.value = '';
@@ -133,13 +148,16 @@ function pick(item: FoundPage): void {
     panel.value = '';
     return;
   }
-  const has = extras.value.tags.some((t) => t.id === item.id);
-  if (props.accountId) {
-    const others = extras.value.tags.filter((t) => t.id !== item.id);
-    extras.value = { ...extras.value, tags: has ? others : [...others, chosen] };
+  if (accountId.value) {
+    const others = mine.value.filter((t) => t.id !== item.id);
+    friendTags.value = {
+      ...friendTags.value,
+      [accountId.value]: others.length < mine.value.length ? others : [...others, chosen],
+    };
     return;
   }
-  if (!has) extras.value = { ...extras.value, tags: [...extras.value.tags, chosen] };
+  if (!extras.value.tags.some((t) => t.id === item.id))
+    extras.value = { ...extras.value, tags: [...extras.value.tags, chosen] };
   panel.value = '';
   emit('mention', item.name);
 }
@@ -150,22 +168,20 @@ function pickFeeling(id: string): void {
 const isPicked = (id: string): boolean =>
   panel.value === 'place'
     ? extras.value.place?.id === id
-    : Boolean(props.accountId) && extras.value.tags.some((t) => t.id === id);
+    : Boolean(accountId.value) && mine.value.some((t) => t.id === id);
 </script>
 
 <template>
-  <div class="flex shrink-0 items-center">
+  <div class="contents">
     <button
       v-for="t in TOOLS"
       :key="t.id"
       type="button"
-      class="icon-btn"
+      class="chip"
       :class="active[t.id] ? 'is-on' : ''"
-      :title="t.label"
-      :aria-label="t.label"
       @click="open(t.id)"
     >
-      <component :is="t.icon" class="h-4.5 w-4.5" />
+      <component :is="t.icon" class="h-3.5 w-3.5" /> {{ t.label }}
     </button>
 
     <PageDialog v-if="panel" :title="title" @close="panel = ''">
@@ -184,6 +200,19 @@ const isPicked = (id: string): boolean =>
         </button>
       </div>
       <template v-else>
+        <div v-if="panel === 'tag' && whos.length > 1" class="mb-3 flex flex-wrap gap-1.5">
+          <button
+            v-for="w in whos"
+            :key="w.id"
+            type="button"
+            class="chip"
+            :class="who === w.id ? 'is-on' : ''"
+            :aria-pressed="who === w.id"
+            @click="open('tag', w.id)"
+          >
+            {{ w.name }}
+          </button>
+        </div>
         <form class="flex gap-2" @submit.prevent="search">
           <input
             ref="searchRef"

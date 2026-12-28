@@ -13,13 +13,13 @@ import { useConfirmStore } from '@/stores/confirm';
 import { useInboxStore } from '@/stores/inbox';
 import { useToastStore } from '@/stores/toast';
 import type { BulkDmCampaignDoc, BulkDmRecipientItem, ConversationDoc } from '@/types';
-import { telegramRun, type BulkPerson } from '@/utils/bulkView';
+import { telegramRun, type BulkPerson, type BulkRunNick } from '@/utils/bulkView';
 import { downloadCsv } from '@/utils/csv';
 import { formatDuration } from '@/utils/outreachApi';
 import { formatDateTimeVN } from '@/utils/time';
 
 /** Một đợt nhắn hàng loạt của Telegram */
-const props = defineProps<{ campaign: BulkDmCampaignDoc }>();
+const props = defineProps<{ campaign: BulkDmCampaignDoc; back: boolean }>();
 const emit = defineEmits<{ back: [] }>();
 
 const router = useRouter();
@@ -42,22 +42,31 @@ const line = computed(() => {
   if (c.status === 'running' && left > 0) {
     return `${c.waitingReason || 'Đang nghỉ giữa hai người'}, còn ${left > 90 ? formatDuration(left) : `${left} giây`}`;
   }
-  return c.lastEventText || `Cách nhau ${c.delayMinSec} tới ${c.delayMaxSec} giây`;
+  // Đang chờ tới giờ hẹn thì dòng trên đã ghi giờ rồi
+  return c.status === 'scheduled' ? '' : c.lastEventText || '';
 });
 const NICK_STATE: Record<string, string> = {
   peer_flood: 'Telegram đang chặn nhắn người lạ',
   flood_wait: 'Telegram bắt chờ',
-  offline: 'Đang tắt',
-  capped: 'Đã đủ số người',
+  offline: 'đang tắt',
+  capped: 'đã đủ số người một lượt',
 };
-const nicks = computed(() =>
+const nicks = computed<BulkRunNick[]>(() =>
   props.campaign.accountIds.map((id) => {
     const s = props.campaign.accountStates[id];
+    const left = props.campaign.recipients.filter(
+      (r) => r.boundAccountId === id && r.status === 'pending'
+    ).length;
     const state = s ? NICK_STATE[s.status] : '';
     return {
       id,
       name: accounts.getAccountById(id)?.nick || id,
-      text: [`đã gửi ${s?.sentCount || 0}`, s?.failedCount && `${s.failedCount} lỗi`, state]
+      text: [
+        `Đã gửi ${s?.sentCount || 0}`,
+        s?.failedCount && `lỗi ${s.failedCount}`,
+        left && `còn ${left}`,
+        state,
+      ]
         .filter(Boolean)
         .join(', '),
       warn: Boolean(state),
@@ -70,16 +79,21 @@ const people = computed<BulkPerson[]>(() =>
     id: r.id,
     name: r.resolvedName || r.customName || r.normalizedTarget,
     sub: [
-      r.normalizedTarget,
-      props.campaign.accountIds.length > 1 && r.sentAccountNick,
-      r.sentAt && formatDateTimeVN(r.sentAt),
+      r.normalizedTarget.startsWith('@') && r.normalizedTarget,
+      props.campaign.accountIds.length > 1 && r.sentAccountNick && `${r.sentAccountNick} gửi`,
     ]
       .filter(Boolean)
-      .join(' · '),
+      .join(', '),
     state: r.status === 'pending' ? 'waiting' : r.status,
-    note: (r.status === 'failed' ? r.errorMessage : r.status === 'skipped' ? r.skipReason : '') || '',
+    note:
+      (r.status === 'failed' ? r.errorMessage : r.status === 'skipped' ? r.skipReason : '') || '',
     chat: r.status === 'sent' ? r.convId || '' : '',
     again: r.status === 'failed',
+    variant: r.variantIndex ?? -1,
+    at: r.sentAt || (r.status === 'pending' ? 0 : r.updatedAt),
+    reply: r.reply || '',
+    replyAt: r.replyAt || 0,
+    answered: r.answered || '',
   }))
 );
 
@@ -97,6 +111,7 @@ watch(
 const DONE = {
   pause: 'Đã tạm dừng.',
   resume: 'Đã gửi tiếp.',
+  now: 'Bắt đầu gửi.',
   stop: 'Đã dừng đợt gửi.',
   delete: 'Đã xoá đợt gửi.',
   retry_failed: 'Đã xếp những người lỗi vào hàng chờ gửi lại.',
@@ -112,7 +127,9 @@ async function control(
       message:
         action === 'stop'
           ? `Những người chưa gửi trong "${c.name}" sẽ không được gửi nữa.`
-          : `Chỉ xoá bảng theo dõi của "${c.name}". Tin đã gửi vẫn còn.`,
+          : c.status === 'scheduled'
+            ? `"${c.name}" sẽ không được gửi nữa.`
+            : `Chỉ xoá bảng theo dõi của "${c.name}". Tin đã gửi vẫn còn.`,
       confirmText: action === 'stop' ? 'Dừng hẳn' : 'Xoá',
       variant: action === 'stop' ? 'warning' : 'danger',
     });
@@ -120,7 +137,11 @@ async function control(
   }
   busy.value = true;
   try {
-    await store.controlCampaign({ campaignId: c.id, action, ...extra });
+    await store.controlCampaign({
+      campaignId: c.id,
+      action: action === 'now' ? 'start' : action,
+      ...extra,
+    });
     toast.success(DONE[action]);
     if (action === 'delete') emit('back');
   } catch (err) {
@@ -151,7 +172,7 @@ const LABEL: Record<BulkDmRecipientItem['status'], string> = {
 function exportCsv(): void {
   downloadCsv(
     'nhan-hang-loat.csv',
-    ['Người nhận', 'Tên', 'Trạng thái', 'Nick gửi', 'Ghi chú', 'Lúc'],
+    ['Người nhận', 'Tên', 'Trạng thái', 'Nick gửi', 'Ghi chú', 'Lúc', 'Khách trả lời'],
     props.campaign.recipients.map((r) => [
       r.normalizedTarget,
       r.resolvedName || r.customName || '',
@@ -159,6 +180,7 @@ function exportCsv(): void {
       r.sentAccountNick || '',
       r.errorMessage || r.skipReason || '',
       r.sentAt ? formatDateTimeVN(r.sentAt) : '',
+      r.reply || '',
     ])
   );
 }
@@ -200,6 +222,9 @@ async function openChat(p: BulkPerson): Promise<void> {
     :line="line"
     :nicks="nicks"
     :people="people"
+    :variants="campaign.variants.length"
+    :replies="store.version > 1"
+    :back="back"
     :busy="busy"
     @back="emit('back')"
     @act="control"
@@ -215,6 +240,16 @@ async function openChat(p: BulkPerson): Promise<void> {
         :has-photo="Boolean(byId.get(person.id)?.resolvedHasPhoto)"
         :name="person.name.replace(/^@/, '')"
         fallback-color="#42525f"
+        size="rail"
+      />
+    </template>
+    <template #nick="{ id, label }">
+      <TelegramAvatar
+        :account-id="id"
+        entity-id="me"
+        :has-photo="accounts.getAccountById(id)?.hasPhoto"
+        :name="label"
+        :fallback-color="accounts.getAccountById(id)?.color"
         size="rail"
       />
     </template>

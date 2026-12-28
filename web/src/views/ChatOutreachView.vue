@@ -3,24 +3,20 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { Layers } from 'lucide-vue-next';
 import AiNickAvatar from '@/components/ai/AiNickAvatar.vue';
-import BulkList from '@/components/outreach/BulkList.vue';
+import BulkCompose from '@/components/outreach/BulkCompose.vue';
+import BulkPage from '@/components/outreach/BulkPage.vue';
 import ChatBulkCampaign from '@/components/outreach/ChatBulkCampaign.vue';
-import ChatBulkDraft from '@/components/outreach/ChatBulkDraft.vue';
-import PageColumns from '@/components/page/PageColumns.vue';
 import PageGate from '@/components/page/PageGate.vue';
 import PageRail from '@/components/page/PageRail.vue';
-import { MANY, OUTREACH_NICK_KEY as NICK_KEY, scopeKey, useOutreachStore } from '@/stores/outreach';
+import { OUTREACH_NICK_KEY as NICK_KEY, scopeKey, useOutreachStore } from '@/stores/outreach';
 import { useZaloStore } from '@/stores/zalo';
 import { AI_GROUP_LABEL } from '@/utils/aiApi';
-import { chatRun } from '@/utils/bulkView';
+import { MANY } from '@/utils/bulkForm';
+import type { BulkLimits } from '@/utils/bulkPlan';
+import { chatRun, isLive } from '@/utils/bulkView';
 import type { PickRow } from '@/utils/nickPicker';
 import { nickPicture } from '@/utils/nickPicture';
-import {
-  OUTREACH_PLATFORMS,
-  readPeople,
-  type OutreachGroup,
-  type OutreachPlatform,
-} from '@/utils/outreachApi';
+import { OUTREACH_PLATFORMS, type OutreachGroup, type OutreachPlatform } from '@/utils/outreachApi';
 import { platformOf } from '@/utils/platform';
 
 /** Nhắn hàng loạt của các nền tảng. Telegram có trang riêng. */
@@ -29,9 +25,8 @@ const props = defineProps<{ group: OutreachGroup }>();
 const store = useOutreachStore();
 const zalo = useZaloStore();
 const route = useRoute();
-const pane = ref(false);
-/** Đợt đang xem, rỗng là đợt đang soạn */
-const campaign = ref('');
+/** Đợt đang mở, rỗng = chưa mở đợt nào */
+const open = ref('');
 const picked = ref('');
 
 const load = computed(() => store.loadState[props.group]);
@@ -39,8 +34,10 @@ const scopes = computed(() =>
   OUTREACH_PLATFORMS[props.group].flatMap((platform) => {
     const nicks = store.states[platform]?.nicks || [];
     return [
+      ...(platform !== 'page' && nicks.length > 1
+        ? [{ platform, account: MANY, ready: nicks.some((n) => !n.offline) }]
+        : []),
       ...nicks.map((n) => ({ platform, account: n.id, ready: !n.offline })),
-      ...(platform !== 'page' && nicks.length > 1 ? [{ platform, account: MANY, ready: false }] : []),
     ].map((s) => ({ ...s, key: scopeKey(platform as OutreachPlatform, s.account) }));
   })
 );
@@ -53,38 +50,37 @@ const scope = computed(
 const campaigns = computed(() =>
   scope.value
     ? (store.states[scope.value.platform]?.campaigns || []).filter(
-        (c) =>
-          scope.value!.account === MANY || c.nicks.some((n) => n.id === scope.value!.account)
+        (c) => scope.value!.account === MANY || c.nicks.some((n) => n.id === scope.value!.account)
       )
     : []
 );
 const runs = computed(() => campaigns.value.map(chatRun));
-const current = computed(() => campaigns.value.find((c) => c.id === campaign.value));
+const current = computed(() => campaigns.value.find((c) => c.id === open.value));
+const siblings = computed(() => {
+  const now = runs.value.find((r) => r.id === open.value);
+  return now ? runs.value.filter((r) => isLive(r) === isLive(now)).length > 1 : false;
+});
+const info = computed(() => (scope.value ? store.states[scope.value.platform] : undefined));
+const limits = computed<BulkLimits>(() => {
+  const dayMax = info.value?.dayMax || 100;
+  return {
+    minGap: info.value?.minGapSec || 5,
+    maxGap: 3600,
+    maxEach: dayMax,
+    dayMax,
+    maxPeople: 1000,
+  };
+});
 const nick = computed(() => {
   const s = scope.value;
   if (!s) return '';
-  if (s.account === MANY) return 'Nhiều nick';
+  if (s.account === MANY) return props.group === 'facebook' ? 'Tất cả nick cá nhân' : 'Tất cả nick';
   return store.states[s.platform]?.nicks.find((n) => n.id === s.account)?.name || '';
 });
-const draft = computed(() =>
-  scope.value ? store.draftOf(scope.value.platform, scope.value.account) : null
-);
-const draftPeople = computed(() => {
-  const d = draft.value;
-  if (!d || !scope.value) return 0;
-  const { platform, account } = scope.value;
-  const from =
-    platform === 'page'
-      ? 'pick'
-      : ['zalo', 'whatsapp'].includes(platform) && account !== MANY
-        ? d.source
-        : 'paste';
-  if (from === 'pick') return d.picked.length;
-  if (from === 'group') return d.group?.people.length || 0;
-  return platform === 'page' ? 0 : readPeople(platform, d.list).people.length;
-});
-
-const SECTION: Partial<Record<OutreachPlatform, string>> = { messenger: 'Nick cá nhân', page: 'Trang' };
+const SECTION: Partial<Record<OutreachPlatform, string>> = {
+  messenger: 'Nick cá nhân',
+  page: 'Trang',
+};
 const rows = computed<PickRow[]>(() =>
   OUTREACH_PLATFORMS[props.group].flatMap((platform) => {
     const info = store.states[platform];
@@ -107,15 +103,15 @@ const rows = computed<PickRow[]>(() =>
     }));
   })
 );
-/** Chia một danh sách cho nhiều nick. Trang thì không chia được. */
+/** Mọi nick cùng lúc. Trang thì mỗi Trang một khách riêng nên không gộp. */
 const top = computed(() => {
   const s = scopes.value.find((x) => x.account === MANY);
   if (!s) return undefined;
   const n = store.states[s.platform]?.nicks.length || 0;
   return {
     id: s.key,
-    name: 'Chia nhiều nick',
-    short: 'Nhiều nick',
+    name: 'Tất cả nick',
+    short: 'Tất cả',
     sub: props.group === 'facebook' ? `${n} nick cá nhân` : `${n} nick`,
     icon: Layers,
   };
@@ -123,14 +119,14 @@ const top = computed(() => {
 
 function pick(key: string): void {
   picked.value = key;
-  campaign.value = '';
+  open.value = '';
   localStorage.setItem(NICK_KEY + props.group, key);
 }
 watch(
   () => props.group,
   (group) => {
     picked.value = localStorage.getItem(NICK_KEY + group) || '';
-    campaign.value = '';
+    open.value = '';
     store.setViewing(group);
   },
   { immediate: true }
@@ -144,14 +140,12 @@ watch(
     picked.value = found.key;
     // Mở đúng đợt đang gửi của nick này
     const run = campaigns.value.find((c) => c.state === 'running') || campaigns.value[0];
-    if (!run) return;
-    campaign.value = run.id;
-    pane.value = true;
+    if (run) open.value = run.id;
   },
   { immediate: true }
 );
 function created(id: string): void {
-  campaign.value = id;
+  open.value = id;
   void store.load(props.group);
 }
 onMounted(() => {
@@ -192,7 +186,7 @@ onBeforeUnmount(() => store.setViewing(null));
     >
   </PageGate>
 
-  <PageColumns v-else :open="pane">
+  <BulkPage v-else v-model="open" :sub="nick" :runs="runs" :replies="store.version > 1">
     <template #rail>
       <PageRail
         :model-value="scope.key"
@@ -203,40 +197,36 @@ onBeforeUnmount(() => store.setViewing(null));
         @update:model-value="pick"
       />
     </template>
-    <template #list>
-      <BulkList
-        v-model="campaign"
-        :nick="nick"
-        :runs="runs"
-        :draft-name="draft?.name || ''"
-        :draft-people="draftPeople"
-        @open="pane = true"
-      >
-        <template v-if="scope.account !== MANY" #lead>
-          <AiNickAvatar :id="scope.account" :platform="scope.platform" :name="nick" size="rail" />
-        </template>
-        <template v-else #lead
-          ><span class="rail-all"><Layers class="h-1/2 w-1/2" /></span
-        ></template>
-      </BulkList>
+    <template #lead>
+      <AiNickAvatar
+        v-if="scope.account !== MANY"
+        :id="scope.account"
+        :platform="scope.platform"
+        :name="nick"
+        size="rail"
+      />
+      <span v-else class="rail-all"><Layers class="h-1/2 w-1/2" /></span>
     </template>
-    <ChatBulkCampaign
-      v-if="current"
-      :group="group"
-      :campaign="current"
-      @back="
-        pane = false;
-        campaign = '';
-      "
-    />
-    <ChatBulkDraft
-      v-else
-      :key="scope.key"
-      :platform="scope.platform"
-      :account="scope.account"
-      :nick="nick"
-      @created="created"
-      @back="pane = false"
-    />
-  </PageColumns>
+    <template #compose>
+      <BulkCompose
+        :key="scope.key"
+        :platform="scope.platform"
+        :account="scope.account"
+        :nicks="info?.nicks || []"
+        :limits="limits"
+        :modern="store.version > 1"
+        :premium="false"
+        @created="created"
+      />
+    </template>
+    <template #run>
+      <ChatBulkCampaign
+        v-if="current"
+        :group="group"
+        :campaign="current"
+        :back="siblings"
+        @back="open = ''"
+      />
+    </template>
+  </BulkPage>
 </template>

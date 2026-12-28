@@ -6,7 +6,7 @@ import { onWake } from '../utils/wakeWatch';
 import { accountManager, delay } from './accountManager';
 import { catchUpChat } from './catchUp';
 import { allChats } from './chatBook';
-import { applyDialogStateChange, listenForMoves } from './dialogState';
+import { applyDialogStateChange, listenForMoves, loadGroupDefault } from './dialogState';
 
 /**
  * Lưu trữ và lấy ra. Telegram chỉ báo "nhóm này đã đổi chỗ", không kèm tin cuối, nên sau mỗi lần đổi
@@ -144,6 +144,7 @@ export async function sweepArchive(accountId: string, again = 0): Promise<void> 
   if (!client?.connected) return;
   if (Date.now() - (sweptAt.get(accountId) || 0) < again) return;
   sweptAt.set(accountId, Date.now());
+  await loadGroupDefault(accountId, client);
   try {
     const list = await client.getDialogs({ archived: true, limit: MAX_ARCHIVED });
     const inside = new Set(list.map((d) => d.id?.toString()));

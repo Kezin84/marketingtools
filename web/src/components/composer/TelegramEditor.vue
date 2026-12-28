@@ -60,6 +60,8 @@ const props = withDefaults(
     compact?: boolean;
     /** Ô soạn ở chân khung chat: một ô bo tròn, nút định dạng ẩn sau nút Aa */
     bar?: boolean;
+    /** Dùng cùng `bar` ở cột hẹp: ô gõ cao, chiếm cả chiều ngang, các nút nằm bên dưới */
+    tall?: boolean;
     /** Giấu nút chèn tên nhóm và ngày, dùng khi chỗ gửi không tự điền được */
     noTokens?: boolean;
     placeholder?: string;
@@ -1130,7 +1132,7 @@ defineExpose({ insertToken });
     </div>
 
     <!-- Mode 1 (Default): Rich WYSIWYG Telegram Editor -->
-    <div v-if="!rawHtmlMode" :class="bar ? 'flex items-end gap-0.5' : ''">
+    <div v-if="!rawHtmlMode" :class="[bar ? 'flex gap-0.5' : '', tall ? 'flex-wrap items-center' : 'items-end']">
       <button
         v-if="bar && !textOnly"
         type="button"
@@ -1145,11 +1147,18 @@ defineExpose({ insertToken });
       </button>
       <div
         class="relative"
-        :class="bar ? 'min-w-0 flex-1 rounded-[22px] bg-[#0e1621]' : 'bg-slate-950/40'"
+        :class="
+          tall
+            ? 'order-first basis-full rounded-2xl bg-[#0e1621]'
+            : bar
+              ? 'min-w-0 flex-1 rounded-[22px] bg-[#0e1621]'
+              : 'bg-slate-950/40'
+        "
       >
       <div
         v-if="isEmpty && bar"
-        class="pointer-events-none absolute inset-x-0 top-0 truncate px-4 py-2.5 text-sm leading-relaxed text-slate-500 select-none"
+        class="pointer-events-none absolute inset-x-0 top-0 px-4 py-2.5 text-sm leading-relaxed text-slate-500 select-none"
+        :class="tall ? '' : 'truncate'"
       >
         {{ placeholder || 'Soạn nội dung...' }}
       </div>
@@ -1175,7 +1184,9 @@ defineExpose({ insertToken });
         spellcheck="false"
         class="tg-editor w-full overflow-y-auto text-sm text-slate-100 outline-none"
         :class="
-          bar
+          tall
+            ? 'max-h-[46dvh] min-h-[180px] px-4 py-2.5'
+            : bar
             ? 'max-h-[min(220px,32dvh)] min-h-[44px] px-4 py-2.5'
             : compact
             ? 'min-h-[115px] max-h-[260px] p-3'

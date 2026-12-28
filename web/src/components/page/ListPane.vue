@@ -11,6 +11,8 @@ withDefaults(
     sub?: string;
     /** Trang này có cột nick */
     rail?: boolean;
+    /** Nằm trong một bảng khác, không phải danh sách chính của trang */
+    inside?: boolean;
     /** Có thì hiện ô tìm */
     placeholder?: string;
   }>(),
@@ -60,7 +62,7 @@ const mobile = useMobileAccountStore();
           <h1 class="truncate text-[15.5px] leading-snug font-bold text-white">{{ title }}</h1>
           <p class="truncate text-xs text-[#93a3b4]">{{ sub }}</p>
         </div>
-        <NewsBell class="lg:hidden" />
+        <NewsBell v-if="!inside" class="lg:hidden" />
         <slot name="actions" />
       </div>
       <slot name="top" />

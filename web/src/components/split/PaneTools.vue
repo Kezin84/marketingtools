@@ -44,8 +44,8 @@ const oldest = computed(() => queue.value[0]);
       type="button"
       class="pane-more icon-btn"
       :class="pane.more.value ? 'is-on' : ''"
-      title="Gọi, hồ sơ khách, trả lời AI"
-      aria-label="Gọi, hồ sơ khách, trả lời AI"
+      title="Gọi, hồ sơ khách, hẹn nhắc"
+      aria-label="Gọi, hồ sơ khách, hẹn nhắc"
       :aria-expanded="pane.more.value"
       @click="pane.more.value = !pane.more.value"
     >

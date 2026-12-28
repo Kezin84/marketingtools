@@ -58,7 +58,7 @@ interface ZaloPost {
   stopped: Record<string, string>;
   errors: Record<string, number>;
 }
-export type ZaloPostAction = 'pause' | 'resume' | 'now' | 'retry' | 'delete';
+export type ZaloPostAction = 'pause' | 'resume' | 'now' | 'retry' | 'stop' | 'delete';
 
 export interface NewZaloPost {
   /** Có = sửa bài đang chờ */
@@ -286,16 +286,27 @@ export async function saveZaloPost(raw: NewZaloPost) {
   return toView(post);
 }
 
-export function controlZaloPost(id: string, action: ZaloPostAction) {
+/** target = "nick|nhóm", chỉ gửi lại nhóm đó */
+export function controlZaloPost(id: string, action: ZaloPostAction, target = '') {
   const p = find(id);
   if (action === 'delete') {
     load().posts = load().posts.filter((x) => x !== p);
   } else if (action === 'pause') {
     if (p.state === 'running' || p.state === 'waiting') Object.assign(p, { state: 'paused', reason: '' });
   } else if (action === 'retry') {
-    if (!count(p, 'failed')) return listZaloPosts();
-    for (const t of p.targets) if (t.state === 'failed') Object.assign(t, { state: 'waiting', error: '' });
+    const again = p.targets.filter(
+      (t) => t.state === 'failed' && (!target || target === `${t.account}|${t.chat}`)
+    );
+    if (!again.length) return listZaloPosts();
+    for (const t of again) Object.assign(t, { state: 'waiting', error: '' });
     Object.assign(p, { state: 'running', reason: '', inRound: true, stopped: {}, errors: {} });
+  } else if (action === 'stop') {
+    // Nhóm đang gửi dở thì để gửi nốt, xong là bài tự đóng
+    p.targets = p.targets.filter((t) => t.state !== 'waiting');
+    Object.assign(p, { repeat: { kind: 'none' }, reason: '' });
+    if (!p.targets.length) load().posts = load().posts.filter((x) => x !== p);
+    else if (p.targets.some((t) => t.state === 'sending')) p.state = 'running';
+    else Object.assign(p, { state: 'done', inRound: false, finishedAt: Date.now() });
   } else if (action === 'now') {
     if (!p.inRound) startRound(p);
   } else if (p.state === 'paused') {
@@ -389,7 +400,7 @@ function tick(): void {
       dirty = true;
       if (now - p.startAt <= LATE_MS) startRound(p);
       else if (p.repeat.kind !== 'none') p.startAt = nextRepeat(p.startAt, p.repeat, now);
-      else pauseWith(p, 'Lúc tới giờ hẹn worker đang tắt nên chưa gửi. Bấm Chạy tiếp để gửi bây giờ.', p.targets[0].account);
+      else pauseWith(p, 'Lúc tới giờ hẹn điện thoại đang tắt nên chưa đăng. Mở bài ra rồi bấm Đăng bây giờ.', p.targets[0].account);
     }
     if (p.state !== 'running') continue;
     for (const { account } of p.targets) {

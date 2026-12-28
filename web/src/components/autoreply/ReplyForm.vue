@@ -17,7 +17,7 @@ import {
 } from '@/utils/autoReplyMenu';
 import type { ReplyPart } from '@/utils/replyParts';
 
-/** Cài đặt của từng phần. Lời nhắn thì soạn ở khung chat, ở đây chỉ có điều kiện và các mục. */
+/** Cài đặt của từng phần. Lời nhắn thì nhập ở cột mở ra khi bấm vào tin, ở đây chỉ có điều kiện và các mục. */
 const props = defineProps<{ part: ReplyPart; channel: AutoReplyChannel }>();
 const rule = defineModel<AutoReplyRuleConfig>('rule', { required: true });
 

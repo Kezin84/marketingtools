@@ -1,14 +1,21 @@
 import type { CampaignTarget, NativeScheduledItem, ScheduledCampaignDoc } from '@/types';
 
-/** Một ô trên lịch đăng bài: bài hẹn trên Telegram hoặc một lượt của lịch lặp. */
+/** Một ô trên lịch đăng bài: bài hẹn, một lượt của lịch lặp, hoặc bài đã đăng. */
 export interface CalendarCard {
   key: string;
   at: number;
   title: string;
   sub: string;
   tone: 'once' | 'repeat' | 'paused' | 'done';
+  /** Dòng trạng thái ở cuối ô */
+  state: string;
+  mood: 'dim' | 'good' | 'bad' | 'wait' | 'main';
+  /** Kéo được sang ngày khác */
+  movable?: boolean;
   /** Số lượt đăng gộp trong ô này */
   runs: number;
+  /** Mã bài của Zalo, Facebook, hoặc mã đợt đã đăng */
+  ref?: string;
   items?: NativeScheduledItem[];
   campaign?: ScheduledCampaignDoc;
 }
@@ -65,7 +72,7 @@ export function firstLine(html: string): string {
     .replace(/&amp;/g, '&');
   return (text.split('\n').find((l) => l.trim()) || '').trim();
 }
-export function itemTitle(i: NativeScheduledItem): string {
+function itemTitle(i: NativeScheduledItem): string {
   return (
     firstLine(i.html || '') ||
     i.snippet?.trim() ||
@@ -73,28 +80,43 @@ export function itemTitle(i: NativeScheduledItem): string {
     (i.mediaKind ? 'Bài có tệp' : 'Bài hẹn giờ')
   );
 }
-const countGroups = (list: Array<Pick<CampaignTarget, 'chatId' | 'chatTitle'>>): string => {
-  const ids = new Set(list.map((t) => t.chatId));
-  return ids.size === 1 ? list[0]!.chatTitle || '1 nhóm' : `${ids.size} nhóm`;
+/** Một nhóm mà hai nick cùng đăng thì tính là hai nơi */
+const countGroups = (
+  list: Array<Pick<CampaignTarget, 'accountId' | 'chatId' | 'chatTitle'>>
+): string => {
+  const ids = new Set(list.map((t) => `${t.accountId}|${t.chatId}`));
+  return ids.size === 1 ? list[0]!.chatTitle || '1 nhóm' : `${ids.size} nơi`;
 };
 
-/** Cùng một bài hẹn vào nhiều nhóm sát giờ nhau thì gộp một ô. */
+/** Cùng một bài hẹn vào nhiều nhóm sát giờ nhau thì gộp một ô, album nhiều ảnh cũng vậy. */
 export function nativeCards(items: NativeScheduledItem[], now = Date.now()): CalendarCard[] {
   const out: CalendarCard[] = [];
   const last = new Map<string, CalendarCard>();
-  for (const i of [...items].sort((a, b) => a.scheduleDate - b.scheduleDate)) {
+  const album = new Map<string, CalendarCard>();
+  const sorted = [...items].sort(
+    (a, b) => a.scheduleDate - b.scheduleDate || a.telegramMsgId - b.telegramMsgId
+  );
+  for (const i of sorted) {
     const at = i.scheduleDate * 1000;
+    // Ảnh thứ hai trở đi của album không có chữ, cùng nhóm và cùng giờ với ảnh đầu
+    const spot = `${i.accountId}|${i.chatId}|${i.scheduleDate}`;
+    const lead = i.mediaKind && !i.html ? album.get(spot) : undefined;
+    if (lead) {
+      lead.items!.push(i);
+      continue;
+    }
     const same = `${i.mediaKind || ''}|${i.html || i.snippet}`;
     const near = last.get(same);
     if (
       near &&
-      at - near.at <= NEAR_MS &&
+      at - near.items![near.items!.length - 1]!.scheduleDate * 1000 <= NEAR_MS &&
       dayStart(0, at) === dayStart(0, near.at) &&
       !near.items!.some((x) => x.accountId === i.accountId && x.chatId === i.chatId)
     ) {
       near.items!.push(i);
-      near.runs = near.items!.length;
+      near.runs++;
       near.sub = countGroups(near.items!);
+      if (i.mediaKind) album.set(spot, near);
       continue;
     }
     const card: CalendarCard = {
@@ -103,16 +125,22 @@ export function nativeCards(items: NativeScheduledItem[], now = Date.now()): Cal
       title: itemTitle(i),
       sub: countGroups([i]),
       tone: 'once',
+      state: 'Đã hẹn',
+      mood: 'dim',
+      movable: true,
       runs: 1,
       items: [i],
     };
     last.set(same, card);
+    if (i.mediaKind) album.set(spot, card);
     out.push(card);
   }
   for (const c of out) {
     if (c.at >= now - 60_000) continue;
     c.tone = 'done';
-    c.sub = 'Đã tới giờ đăng';
+    c.state = 'Đã tới giờ đăng';
+    c.mood = 'good';
+    c.movable = false;
     c.runs = 0;
   }
   return out;
@@ -126,6 +154,18 @@ const ymdTime = (v: string | null | undefined, endOfDay: boolean): number | null
 
 export const campaignTitle = (c: ScheduledCampaignDoc): string =>
   c.name?.trim() || firstLine(c.html || '') || 'Lịch đăng';
+
+const sayLoop = (c: ScheduledCampaignDoc): string =>
+  c.mode === 'daily'
+    ? 'Lặp mỗi ngày'
+    : c.mode === 'weekly'
+      ? 'Lặp theo thứ'
+      : `Lặp mỗi ${(c.intervalMinutes || 60) % 60 ? `${c.intervalMinutes} phút` : `${(c.intervalMinutes || 60) / 60} giờ`}`;
+/** "Hoàn tất: 12/14 thành công, 2 lỗi" của điện thoại thành một chữ ngắn */
+export function doneMood(failed: number, sent = 1): Pick<CalendarCard, 'state' | 'mood'> {
+  if (!failed) return { state: 'Đã đăng', mood: 'good' };
+  return { state: sent ? `Lỗi ${failed} nơi` : 'Chưa đăng được', mood: 'bad' };
+}
 
 /** Các lượt của một lịch trong khoảng [from, to). Lịch cách nhau vài phút thì gộp theo ngày. */
 export function campaignCards(
@@ -141,7 +181,10 @@ export function campaignCards(
       key: `c:${c.id}:${at}`,
       at,
       title: campaignTitle(c),
-      sub: c.enabled ? groups : 'Tạm dừng',
+      sub: groups,
+      state: !c.enabled ? 'Tạm dừng' : c.mode === 'once_multi' ? 'Đã hẹn' : sayLoop(c),
+      mood: !c.enabled || c.mode === 'once_multi' ? 'dim' : 'wait',
+      movable: c.enabled && c.mode === 'once_multi',
       tone: c.enabled ? (c.mode === 'once_multi' ? 'once' : 'repeat') : 'paused',
       runs: 1,
       campaign: c,
@@ -149,7 +192,18 @@ export function campaignCards(
     });
   };
   if (c.lastRunAt && c.lastRunAt >= from && c.lastRunAt < to) {
-    add(c.lastRunAt, { sub: c.lastRunSummary || 'Đã đăng', tone: 'done', runs: 0 });
+    const text = c.lastRunSummary || '';
+    add(c.lastRunAt, {
+      tone: 'done',
+      runs: 0,
+      movable: false,
+      ...(/Đang gửi/.test(text)
+        ? { state: 'Đang đăng', mood: 'main' as const }
+        : doneMood(
+            Number(/(\d+) lỗi/.exec(text)?.[1] || 0),
+            Number(/(\d+)\/\d+/.exec(text)?.[1] ?? 1)
+          )),
+    });
   }
   if (c.mode === 'once_multi') {
     if (c.nextRunAt && c.nextRunAt >= from && c.nextRunAt < to) add(c.nextRunAt);
@@ -169,7 +223,7 @@ export function campaignCards(
       const runs = Math.ceil((stop - at) / step);
       add(at, {
         runs: c.enabled ? runs : 0,
-        ...(c.enabled && runs > 1 ? { sub: `${groups}, ${runs} lượt` } : {}),
+        ...(c.enabled && runs > 1 ? { state: `${sayLoop(c)}, ${runs} lượt` } : {}),
       });
       at += runs * step;
     }

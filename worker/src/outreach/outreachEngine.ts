@@ -5,12 +5,15 @@ import { sendingAs } from '../autoReply/sentBy';
 import { env } from '../config/env';
 import { dispatchPushNotification } from '../db/firebase';
 import type { UploadedFile } from '../facebook/facebookService';
+import { addCrmTags, isBlacklisted } from '../telegram/crmEngine';
 import { applyVariables } from '../telegram/formatHelper';
 import { expandSpin } from '../utils/spintax';
+import { createReplyBook, type Replied } from './bulkReplies';
 import {
   outreachChannel,
   PersonError,
   UnsureError,
+  type OutreachChannel,
   type OutreachNick,
   type OutreachPlatform,
 } from './outreachChannels';
@@ -18,7 +21,7 @@ import {
 /** Chào khách hàng loạt cho Zalo, nick Facebook và Trang. Mỗi nick gửi lần lượt, cách nhau ngẫu nhiên. */
 
 type RecipientState = 'waiting' | 'sending' | 'sent' | 'skipped' | 'failed';
-interface Recipient {
+interface Recipient extends Replied {
   id: string;
   to: string;
   name: string;
@@ -34,6 +37,8 @@ interface Recipient {
   retry: boolean;
   chat: string;
   at: number;
+  /** Trang: mã cuộc trò chuyện */
+  ref?: string;
 }
 interface Variant {
   text: string;
@@ -64,9 +69,18 @@ interface Campaign {
   turn: number;
   minSec: number;
   maxSec: number;
+  /** Mỗi nick gửi chừng này người thì nghỉ, 0 = gửi tới hết */
   perNick: number;
   skipSent: boolean;
+  /** Chỉ bỏ người đã nhắn trong chừng này ngày, 0 = từ trước tới giờ */
+  skipDays?: number;
   skipKnown: boolean;
+  /** Bỏ khách nhãn Bom hàng */
+  skipBad?: boolean;
+  /** Nhãn gắn cho khách khi gửi xong */
+  tags?: string[];
+  /** Giờ hẹn gửi, 0 = đã tới giờ hoặc gửi ngay */
+  startAt?: number;
   recipients: Recipient[];
 }
 interface SavedState {
@@ -89,8 +103,12 @@ const MAX_GAP_SEC = 3600;
 const MAX_GREETED = 20_000;
 /** Lỗi liên tiếp chừng này lần thì cho nick nghỉ, có thể đang bị hạn chế */
 const MAX_ERRORS = 3;
-const GREETED = 'Đã chào người này trước đây';
-const STOPPED = 'Đã dừng chiến dịch';
+const GREETED = 'Đã nhắn người này ở đợt trước';
+const BAD = 'Khách có nhãn Bom hàng';
+const STOPPED = 'Đợt gửi đã dừng';
+const MAX_AHEAD = 60 * DAY;
+/** Điện thoại tắt quá chừng này sau giờ hẹn thì hỏi lại chủ, không tự gửi muộn */
+const MAX_LATE = 2 * 3600_000;
 
 export const outreachTiming = {
   tick: 2_000,
@@ -126,8 +144,14 @@ const personKey = (platform: string, r: Pick<Recipient, 'to' | 'bound' | 'accoun
 const chatKey = (platform: string, account: string, chat: string): string =>
   `${platform}:${account}:${chat}`;
 
-const isOpen = (r: Recipient): boolean => r.state === 'waiting' || r.state === 'sending';
-const canUse = (c: Campaign, n: CampaignNick): boolean => !n.stopped && n.round < c.perNick;
+/** Mã khách trong hồ sơ khách hàng */
+const crmIdOf = (platform: string, r: Pick<Recipient, 'account' | 'chat' | 'ref'>): string =>
+  `${platform}:${r.account}__${r.ref ? `${r.ref}:` : ''}${r.chat}`;
+/** Khách chọn từ danh sách thì biết ngay cuộc trò chuyện, khỏi hỏi nền tảng */
+const chatIn = (to: string): string => (to.startsWith('person:') ? '' : to.replace(/^chat:/, ''));
+
+const isFull = (c: Campaign, n: CampaignNick): boolean => c.perNick > 0 && n.round >= c.perNick;
+const canUse = (c: Campaign, n: CampaignNick): boolean => !n.stopped && !isFull(c, n);
 const canTake = (n: CampaignNick, r: Recipient): boolean =>
   r.state === 'waiting' && (!r.bound || r.account === n.id);
 
@@ -138,6 +162,26 @@ function sentToday(key: string): number {
   else delete s.sends[key];
   return list.length;
 }
+
+/** Lần nhắn gần nhất với người này, 0 = chưa nhắn */
+function sentBefore(platform: string, r: Pick<Recipient, 'to' | 'bound' | 'account'>): number {
+  const { greeted } = load();
+  return Math.max(
+    greeted[personKey(platform, r)] || 0,
+    (r.bound && greeted[chatKey(platform, r.account, chatIn(r.to))]) || 0
+  );
+}
+const tooSoon = (c: Campaign, at: number): boolean =>
+  c.skipSent && at > 0 && (!c.skipDays || Date.now() - at < c.skipDays * DAY);
+
+const replies = createReplyBook(
+  (add) => {
+    for (const c of load().campaigns) {
+      for (const r of c.recipients) if (r.state === 'sent') add(c.platform, r.account, r.chat, r.at, r);
+    }
+  },
+  () => save()
+);
 
 const gapMs = (c: Campaign): number =>
   Math.round((c.minSec + Math.random() * (c.maxSec - c.minSec)) * outreachTiming.second);
@@ -163,6 +207,9 @@ function summary(c: Campaign, nicks: Map<string, OutreachNick>) {
     ...rest,
     total: recipients.length,
     count,
+    replied: recipients.filter((r) => r.replyAt).length,
+    /** Khách nhắn lại mà chưa ai trả lời */
+    open: recipients.filter((r) => r.replyAt && r.answered !== 'me').length,
     retry: recipients.filter((r) => r.state === 'failed' && r.retry).length,
     nicks: used.map((n) => {
       const key = nickKey(c.platform, n.id);
@@ -182,6 +229,8 @@ function summary(c: Campaign, nicks: Map<string, OutreachNick>) {
 
 export function outreachState(platforms: OutreachPlatform[]) {
   return {
+    /** Bản 2: chọn khách từ hồ sơ và cuộc trò chuyện, hẹn giờ, gửi thử, đếm khách trả lời */
+    version: 2,
     platforms: platforms.map((platform) => {
       const channel = outreachChannel(platform);
       const nicks = channel.nicks();
@@ -219,38 +268,58 @@ export function outreachRecipients(id: string) {
     note: r.note,
     chat: r.chat,
     at: r.at,
+    ref: r.ref || '',
+    reply: r.reply || '',
+    replyAt: r.replyAt || 0,
+    answered: r.answered || '',
   }));
 }
 
 export async function outreachPeople(platform: string, account: string) {
   const channel = outreachChannel(platform);
   if (!channel.people) return [];
-  const { greeted } = load();
   return (await channel.people(account)).map((p) => ({
     ...p,
-    greetedAt: greeted[personKey(platform, { to: p.to, bound: true, account })] || 0,
+    greetedAt: sentBefore(platform, { to: p.to, bound: true, account }),
   }));
+}
+
+/** Lần nhắn hàng loạt gần nhất của từng người, theo đúng thứ tự danh sách */
+export function outreachSentTo(platform: string, people: Array<{ to: string; account: string }>): number[] {
+  const channel = outreachChannel(platform);
+  return people.map(({ to, account }) => {
+    try {
+      const known = channel.normalize(to.trim());
+      return sentBefore(platform, { to: known, bound: channel.isBound(known), account });
+    } catch {
+      return 0;
+    }
+  });
 }
 
 export interface NewCampaign {
   platform: OutreachPlatform;
   name: string;
   nicks: string[];
-  recipients: Array<{ to: string; name: string; account: string; until: number }>;
+  recipients: Array<{ to: string; name: string; account: string; until: number; ref: string }>;
   variants: Variant[];
   order: 'round' | 'random';
   minSec: number;
   maxSec: number;
   perNick: number;
   skipSent: boolean;
+  skipDays: number;
   skipKnown: boolean;
+  skipBad: boolean;
+  tags: string[];
+  startAt: number;
 }
 
 function checkVariants(input: Variant[]): Variant[] {
   const list = input
     .map((v) => ({ text: v.text.replace(/\r\n/g, '\n').trim(), files: v.files }))
     .filter((v) => v.text || v.files.length);
-  if (list.length === 0) throw new Error('Chưa soạn lời chào');
+  if (list.length === 0) throw new Error('Chưa soạn lời nhắn');
   if (list.length > MAX_VARIANTS) throw new Error(`Tối đa ${MAX_VARIANTS} mẫu tin`);
   if (list.some((v) => v.text.length > MAX_TEXT)) throw new Error(`Mỗi mẫu tối đa ${MAX_TEXT} ký tự`);
   if (list.some((v) => v.files.length > MAX_FILES)) throw new Error(`Mỗi mẫu tối đa ${MAX_FILES} tệp`);
@@ -268,7 +337,9 @@ export function createCampaign(input: NewCampaign): { id: string; ignored: numbe
       `Khoảng cách phải từ ${channel.minGapSec} tới ${MAX_GAP_SEC} giây, số sau không nhỏ hơn số trước`
     );
   }
-  if (!(Number.isInteger(perNick) && perNick >= 1 && perNick <= channel.dayMax)) {
+  const startAt = input.startAt > Date.now() + 5_000 ? input.startAt : 0;
+  if (startAt > Date.now() + MAX_AHEAD) throw new Error('Chỉ hẹn được trong 60 ngày tới');
+  if (!(Number.isInteger(perNick) && perNick >= 0 && perNick <= channel.dayMax)) {
     throw new Error(`Mỗi nick gửi từ 1 tới ${channel.dayMax} người`);
   }
   const variants = checkVariants(input.variants);
@@ -305,22 +376,23 @@ export function createCampaign(input: NewCampaign): { id: string; ignored: numbe
       retry: false,
       chat: '',
       at: 0,
+      ...(raw.ref ? { ref: raw.ref.slice(0, 200) } : {}),
     });
   }
   if (recipients.length === 0) throw new Error('Danh sách không có người nhận nào hợp lệ');
-  if (recipients.length > MAX_RECIPIENTS) throw new Error(`Mỗi chiến dịch tối đa ${MAX_RECIPIENTS} người`);
+  if (recipients.length > MAX_RECIPIENTS) throw new Error(`Mỗi đợt tối đa ${MAX_RECIPIENTS} người`);
 
   const s = load();
   const done = s.campaigns.filter((c) => c.state === 'completed' || c.state === 'stopped');
   if (s.campaigns.length >= MAX_CAMPAIGNS) {
-    if (done.length === 0) throw new Error('Có quá nhiều chiến dịch chưa xong, hãy xóa bớt');
+    if (done.length === 0) throw new Error('Có quá nhiều đợt chưa xong, hãy xoá bớt');
     s.campaigns.splice(s.campaigns.indexOf(done.at(-1)!), 1);
   }
   const now = Date.now();
   const c: Campaign = {
     id: crypto.randomUUID(),
     platform: input.platform,
-    name: input.name.trim().slice(0, 80) || `Chào khách ${applyVariables('{date} {time}')}`,
+    name: input.name.trim().slice(0, 80) || `Đợt gửi ${applyVariables('{date} {time}')}`,
     state: 'running',
     reason: '',
     createdAt: now,
@@ -333,22 +405,51 @@ export function createCampaign(input: NewCampaign): { id: string; ignored: numbe
     maxSec,
     perNick,
     skipSent: input.skipSent,
+    skipDays: Math.max(0, Math.round(input.skipDays) || 0),
     skipKnown: input.skipKnown,
+    skipBad: input.skipBad,
+    tags: input.tags,
+    startAt,
     recipients,
   };
-  // Nhiều nick thì không bắt đầu cùng một lúc
-  nicks.slice(1).forEach((id, i) => {
-    const key = nickKey(c.platform, id);
-    const start = now + ((i + 1) * gapMs(c)) / nicks.length;
-    s.nextAt[key] = Math.max(s.nextAt[key] || 0, start);
-  });
+  if (!startAt) spread(c);
   s.campaigns.unshift(c);
   save();
   tick();
   return { id: c.id, ignored };
 }
 
-export type CampaignAction = 'pause' | 'resume' | 'stop' | 'retry' | 'delete';
+/** Nhiều nick thì không bắt đầu cùng một lúc */
+function spread(c: Campaign): void {
+  const { nextAt } = load();
+  c.nicks.slice(1).forEach(({ id }, i) => {
+    const key = nickKey(c.platform, id);
+    const start = Date.now() + ((i + 1) * gapMs(c)) / c.nicks.length;
+    nextAt[key] = Math.max(nextAt[key] || 0, start);
+  });
+}
+
+export interface TestSend {
+  platform: OutreachPlatform;
+  account: string;
+  to: string;
+  /** Tên khách đang xem thử */
+  name: string;
+  variant: Variant;
+}
+/** Gửi một tin cho nick khác của mình xem trước, không tính vào đợt nào */
+export async function testOutreach(input: TestSend): Promise<{ name: string }> {
+  const channel = outreachChannel(input.platform);
+  const nick = channel.nicks().find((n) => n.id === input.account);
+  if (!nick) throw new Error('Chưa chọn nick nào để gửi');
+  if (nick.offline) throw new Error(nick.offline);
+  const [variant] = checkVariants([input.variant]);
+  const target = await channel.find(nick.id, channel.normalize(input.to.trim()));
+  await sendParts(channel, nick.id, target.chat, variant, input.name);
+  return { name: target.name };
+}
+
+export type CampaignAction = 'pause' | 'resume' | 'now' | 'stop' | 'retry' | 'delete';
 
 export function controlCampaign(id: string, action: CampaignAction): void {
   const s = load();
@@ -367,13 +468,19 @@ export function controlCampaign(id: string, action: CampaignAction): void {
       if (r.state === 'failed' && r.retry) Object.assign(r, { state: 'waiting', note: '', retry: false, at: 0 });
     }
   }
-  if ((action === 'resume' && c.state === 'paused') || action === 'retry') {
+  // Tạm dừng qua giờ hẹn rồi bấm gửi tiếp thì gửi luôn
+  if (c.startAt && (action === 'now' || (action !== 'pause' && c.startAt < Date.now()))) {
+    c.startAt = 0;
+    spread(c);
+  }
+  if ((['resume', 'now'].includes(action) && c.state === 'paused') || action === 'retry') {
     Object.assign(c, { state: 'running', reason: '', finishedAt: 0 });
     for (const n of c.nicks) {
-      Object.assign(n, { stopped: '', errors: 0, round: n.round >= c.perNick ? 0 : n.round });
+      Object.assign(n, { stopped: '', errors: 0, round: isFull(c, n) ? 0 : n.round });
     }
   }
   settle(c);
+  replies.stale();
   save();
   tick();
 }
@@ -392,7 +499,7 @@ function notify(c: Campaign, title: string, body: string): void {
     accountId: c.nicks[0].id,
     accountNick: nick?.name || c.name,
     url: outreachChannel(c.platform).url(c.nicks[0].id),
-  }).catch((err) => console.warn('[Chào khách] Lỗi gửi thông báo:', (err as Error).message));
+  }).catch((err) => console.warn('[Nhắn hàng loạt] Lỗi gửi thông báo:', (err as Error).message));
 }
 
 /** Hết người thì xong, không còn nick nào gửi được thì tạm dừng và báo chủ */
@@ -402,7 +509,7 @@ function settle(c: Campaign): void {
   if (waiting.length === 0) {
     Object.assign(c, { state: 'completed', finishedAt: Date.now() });
     const sent = c.recipients.filter((r) => r.state === 'sent').length;
-    notify(c, 'Đã chào khách xong', `${c.name}: đã gửi ${sent}/${c.recipients.length} người`);
+    notify(c, 'Đã nhắn hàng loạt xong', `${c.name}: đã gửi ${sent}/${c.recipients.length} người`);
     return;
   }
   const usable = c.nicks.filter((n) => canUse(c, n));
@@ -411,8 +518,8 @@ function settle(c: Campaign): void {
   c.state = 'paused';
   c.reason = broken
     ? broken.stopped
-    : `Mỗi nick đã gửi đủ ${c.perNick} người. Bấm Chạy tiếp để gửi thêm một lượt.`;
-  notify(c, 'Chào khách đang tạm dừng', `${c.name}: ${c.reason}`);
+    : `Mỗi nick đã gửi đủ ${c.perNick} người. Bấm Gửi tiếp để gửi thêm một lượt.`;
+  notify(c, 'Đợt nhắn đang tạm dừng', `${c.name}: ${c.reason}`);
 }
 
 function pickVariant(c: Campaign): number {
@@ -422,26 +529,46 @@ function pickVariant(c: Campaign): number {
 
 /** Gửi tệp trước, chữ sau. Mới gửi được một phần thì coi như đã nhắn cho người này. */
 async function deliver(c: Campaign, n: CampaignNick, r: Recipient, chat: string): Promise<void> {
-  const channel = outreachChannel(c.platform);
   r.variant = pickVariant(c);
-  const { text, files } = c.variants[r.variant];
+  const channel = outreachChannel(c.platform);
+  await sendingAs('greet', () => sendParts(channel, n.id, chat, c.variants[r.variant], r.name));
+}
+async function sendParts(
+  channel: OutreachChannel,
+  account: string,
+  chat: string,
+  { text, files }: Variant,
+  name: string
+): Promise<void> {
   const parts: Array<{ text: string; file?: UploadedFile }> = [
     ...files.map((file) => ({ text: '', file })),
-    ...splitText(personalize(text, r.name)).map((t) => ({ text: t })),
+    ...splitText(personalize(text, name)).map((t) => ({ text: t })),
   ];
   if (channel.typing) {
-    await channel.typing(n.id, chat).catch(() => undefined);
+    await channel.typing(account, chat).catch(() => undefined);
     const { typingMin, typingMax, typingPerChar } = outreachTiming;
     await wait(Math.min(typingMax, typingMin + text.length * typingPerChar));
   }
   for (const [i, part] of parts.entries()) {
     if (i > 0) await wait(outreachTiming.betweenParts);
     try {
-      await sendingAs('greet', () => channel.send(n.id, chat, part.text, part.file));
+      await channel.send(account, chat, part.text, part.file);
     } catch (err) {
       if (i === 0) throw err;
       throw new UnsureError(`Mới gửi được ${i}/${parts.length} phần. ${(err as Error).message}`);
     }
+  }
+}
+
+function tagPerson(c: Campaign, r: Recipient): void {
+  if (!c.tags?.length) return;
+  const convId = crmIdOf(c.platform, r);
+  const chatId = convId.slice(convId.indexOf('__') + 2);
+  const chatTitle = r.name || r.to.replace(/^(chat|person):.*/, '') || 'Khách';
+  try {
+    addCrmTags({ convId, accountId: r.account, chatId, chatTitle, chatUsername: null }, c.tags);
+  } catch (err) {
+    console.warn('[Nhắn hàng loạt] Chưa gắn được nhãn:', (err as Error).message);
   }
 }
 
@@ -463,9 +590,8 @@ async function greet(c: Campaign, n: CampaignNick, r: Recipient): Promise<void> 
     const target = await channel.find(n.id, r.to);
     r.chat = target.chat;
     r.name ||= target.name;
-    if (c.skipSent && s.greeted[chatKey(c.platform, n.id, target.chat)]) {
-      return skip(GREETED);
-    }
+    if (tooSoon(c, s.greeted[chatKey(c.platform, n.id, target.chat)])) return skip(GREETED);
+    if (c.skipBad && isBlacklisted(crmIdOf(c.platform, r))) return skip(BAD);
     if (c.skipKnown && target.known) return skip('Đã từng trò chuyện với nick này');
     // Trong lúc tìm người, chủ có thể đã bấm dừng
     if (c.state !== 'running') {
@@ -477,6 +603,8 @@ async function greet(c: Campaign, n: CampaignNick, r: Recipient): Promise<void> 
     (s.sends[key] ??= []).push(Date.now());
     await deliver(c, n, r, target.chat);
     Object.assign(r, { state: 'sent', note: '', at: Date.now() });
+    replies.stale();
+    tagPerson(c, r);
     markGreeted();
     n.round++;
     n.errors = 0;
@@ -504,14 +632,16 @@ async function greet(c: Campaign, n: CampaignNick, r: Recipient): Promise<void> 
 
 /** Những người bỏ qua được ngay mà không cần hỏi nền tảng */
 function dropUnneeded(c: Campaign): boolean {
-  const { greeted } = load();
   const now = Date.now();
   let changed = false;
   for (const r of c.recipients) {
     if (r.state !== 'waiting') continue;
     let note = '';
     if (r.until && now > r.until) note = 'Khách nhắn đã quá 24 giờ, Facebook không cho gửi';
-    else if (c.skipSent && greeted[personKey(c.platform, r)]) note = GREETED;
+    else if (tooSoon(c, sentBefore(c.platform, r))) note = GREETED;
+    else if (c.skipBad && r.bound && isBlacklisted(crmIdOf(c.platform, { ...r, chat: chatIn(r.to) }))) {
+      note = BAD;
+    }
     if (!note) continue;
     Object.assign(r, { state: 'skipped', note, at: now });
     changed = true;
@@ -523,7 +653,19 @@ function tick(): void {
   if (!timer) return;
   const s = load();
   for (const c of s.campaigns) {
-    if (c.state !== 'running') continue;
+    if (c.state !== 'running' || (c.startAt || 0) > Date.now()) continue;
+    if (c.startAt) {
+      const late = Date.now() - c.startAt > MAX_LATE;
+      c.startAt = 0;
+      spread(c);
+      if (late) {
+        c.state = 'paused';
+        c.reason = 'Tới giờ hẹn thì điện thoại đang tắt. Bấm Gửi tiếp để gửi luôn.';
+        notify(c, 'Đợt nhắn chưa gửi đúng giờ', `${c.name}: ${c.reason}`);
+      }
+      save();
+      if (late) continue;
+    }
     let changed = dropUnneeded(c);
     const channel = outreachChannel(c.platform);
     const nicks = new Map(channel.nicks().map((n) => [n.id, n]));
@@ -537,7 +679,7 @@ function tick(): void {
       if (!r) continue;
       busy.add(key);
       void greet(c, n, r)
-        .catch((err) => console.warn('[Chào khách] Lỗi khi gửi:', (err as Error).message))
+        .catch((err) => console.warn('[Nhắn hàng loạt] Lỗi khi gửi:', (err as Error).message))
         .finally(() => {
           busy.delete(key);
           settle(c);
@@ -556,7 +698,7 @@ export function startOutreach(): void {
   for (const c of load().campaigns) {
     for (const r of c.recipients) {
       if (r.state !== 'sending') continue;
-      Object.assign(r, { state: 'failed', note: 'Worker tắt lúc đang gửi. Có thể đã gửi rồi, xem lại cuộc trò chuyện.' });
+      Object.assign(r, { state: 'failed', note: 'Điện thoại tắt lúc đang gửi. Có thể đã gửi rồi, xem lại cuộc trò chuyện.' });
       load().nextAt[nickKey(c.platform, r.account)] = Date.now() + gapMs(c);
       cut = true;
     }

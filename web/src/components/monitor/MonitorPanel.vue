@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { ArrowLeft, ExternalLink, Loader2, Search, Send } from 'lucide-vue-next';
+import { ArrowLeft, ExternalLink, Loader2, Search, Send, X } from 'lucide-vue-next';
 import TelegramAvatar from '@/components/common/TelegramAvatar.vue';
 import KeywordBox from '@/components/monitor/KeywordBox.vue';
 import MonitorGroups from '@/components/monitor/MonitorGroups.vue';
@@ -102,6 +102,36 @@ async function test(): Promise<void> {
         placeholder="Ví dụ: tuyển, liên hệ"
         minus
       />
+      <section v-if="form.draft.ignoredSenders.length">
+        <h4 class="flex items-baseline justify-between gap-2 text-sm font-semibold text-white">
+          Người đã bỏ qua
+          <span class="text-xs font-normal text-slate-400"
+            >{{ form.draft.ignoredSenders.length }} người</span
+          >
+        </h4>
+        <p class="mt-0.5 text-[13px] text-slate-400">
+          Không bắt tin của những người này. Bấm dấu X rồi Lưu để bắt lại.
+        </p>
+        <ul class="mt-2.5 flex flex-wrap gap-1.5">
+          <li
+            v-for="s in form.draft.ignoredSenders"
+            :key="s.id"
+            class="chip !cursor-default !pr-1.5"
+          >
+            <span class="max-w-52 truncate">{{ s.name }}</span>
+            <button
+              type="button"
+              class="cursor-pointer rounded-full p-1 hover:bg-white/10"
+              :aria-label="`Bắt lại tin của ${s.name}`"
+              @click="
+                form.draft.ignoredSenders = form.draft.ignoredSenders.filter((x) => x.id !== s.id)
+              "
+            >
+              <X class="h-3.5 w-3.5" />
+            </button>
+          </li>
+        </ul>
+      </section>
       <section class="space-y-4 border-t border-black/30 pt-5">
         <div class="flex items-center justify-between gap-3">
           <span>

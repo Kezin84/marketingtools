@@ -4,6 +4,9 @@ import { useConfirmStore } from '@/stores/confirm';
 import { useToastStore } from '@/stores/toast';
 import type { NativeScheduledItem } from '@/types';
 import { dispatchWorkerCommand } from '@/utils/commands';
+import { WorkerOutdatedError } from '@/utils/facebookApi';
+import { sayMoment } from '@/utils/postCalendar';
+import { postRunApi } from '@/utils/postRunApi';
 
 /** Bài hẹn nằm trên Telegram: lấy về, đăng ngay, xoá. */
 export function useNativeSchedule() {
@@ -70,6 +73,46 @@ export function useNativeSchedule() {
     }
   }
 
+  /** Dời giờ hẹn, các nhóm vẫn cách nhau như cũ */
+  async function move(items: NativeScheduledItem[], by: number): Promise<boolean> {
+    if (!items.length || loading.value) return false;
+    loading.value = true;
+    const spots = new Map<string, NativeScheduledItem[]>();
+    for (const i of items) {
+      const key = `${i.accountId}|${i.chatId}|${i.scheduleDate}`;
+      spots.set(key, [...(spots.get(key) || []), i]);
+    }
+    let failed = 0;
+    let why = '';
+    for (const list of spots.values()) {
+      const [i] = list;
+      try {
+        const fresh = await postRunApi.move(
+          i!.accountId,
+          i!.chatId,
+          i!.chatTitle,
+          list.map((x) => x.telegramMsgId),
+          Math.round(i!.scheduleDate + by / 1000)
+        );
+        setItems(i!.accountId, [
+          ...itemsOf(i!.accountId).filter((x) => x.chatId !== i!.chatId),
+          ...fresh,
+        ]);
+      } catch (err) {
+        failed++;
+        why =
+          err instanceof WorkerOutdatedError
+            ? 'Điện thoại chưa có phần đổi giờ. Cài gói cập nhật mới rồi thử lại.'
+            : (err as Error).message;
+        if (err instanceof WorkerOutdatedError) break;
+      }
+    }
+    loading.value = false;
+    if (failed) toast.error(spots.size > 1 ? `${failed} nhóm chưa đổi được giờ. ${why}` : why);
+    else toast.success(`Đã chuyển sang ${sayMoment(items[0]!.scheduleDate * 1000 + by)}.`);
+    return !failed;
+  }
+
   async function remove(items: NativeScheduledItem[]): Promise<void> {
     if (!items.length || removing.value) return;
     const one = items.length === 1 ? items[0]! : null;
@@ -132,5 +175,5 @@ export function useNativeSchedule() {
     }
   }
 
-  return { loading, busy, removing, sync, sendNow, remove };
+  return { loading, busy, removing, sync, sendNow, move, remove };
 }

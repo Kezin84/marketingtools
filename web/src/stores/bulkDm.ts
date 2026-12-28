@@ -23,14 +23,23 @@ export interface CreateBulkDmPayload {
     rawInput: string;
     username: string;
     customName?: string | null;
+    /** Khách chọn từ hồ sơ hoặc cuộc trò chuyện: chỉ nick này nhắn */
+    accountId?: string;
+    chatId?: string;
   }>;
   autoStart?: boolean;
+  startAt?: number;
+  /** Giới hạn mỗi lượt tính cả khi gửi bằng một nick */
+  capEach?: boolean;
+  skipDays?: number;
 }
 
 export const useBulkDmStore = defineStore('bulkDm', () => {
   const campaigns = ref<BulkDmCampaignDoc[]>([]);
   const sentHistoryCount = ref(0);
   const loading = ref(false);
+  /** Gói trên điện thoại: từ bản 2 mới có hẹn giờ, gửi thử, đếm khách trả lời */
+  const version = ref(2);
 
   let started = false;
   let refreshing = false;
@@ -141,10 +150,12 @@ export const useBulkDmStore = defineStore('bulkDm', () => {
       const res = await dispatchWorkerCommand<{
         campaigns?: BulkDmCampaignDoc[];
         sentHistoryCount?: number;
+        version?: number;
       }>('get_bulk_dm_state', {}, undefined, 15_000);
 
       const list = Array.isArray(res.campaigns) ? res.campaigns : [];
       campaigns.value = list;
+      version.value = res.version || 1;
       sentHistoryCount.value = Number(res.sentHistoryCount || 0);
 
       let totalSent = 0;
@@ -214,6 +225,18 @@ export const useBulkDmStore = defineStore('bulkDm', () => {
     return campaigns.value.find((c) => c.id === params.campaignId) || null;
   }
 
+  /** Ai đã được nhắn hàng loạt và lúc nào, theo mã người và theo @tên viết thường */
+  const readSent = async (): Promise<Record<string, number>> =>
+    (await dispatchWorkerCommand<{ sent?: Record<string, number> }>('get_bulk_dm_sent', {}, undefined, 20_000))
+      .sent || {};
+  /** Gửi vào Tin đã lưu của nick đó */
+  const sendTest = (input: {
+    accountId: string;
+    variant: BulkDmMessageVariant;
+    name: string;
+    username: string;
+  }): Promise<unknown> => dispatchWorkerCommand('test_bulk_dm', input, input.accountId, 60_000);
+
   async function clearHistory(params: {
     accountId?: string;
     onlyFinished?: boolean;
@@ -231,6 +254,9 @@ export const useBulkDmStore = defineStore('bulkDm', () => {
     campaigns,
     sentHistoryCount,
     loading,
+    version,
+    readSent,
+    sendTest,
     runningCampaigns,
     runningCount,
     runningCountByAccount,

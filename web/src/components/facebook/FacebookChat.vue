@@ -32,7 +32,7 @@ import {
   X,
 } from 'lucide-vue-next';
 import AppleEmoji from '@/components/common/AppleEmoji.vue';
-import ChatAutoBar from '@/components/common/ChatAutoBar.vue';
+import ChatAutoButton from '@/components/common/ChatAutoButton.vue';
 import ChatBubble from '@/components/common/ChatBubble.vue';
 import ChatSkeleton from '@/components/common/ChatSkeleton.vue';
 import SendProgress from '@/components/common/SendProgress.vue';
@@ -457,6 +457,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
           <b class="font-semibold text-(--chat-tick)">{{ fb.activeConversation.pageName }}</b>
         </p>
       </div>
+      <ChatAutoButton
+        v-if="!pane || pane.showAuto.value"
+        platform="page"
+        :account="fb.activeConversation.pageId"
+        :chat="`${fb.activeConversation.id}:${fb.activeConversation.customerId}`"
+        :name="fb.activeConversation.customerName"
+        :nick="fb.activeConversation.pageName"
+        :last-message="fb.messages.at(-1)?.id"
+      />
       <div class="chat-extra contents">
       <button
         v-if="fb.needsReply(fb.activeConversation)"
@@ -483,15 +492,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
       </div>
       <PaneTools v-if="pane" />
     </header>
-    <ChatAutoBar
-      v-if="!pane || pane.showAuto.value"
-      platform="page"
-      :account="fb.activeConversation.pageId"
-      :chat="`${fb.activeConversation.id}:${fb.activeConversation.customerId}`"
-      :name="fb.activeConversation.customerName"
-      :nick="fb.activeConversation.pageName"
-      :last-message="fb.messages.at(-1)?.id"
-    />
 
     <div class="relative min-h-0 flex-1 overflow-hidden">
       <div

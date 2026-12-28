@@ -1,9 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { Api, errors, utils } from 'teleproto';
-import { trackSent } from '../autoReply/sentBy';
+import { senderNow, trackSent } from '../autoReply/sentBy';
 import { env } from '../config/env';
 import { localVault } from '../db/localStore';
+import { bulkTalk } from '../outreach/bulkReplies';
 import { invalidateTelegramMediaCache } from '../server/mediaServer';
 import type { MediaAttachment, PostPayload } from '../types';
 import { readVoice, voiceBars } from '../utils/voice';
@@ -100,6 +101,12 @@ export async function sendTelegramPost(
   const scope = telegramScope(accountId, chatId);
   const track = scheduleUnix ? () => undefined : trackSent(scope, parsed.text);
   if (attachments.length > 1 && !scheduleUnix) trackSent(scope, '');
+  const by = senderNow();
+  const noteAnswer = (at: number): void => {
+    if (scheduleUnix || by === 'greet') return;
+    const auto = Boolean(by && by !== 'ai-ok');
+    bulkTalk('telegram', accountId, chatId, [{ mine: true, text: '', at, auto }]);
+  };
   try {
     // Case 1: Text-only message
     if (!hasMedia) {
@@ -158,6 +165,7 @@ export async function sendTelegramPost(
         }).catch(() => undefined);
       }
 
+      noteAnswer(createdAtMs);
       return {
         ok: true,
         messageIds: msgIds,
@@ -287,6 +295,7 @@ export async function sendTelegramPost(
       }).catch(() => undefined);
     }
 
+    noteAnswer(Date.now());
     return {
       ok: true,
       messageIds: ids,

@@ -22,8 +22,10 @@ import {
   clearBulkDmHistory,
   controlBulkDmCampaign,
   createBulkDmCampaign,
+  getBulkDmSentTimes,
   getBulkDmStateSnapshot,
   normalizeUsernameString,
+  testBulkDm,
   type CreateBulkDmInput,
 } from '../telegram/bulkDmEngine';
 import {
@@ -113,6 +115,7 @@ import {
 } from '../telegram/messageSender';
 import type {
   AutoReplySettingsDoc,
+  BulkDmMessageVariant,
   CommandDoc,
   CrmCustomerDoc,
   CrmReminderDoc,
@@ -785,6 +788,19 @@ async function dispatchCommand(cmd: CommandDoc): Promise<Record<string, unknown>
 
     case 'get_bulk_dm_state': {
       return { ok: true, ...getBulkDmStateSnapshot() };
+    }
+
+    case 'get_bulk_dm_sent': {
+      return { ok: true, sent: getBulkDmSentTimes() };
+    }
+
+    case 'test_bulk_dm': {
+      return testBulkDm({
+        accountId: String(payload.accountId || accountId || ''),
+        variant: (payload.variant || {}) as BulkDmMessageVariant,
+        name: String(payload.name || ''),
+        username: String(payload.username || ''),
+      });
     }
 
     case 'create_bulk_dm_campaign': {

@@ -38,7 +38,7 @@ const groups = useZaloGroupPick(
   picked,
   () => props.chat
 );
-const { search, adminOnly, free, allOn, source } = groups;
+const { search, adminOnly, shown, allOn, source } = groups;
 const gapAt = ref(0);
 const sending = ref(false);
 const error = ref('');
@@ -85,7 +85,7 @@ async function submit(): Promise<void> {
 }
 function openPosts(): void {
   emit('close');
-  void router.push('/zalo/posts?tab=list');
+  void router.push('/zalo/posts?tab=live');
 }
 </script>
 
@@ -132,8 +132,8 @@ function openPosts(): void {
         class="field"
       />
       <div class="flex flex-wrap gap-1.5">
-        <button type="button" class="chip" :disabled="!free.length" @click="groups.toggleAll">
-          {{ allOn ? 'Bỏ chọn hết' : free.length ? `Chọn hết ${free.length} nhóm` : 'Chọn hết' }}
+        <button type="button" class="chip" :disabled="!shown.length" @click="groups.toggleAll">
+          {{ allOn ? 'Bỏ chọn hết' : shown.length ? `Chọn hết ${shown.length} nhóm` : 'Chọn hết' }}
         </button>
         <button
           type="button"

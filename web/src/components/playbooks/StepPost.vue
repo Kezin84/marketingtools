@@ -429,7 +429,6 @@ function setMode(mode: ComposerDraftConfig['dispatchMode']): void {
         class="min-h-0 flex-1"
         :selected-account-id="nick"
         :targets="targets"
-        embedded
         @toggle-target="toggle"
         @add-targets="add"
         @remove-target="(x) => keep((t) => !same(t, x))"

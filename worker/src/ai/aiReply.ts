@@ -175,6 +175,8 @@ interface AiState {
   logs: AiLog[];
   /** Khách không cho AI trả lời: mã cuộc trò chuyện → tên */
   muted: Record<string, string>;
+  /** Khách nào đang cho AI nghỉ, tới lúc nào */
+  rests?: Record<string, number>;
   chats: Record<string, ChatMemory>;
   sends: Record<string, number[]>;
   usage: Record<string, AiUsage & { nicks?: Record<string, AiUsage> }>;
@@ -324,7 +326,7 @@ export function aiIncoming(
 ): void {
   if (!aiWants(platform, account) || Date.now() - info.at > MAX_AGE_MS) return;
   const key = chatKey(platform, account, chat);
-  if (getState().muted[key] !== undefined) return;
+  if (getState().muted[key] !== undefined || aiRestUntil(key)) return;
   const before = jobs.get(key);
   if (before?.timer) clearTimeout(before.timer);
   // Đang soạn dở mà khách nhắn thêm thì việc cũ bị thay, kết quả của nó sẽ bị bỏ
@@ -900,6 +902,26 @@ export function muteAiChat(
   saveState();
 }
 
+function aiRestUntil(key: string): number {
+  const until = getState().rests?.[key] || 0;
+  return until > Date.now() ? until : 0;
+}
+
+/** Cho AI nghỉ với một khách tới lúc nào, 0 = chạy lại */
+export function restAiChat(platform: AiPlatform, account: string, chat: string, until: number): void {
+  const key = chatKey(platform, account, chat);
+  const now = Date.now();
+  const rests = Object.fromEntries(
+    Object.entries(getState().rests || {}).filter(([k, at]) => k !== key && at > now)
+  );
+  if (until > now) {
+    rests[key] = until;
+    cancel(key);
+  }
+  getState().rests = rests;
+  saveState();
+}
+
 /** Cuộc trò chuyện vừa bị ẩn: bỏ mọi thứ phần AI còn giữ của nó, không thì xem được mà khỏi cần mã PIN */
 export function forgetAiChat(platform: AiPlatform, account: string, chat: string): void {
   const key = chatKey(platform, account, chat);
@@ -916,6 +938,7 @@ export const aiChatState = (platform: AiPlatform, account: string, chat: string)
   hasKey: hasAiModel(),
   mode: modeOf(platform, account),
   chat: getState().muted[chatKey(platform, account, chat)] === undefined,
+  restUntil: aiRestUntil(chatKey(platform, account, chat)),
 });
 
 function splitAccount(key: string): [AiPlatform, string] | null {

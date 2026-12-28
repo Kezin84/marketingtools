@@ -13,6 +13,24 @@ export const toUploaded = (f: DraftFile): UploadedFile => ({
   ...(f.alt?.trim() ? { alt: f.alt.trim() } : {}),
 });
 
+/** Tệp của bài đã lưu trên điện thoại, đưa về lại ô soạn hoặc phần xem trước */
+export const toDraftFile = (f: UploadedFile): DraftFile => ({
+  id: f.filename,
+  filename: f.filename,
+  originalName: f.name,
+  mimeType: f.mimeType,
+  size: 0,
+  kind: f.mimeType.startsWith('video/') ? 'video' : 'photo',
+  spoiler: false,
+  ...(f.alt ? { alt: f.alt } : {}),
+});
+
+/** Vì sao Trang chưa hẹn được giờ này, rỗng = được */
+export function pageTimeProblem(at: number, now: number): string {
+  if (at < now + 10 * 60_000) return 'Bài của Trang phải hẹn cách bây giờ ít nhất 10 phút.';
+  return at > now + 30 * 24 * 60 * 60_000 ? 'Facebook chỉ cho Trang hẹn trước tối đa 30 ngày.' : '';
+}
+
 /** Mã lấy từ bảng cảm xúc trong tài liệu Graph API của Facebook */
 export const FEELINGS: Array<{ id: string; emoji: string; label: string }> = [
   { id: '528297480516636', emoji: '😀', label: 'hạnh phúc' },

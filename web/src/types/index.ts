@@ -102,6 +102,8 @@ export interface ConversationDoc {
   readOutboxMaxId?: number | null;
   lastMessageRead?: boolean;
   lastTriggerReason?: string;
+  /** Tin vừa tới không được báo: nhóm này đã lưu trữ hay tắt tiếng ở một nick khác */
+  hushed?: boolean;
   unreadCount: number;
   unreadMentionsCount?: number;
   note?: string;
@@ -400,6 +402,8 @@ export interface PostingScriptAccountData {
 export interface PostingScriptDoc {
   id: string;
   kind: 'posting_script';
+  /** Bộ nhóm của Zalo, không có = Telegram */
+  platform?: 'zalo';
   name: string;
   /** Optional account ID this script belongs to (null = multi-nick / shared) */
   accountId?: string | null;
@@ -636,10 +640,17 @@ export interface KeywordMonitorAccountRule {
   skipOwnMessages: boolean;
 }
 
+export interface IgnoredSender {
+  id: string;
+  name: string;
+}
+
 export interface KeywordMonitorSettingsDoc {
   enabled: boolean;
   globalKeywords: string[];
   globalExcludeKeywords: string[];
+  /** Người nhắn trong nhóm mà chủ shop đã bấm bỏ qua, không bắt tin của họ nữa */
+  ignoredSenders: IgnoredSender[];
   dedupeAcrossAccounts: boolean;
   botAlertEnabled: boolean;
   botToken: string;
@@ -772,6 +783,13 @@ export interface BulkDmRecipientItem {
   skipReason?: string | null;
   sentAt?: number | null;
   updatedAt: number;
+  /** Khách chọn từ hồ sơ hoặc cuộc trò chuyện, chỉ nick này nhắn */
+  boundAccountId?: string;
+  boundChatId?: string;
+  /** Tin mới nhất khách nhắn lại */
+  reply?: string;
+  replyAt?: number;
+  answered?: '' | 'auto' | 'me';
 }
 
 export interface BulkDmAccountState {
@@ -789,7 +807,9 @@ export interface BulkDmCampaignDoc {
   mode: 'single' | 'multi';
   ownerAccountId: string;
   accountIds: string[];
-  status: 'running' | 'paused' | 'completed' | 'stopped';
+  status: 'scheduled' | 'running' | 'paused' | 'completed' | 'stopped';
+  /** Giờ hẹn gửi */
+  startAt?: number | null;
   variants: BulkDmMessageVariant[];
   variantStrategy: 'round_robin' | 'random';
   delayMinSec: number;

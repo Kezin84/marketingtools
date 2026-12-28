@@ -3,6 +3,7 @@ import { computed, ref } from 'vue';
 import { doc, onSnapshot, setDoc, type Unsubscribe } from 'firebase/firestore';
 import { db } from '@/config/firebase';
 import type {
+  IgnoredSender,
   KeywordHitDoc,
   KeywordMonitorAccountRule,
   KeywordMonitorSettingsDoc,
@@ -31,6 +32,7 @@ export function createDefaultMonitorSettings(): KeywordMonitorSettingsDoc {
     enabled: true,
     globalKeywords: [],
     globalExcludeKeywords: [],
+    ignoredSenders: [],
     dedupeAcrossAccounts: true,
     botAlertEnabled: true,
     botToken: DEFAULT_MONITOR_BOT_TOKEN,
@@ -54,6 +56,17 @@ function cleanKeywords(arr: unknown): string[] {
     out.push(kw);
   }
   return out;
+}
+
+/** Giữ 1000 người mới thêm gần nhất, mỗi người một dòng */
+function cleanSenders(arr: unknown): IgnoredSender[] {
+  if (!Array.isArray(arr)) return [];
+  const byId = new Map<string, IgnoredSender>();
+  for (const raw of arr as Array<Partial<IgnoredSender> | null>) {
+    const id = String(raw?.id || '').trim();
+    if (id) byId.set(id, { id, name: String(raw?.name || '').trim() || id });
+  }
+  return [...byId.values()].slice(-1000);
 }
 
 export function normalizeAccountMonitorRule(
@@ -91,6 +104,7 @@ export function normalizeMonitorSettings(
     enabled: raw.enabled !== false,
     globalKeywords: cleanKeywords(raw.globalKeywords),
     globalExcludeKeywords: cleanKeywords(raw.globalExcludeKeywords),
+    ignoredSenders: cleanSenders(raw.ignoredSenders),
     dedupeAcrossAccounts: raw.dedupeAcrossAccounts !== false,
     botAlertEnabled: raw.botAlertEnabled !== false,
     botToken:
@@ -129,6 +143,13 @@ export const useMonitorStore = defineStore('monitor', () => {
   let started = false;
   let refreshing = false;
 
+  /** Điện thoại chạy gói cũ chưa biết danh sách bỏ qua: giữ danh sách đang có, đừng để mất */
+  function fromPhone(raw: Partial<KeywordMonitorSettingsDoc>): KeywordMonitorSettingsDoc {
+    return normalizeMonitorSettings({
+      ...raw,
+      ignoredSenders: raw.ignoredSenders || settings.value.ignoredSenders,
+    });
+  }
   const unreadCount = computed(() => hits.value.filter((h) => !h.read).length);
 
   const unreadByAccount = computed<Record<string, number>>(() => {
@@ -205,17 +226,18 @@ export const useMonitorStore = defineStore('monitor', () => {
         unreadCount?: number;
       }>('get_keyword_monitor_state', {}, undefined, 8_000);
 
-      if (Array.isArray(res.hits)) {
-        hits.value = res.hits;
-      }
       if (res.settings) {
-        const normalized = normalizeMonitorSettings(res.settings);
+        const normalized = fromPhone(res.settings);
         if (
           !hasFirestoreSettings ||
           (normalized.updatedAt || 0) >= (settings.value.updatedAt || 0)
         ) {
           settings.value = normalized;
         }
+      }
+      if (Array.isArray(res.hits)) {
+        const ignored = new Set(settings.value.ignoredSenders.map((s) => s.id));
+        hits.value = res.hits.filter((h) => !h.senderId || !ignored.has(h.senderId));
       }
       lastFetchedAt.value = Date.now();
     } catch {
@@ -251,7 +273,7 @@ export const useMonitorStore = defineStore('monitor', () => {
       );
     }
     if (workerRes.status === 'fulfilled' && workerRes.value?.settings) {
-      settings.value = normalizeMonitorSettings(workerRes.value.settings);
+      settings.value = fromPhone(workerRes.value.settings);
     }
     return settings.value;
   }

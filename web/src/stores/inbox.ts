@@ -1237,7 +1237,7 @@ export const useInboxStore = defineStore('inbox', () => {
 
   function triggerLocalAlert(c: ConversationDoc): void {
     // Respect per-chat/group mute AND master Archive mute
-    if (isConversationMuted(c)) return;
+    if (c.hushed || isConversationMuted(c)) return;
 
     const displayFmt = normalizeNotificationDisplaySettings(notifSettings.value.displayFormat);
     const extFmt = getEffectiveExternalFormat(displayFmt);

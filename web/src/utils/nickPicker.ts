@@ -1,8 +1,7 @@
 import { computed, type Component } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { Check, Layers, Send } from 'lucide-vue-next';
+import { Layers } from 'lucide-vue-next';
 import { useAccountsStore } from '@/stores/accounts';
-import { useBulkDmStore } from '@/stores/bulkDm';
 import { useFacebookStore } from '@/stores/facebook';
 import { useInboxStore } from '@/stores/inbox';
 import { useMessengerStore } from '@/stores/messenger';
@@ -44,7 +43,6 @@ export function useNickPicker() {
   const route = useRoute();
   const router = useRouter();
   const accounts = useAccountsStore();
-  const bulkDm = useBulkDmStore();
   const fb = useFacebookStore();
   const inbox = useInboxStore();
   const messenger = useMessengerStore();
@@ -76,7 +74,6 @@ export function useNickPicker() {
     icon: Layers,
   });
 
-  /** Telegram: Nhắn hàng loạt nhớ nick riêng, không theo nick đang xem tin */
   const telegram = computed<Picker>(() => {
     const base = {
       rows: [] as PickRow[],
@@ -90,24 +87,6 @@ export function useNickPicker() {
         count: counts[acc.id] || 0,
         acc,
       }));
-    if (route.path.startsWith('/outreach')) {
-      return {
-        ...base,
-        title: 'Chọn nick để nhắn',
-        sub: `${bulkDm.runningCount} đợt đang chạy`,
-        top: {
-          id: '__multi__',
-          name: 'Tổng quan & Đa nick',
-          short: 'Đa nick',
-          sub: 'Xem mọi đợt hoặc chia một danh sách cho nhiều nick',
-          count: bulkDm.runningCount,
-          icon: Send,
-        },
-        picked: mobile.outreachAccountId || '__multi__',
-        rows: rows(bulkDm.runningCountByAccount),
-        pick: (id) => mobile.pickOutreachAccount(id),
-      };
-    }
     return {
       ...base,
       title: 'Chọn nick Telegram',

@@ -274,22 +274,6 @@ export function draftHasContent(draft?: ComposerDraftConfig | null): boolean {
   return draft.posts.some(postItemHasContent);
 }
 
-export function pickScriptPostForIndex(
-  posts: PostScriptItem[],
-  index: number,
-  rotationMode: 'round_robin' | 'random'
-): { post: PostScriptItem; postIndex: number } {
-  if (posts.length <= 1) {
-    return { post: posts[0], postIndex: 0 };
-  }
-  if (rotationMode === 'random') {
-    const rnd = Math.floor(Math.random() * posts.length);
-    return { post: posts[rnd], postIndex: rnd };
-  }
-  const idx = index % posts.length;
-  return { post: posts[idx], postIndex: idx };
-}
-
 export function getDraftBatchRepeatStepMinutes(draft: ComposerDraftConfig): number {
   const raw = Math.max(1, Math.floor(Number(draft.batchRepeatValue) || 1));
   return draft.batchRepeatUnit === 'hours' ? raw * 60 : Math.max(5, raw);

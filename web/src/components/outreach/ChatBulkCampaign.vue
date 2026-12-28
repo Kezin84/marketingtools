@@ -8,8 +8,10 @@ import PlainBubble from '@/components/page/PlainBubble.vue';
 import { useConfirmStore } from '@/stores/confirm';
 import { useOutreachStore } from '@/stores/outreach';
 import { useToastStore } from '@/stores/toast';
-import { chatRun, type BulkPerson } from '@/utils/bulkView';
+import { chatRun, type BulkPerson, type BulkRunNick } from '@/utils/bulkView';
+import { useChatPlatform } from '@/utils/chatPlatform';
 import { downloadCsv } from '@/utils/csv';
+import { nickPicture } from '@/utils/nickPicture';
 import {
   formatDuration,
   outreachApi,
@@ -22,7 +24,7 @@ import {
 import { formatDateTimeVN } from '@/utils/time';
 
 /** Một đợt nhắn hàng loạt của Facebook, Zalo, Instagram, Threads, WhatsApp */
-const props = defineProps<{ group: OutreachGroup; campaign: OutreachCampaign }>();
+const props = defineProps<{ group: OutreachGroup; campaign: OutreachCampaign; back: boolean }>();
 const emit = defineEmits<{ back: [] }>();
 
 const router = useRouter();
@@ -39,7 +41,10 @@ onBeforeUnmount(() => window.clearInterval(clock));
 // Có người đổi trạng thái thì mới tải lại danh sách
 let version = 0;
 watch(
-  () => `${props.campaign.id}|${JSON.stringify(props.campaign.count)}`,
+  () => {
+    const { id, count, replied, open } = props.campaign;
+    return `${id}|${JSON.stringify([count, replied, open])}`;
+  },
   async (_, before) => {
     const { id } = props.campaign;
     const at = ++version;
@@ -51,17 +56,29 @@ watch(
 );
 
 function nickText(c: OutreachCampaign, n: OutreachCampaign['nicks'][number]): string {
-  if (n.stopped) return n.stopped;
-  if (c.state !== 'running') return `đã gửi ${n.round} người trong lượt này`;
-  if (n.offline) return `chờ kết nối lại: ${n.offline}`;
-  if (n.dayFull) return 'đã đủ số người trong 24 giờ, sẽ tự gửi tiếp';
-  if (n.round >= c.perNick) return `đã đủ ${c.perNick} người trong lượt này`;
-  if (c.count.waiting === 0) return `đã gửi ${n.round} người`;
-  const left = Math.ceil((n.nextAt - now.value) / 1000);
-  if (left <= 0) return 'đang gửi';
-  return `gửi tiếp sau ${left < 90 ? `${left} giây` : formatDuration(left)}`;
+  const mine = recipients.value.filter((r) => r.account === n.id);
+  const of = (state: RecipientState): number => mine.filter((r) => r.state === state).length;
+  const done = [
+    `Đã gửi ${of('sent')}`,
+    of('failed') && `lỗi ${of('failed')}`,
+    of('waiting') && `còn ${of('waiting')}`,
+  ]
+    .filter(Boolean)
+    .join(', ');
+  const wait = ((): string => {
+    if (n.stopped) return n.stopped;
+    if (c.state !== 'running' || (c.startAt || 0) > now.value) return '';
+    if (n.offline) return `Chờ kết nối lại: ${n.offline}`;
+    if (n.dayFull) return 'Đã đủ số người trong 24 giờ, sẽ tự gửi tiếp';
+    if (c.perNick && n.round >= c.perNick) return `Đã đủ ${c.perNick} người trong lượt này`;
+    if (c.count.waiting === 0) return '';
+    const left = Math.ceil((n.nextAt - now.value) / 1000);
+    if (left <= 0) return 'Đang gửi';
+    return `Gửi tiếp sau ${left < 90 ? `${left} giây` : formatDuration(left)}`;
+  })();
+  return [done, wait].filter(Boolean).join('. ');
 }
-const nicks = computed(() =>
+const nicks = computed<BulkRunNick[]>(() =>
   props.campaign.nicks.map((n) => ({
     id: n.id,
     name: n.name,
@@ -71,12 +88,14 @@ const nicks = computed(() =>
 );
 const shownTo = (r: OutreachRecipient): string => {
   const { platform } = props.campaign;
-  if (platform === 'page' || /^u\d+$/.test(r.to)) return '';
+  // Người chọn từ danh sách thì chỉ có mã, khách đọc không ra gì
+  if (platform === 'page' || /^(u\d+$|chat:|person:|!)/.test(r.to)) return '';
   return platform === 'zalo' ? r.to.replace(/^84(?=\d{9,10}$)/, '0') : r.to;
 };
 const linkOf = (r: OutreachRecipient): string => {
   const { platform } = props.campaign;
-  if (!r.chat || !r.account || platform === 'page') return '';
+  if (platform === 'page') return r.ref ? `/facebook?conv=${encodeURIComponent(r.ref)}` : '';
+  if (!r.chat || !r.account) return '';
   const base = platform === 'messenger' ? '/facebook' : `/${platform}/chat`;
   return `${base}?acc=${encodeURIComponent(r.account)}&chat=${encodeURIComponent(r.chat)}`;
 };
@@ -86,16 +105,33 @@ const people = computed<BulkPerson[]>(() =>
     name: r.name || shownTo(r) || 'Khách',
     sub: [
       r.name && shownTo(r),
-      r.state !== 'waiting' && props.campaign.nicks.length > 1 && r.nick,
-      r.at && formatDateTimeVN(r.at),
+      r.state !== 'waiting' && props.campaign.nicks.length > 1 && r.nick && `${r.nick} gửi`,
     ]
       .filter(Boolean)
-      .join(' · '),
+      .join(', '),
     state: r.state,
     note: r.note,
     chat: linkOf(r),
+    variant: r.state === 'waiting' ? -1 : r.variant,
+    at: r.at,
+    reply: r.reply || '',
+    replyAt: r.replyAt || 0,
+    answered: r.answered || '',
   }))
 );
+/** Ảnh lấy từ cuộc trò chuyện đang có trong Tin nhắn */
+const pictures = computed(() => {
+  const { platform } = props.campaign;
+  const out = new Map<string, string>();
+  if (platform === 'page') return out;
+  const { store: chats, mediaUrl } = useChatPlatform(platform);
+  const byChat = new Map(chats.rows.map((c) => [`${c.account}|${c.id}`, c]));
+  for (const r of recipients.value) {
+    const c = r.chat && byChat.get(`${r.account}|${r.chat}`);
+    if (c) out.set(r.id, mediaUrl(c.account, c.avatar));
+  }
+  return out;
+});
 
 async function control(action: OutreachAction): Promise<void> {
   const c = props.campaign;
@@ -105,7 +141,7 @@ async function control(action: OutreachAction): Promise<void> {
       title: action === 'stop' ? 'Dừng hẳn đợt gửi này?' : 'Xoá đợt gửi này?',
       message:
         action === 'stop'
-          ? `${c.count.waiting} người chưa gửi sẽ bị bỏ qua.`
+          ? `${c.count.waiting} người chưa gửi sẽ không được gửi nữa.`
           : 'Chỉ xoá bảng theo dõi. Tin đã gửi và danh sách người đã nhắn vẫn giữ.',
       confirmText: action === 'stop' ? 'Dừng hẳn' : 'Xoá',
       variant: 'danger',
@@ -132,7 +168,7 @@ const LABEL: Record<RecipientState, string> = {
 const exportCsv = (): void =>
   downloadCsv(
     'nhan-hang-loat.csv',
-    ['Tên', 'Người nhận', 'Trạng thái', 'Nick gửi', 'Ghi chú', 'Lúc'],
+    ['Tên', 'Người nhận', 'Trạng thái', 'Nick gửi', 'Ghi chú', 'Lúc', 'Khách trả lời'],
     recipients.value.map((r) => [
       r.name,
       shownTo(r) || r.to,
@@ -140,6 +176,7 @@ const exportCsv = (): void =>
       r.nick,
       r.note,
       r.at ? formatDateTimeVN(r.at) : '',
+      r.reply || '',
     ])
   );
 async function copyFailed(): Promise<void> {
@@ -156,12 +193,13 @@ async function copyFailed(): Promise<void> {
 <template>
   <BulkCampaign
     :run="chatRun(campaign)"
-    :line="
-      campaign.reason ||
-      `Cách nhau ${campaign.minSec} tới ${campaign.maxSec} giây, mỗi nick ${campaign.perNick} người một lượt`
-    "
+    :line="campaign.reason"
     :nicks="nicks"
     :people="people"
+    :variants="campaign.variants.length"
+    :replies="store.version > 1"
+    :back="back"
+    :page="campaign.platform === 'page'"
     :busy="busy"
     @back="emit('back')"
     @act="control"
@@ -169,7 +207,12 @@ async function copyFailed(): Promise<void> {
     @csv="exportCsv"
     @copy="copyFailed"
   >
-    <template #avatar="{ person }"><AccountPicture :name="person.name" size="rail" /></template>
+    <template #avatar="{ person }"
+      ><AccountPicture :src="pictures.get(person.id)" :name="person.name" size="rail"
+    /></template>
+    <template #nick="{ id, label }"
+      ><AccountPicture :src="nickPicture(campaign.platform, id)" :name="label" size="rail"
+    /></template>
     <template #message>
       <PlainBubble
         v-for="(v, i) in campaign.variants"

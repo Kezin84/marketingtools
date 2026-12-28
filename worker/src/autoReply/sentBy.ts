@@ -30,6 +30,9 @@ const current = new AsyncLocalStorage<SentBy>();
 export const sendingAs = <T>(by: SentBy, work: () => Promise<T>): Promise<T> =>
   current.run(by, work);
 
+/** Việc đang gửi là của máy nào, người dùng tự gửi thì không có */
+export const senderNow = (): SentBy | undefined => current.getStore();
+
 let marks: Map<string, { by: SentBy; at: number }> | null = null;
 let timer: NodeJS.Timeout | null = null;
 

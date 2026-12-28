@@ -14,18 +14,27 @@ import {
   inboxOpen,
   inboxReady,
   inboxSend,
+  messengerInbox,
   type InboxMessage,
 } from '../facebook/personalInbox';
 import { openPage } from '../facebook/personalWeb';
-import type { NickInbox } from '../inbox/nickInbox';
+import { memberUser, type NickInbox } from '../inbox/nickInbox';
 import type { Nicks } from '../inbox/nicks';
+import { findLast } from '../inbox/readState';
 import { instagramNicks } from '../instagram/instagram';
 import { threadsNicks } from '../threads/threads';
 import { normalizePhone } from '../utils/phone';
 import { whatsappNicks } from '../whatsapp/whatsapp';
 import { wait } from '../autoReply/plainSend';
 import { listZaloAccounts } from '../zalo/zaloAccounts';
-import { openZaloChat, requireLive, sendZalo, typeZalo, zaloContacts } from '../zalo/zaloChat';
+import {
+  canAutoReplyZalo,
+  openZaloChat,
+  requireLive,
+  sendZalo,
+  typeZalo,
+  zaloContacts,
+} from '../zalo/zaloChat';
 import { findZaloPerson, toZaloPhone, ZaloPersonError } from '../zalo/zaloFriends';
 import { threadsOf } from '../zalo/zaloThreads';
 
@@ -61,6 +70,10 @@ export interface OutreachPerson {
   until: number;
   /** Khách nhắn mà chưa ai trả lời */
   unanswered: boolean;
+  /** Giờ tin cuối của cuộc trò chuyện, 0 = chưa nhắn bao giờ */
+  at: number;
+  /** Trang: mã cuộc trò chuyện, để web mở đúng khung chat */
+  ref?: string;
 }
 export interface OutreachChannel {
   minGapSec: number;
@@ -80,6 +93,49 @@ export interface OutreachChannel {
 
 const DAY = 24 * 3600_000;
 export const channelTiming = { messengerPoll: 1_000, messengerWait: 60_000 };
+
+/** Người chọn từ cuộc trò chuyện hoặc từ nhóm: giữ nguyên mã, chỉ nick đó nhắn được */
+const PICKED = /^(chat|person):(\S{1,200})$/;
+const isPicked = (to: string): boolean => PICKED.test(to);
+const orPicked =
+  (read: (to: string) => string) =>
+  (to: string): string =>
+    isPicked(to) ? to : read(to);
+/** Mở cuộc trò chuyện với người chọn từ danh sách, trả về null khi là số điện thoại hay link */
+async function openPicked(
+  inbox: Pick<NickInbox, 'inboxOpen'>,
+  account: string,
+  to: string
+): Promise<{ chat: string; name: string } | null> {
+  const [, kind, id] = PICKED.exec(to) || [];
+  if (!id) return null;
+  if (kind === 'chat') return { chat: id, name: '' };
+  const user = memberUser(id);
+  if (!user) throw new PersonError('Không nhắn riêng được với người này');
+  return inbox.inboxOpen(account, user);
+}
+
+interface InboxChat {
+  id: string;
+  name: string;
+  avatar: string;
+  dm: boolean;
+  last: InboxMessage | null;
+}
+/** Những người đã nhắn riêng với nick này, mới nhất đứng trước */
+const talkedTo = (list: unknown[], account: string, toOf: (id: string) => string): OutreachPerson[] =>
+  (list as InboxChat[])
+    .filter((c) => c.dm && c.last)
+    .sort((a, b) => (b.last?.ts || 0) - (a.last?.ts || 0))
+    .map((c) => ({
+      to: toOf(c.id),
+      name: c.name,
+      avatar: c.avatar,
+      account,
+      until: 0,
+      unanswered: Boolean(c.last && !c.last.mine),
+      at: c.last?.ts || 0,
+    }));
 
 const reasonOf = (fn: () => unknown): string => {
   try {
@@ -138,17 +194,32 @@ const zalo: OutreachChannel = {
       throw ZALO_PERSON.test(message) ? new PersonError(message) : err;
     }
   },
-  people: async (account) =>
-    (await zaloContacts(account))
-      .filter((c) => ZALO_UID.test(c.chat))
-      .map((c) => ({
-        to: c.chat,
-        name: c.name,
-        avatar: c.avatar,
+  async people(account) {
+    const threads = threadsOf(account);
+    const found = new Map<string, OutreachPerson>();
+    const add = (to: string, name: string, avatar: string): void => {
+      const last = findLast(threads.get(to)?.messages || [], (m) => m.kind !== 'notice');
+      found.set(to, {
+        to,
+        name,
+        avatar,
         account,
         until: 0,
-        unanswered: false,
-      })),
+        unanswered: Boolean(last && !last.mine),
+        at: last?.ts || 0,
+      });
+    };
+    for (const c of await zaloContacts(account)) {
+      const thread = threads.get(c.chat);
+      if (ZALO_UID.test(c.chat) && (!thread || canAutoReplyZalo(thread))) add(c.chat, c.name, c.avatar);
+    }
+    // Khách lạ đã nhắn mà chưa kết bạn
+    for (const t of threads.values()) {
+      if (!ZALO_UID.test(t.id) || found.has(t.id) || !canAutoReplyZalo(t)) continue;
+      if (t.messages.some((m) => m.kind !== 'notice')) add(t.id, t.name, t.avatar);
+    }
+    return [...found.values()];
+  },
   url: (account) => `/zalo/outreach?acc=${encodeURIComponent(account)}`,
 };
 
@@ -224,9 +295,14 @@ const messenger: OutreachChannel = {
         name: r.note || r.name || 'Facebook',
         offline: inboxReady(r.id) ? '' : 'Tin nhắn của nick này chưa kết nối',
       })),
-  normalize: toFacebookPerson,
-  isBound: () => false,
+  normalize: orPicked(toFacebookPerson),
+  isBound: isPicked,
   async find(account, to) {
+    const picked = await openPicked({ inboxOpen }, account, to);
+    if (picked) {
+      const list = (await inboxMessages(account, picked.chat, 0, '')) as InboxMessage[];
+      return { ...picked, known: list.some((m) => m.kind !== 'notice' && m.status !== 'failed') };
+    }
     let uid = to;
     if (to.startsWith('@')) {
       const { html } = await openPage(account, `https://www.facebook.com/${to.slice(1)}`);
@@ -248,6 +324,8 @@ const messenger: OutreachChannel = {
     }
     await waitForInbox({ inboxMessages }, 'Facebook', account, chat, sent);
   },
+  people: async (account) =>
+    talkedTo((await messengerInbox.inboxChats(account)) as unknown[], account, (id) => `chat:${id}`),
   url: (account) => `/facebook/outreach?acc=${encodeURIComponent(account)}`,
 };
 
@@ -306,6 +384,8 @@ const page: OutreachChannel = {
       account,
       until: c.lastCustomerAt + PAGE_WINDOW,
       unanswered: c.lastFromCustomer,
+      at: c.updatedAt,
+      ref: c.id,
     }));
   },
   url: (account) => `/facebook/outreach?acc=${encodeURIComponent(account)}`,
@@ -374,9 +454,13 @@ const socialChannel = (nicks: Nicks, host: RegExp): OutreachChannel => {
     // Người lạ nhận tin ở mục tin nhắn chờ, nick gửi nhiều bị khóa khá nhanh
     minGapSec: 60,
     dayMax: 40,
-    normalize: (input) => toSocialPerson(input, service, host),
-    isBound: () => false,
+    normalize: orPicked((input) => toSocialPerson(input, service, host)),
+    isBound: isPicked,
+    people: async (account) =>
+      talkedTo((await inbox.inboxChats(account)) as unknown[], account, (id) => `chat:${id}`),
     async find(account, to) {
+      const picked = await openPicked(inbox, account, to);
+      if (picked) return { ...picked, known: await known(account, picked.chat) };
       const username = to.slice(1);
       if (username === nicks.get(account)?.username) {
         throw new PersonError('Đây là chính nick này');
@@ -404,17 +488,9 @@ const WA_CHAT = /^![^\s]{1,200}$/;
 
 /** Số điện thoại hoặc link wa.me đều quy về "+84...". Người chọn từ hộp thư thì giữ mã cuộc trò chuyện. */
 export function toWhatsAppPerson(input: string): string {
-  if (WA_CHAT.test(input)) return input;
+  if (WA_CHAT.test(input) || isPicked(input)) return input;
   const link = /(?:wa\.me\/|whatsapp\.com\/send\/?\?(?:.*&)?phone=)(?:\+|%2B)?(\d+)/i.exec(input);
   return `+${normalizePhone(link ? `+${link[1]}` : input)}`;
-}
-
-interface InboxChat {
-  id: string;
-  name: string;
-  avatar: string;
-  dm: boolean;
-  last: InboxMessage | null;
 }
 
 function whatsappChannel(): OutreachChannel {
@@ -426,9 +502,11 @@ function whatsappChannel(): OutreachChannel {
     minGapSec: 60,
     dayMax: 30,
     normalize: toWhatsAppPerson,
-    isBound: (to) => WA_CHAT.test(to),
+    isBound: (to) => WA_CHAT.test(to) || isPicked(to),
     async find(account, to) {
       if (WA_CHAT.test(to)) return { chat: to, name: '', known: await known(account, to) };
+      const picked = await openPicked(inbox, account, to);
+      if (picked) return { ...picked, known: await known(account, picked.chat) };
       if (to === `+${whatsappNicks.get(account)?.uid}`) {
         throw new PersonError('Đây là chính nick này');
       }
@@ -441,19 +519,8 @@ function whatsappChannel(): OutreachChannel {
         throw /chưa dùng WhatsApp/.test(message) ? new PersonError(message) : err;
       }
     },
-    async people(account) {
-      return ((await inbox.inboxChats(account)) as InboxChat[])
-        .filter((c) => c.dm && c.last)
-        .sort((a, b) => (b.last?.ts || 0) - (a.last?.ts || 0))
-        .map((c) => ({
-          to: c.id,
-          name: c.name,
-          avatar: c.avatar,
-          account,
-          until: 0,
-          unanswered: Boolean(c.last && !c.last.mine),
-        }));
-    },
+    people: async (account) =>
+      talkedTo((await inbox.inboxChats(account)) as unknown[], account, (id) => id),
   };
 }
 

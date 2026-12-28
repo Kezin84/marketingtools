@@ -260,6 +260,22 @@ export function setCrmStage(
   });
 }
 
+export const crmCustomer = (convId: string): CrmCustomerDoc | undefined => crmData.customers[convId];
+/** Khách mang nhãn Bom hàng thì không nhắn hàng loạt */
+export const isBlacklisted = (convId: string): boolean =>
+  Boolean(crmCustomer(convId)?.tags.includes('blacklist'));
+/** Gắn thêm nhãn, giữ nguyên các nhãn và thông tin đang có */
+export function addCrmTags(
+  who: Pick<CrmCustomerDoc, 'convId' | 'accountId' | 'chatId' | 'chatTitle' | 'chatUsername'>,
+  tags: string[]
+): void {
+  const before = crmCustomer(who.convId);
+  upsertCrmCustomer({
+    ...(before ? { convId: who.convId } : { ...who, chatType: 'private' as const }),
+    tags: [...new Set([...(before?.tags || []), ...tags])],
+  });
+}
+
 export function createCrmReminder(raw: {
   convId: string;
   accountId: string;

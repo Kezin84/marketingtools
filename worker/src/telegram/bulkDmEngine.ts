@@ -1,9 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { Api, utils } from 'teleproto';
+import { Api, utils, type TelegramClient } from 'teleproto';
 import { sendingAs } from '../autoReply/sentBy';
 import { env } from '../config/env';
+import { dispatchPushNotification } from '../db/firebase';
 import { localVault } from '../db/localStore';
+import { createReplyBook } from '../outreach/bulkReplies';
 import type {
   BulkDmAccountState,
   BulkDmCampaignDoc,
@@ -16,7 +18,7 @@ import type {
 } from '../types';
 import { accountManager } from './accountManager';
 import { notifyManualOutgoingDm } from './autoReplyEngine';
-import { getCrmStateSnapshot, upsertCrmCustomer } from './crmEngine';
+import { addCrmTags, getCrmStateSnapshot, isBlacklisted } from './crmEngine';
 import {
   entityHasPhoto,
   getCachedDialogMeta,
@@ -48,10 +50,70 @@ let storeData: BulkDmDiskData = {
   sentHistory: [],
 };
 
+const DAY = 24 * 3600_000;
+const MAX_AHEAD = 60 * DAY;
+/** Điện thoại tắt quá chừng này sau giờ hẹn thì hỏi lại chủ, không tự gửi muộn */
+const MAX_LATE = 2 * 3600_000;
+/** Tới giờ mà nick chưa nối lại kịp thì chờ thêm chừng này */
+const MAX_WAIT_NICK = 10 * 60_000;
+export const bulkTiming = { clock: 5_000 };
+
+const replies = createReplyBook(
+  (add) => {
+    for (const c of storeData.campaigns) {
+      for (const r of c.recipients || []) {
+        if (r.status !== 'sent' || !r.sentAccountId || !r.resolvedChatId) continue;
+        add('telegram', r.sentAccountId, r.resolvedChatId, r.sentAt || 0, r);
+      }
+    }
+  },
+  () => scheduleSaveToDisk()
+);
+
+function notify(c: BulkDmCampaignDoc, title: string): void {
+  void dispatchPushNotification({
+    title,
+    body: `${c.name}: ${c.lastEventText}`,
+    fcmTag: `bulk_${c.id}`,
+    conversationId: '',
+    accountId: c.accountIds[0],
+    accountNick: localVault.getById(c.accountIds[0])?.nick || '',
+    url: `/outreach?run=${encodeURIComponent(c.id)}`,
+  }).catch((err) => console.warn('[BulkDM] Lỗi gửi thông báo:', (err as Error).message));
+}
+
+let clock: NodeJS.Timeout | null = null;
+/** Đợt nào tới giờ hẹn thì bắt đầu gửi */
+function checkSchedule(): void {
+  const now = Date.now();
+  for (const c of storeData.campaigns) {
+    if (c.status !== 'scheduled' || now < (c.startAt || 0)) continue;
+    const late = now - (c.startAt || 0);
+    const ready = c.accountIds.some((id) => accountManager.getClient(id)?.connected);
+    if (!ready && late < MAX_WAIT_NICK) continue;
+    c.startAt = null;
+    c.updatedAt = now;
+    if (late > MAX_LATE) {
+      c.status = 'paused';
+      c.lastEventText = 'Tới giờ hẹn thì điện thoại đang tắt. Bấm Gửi tiếp để gửi luôn.';
+      notify(c, 'Đợt nhắn chưa gửi đúng giờ');
+    } else {
+      c.status = 'running';
+      c.startedAt = now;
+      c.lastEventText = 'Tới giờ hẹn, đang bắt đầu gửi';
+      void startCampaignRunner(c.id);
+    }
+    scheduleSaveToDisk();
+  }
+}
+const startClock = (): void => void (clock ??= setInterval(checkSchedule, bulkTiming.clock));
+
+const BAD_CUSTOMER = 'Khách có nhãn Bom hàng';
 const activeRunners = new Map<string, ActiveRunner>();
 let saveTimer: NodeJS.Timeout | null = null;
 
 export function loadBulkDmFromDisk(): void {
+  startClock();
   try {
     if (!fs.existsSync(dataFile)) return;
     const parsed = JSON.parse(fs.readFileSync(dataFile, 'utf8')) as Partial<BulkDmDiskData>;
@@ -66,7 +128,7 @@ export function loadBulkDmFromDisk(): void {
         c.waitingUntil = null;
         c.waitingReason = null;
         c.lastEventText =
-          'Tự tạm dừng an toàn sau khi Worker khởi động lại — bấm Tiếp tục để gửi nốt.';
+          'Điện thoại vừa khởi động lại nên đợt này tạm dừng. Bấm Gửi tiếp để gửi nốt.';
         c.updatedAt = Date.now();
         recovered++;
       }
@@ -109,6 +171,8 @@ function writeStoreToDisk(): void {
 }
 
 export function stopBulkDmEngine(): void {
+  if (clock) clearInterval(clock);
+  clock = null;
   if (saveTimer) {
     clearTimeout(saveTimer);
     saveTimer = null;
@@ -122,7 +186,7 @@ export function stopBulkDmEngine(): void {
       camp.activeRecipientId = null;
       camp.waitingUntil = null;
       camp.waitingReason = null;
-      camp.lastEventText = 'Tạm dừng do Worker tắt.';
+      camp.lastEventText = 'Điện thoại vừa tắt nên đợt này tạm dừng. Bấm Gửi tiếp để gửi nốt.';
       camp.updatedAt = Date.now();
     }
   }
@@ -134,6 +198,8 @@ export function getBulkDmStateSnapshot(): {
   campaigns: BulkDmCampaignDoc[];
   sentHistoryCount: number;
   runningCount: number;
+  /** Bản 2: gửi theo cuộc trò chuyện, hẹn giờ, gửi thử, đếm khách trả lời */
+  version: number;
 } {
   let runningCount = 0;
   for (const c of storeData.campaigns) {
@@ -143,7 +209,44 @@ export function getBulkDmStateSnapshot(): {
     campaigns: storeData.campaigns,
     sentHistoryCount: storeData.sentHistory.length,
     runningCount,
+    version: 2,
   };
+}
+
+/** Ai đã được nhắn hàng loạt và nhắn lúc nào, theo @tên và theo mã người */
+export function getBulkDmSentTimes(): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const s of storeData.sentHistory) {
+    for (const key of [s.targetKey, s.chatId]) {
+      if (key) out[key] = Math.max(out[key] || 0, s.sentAt);
+    }
+  }
+  return out;
+}
+
+/** Gửi vào Tin đã lưu của chính nick đó để xem trước, không tính vào đợt nào */
+export async function testBulkDm(input: {
+  accountId: string;
+  variant: BulkDmMessageVariant;
+  name: string;
+  username: string;
+}): Promise<{ ok: true }> {
+  const { accountId, variant: v } = input;
+  const self = accountManager.getRuntime(accountId).telegramUserId;
+  if (!self) throw new Error('Nick này chưa kết nối, hãy bật nick rồi thử lại');
+  const fullName = input.name.trim() || 'bạn';
+  await sendTelegramPost(accountId, self, {
+    html: personalizeTelegramHtml(String(v.html || ''), {
+      fullName,
+      firstName: fullName.split(/\s+/)[0],
+      username: input.username,
+    }),
+    attachments: Array.isArray(v.attachments) ? v.attachments.slice(0, 10) : [],
+    linkPreview: v.linkPreview !== false,
+    silent: Boolean(v.silent),
+    invertMedia: Boolean(v.invertMedia),
+  });
+  return { ok: true };
 }
 
 export function clearBulkDmHistory(params: {
@@ -156,7 +259,7 @@ export function clearBulkDmHistory(params: {
   const onlyFinished = params.onlyFinished !== false;
 
   storeData.campaigns = storeData.campaigns.filter((c) => {
-    if (c.status === 'running') return true;
+    if (c.status === 'running' || c.status === 'scheduled') return true;
     if (onlyFinished && c.status === 'paused') return true;
     if (targetAcc && c.ownerAccountId !== targetAcc) return true;
     return false;
@@ -174,6 +277,7 @@ export function clearBulkDmHistory(params: {
   }
 
   const removedCampaigns = before - storeData.campaigns.length;
+  replies.stale();
   if (removedCampaigns > 0 || clearedSentRecords > 0) {
     scheduleSaveToDisk();
   }
@@ -199,8 +303,14 @@ export interface CreateBulkDmInput {
     rawInput: string;
     username: string;
     customName?: string | null;
+    /** Khách chọn từ hồ sơ hoặc cuộc trò chuyện */
+    accountId?: string;
+    chatId?: string;
   }>;
   autoStart?: boolean;
+  startAt?: number;
+  capEach?: boolean;
+  skipDays?: number;
 }
 
 export function createBulkDmCampaign(input: CreateBulkDmInput): {
@@ -241,16 +351,23 @@ export function createBulkDmCampaign(input: CreateBulkDmInput): {
 
   for (let i = 0; i < (input.recipients || []).length; i++) {
     const raw = input.recipients[i];
-    const cleanUser = normalizeUsernameString(raw.username || raw.rawInput || '');
-    if (!cleanUser) continue;
-    const key = cleanUser.toLowerCase();
-    if (seenUsernames.has(key)) continue;
-    seenUsernames.add(key);
+    const boundChat = /^\d{1,20}$/.test(String(raw.chatId || '')) ? String(raw.chatId) : '';
+    const boundTo = boundChat && accountIds.includes(String(raw.accountId || '')) ? String(raw.accountId) : '';
+    if (boundChat && !boundTo) continue;
+    const cleanUser = normalizeUsernameString(raw.username || (boundTo ? '' : raw.rawInput) || '') || '';
+    if (!cleanUser && !boundTo) continue;
+    // Cùng một khách có thể vào hai lần: một lần theo @tên, một lần theo cuộc trò chuyện
+    const keys = [cleanUser.toLowerCase(), boundChat].filter(Boolean);
+    if (keys.some((key) => seenUsernames.has(key))) continue;
+    keys.forEach((key) => seenUsernames.add(key));
 
     recipients.push({
       id: `rcp_${now}_${i}_${Math.random().toString(36).slice(2, 6)}`,
-      rawInput: String(raw.rawInput || `@${cleanUser}`).trim().slice(0, 200),
-      normalizedTarget: `@${cleanUser}`,
+      rawInput: String(raw.rawInput || (cleanUser ? `@${cleanUser}` : boundChat)).trim().slice(0, 200),
+      normalizedTarget: cleanUser
+        ? `@${cleanUser}`
+        : String(raw.customName || '').trim().slice(0, 80) || 'Khách',
+      ...(boundTo ? { boundAccountId: boundTo, boundChatId: boundChat } : {}),
       username: cleanUser,
       customName: raw.customName ? String(raw.customName).trim().slice(0, 80) : null,
       status: 'pending',
@@ -272,9 +389,11 @@ export function createBulkDmCampaign(input: CreateBulkDmInput): {
     Math.min(900, Math.floor(Number(input.delayMaxSec ?? 90)))
   );
   const maxPerAccount = Math.max(
-    1,
+    input.capEach ? 0 : 1,
     Math.min(200, Math.floor(Number(input.maxPerAccount ?? 30)))
   );
+  const startAt = Number(input.startAt) > now + 5_000 ? Number(input.startAt) : null;
+  if (startAt && startAt > now + MAX_AHEAD) throw new Error('Chỉ hẹn được trong 60 ngày tới');
 
   const accountStates: Record<string, BulkDmAccountState> = {};
   for (const accId of accountIds) {
@@ -294,8 +413,8 @@ export function createBulkDmCampaign(input: CreateBulkDmInput): {
   const primaryNick = localVault.getById(accountIds[0])?.nick || accountIds[0];
   const defaultName =
     mode === 'multi'
-      ? `Đa nick (${accountIds.length} nick) · ${recipients.length} khách`
-      : `${primaryNick} · ${recipients.length} khách`;
+      ? `${accountIds.length} nick, ${recipients.length} khách`
+      : `${primaryNick}, ${recipients.length} khách`;
 
   const campaign: BulkDmCampaignDoc = {
     id: `bdm_${now}_${Math.random().toString(36).slice(2, 6)}`,
@@ -303,7 +422,10 @@ export function createBulkDmCampaign(input: CreateBulkDmInput): {
     mode,
     ownerAccountId,
     accountIds,
-    status: input.autoStart === false ? 'paused' : 'running',
+    status: startAt ? 'scheduled' : input.autoStart === false ? 'paused' : 'running',
+    startAt,
+    capEach: Boolean(input.capEach),
+    skipDays: Math.max(0, Math.floor(Number(input.skipDays) || 0)),
     variants,
     variantStrategy: input.variantStrategy === 'random' ? 'random' : 'round_robin',
     delayMinSec: delayMin,
@@ -322,9 +444,9 @@ export function createBulkDmCampaign(input: CreateBulkDmInput): {
     waitingUntil: null,
     waitingReason: null,
     lastEventText:
-      input.autoStart === false ? 'Đã tạo chiến dịch ở trạng thái tạm dừng.' : 'Đang khởi chạy chiến dịch...',
+      input.autoStart === false ? 'Đợt này đang tạm dừng' : startAt ? 'Chờ tới giờ hẹn' : 'Đang bắt đầu gửi',
     createdAt: now,
-    startedAt: input.autoStart === false ? null : now,
+    startedAt: input.autoStart === false || startAt ? null : now,
     finishedAt: null,
     updatedAt: now,
   };
@@ -333,6 +455,7 @@ export function createBulkDmCampaign(input: CreateBulkDmInput): {
   if (storeData.campaigns.length > MAX_CAMPAIGNS_STORED) {
     storeData.campaigns = storeData.campaigns.slice(0, MAX_CAMPAIGNS_STORED);
   }
+  replies.stale();
   scheduleSaveToDisk();
 
   if (campaign.status === 'running') {
@@ -358,18 +481,19 @@ export function controlBulkDmCampaign(params: {
   if (params.action === 'delete') {
     cancelRunner(campaign.id);
     storeData.campaigns.splice(idx, 1);
+    replies.stale();
     scheduleSaveToDisk();
     return { campaign: null, deleted: true };
   }
 
   if (params.action === 'pause') {
     cancelRunner(campaign.id);
-    if (campaign.status === 'running') {
+    if (campaign.status === 'running' || campaign.status === 'scheduled') {
       campaign.status = 'paused';
       campaign.activeRecipientId = null;
       campaign.waitingUntil = null;
       campaign.waitingReason = null;
-      campaign.lastEventText = 'Đã tạm dừng theo yêu cầu.';
+      campaign.lastEventText = 'Bạn đã tạm dừng đợt này';
       campaign.updatedAt = now;
       for (const r of campaign.recipients) {
         if (r.status === 'sending') r.status = 'pending';
@@ -386,7 +510,7 @@ export function controlBulkDmCampaign(params: {
     campaign.waitingUntil = null;
     campaign.waitingReason = null;
     campaign.finishedAt = now;
-    campaign.lastEventText = 'Đã dừng hẳn chiến dịch.';
+    campaign.lastEventText = 'Đợt này đã dừng hẳn';
     campaign.updatedAt = now;
     for (const r of campaign.recipients) {
       if (r.status === 'sending') r.status = 'pending';
@@ -415,6 +539,10 @@ export function controlBulkDmCampaign(params: {
       }
     }
 
+    for (const st of Object.values(campaign.accountStates)) {
+      st.roundFrom = st.sentCount;
+      if (st.status === 'capped') st.status = 'ready';
+    }
     if (resetCount === 0 && !campaign.recipients.some((r) => r.status === 'pending')) {
       throw new Error('Không có mục thất bại nào để gửi lại.');
     }
@@ -460,6 +588,22 @@ export function controlBulkDmCampaign(params: {
     scheduleSaveToDisk();
     void startCampaignRunner(campaign.id);
     return { campaign };
+  }
+
+  // Còn trong giờ hẹn mà bấm gửi tiếp thì chờ tới giờ, bấm Gửi luôn (start) thì gửi ngay
+  if (params.action === 'resume' && (campaign.startAt || 0) > now) {
+    campaign.status = 'scheduled';
+    campaign.lastEventText = 'Chờ tới giờ hẹn';
+    campaign.updatedAt = now;
+    scheduleSaveToDisk();
+    return { campaign };
+  }
+  campaign.startAt = null;
+  // Gửi đủ một lượt rồi thì đếm lại từ đầu
+  for (const st of Object.values(campaign.accountStates)) {
+    st.roundFrom = st.sentCount;
+    // Nick từng bị Telegram hạn chế thì chủ bấm gửi tiếp là muốn thử lại
+    if (st.status === 'capped' || st.status === 'peer_flood') st.status = 'ready';
   }
 
   // start or resume
@@ -510,7 +654,7 @@ export function controlBulkDmCampaign(params: {
   }
 
   if (!campaign.recipients.some((r) => r.status === 'pending')) {
-    throw new Error('Chiến dịch này không còn dòng nào ở trạng thái Đang chờ.');
+    throw new Error('Đợt này không còn ai chờ gửi.');
   }
 
   campaign.status = 'running';
@@ -518,7 +662,7 @@ export function controlBulkDmCampaign(params: {
   campaign.finishedAt = null;
   campaign.waitingUntil = null;
   campaign.waitingReason = null;
-  campaign.lastEventText = 'Đang tiếp tục chiến dịch...';
+  campaign.lastEventText = 'Đang gửi tiếp';
   campaign.updatedAt = now;
   scheduleSaveToDisk();
   void startCampaignRunner(campaign.id);
@@ -560,26 +704,34 @@ async function startCampaignRunner(campaignId: string): Promise<void> {
   activeRunners.set(campaignId, runner);
 
   let accountCursor = 0;
-  let variantCursor = 0;
+  /** Lượt vừa gửi bằng nick nào, để khách của các nick được gửi xen kẽ */
+  let lastBound: string | null = null;
+  // Dừng rồi gửi tiếp thì vẫn chia đều các mẫu
+  let variantCursor = countStats(
+    storeData.campaigns.find((c) => c.id === campaignId) || { recipients: [] }
+  ).sent;
 
   try {
     while (!runner.cancelled) {
       const campaign = storeData.campaigns.find((c) => c.id === campaignId);
       if (!campaign || campaign.status !== 'running') break;
 
-      const nextRecipient = campaign.recipients.find((r) => r.status === 'pending');
-      if (!nextRecipient) {
+      const turn = pickTurn(campaign, accountCursor, lastBound);
+      if (!turn) {
         campaign.status = 'completed';
         campaign.activeRecipientId = null;
         campaign.waitingUntil = null;
         campaign.waitingReason = null;
         campaign.finishedAt = Date.now();
         const stats = countStats(campaign);
-        campaign.lastEventText = `Hoàn tất: ${stats.sent} thành công · ${stats.failed} thất bại · ${stats.skipped} bỏ qua.`;
+        campaign.lastEventText = `Đã gửi ${stats.sent}, lỗi ${stats.failed}, bỏ qua ${stats.skipped}`;
+        notify(campaign, 'Đã nhắn hàng loạt xong');
         campaign.updatedAt = Date.now();
         scheduleSaveToDisk();
         break;
       }
+
+      const { recipient: nextRecipient, pick } = turn;
 
       // 1. Pre-RPC dedupe checks (0 Telegram RPC calls!)
       const preSkip = checkPreRpcSkip(campaign, nextRecipient);
@@ -596,14 +748,13 @@ async function startCampaignRunner(campaignId: string): Promise<void> {
       }
 
       // 2. Pick next eligible account (supports single nick OR multi-nick rotation)
-      const pick = pickEligibleAccount(campaign, accountCursor);
       if (pick.kind === 'wait_flood') {
         const waitMs = Math.max(1000, pick.untilMs - Date.now());
         const waitSec = Math.ceil(waitMs / 1000);
         campaign.activeRecipientId = null;
         campaign.waitingUntil = pick.untilMs;
-        campaign.waitingReason = `Chờ Telegram FloodWait (${waitSec}s)...`;
-        campaign.lastEventText = `Tài khoản đang trong FloodWait ngắn — tự chờ ${waitSec}s rồi gửi tiếp.`;
+        campaign.waitingReason = 'Telegram bắt chờ một chút';
+        campaign.lastEventText = `Telegram bắt chờ ${waitSec} giây, sau đó tự gửi tiếp`;
         campaign.updatedAt = Date.now();
         scheduleSaveToDisk();
         const ok = await sleepInterruptible(runner, waitMs);
@@ -617,13 +768,15 @@ async function startCampaignRunner(campaignId: string): Promise<void> {
         campaign.waitingUntil = null;
         campaign.waitingReason = null;
         campaign.lastEventText = pick.reason;
+        notify(campaign, 'Đợt nhắn đang tạm dừng');
         campaign.updatedAt = Date.now();
         scheduleSaveToDisk();
         break;
       }
 
       const accountId = pick.accountId;
-      accountCursor = pick.nextCursor;
+      if (!nextRecipient.boundAccountId) accountCursor = pick.nextCursor;
+      lastBound = nextRecipient.boundAccountId || '';
       const vaultAcc = localVault.getById(accountId);
       const accountNick = vaultAcc?.nick || accountId;
       const accountColor = vaultAcc?.color || '#0ea5e9';
@@ -638,7 +791,7 @@ async function startCampaignRunner(campaignId: string): Promise<void> {
       campaign.activeRecipientId = nextRecipient.id;
       campaign.waitingUntil = null;
       campaign.waitingReason = null;
-      campaign.lastEventText = `[${accountNick}] Đang tìm và gửi tới ${nextRecipient.normalizedTarget}...`;
+      campaign.lastEventText = `${accountNick} đang gửi cho ${nextRecipient.customName || nextRecipient.normalizedTarget}`;
       campaign.updatedAt = Date.now();
       scheduleSaveToDisk();
 
@@ -656,21 +809,11 @@ async function startCampaignRunner(campaignId: string): Promise<void> {
           continue;
         }
 
-        // Resolve @username directly via Telegram RPC (only right before sending!)
+        // Tìm người ngay trước khi gửi. Khách có sẵn cuộc trò chuyện thì khỏi hỏi theo @tên
         hitTelegramRpc = true;
-        const resolved = await client.invoke(
-          new Api.contacts.ResolveUsername({ username: nextRecipient.username })
-        );
-        const peerIdStr = resolved.peer ? utils.getPeerId(resolved.peer).toString() : '';
-        const foundUser = (resolved.users || []).find(
-          (u): u is Api.User =>
-            u instanceof Api.User && utils.getPeerId(u).toString() === peerIdStr
-        );
-        const foundChat = (resolved.chats || []).find(
-          (c): c is Api.Channel | Api.Chat =>
-            (c instanceof Api.Channel || c instanceof Api.Chat) &&
-            utils.getPeerId(c).toString() === peerIdStr
-        );
+        const { foundUser, foundChat } = nextRecipient.boundChatId
+          ? await findBound(client, nextRecipient.boundChatId)
+          : await findByUsername(client, nextRecipient.username);
 
         if (!foundUser) {
           if (foundChat) {
@@ -687,7 +830,9 @@ async function startCampaignRunner(campaignId: string): Promise<void> {
               nextRecipient,
               accState,
               'NOT_FOUND',
-              `Không tìm thấy người dùng @${nextRecipient.username} trên Telegram.`
+              nextRecipient.username
+                ? `Không tìm thấy người dùng @${nextRecipient.username} trên Telegram.`
+                : 'Nick này không còn cuộc trò chuyện với khách.'
             );
           }
           scheduleSaveToDisk();
@@ -719,12 +864,12 @@ async function startCampaignRunner(campaignId: string): Promise<void> {
           nextRecipient.convId = convId;
 
           // Post-resolve dedupe checks (Blacklist by convId & Existing Inbox chat)
-          const postSkip = checkPostResolveSkip(campaign, accountId, resolvedChatId, convId);
+          const postSkip = checkPostResolveSkip(campaign, nextRecipient, convId);
           if (postSkip) {
             nextRecipient.status = 'skipped';
             nextRecipient.skipReason = postSkip;
             nextRecipient.updatedAt = Date.now();
-            campaign.lastEventText = `Bỏ qua ${fullName} (@${resolvedUsername}): ${postSkip}`;
+            campaign.lastEventText = `Bỏ qua ${fullName}: ${postSkip}`;
             campaign.updatedAt = Date.now();
             scheduleSaveToDisk();
           } else {
@@ -810,20 +955,21 @@ async function startCampaignRunner(campaignId: string): Promise<void> {
             nextRecipient.errorCode = null;
             nextRecipient.errorMessage = null;
             nextRecipient.updatedAt = sentAt;
+            replies.stale();
 
             accState.sentCount += 1;
             accState.lastError = null;
             if (
-              campaign.mode === 'multi' &&
+              (campaign.mode === 'multi' || campaign.capEach) &&
               campaign.maxPerAccount > 0 &&
-              accState.sentCount >= campaign.maxPerAccount
+              accState.sentCount - (accState.roundFrom || 0) >= campaign.maxPerAccount
             ) {
               accState.status = 'capped';
             }
 
             // Record sent history for future dedupe
             storeData.sentHistory.unshift({
-              targetKey: resolvedUsername.toLowerCase(),
+              targetKey: resolvedUsername ? resolvedUsername.toLowerCase() : `id:${resolvedChatId}`,
               username: resolvedUsername,
               chatId: resolvedChatId,
               accountId,
@@ -837,30 +983,26 @@ async function startCampaignRunner(campaignId: string): Promise<void> {
             // Auto-apply selected CRM tags without clobbering existing tags/phone/address/note
             if (campaign.autoCrmTagIds.length > 0) {
               try {
-                const crmSnap = getCrmStateSnapshot();
-                const existingCust = crmSnap.customers[convId];
-                const mergedTags = Array.from(
-                  new Set([...(existingCust?.tags || []), ...campaign.autoCrmTagIds])
+                addCrmTags(
+                  {
+                    convId,
+                    accountId,
+                    chatId: resolvedChatId,
+                    chatTitle: fullName,
+                    chatUsername: resolvedUsername || null,
+                  },
+                  campaign.autoCrmTagIds
                 );
-                upsertCrmCustomer({
-                  convId,
-                  accountId,
-                  chatId: resolvedChatId,
-                  chatTitle: fullName,
-                  chatUsername: resolvedUsername,
-                  chatType: 'private',
-                  tags: mergedTags,
-                });
               } catch {
                 // Non-fatal CRM tag merge failure
               }
             }
 
-            campaign.lastEventText = `[${accountNick}] Đã gửi thành công tới ${fullName} (@${resolvedUsername}).`;
+            campaign.lastEventText = `${accountNick} vừa gửi cho ${fullName}`;
             campaign.updatedAt = sentAt;
             scheduleSaveToDisk();
             console.log(
-              `[BulkDM][${accountNick}] Đã gửi DM tới ${fullName} (@${resolvedUsername}) [${campaign.id}]`
+              `[BulkDM][${accountNick}] Đã gửi DM cho một khách [${campaign.id}]`
             );
           }
         }
@@ -876,11 +1018,11 @@ async function startCampaignRunner(campaignId: string): Promise<void> {
           accState.lastError = tgErr.message;
 
           // If another account in this campaign is still healthy, return recipient to pending so it seamlessly fails over!
-          const fallback = pickEligibleAccount(campaign, accountCursor);
-          if (fallback.kind !== 'none') {
+          const fallback = pickTurn(campaign, accountCursor, lastBound, nextRecipient)?.pick;
+          if (fallback && fallback.kind !== 'none') {
             nextRecipient.status = 'pending';
             nextRecipient.updatedAt = Date.now();
-            campaign.lastEventText = `[${accountNick}] Gặp PEER_FLOOD — tự khóa nick này và chuyển sang nick khác.`;
+            campaign.lastEventText = `Telegram đang hạn chế ${accountNick}, chuyển sang nick khác`;
             campaign.updatedAt = Date.now();
             scheduleSaveToDisk();
             continue;
@@ -891,7 +1033,7 @@ async function startCampaignRunner(campaignId: string): Promise<void> {
           campaign.activeRecipientId = null;
           campaign.waitingUntil = null;
           campaign.waitingReason = null;
-          campaign.lastEventText = `[${accountNick}] Gặp PEER_FLOOD — chiến dịch tự tạm dừng để bảo vệ tài khoản.`;
+          campaign.lastEventText = `Telegram đang hạn chế ${accountNick} nhắn người lạ nên đợt này tạm dừng`;
           campaign.updatedAt = Date.now();
           scheduleSaveToDisk();
           break;
@@ -906,7 +1048,7 @@ async function startCampaignRunner(campaignId: string): Promise<void> {
             accState.status = 'flood_wait';
             nextRecipient.status = 'pending';
             nextRecipient.updatedAt = Date.now();
-            campaign.lastEventText = `[${accountNick}] FloodWait ${waitSec}s — đang chờ tự động rồi gửi tiếp.`;
+            campaign.lastEventText = `Telegram bắt ${accountNick} chờ ${waitSec} giây, sau đó tự gửi tiếp`;
             campaign.updatedAt = Date.now();
             scheduleSaveToDisk();
             continue;
@@ -914,11 +1056,11 @@ async function startCampaignRunner(campaignId: string): Promise<void> {
 
           // Long FloodWait (> 60s): switch to another nick if available, otherwise pause cleanly
           accState.status = 'flood_wait';
-          const fallback = pickEligibleAccount(campaign, accountCursor);
-          if (fallback.kind === 'ready') {
+          const fallback = pickTurn(campaign, accountCursor, lastBound, nextRecipient)?.pick;
+          if (fallback?.kind === 'ready') {
             nextRecipient.status = 'pending';
             nextRecipient.updatedAt = Date.now();
-            campaign.lastEventText = `[${accountNick}] FloodWait dài (${waitSec}s) — tự chuyển sang nick khác.`;
+            campaign.lastEventText = `Telegram bắt ${accountNick} chờ lâu, chuyển sang nick khác`;
             campaign.updatedAt = Date.now();
             scheduleSaveToDisk();
             continue;
@@ -930,7 +1072,7 @@ async function startCampaignRunner(campaignId: string): Promise<void> {
           campaign.activeRecipientId = null;
           campaign.waitingUntil = null;
           campaign.waitingReason = null;
-          campaign.lastEventText = `[${accountNick}] Telegram yêu cầu FloodWait ${waitSec}s — tự tạm dừng chiến dịch.`;
+          campaign.lastEventText = `Telegram bắt ${accountNick} chờ ${Math.ceil(waitSec / 60)} phút nên đợt này tạm dừng`;
           campaign.updatedAt = Date.now();
           scheduleSaveToDisk();
           break;
@@ -954,7 +1096,7 @@ async function startCampaignRunner(campaignId: string): Promise<void> {
         const hi = Math.max(lo, campaign.delayMaxSec);
         const waitSec = Math.floor(lo + Math.random() * (hi - lo + 1));
         campaign.waitingUntil = Date.now() + waitSec * 1000;
-        campaign.waitingReason = `Giãn cách chống spam (${waitSec}s) trước khách tiếp theo`;
+        campaign.waitingReason = 'Đang nghỉ trước khách tiếp theo';
         campaign.updatedAt = Date.now();
         scheduleSaveToDisk();
         const ok = await sleepInterruptible(runner, waitSec * 1000);
@@ -963,7 +1105,7 @@ async function startCampaignRunner(campaignId: string): Promise<void> {
         // Gentle cooldown after resolve-only / failed lookup so ResolveUsername never hits FloodWait
         const coolSec = 3 + Math.floor(Math.random() * 4);
         campaign.waitingUntil = Date.now() + coolSec * 1000;
-        campaign.waitingReason = `Nghỉ ngắn ${coolSec}s sau khi kiểm tra username`;
+        campaign.waitingReason = 'Nghỉ vài giây rồi tìm khách tiếp theo';
         campaign.updatedAt = Date.now();
         scheduleSaveToDisk();
         const ok = await sleepInterruptible(runner, coolSec * 1000);
@@ -975,20 +1117,92 @@ async function startCampaignRunner(campaignId: string): Promise<void> {
   }
 }
 
+type Pick = ReturnType<typeof pickEligibleAccount>;
+/**
+ * Người gửi tiếp theo và nick sẽ gửi. Khách chọn từ cuộc trò chuyện chỉ gửi được bằng đúng nick của họ,
+ * nick đó đang bận thì gửi cho khách của nick khác trước. Hết người thì trả về null.
+ */
+function pickTurn(
+  campaign: BulkDmCampaignDoc,
+  cursor: number,
+  last: string | null,
+  /** Đang gửi dở cho người này, tính như còn chờ */
+  also?: BulkDmRecipientItem
+): { recipient: BulkDmRecipientItem; pick: Pick } | null {
+  const first = new Map<string, BulkDmRecipientItem>();
+  for (const r of campaign.recipients) {
+    if (r.status !== 'pending' && r !== also) continue;
+    const key = r.boundAccountId || '';
+    if (!first.has(key)) first.set(key, r);
+  }
+  if (first.size === 0) return null;
+  const groups = [...first.entries()];
+  const at = groups.findIndex(([key]) => key === last);
+  const order = [...groups.slice(at + 1), ...groups.slice(0, at + 1)];
+  let other: { recipient: BulkDmRecipientItem; pick: Pick } | null = null;
+  for (const [key, recipient] of order) {
+    const pick = pickEligibleAccount(campaign, cursor, key);
+    if (pick.kind === 'ready') return { recipient, pick };
+    const sooner =
+      pick.kind === 'wait_flood' &&
+      (other?.pick.kind !== 'wait_flood' || pick.untilMs < other.pick.untilMs);
+    if (!other || sooner) other = { recipient, pick };
+  }
+  return other;
+}
+
+interface Found {
+  foundUser?: Api.User;
+  foundChat?: Api.Channel | Api.Chat;
+}
+async function findByUsername(client: TelegramClient, username: string): Promise<Found> {
+  const resolved = await client.invoke(new Api.contacts.ResolveUsername({ username }));
+  const peerIdStr = resolved.peer ? utils.getPeerId(resolved.peer).toString() : '';
+  return {
+    foundUser: (resolved.users || []).find(
+      (u): u is Api.User => u instanceof Api.User && utils.getPeerId(u).toString() === peerIdStr
+    ),
+    foundChat: (resolved.chats || []).find(
+      (c): c is Api.Channel | Api.Chat =>
+        (c instanceof Api.Channel || c instanceof Api.Chat) &&
+        utils.getPeerId(c).toString() === peerIdStr
+    ),
+  };
+}
+async function findBound(client: TelegramClient, chatId: string): Promise<Found> {
+  const peer = await accountManager.resolveInputPeer(client, chatId).catch((err: Error) => {
+    // Không thấy trong danh sách trò chuyện của nick thì là hết đường nhắn, còn lại để báo lỗi như thường
+    if (/input entity|could not find/i.test(err.message)) return null;
+    throw err;
+  });
+  if (!peer) return {};
+  const found = await client.getEntity(peer);
+  return found instanceof Api.User ? { foundUser: found } : {};
+}
+
 function checkPreRpcSkip(
   campaign: BulkDmCampaignDoc,
   recipient: BulkDmRecipientItem
 ): string | null {
   const key = recipient.username.toLowerCase();
+  const { boundAccountId, boundChatId } = recipient;
 
   if (campaign.skipPreviouslySent) {
-    const prev = storeData.sentHistory.find((rec) => rec.targetKey === key);
+    const since = campaign.skipDays ? Date.now() - campaign.skipDays * DAY : 0;
+    const prev = storeData.sentHistory.find(
+      (rec) =>
+        rec.sentAt > since &&
+        ((key && rec.targetKey === key) || (boundChatId && rec.chatId === boundChatId))
+    );
     if (prev) {
       const nick = localVault.getById(prev.accountId)?.nick || prev.accountId;
-      return `Đã từng gửi DM trước đó (bởi ${nick})`;
+      return `Đã nhắn ở đợt trước, bằng nick ${nick}`;
     }
   }
 
+  if (campaign.skipBlacklist && boundChatId) {
+    return isBlacklisted(`${boundAccountId}__${boundChatId}`) ? BAD_CUSTOMER : null;
+  }
   if (campaign.skipBlacklist) {
     const crm = getCrmStateSnapshot();
     const blacklisted = Object.values(crm.customers).find(
@@ -997,9 +1211,7 @@ function checkPreRpcSkip(
         c.chatUsername.replace(/^@+/, '').toLowerCase() === key &&
         c.tags.includes('blacklist')
     );
-    if (blacklisted) {
-      return 'Khách thuộc nhãn CRM Bom hàng (Blacklist)';
-    }
+    if (blacklisted) return BAD_CUSTOMER;
   }
 
   return null;
@@ -1007,23 +1219,14 @@ function checkPreRpcSkip(
 
 function checkPostResolveSkip(
   campaign: BulkDmCampaignDoc,
-  accountId: string,
-  resolvedChatId: string,
+  recipient: BulkDmRecipientItem,
   convId: string
 ): string | null {
-  if (campaign.skipBlacklist) {
-    const crm = getCrmStateSnapshot();
-    const cust = crm.customers[convId];
-    if (cust && cust.tags.includes('blacklist')) {
-      return 'Khách thuộc nhãn CRM Bom hàng (Blacklist)';
-    }
-  }
-
-  if (campaign.skipExistingInbox) {
-    const existingMeta = getCachedDialogMeta(accountId, resolvedChatId);
-    if (existingMeta) {
-      return 'Đã có lịch sử hội thoại trong Hộp thư của nick này';
-    }
+  if (campaign.skipBlacklist && isBlacklisted(convId)) return BAD_CUSTOMER;
+  // Khách chọn thẳng từ cuộc trò chuyện thì hiển nhiên đã từng nhắn
+  if (campaign.skipExistingInbox && !recipient.boundAccountId) {
+    const [accountId, chatId] = convId.split('__');
+    if (getCachedDialogMeta(accountId, chatId)) return 'Nick này đã từng nhắn với khách';
   }
 
   return null;
@@ -1048,14 +1251,16 @@ function ensureAccountState(
 
 function pickEligibleAccount(
   campaign: BulkDmCampaignDoc,
-  startCursor: number
+  startCursor: number,
+  /** Chỉ xét nick này, trống là nick nào cũng được */
+  only = ''
 ):
   | { kind: 'ready'; accountId: string; nextCursor: number }
   | { kind: 'wait_flood'; untilMs: number }
   | { kind: 'none'; reason: string } {
-  const ids = campaign.accountIds || [];
+  const ids = only ? [only] : campaign.accountIds || [];
   if (ids.length === 0) {
-    return { kind: 'none', reason: 'Chiến dịch chưa chọn tài khoản gửi nào.' };
+    return { kind: 'none', reason: 'Đợt này chưa chọn nick nào để gửi' };
   }
 
   const now = Date.now();
@@ -1119,31 +1324,31 @@ function pickEligibleAccount(
   if (peerFloodCount === ids.length) {
     return {
       kind: 'none',
-      reason: 'Tất cả nick đã chọn đều gặp PEER_FLOOD — tự tạm dừng để bảo vệ tài khoản.',
+      reason: 'Telegram đang hạn chế nick nhắn người lạ nên đợt này tạm dừng. Đợi vài ngày rồi gửi tiếp.',
     };
   }
   if (cappedCount === ids.length) {
     return {
       kind: 'none',
-      reason: `Tất cả nick đã chạm giới hạn ${campaign.maxPerAccount} tin/nick — tự tạm dừng an toàn.`,
+      reason: `Mỗi nick đã gửi đủ ${campaign.maxPerAccount} người. Bấm Gửi tiếp để gửi thêm một lượt.`,
     };
   }
   if (offlineCount === ids.length) {
     return {
       kind: 'none',
-      reason: 'Tài khoản gửi hiện đang offline — hãy kết nối lại rồi bấm Tiếp tục.',
+      reason: 'Nick gửi đang mất kết nối. Bật lại nick rồi bấm Gửi tiếp.',
     };
   }
   if (longFloodCount > 0) {
     return {
       kind: 'none',
-      reason: 'Các nick đang trong thời gian chờ FloodWait dài — hãy đợi hết giờ rồi bấm Tiếp tục.',
+      reason: 'Telegram đang bắt nick chờ. Đợi một lúc rồi bấm Gửi tiếp.',
     };
   }
 
   return {
     kind: 'none',
-    reason: 'Không còn tài khoản sẵn sàng để gửi tiếp — đã tạm dừng chiến dịch.',
+    reason: 'Không còn nick nào gửi được nên đợt này tạm dừng.',
   };
 }
 
@@ -1160,7 +1365,7 @@ function markRecipientFailed(
   recipient.errorMessage = errorMessage;
   recipient.updatedAt = now;
   accState.failedCount += 1;
-  campaign.lastEventText = `Thất bại ${recipient.normalizedTarget}: ${errorMessage}`;
+  campaign.lastEventText = `Chưa gửi được cho ${recipient.normalizedTarget}: ${errorMessage}`;
   campaign.updatedAt = now;
 }
 
@@ -1180,7 +1385,7 @@ function mapErrorCode(code: TelegramSendError['code']): BulkDmErrorCode {
   }
 }
 
-function countStats(campaign: BulkDmCampaignDoc): {
+function countStats(campaign: { recipients: BulkDmRecipientItem[] }): {
   sent: number;
   failed: number;
   skipped: number;

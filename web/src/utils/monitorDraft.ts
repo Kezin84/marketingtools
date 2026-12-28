@@ -62,8 +62,27 @@ export function useMonitorDraft() {
       saving.value = false;
     }
   }
+  /** Đổi một mục và lưu ngay, phần khác đang sửa dở vẫn giữ nguyên */
+  async function saveNow(patch: Partial<KeywordMonitorSettingsDoc>): Promise<boolean> {
+    const before = { ...store.settings };
+    draft.value = { ...draft.value, ...patch };
+    try {
+      saved.value = serialize(await store.saveSettings({ ...before, ...patch }));
+      return true;
+    } catch (err) {
+      store.settings = before;
+      draft.value = {
+        ...draft.value,
+        ...Object.fromEntries(
+          Object.keys(patch).map((k) => [k, before[k as keyof KeywordMonitorSettingsDoc]])
+        ),
+      };
+      toast.error((err as Error).message);
+      return false;
+    }
+  }
   const discard = (): void => take(store.settings);
 
-  return reactive({ draft, saving, dirty, rule, setRule, setGroups, save, discard });
+  return reactive({ draft, saving, dirty, rule, setRule, setGroups, save, saveNow, discard });
 }
 export type MonitorDraft = ReturnType<typeof useMonitorDraft>;

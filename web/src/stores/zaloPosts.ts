@@ -122,8 +122,12 @@ export const useZaloPostsStore = defineStore('zaloPosts', () => {
     await load();
     return post;
   }
-  async function control(id: string, action: Parameters<typeof zaloPostApi.control>[1]): Promise<void> {
-    const list = await zaloPostApi.control(id, action);
+  async function control(
+    id: string,
+    action: Parameters<typeof zaloPostApi.control>[1],
+    target = ''
+  ): Promise<void> {
+    const list = await zaloPostApi.control(id, action, target);
     version++;
     posts.value = list;
   }

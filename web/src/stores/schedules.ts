@@ -42,6 +42,8 @@ export const useSchedulesStore = defineStore('schedules', () => {
   const campaigns = ref<ScheduledCampaignDoc[]>([]);
   const templates = ref<PostTemplateDoc[]>([]);
   const postingScripts = ref<PostingScriptDoc[]>([]);
+  /** Bộ nhóm Zalo đã lưu, chỉ có nhóm */
+  const zaloSets = ref<PostingScriptDoc[]>([]);
   const storyScripts = ref<StoryScriptDoc[]>([]);
   const logsByCampaign = ref<Record<string, CampaignLogDoc[]>>({});
 
@@ -88,7 +90,8 @@ export const useSchedulesStore = defineStore('schedules', () => {
             }
           }
           templates.value = nextTemplates;
-          postingScripts.value = nextScripts;
+          postingScripts.value = nextScripts.filter((s) => !s.platform);
+          zaloSets.value = nextScripts.filter((s) => s.platform === 'zalo');
           storyScripts.value = nextStoryScripts;
         }
       );
@@ -222,6 +225,7 @@ export const useSchedulesStore = defineStore('schedules', () => {
     campaigns,
     templates,
     postingScripts,
+    zaloSets,
     storyScripts,
     logsByCampaign,
     start,

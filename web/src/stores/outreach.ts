@@ -5,41 +5,16 @@ import {
   OUTREACH_PLATFORMS,
   outreachApi,
   type OutreachAction,
-  type OutreachFile,
   type OutreachGroup,
-  type OutreachPerson,
   type OutreachPlatform,
   type OutreachPlatformState,
 } from '@/utils/outreachApi';
 
 const POLL_MS = 3_000;
-/** Phạm vi "nhiều nick" của một nền tảng */
-export const MANY = '*';
 /** Nick đang chọn ở trang Chào khách, kèm tên nhóm nền tảng */
 export const OUTREACH_NICK_KEY = 'telehub_outreach_nick_';
 export const scopeKey = (platform: OutreachPlatform, account: string): string =>
   `${platform}:${account}`;
-
-export interface OutreachDraft {
-  name: string;
-  /** Chỉ dùng khi gửi bằng nhiều nick */
-  nicks: string[];
-  list: string;
-  /** Người chọn từ danh bạ hoặc hộp thư */
-  picked: OutreachPerson[];
-  source: 'paste' | 'pick' | 'group';
-  /** Thành viên đưa sang từ trang Quét nhóm */
-  group: { name: string; people: OutreachPerson[] } | null;
-  variants: Array<{ key: number; text: string; files: OutreachFile[] }>;
-  order: 'round' | 'random';
-  minSec: number | '';
-  maxSec: number | '';
-  perNick: number | '';
-  skipSent: boolean;
-  skipKnown: boolean;
-}
-let lastKey = 0;
-export const newVariant = (text = '', files: OutreachFile[] = []) => ({ key: ++lastKey, text, files });
 
 export const useOutreachStore = defineStore('outreach', () => {
   const states = reactive<Partial<Record<OutreachPlatform, OutreachPlatformState>>>({});
@@ -51,45 +26,24 @@ export const useOutreachStore = defineStore('outreach', () => {
     whatsapp: 'idle',
   });
   const loadError = ref('');
-  /** Đang soạn dở của từng nick, đổi nick hay sang trang khác không mất */
-  const drafts = reactive<Record<string, OutreachDraft>>({});
+  /** Gói trên điện thoại: từ bản 2 mới có hẹn giờ, gửi thử, đếm khách trả lời */
+  const version = ref(2);
   let viewing: OutreachGroup | null = null;
   let timer = 0;
   /** Tăng khi có lệnh mới, để câu trả lời cũ về muộn không ghi đè */
-  let version = 0;
-
-  function draftOf(platform: OutreachPlatform, account: string): OutreachDraft {
-    const page = platform === 'page';
-    const key = scopeKey(platform, account);
-    drafts[key] ??= {
-      name: '',
-      nicks: [],
-      list: '',
-      picked: [],
-      source: 'paste',
-      group: null,
-      variants: [newVariant()],
-      order: 'round',
-      minSec: page ? 15 : 120,
-      maxSec: page ? 40 : 240,
-      perNick: page ? 200 : 20,
-      skipSent: true,
-      skipKnown: true,
-    };
-    // Lấy lại từ drafts: kết quả của ??= là bản gốc, sửa vào đó màn hình không đổi theo
-    return drafts[key];
-  }
+  let turn = 0;
 
   async function load(group: OutreachGroup): Promise<void> {
-    const at = ++version;
+    const at = ++turn;
     try {
-      const { platforms } = await outreachApi.state(OUTREACH_PLATFORMS[group]);
-      if (at !== version) return;
+      const { platforms, version: v } = await outreachApi.state(OUTREACH_PLATFORMS[group]);
+      if (at !== turn) return;
+      version.value = v || 1;
       for (const p of platforms) states[p.platform] = p;
       loadState[group] = 'ready';
       loadError.value = '';
     } catch (err) {
-      if (at !== version) return;
+      if (at !== turn) return;
       loadError.value = (err as Error).message;
       if (err instanceof WorkerOutdatedError) loadState[group] = 'outdated';
       else if (loadState[group] !== 'ready') loadState[group] = 'error';
@@ -115,5 +69,5 @@ export const useOutreachStore = defineStore('outreach', () => {
     await load(group);
   }
 
-  return { states, loadState, loadError, draftOf, load, setViewing, control };
+  return { states, loadState, loadError, version, load, setViewing, control };
 });

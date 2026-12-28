@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { Facebook, Loader2 } from 'lucide-vue-next';
+import FacebookNote from '@/components/facebook/FacebookNote.vue';
 import PageGate from '@/components/page/PageGate.vue';
 import { useFacebookStore } from '@/stores/facebook';
 import { useToastStore } from '@/stores/toast';
@@ -10,6 +11,8 @@ const props = defineProps<{
   need?: 'post' | 'comment';
   /** Không cần Trang vẫn dùng được, ví dụ hộp thư đang có nick cá nhân */
   skip?: boolean;
+  /** Trang vẫn hiện, chỉ thêm một khung nhỏ nói vì sao chưa dùng được Trang */
+  inline?: boolean;
 }>();
 
 const fb = useFacebookStore();
@@ -87,7 +90,8 @@ async function grant(): Promise<void> {
 </script>
 
 <template>
-  <PageGate
+  <component
+    :is="inline ? FacebookNote : PageGate"
     v-if="notice"
     :loading="fb.loadState !== 'error' && !fb.status && !notice.action"
     :title="notice.title"
@@ -116,6 +120,6 @@ async function grant(): Promise<void> {
       Thử lại
     </button>
     <slot name="extra" />
-  </PageGate>
+  </component>
   <slot v-else />
 </template>

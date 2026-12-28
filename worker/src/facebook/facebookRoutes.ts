@@ -87,6 +87,7 @@ import {
   deletePersonalPost,
   listPersonalPosts,
   markPersonalPostDone,
+  updatePersonalPost,
 } from './personalPosts';
 import { checkPageRole, readJoinedGroups, readPageGroups } from './personalGroups';
 import { keepRemoteFile } from '../utils/keepFile';
@@ -522,6 +523,15 @@ export function createFacebookRouter(): Router {
         extras: readExtras(req.body?.extras),
       });
     })
+  );
+  router.post(
+    '/personal/posts/update',
+    handle((req) =>
+      updatePersonalPost(str(req.body?.id), {
+        at: Number(req.body?.at) || 0,
+        ...(typeof req.body?.text === 'string' ? { text: req.body.text } : {}),
+      })
+    )
   );
   router.post('/personal/posts/delete', handle((req) => deletePersonalPost(str(req.body?.id))));
   router.post('/personal/posts/done', handle((req) => markPersonalPostDone(str(req.body?.id))));

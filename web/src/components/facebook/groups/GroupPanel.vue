@@ -5,18 +5,25 @@ import AccountSelect from '@/components/facebook/AccountSelect.vue';
 import SidePanel from '@/components/page/SidePanel.vue';
 import { useConfirmStore } from '@/stores/confirm';
 import { normalizeGroupUrl, useGroupShareStore, type ShareGroup } from '@/stores/groupShare';
-import { useGroupShareDraftStore } from '@/stores/groupShareDraft';
+import { useGroupShareDraftStore, type ShareAcc } from '@/stores/groupShareDraft';
 import { useToastStore } from '@/stores/toast';
 import type { AccountOption } from '@/utils/facebookRail';
 
 /** Thêm nhóm, hoặc chỉnh một nhóm: đăng bằng acc nào, lời dẫn riêng, tên, link, nội quy. */
-const props = defineProps<{ group?: ShareGroup }>();
-const emit = defineEmits<{ close: [] }>();
+const props = defineProps<{
+  group?: ShareGroup;
+  /** Chỉ sửa thông tin nhóm, không có phần riêng của lần share */
+  plain?: boolean;
+  /** Nhóm mới là của nick hoặc Trang này */
+  account?: ShareAcc;
+}>();
+const emit = defineEmits<{ close: []; added: [id: string] }>();
 const share = useGroupShareStore();
 const draft = useGroupShareDraftStore();
 const confirm = useConfirmStore();
 const toast = useToastStore();
 
+const owners = props.account ? [props.account] : draft.accs;
 const form = ref<ShareGroup>(
   props.group
     ? { ...props.group }
@@ -26,8 +33,8 @@ const form = ref<ShareGroup>(
         url: '',
         rules: '',
         everyDays: 0,
-        identity: draft.accs[0]?.label || '',
-        ...(draft.accs.length ? { accountIds: draft.accs.map((a) => a.id) } : {}),
+        identity: owners[0]?.label || '',
+        ...(owners.length ? { accountIds: owners.map((a) => a.id) } : {}),
       }
 );
 const saving = ref(false);
@@ -66,6 +73,7 @@ async function save(): Promise<void> {
       props.group ? share.groups.map((x) => (x.id === g.id ? clean : x)) : [...share.groups, clean]
     );
     toast.success('Đã lưu nhóm');
+    if (!props.group) emit('added', g.id);
     emit('close');
   } catch (err) {
     toast.error((err as Error).message);
@@ -95,7 +103,7 @@ async function remove(): Promise<void> {
 
 <template>
   <SidePanel :title="group?.name || 'Thêm nhóm'" @close="emit('close')">
-    <section v-if="group" class="mb-5 space-y-3 border-b border-black/25 pb-5">
+    <section v-if="group && !plain" class="mb-5 space-y-3 border-b border-black/25 pb-5">
       <h4 class="font-bold text-white">Riêng lần share này</h4>
       <div>
         <p class="mb-1.5 text-[13px] text-[#93a3b4]">Đăng bằng</p>
@@ -118,7 +126,7 @@ async function remove(): Promise<void> {
       </label>
     </section>
     <form id="group-form" class="space-y-3" @submit.prevent="save">
-      <h4 v-if="group" class="font-bold text-white">Thông tin nhóm</h4>
+      <h4 v-if="group && !plain" class="font-bold text-white">Thông tin nhóm</h4>
       <label class="block">
         <span class="mb-1.5 block text-[13px] text-[#93a3b4]">Tên nhóm</span>
         <input v-model="form.name" type="text" class="field" />

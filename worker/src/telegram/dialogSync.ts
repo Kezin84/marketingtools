@@ -856,6 +856,40 @@ export async function sendNativeScheduledNow(
   }
 }
 
+/** Đổi giờ bài hẹn, giữ nguyên nội dung và kiểu lặp */
+export async function moveNativeScheduled(
+  accountId: string,
+  chatId: string,
+  messageIds: number[],
+  scheduleDate: number,
+  chatTitle = ''
+): Promise<NativeScheduledItem[]> {
+  if (!(scheduleDate > Date.now() / 1000 + 30)) throw new Error('Giờ hẹn phải sau lúc này');
+  const client = accountManager.requireOnlineClient(accountId);
+  const peer = await accountManager.resolveInputPeer(client, chatId);
+  const res = await client.invoke(
+    new Api.messages.GetScheduledMessages({ peer, id: messageIds.filter((n) => n > 0) })
+  );
+  const found = ('messages' in res ? res.messages : []).filter((m) => m instanceof Api.Message);
+  if (!found.length) throw new Error('Bài này không còn trên Telegram, tải lại lịch');
+  for (const m of found) {
+    try {
+      await client.invoke(
+        new Api.messages.EditMessage({
+          peer,
+          id: m.id,
+          scheduleDate: Math.floor(scheduleDate),
+          scheduleRepeatPeriod: (m as { scheduleRepeatPeriod?: number }).scheduleRepeatPeriod,
+        })
+      );
+    } catch (err) {
+      // Album: đổi giờ một ảnh là Telegram đổi luôn cả bài
+      if (!/MESSAGE_NOT_MODIFIED/.test((err as Error).message)) throw err;
+    }
+  }
+  return fetchNativeScheduledMessages(accountId, chatId, chatTitle);
+}
+
 export function detectMediaKind(media?: Api.TypeMessageMedia): string | null {
   if (!media) return null;
   if (media instanceof Api.MessageMediaPhoto) return 'photo';

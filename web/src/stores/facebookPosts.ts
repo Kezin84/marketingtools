@@ -1,29 +1,69 @@
 import { defineStore } from 'pinia';
-import { computed, ref, watch } from 'vue';
+import { computed, ref } from 'vue';
 import { uploadMediaFiles } from '@/config/firebase';
 import { useFacebookStore } from '@/stores/facebook';
 import { useFacebookPersonalStore } from '@/stores/facebookPersonal';
+import { useMessengerStore } from '@/stores/messenger';
+import { usePersonalPostsStore } from '@/stores/personalPosts';
 import { useToastStore } from '@/stores/toast';
 import {
   facebookApi,
   WorkerUnreachableError,
   type FacebookPost,
   type FacebookPostJob,
+  type PersonalPost,
+  type PostExtras,
 } from '@/utils/facebookApi';
 import { useFacebookScope } from '@/utils/facebookScope';
-import { activeMentions, emptyExtras, toUploaded, type DraftFile } from '@/utils/postExtras';
+import {
+  activeMentions,
+  emptyExtras,
+  toDraftFile,
+  toUploaded,
+  type DraftFile,
+} from '@/utils/postExtras';
 import { pickPostMedia } from '@/utils/postMedia';
 
 export type PostKind = 'published' | 'scheduled';
 const SCOPE_KEY = 'telehub_facebook_post_scope';
 const POLL_MS = 1_500;
-/** Mất kết nối worker quá chừng này lần hỏi thì thôi, khoảng 1 phút */
+/** Mất kết nối điện thoại quá chừng này lần hỏi thì thôi, khoảng 1 phút */
 const MAX_LOST = 20;
 
-export interface PostProgress extends FacebookPostJob {
+/** Một bài đang soạn, đăng được lên cả Trang và nick cá nhân. */
+export interface FacebookDraft {
+  text: string;
+  files: DraftFile[];
+  /** Trang được gắn thẻ, vị trí, cảm xúc */
+  extras: PostExtras;
+  /** Bạn bè được gắn thẻ, theo từng nick: bạn của nick này không gắn được bằng nick khác */
+  friends: Record<string, PostExtras['tags']>;
+  pageIds: string[];
+  nickIds: string[];
+  /** Bài của nick: nhắc mình đăng, hoặc điện thoại tự đăng */
+  mode: PersonalPost['mode'];
+  audience: PersonalPost['audience'];
+  scheduleOn: boolean;
+  scheduleAt: string;
+  firstComment: string;
+}
+/** Một nơi của lần bấm Đăng gần nhất */
+export interface PostTry extends FacebookPostJob {
+  kind: 'page' | 'nick';
+  id: string;
+  name: string;
+  /** Mã đăng của Trang, hoặc mã bài của nick */
   jobId: string;
-  pageId: string;
-  pageName: string;
+  /** Mất liên lạc với điện thoại, chưa biết bài đã lên chưa */
+  lost: boolean;
+  at: number;
+}
+export interface PostRun {
+  at: number;
+  /** 0 = đăng ngay */
+  scheduleAt: number;
+  draft: FacebookDraft;
+  rows: PostTry[];
 }
 
 interface PostList {
@@ -33,46 +73,43 @@ interface PostList {
   loading: boolean;
 }
 const emptyList = (): PostList => ({ items: {}, after: {}, errors: {}, loading: false });
-const emptyDraft = () => ({
+const emptyDraft = (): FacebookDraft => ({
   text: '',
-  files: [] as DraftFile[],
+  files: [],
   extras: emptyExtras(),
-  pageIds: [] as string[],
+  friends: {},
+  pageIds: [],
+  nickIds: [],
+  mode: 'remind',
+  audience: 'FRIENDS',
   scheduleOn: false,
   scheduleAt: '',
   firstComment: '',
 });
+const isRunning = (r: PostTry): boolean => r.state === 'running';
 const sleep = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
 
 export const useFacebookPostsStore = defineStore('facebookPosts', () => {
   const fb = useFacebookStore();
   const toast = useToastStore();
+  const messenger = useMessengerStore();
 
   const personal = useFacebookPersonalStore();
+  const personalPosts = usePersonalPostsStore();
   const nicks = computed(() => personal.accounts);
   const { scope, nickId, pageId, setScope } = useFacebookScope(SCOPE_KEY, nicks);
 
   const draft = ref(emptyDraft());
-  // Chọn Trang nào ở cột bên trái thì ô soạn đăng lên đúng Trang đó
-  watch(
-    pageId,
-    (id) => {
-      if (id) draft.value.pageIds = [id];
-    },
-    { immediate: true }
-  );
   const uploading = ref(false);
-  const progress = ref<PostProgress[]>([]);
-  const posting = computed(() => progress.value.some((p) => p.state === 'running'));
+  const run = ref<PostRun | null>(null);
+  const posting = computed(() => Boolean(run.value?.rows.some(isRunning)));
 
   const lists = ref<Record<PostKind, PostList>>({
     published: emptyList(),
     scheduled: emptyList(),
   });
   const wantedIds = (): string[] =>
-    fb.enabledPages
-      .map((p) => p.id)
-      .filter((id) => !pageId.value || pageId.value === id);
+    fb.enabledPages.map((p) => p.id).filter((id) => !pageId.value || pageId.value === id);
 
   function visible(kind: PostKind): FacebookPost[] {
     const all = wantedIds().flatMap((id) => lists.value[kind].items[id] || []);
@@ -80,6 +117,10 @@ export const useFacebookPostsStore = defineStore('facebookPosts', () => {
       ? all.sort((a, b) => a.scheduledAt - b.scheduledAt)
       : all.sort((a, b) => b.createdAt - a.createdAt);
   }
+  const find = (id: string): FacebookPost | undefined =>
+    Object.values(lists.value)
+      .flatMap((l) => Object.values(l.items).flat())
+      .find((p) => p.id === id);
   const canLoadMore = (kind: PostKind): boolean =>
     wantedIds().some((id) => lists.value[kind].after[id]);
 
@@ -122,20 +163,42 @@ export const useFacebookPostsStore = defineStore('facebookPosts', () => {
     }
   }
 
-  async function runJob(
-    row: PostProgress,
-    input: Omit<Parameters<typeof facebookApi.createPost>[0], 'jobId' | 'pageId'>
-  ): Promise<void> {
+  /** Gọi điện thoại cho tới khi biết chắc nơi này xong hay lỗi */
+  async function send(row: PostTry, d: FacebookDraft, scheduleAt: number): Promise<void> {
+    const create = async (): Promise<FacebookPostJob> => {
+      const input = { files: d.files.map(toUploaded) };
+      if (row.kind === 'page')
+        return facebookApi.createPost({
+          ...input,
+          jobId: row.jobId,
+          pageId: row.id,
+          message: d.text.trim(),
+          scheduleAt,
+          firstComment: scheduleAt ? '' : d.firstComment.trim(),
+          extras: { ...d.extras, tags: activeMentions(d.text, d.extras.tags) },
+        });
+      // Mã bài giữ nguyên nên gọi lại sau khi mất mạng không tạo hai bài
+      await facebookApi.createPersonalPost({
+        ...input,
+        id: row.jobId,
+        accountId: row.id,
+        mode: d.mode,
+        text: d.text.trim(),
+        audience: d.audience,
+        at: scheduleAt,
+        extras: { ...d.extras, tags: d.friends[row.id] || [] },
+      });
+      await personalPosts.load();
+      return { state: 'done', step: '', postId: row.jobId, error: '', unsure: false, warning: '' };
+    };
     let lost = 0;
     let started = false;
-    while (row.state === 'running') {
+    while (isRunning(row)) {
       try {
-        const job = started
-          ? await facebookApi.postJob(row.jobId)
-          : await facebookApi.createPost({ ...input, jobId: row.jobId, pageId: row.pageId });
+        const job = started ? await facebookApi.postJob(row.jobId) : await create();
         started = true;
         lost = 0;
-        Object.assign(row, job);
+        Object.assign(row, job, { at: Date.now() });
       } catch (err) {
         const retry = started || err instanceof WorkerUnreachableError;
         if (!retry || ++lost > MAX_LOST) {
@@ -143,54 +206,96 @@ export const useFacebookPostsStore = defineStore('facebookPosts', () => {
             state: 'failed',
             error: (err as Error).message,
             unsure: retry,
-          } satisfies Partial<PostProgress>);
+            lost: retry,
+            at: Date.now(),
+          } satisfies Partial<PostTry>);
         }
       }
-      if (row.state === 'running') await sleep(POLL_MS);
+      if (isRunning(row)) await sleep(POLL_MS);
     }
   }
+  /** Đăng ở mấy nơi này rồi tải lại danh sách bài của các Trang vừa đăng */
+  async function sendAll(now: PostRun, rows: PostTry[]): Promise<void> {
+    await Promise.all(rows.map((row) => send(row, now.draft, now.scheduleAt)));
+    const pages = rows.filter((r) => r.kind === 'page' && r.state === 'done').map((r) => r.id);
+    if (pages.length) void load(now.scheduleAt ? 'scheduled' : 'published', false, pages);
+  }
 
-  async function submit(): Promise<void> {
+  /** picked: các nơi đang chọn, dạng "page:ID" và "nick:ID" */
+  function submit(picked: Set<string>): void {
     if (posting.value || uploading.value) return;
     const d = draft.value;
-    const scheduleAt = d.scheduleOn ? new Date(d.scheduleAt).getTime() : 0;
-    const kind: PostKind = scheduleAt ? 'scheduled' : 'published';
-    const input = {
-      message: d.text.trim(),
-      files: d.files.map(toUploaded),
-      scheduleAt,
-      firstComment: scheduleAt ? '' : d.firstComment.trim(),
-      extras: { ...d.extras, tags: activeMentions(d.text, d.extras.tags) },
+    const place = (kind: PostTry['kind'], id: string, name: string): PostTry => ({
+      kind,
+      id,
+      name,
+      jobId: crypto.randomUUID(),
+      lost: false,
+      at: Date.now(),
+      state: 'running',
+      step: '',
+      postId: '',
+      error: '',
+      unsure: false,
+      warning: '',
+    });
+    run.value = {
+      at: Date.now(),
+      scheduleAt: d.scheduleOn ? new Date(d.scheduleAt).getTime() : 0,
+      draft: d,
+      rows: [
+        ...fb.enabledPages
+          .filter((p) => picked.has(`page:${p.id}`))
+          .map((p) => place('page', p.id, p.name)),
+        ...nicks.value
+          .filter((a) => picked.has(`nick:${a.id}`))
+          .map((a) => place('nick', a.id, messenger.nickName(a.id))),
+      ],
     };
-    progress.value = fb.enabledPages
-      .filter((p) => d.pageIds.includes(p.id))
-      .map((p) => ({
-        jobId: crypto.randomUUID(),
-        pageId: p.id,
-        pageName: p.name,
-        state: 'running',
-        step: 'Đang gửi tới điện thoại',
-        postId: '',
-        error: '',
-        unsure: false,
-        warning: '',
-      }));
-    const rows = progress.value;
-    await Promise.all(rows.map((row) => runJob(row, input)));
-
-    const ok = rows.filter((r) => r.state === 'done');
-    const failed = rows.filter((r) => r.state === 'failed');
-    if (failed.length === 0) {
-      draft.value = { ...emptyDraft(), pageIds: d.pageIds };
-      const what = scheduleAt ? 'Đã hẹn giờ' : 'Đã đăng';
-      toast.success(`${what} lên ${ok.length} Trang`);
-    } else {
-      // Giữ bài soạn, chỉ chọn sẵn Trang chắc chắn chưa lên để bấm đăng lại
-      draft.value.pageIds = failed.filter((r) => !r.unsure).map((r) => r.pageId);
-      toast.error(`${failed.length} Trang chưa đăng được`);
-    }
-    if (ok.length > 0) void load(kind, false, ok.map((r) => r.pageId));
+    const { pageIds, nickIds, mode, audience } = d;
+    draft.value = { ...emptyDraft(), pageIds: [...pageIds], nickIds: [...nickIds], mode, audience };
+    void sendAll(run.value, run.value.rows);
   }
+
+  /** Đăng lại những nơi lỗi */
+  function retry(rows: PostTry[]): void {
+    const now = run.value;
+    if (!now || posting.value) return;
+    for (const row of rows) {
+      // Bài lỗi cũ của nick bỏ đi, trừ khi nó có thể đã lên rồi
+      const old = row.kind === 'nick' && personalPosts.posts.find((p) => p.id === row.postId);
+      if (old && old.state === 'failed' && !old.unsure) void personalPosts.remove(old.id);
+      // Mất liên lạc thì hỏi lại đúng mã cũ, để điện thoại không đăng thêm lần nữa
+      const jobId = row.lost ? row.jobId : crypto.randomUUID();
+      Object.assign(row, { jobId, state: 'running', error: '', unsure: false, lost: false });
+    }
+    void sendAll(now, rows);
+  }
+
+  const copyDraft = (d: FacebookDraft): void => {
+    draft.value = {
+      ...d,
+      files: d.files.map((f) => ({ ...f })),
+      extras: { ...d.extras, tags: [...d.extras.tags] },
+      friends: { ...d.friends },
+      pageIds: [...d.pageIds],
+      nickIds: [...d.nickIds],
+      scheduleOn: false,
+      scheduleAt: '',
+    };
+  };
+  /** Đưa bài cũ của nick về ô soạn để sửa và gửi lại thành bài mới */
+  const reuse = (p: PersonalPost): void =>
+    copyDraft({
+      ...emptyDraft(),
+      text: p.text,
+      files: p.files.map(toDraftFile),
+      extras: { ...(p.extras || emptyExtras()), tags: [] },
+      friends: p.extras?.tags.length ? { [p.accountId]: p.extras.tags } : {},
+      nickIds: [p.accountId],
+      mode: p.mode,
+      audience: p.audience,
+    });
 
   async function update(
     post: FacebookPost,
@@ -237,14 +342,14 @@ export const useFacebookPostsStore = defineStore('facebookPosts', () => {
 
   function reset(): void {
     draft.value = emptyDraft();
-    progress.value = [];
+    run.value = null;
     lists.value = { published: emptyList(), scheduled: emptyList() };
   }
 
   return {
     draft,
     uploading,
-    progress,
+    run,
     posting,
     lists,
     scope,
@@ -253,10 +358,14 @@ export const useFacebookPostsStore = defineStore('facebookPosts', () => {
     pageId,
     setScope,
     visible,
+    find,
     canLoadMore,
     load,
     addFiles,
     submit,
+    retry,
+    copyDraft,
+    reuse,
     update,
     remove,
     reset,

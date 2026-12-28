@@ -4,7 +4,10 @@ import { Smile } from 'lucide-vue-next';
 import AppleEmoji from '@/components/common/AppleEmoji.vue';
 import { COMPOSER_EMOJIS } from '@/utils/composerEmojis';
 
-withDefaults(defineProps<{ placement?: 'up' | 'down' }>(), { placement: 'up' });
+withDefaults(defineProps<{ placement?: 'up' | 'down'; align?: 'left' | 'right' }>(), {
+  placement: 'up',
+  align: 'right',
+});
 const emit = defineEmits<{ pick: [emoji: string] }>();
 
 const open = ref(false);
@@ -36,8 +39,11 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onOutside));
     </button>
     <div
       v-if="open"
-      class="absolute right-0 z-20 grid w-[232px] grid-cols-6 gap-0.5 rounded-2xl border border-white/10 bg-[#1d2935] p-1.5 shadow-2xl"
-      :class="placement === 'up' ? 'bottom-full mb-2' : 'top-full mt-2'"
+      class="absolute z-20 grid w-[232px] grid-cols-6 gap-0.5 rounded-2xl border border-white/10 bg-[#1d2935] p-1.5 shadow-2xl"
+      :class="[
+        placement === 'up' ? 'bottom-full mb-2' : 'top-full mt-2',
+        align === 'left' ? 'left-0' : 'right-0',
+      ]"
     >
       <button
         v-for="em in COMPOSER_EMOJIS"

@@ -17,7 +17,6 @@ import {
   ScanSearch,
   Send,
   Settings,
-  Share2,
   SlidersHorizontal,
   TrendingUp,
   UserPlus,
@@ -177,9 +176,8 @@ export function useNavMenu() {
     }
     if (at.value === 'facebook') {
       return [
-        item('/facebook/posts', 'Đăng bài', PenSquare, 'Đăng lên Trang và nick'),
+        item('/facebook/posts', 'Đăng bài', PenSquare, 'Đăng lên Trang, nick và vào nhóm'),
         item('/facebook/stories', 'Đăng Story', GalleryVerticalEnd, 'Đăng Story và Reel'),
-        item('/facebook/groups', 'Share vào nhóm', Share2, 'Đưa bài của Trang vào nhóm'),
         item(
           '/facebook/bump',
           'Up bài',
@@ -191,7 +189,7 @@ export function useNavMenu() {
     }
     if (at.value !== 'telegram') return [];
     return [
-      item(tabPath('post', 'telegram'), 'Đăng bài', PenSquare, 'Đăng ngay hoặc hẹn lịch vào nhóm'),
+      item('/composer', 'Đăng bài', PenSquare, 'Đăng ngay hoặc hẹn lịch vào nhóm'),
       item(
         '/stories',
         'Đăng Story',
@@ -304,6 +302,8 @@ export function useNavMenu() {
   /** Trang nick của Zalo, Instagram... và tin nhắn Facebook là đường dẫn gốc nên phải khớp hẳn */
   const isActive = (to: string): boolean =>
     route.path === to ||
+    // Share bài cũ vào nhóm mở từ trang Đăng bài
+    (route.path === '/facebook/groups' && to === '/facebook/posts') ||
     // Hai tab cùng một mục menu
     pageTabs(route.path)?.tabs.some((t) => t.to === to) ||
     (to !== platformBase(at.value) && route.path.startsWith(`${to}/`));

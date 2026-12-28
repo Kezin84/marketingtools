@@ -17,8 +17,12 @@ const props = withDefaults(
     pasteHint?: string;
     /** Nơi mở khi máy không có bảng chia sẻ tệp */
     webUrl?: string;
+    /** Chữ của nút chính */
+    go?: string;
+    /** Nơi gọi tự có nút báo đã đăng xong */
+    noDone?: boolean;
   }>(),
-  { text: '', todo: () => [], pasteHint: '', webUrl: 'https://www.facebook.com/' }
+  { text: '', todo: () => [], pasteHint: '', webUrl: 'https://www.facebook.com/', go: '' }
 );
 const emit = defineEmits<{ done: [] }>();
 
@@ -91,9 +95,11 @@ async function open(): Promise<void> {
       <button type="button" :disabled="loading" class="pbtn is-main" @click="open">
         <Loader2 v-if="loading" class="h-4 w-4 animate-spin" />
         <Share2 v-else class="h-4 w-4" />
-        {{ loading ? 'Đang chuẩn bị tệp' : text ? 'Chép chữ và mở Facebook' : 'Mở Facebook' }}
+        {{
+          loading ? 'Đang chuẩn bị tệp' : go || (text ? 'Chép chữ và mở Facebook' : 'Mở Facebook')
+        }}
       </button>
-      <button type="button" class="pbtn" @click="emit('done')">
+      <button v-if="!noDone" type="button" class="pbtn" @click="emit('done')">
         <Check class="h-4 w-4" /> Tôi đã đăng xong
       </button>
       <button

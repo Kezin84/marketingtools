@@ -25,17 +25,8 @@ export function useZaloGroupPick(
   const mine = computed(
     () => new Set(picked.value.filter((t) => t.account === nickId()).map((t) => t.chat))
   );
-  /** Nhóm đã chọn bằng nick khác, chọn nữa là nhóm đó nhận hai lần */
-  const others = computed(
-    () =>
-      new Map(picked.value.filter((t) => t.account !== nickId()).map((t) => [t.chat, t.account]))
-  );
-  /** Nhóm mà nick khác đã nhận thì bỏ qua, muốn gửi trùng thì bấm từng nhóm */
-  const free = computed(() =>
-    shown.value.filter((g) => mine.value.has(g.chat) || !others.value.has(g.chat))
-  );
   const allOn = computed(
-    () => free.value.length > 0 && free.value.every((g) => mine.value.has(g.chat))
+    () => shown.value.length > 0 && shown.value.every((g) => mine.value.has(g.chat))
   );
 
   const toTarget = (g: ZaloGroup): ZaloPostGroup => ({
@@ -49,9 +40,9 @@ export function useZaloGroupPick(
       : [...picked.value, toTarget(g)];
   }
   function toggleAll(): void {
-    const chats = new Set(free.value.map((g) => g.chat));
+    const chats = new Set(shown.value.map((g) => g.chat));
     const rest = picked.value.filter((t) => t.account !== nickId() || !chats.has(t.chat));
-    picked.value = allOn.value ? rest : [...rest, ...free.value.map(toTarget)];
+    picked.value = allOn.value ? rest : [...rest, ...shown.value.map(toTarget)];
   }
   const reload = (): void => void (nickId() && store.loadGroups(nickId(), true));
   return {
@@ -59,8 +50,6 @@ export function useZaloGroupPick(
     all,
     shown,
     mine,
-    others,
-    free,
     allOn,
     search,
     adminOnly,

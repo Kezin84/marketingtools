@@ -11,7 +11,8 @@ import PageGate from '@/components/page/PageGate.vue';
 import PageHead from '@/components/page/PageHead.vue';
 import PageRail from '@/components/page/PageRail.vue';
 import ZaloNickGate from '@/components/zalo/ZaloNickGate.vue';
-import { OUTREACH_NICK_KEY, scopeKey, useOutreachStore } from '@/stores/outreach';
+import { OUTREACH_NICK_KEY, scopeKey } from '@/stores/outreach';
+import { bulkForm, makeTarget } from '@/utils/bulkForm';
 import { downloadCsv } from '@/utils/csv';
 import { WorkerOutdatedError } from '@/utils/facebookApi';
 import { useZaloNickRows } from '@/utils/zaloNickRows';
@@ -28,7 +29,6 @@ const ROLE: Record<ZaloGroupMember['role'], string> = {
 };
 
 const router = useRouter();
-const outreach = useOutreachStore();
 const { rows: nicks, nick, pick: pickNick } = useZaloNickRows('telehub_zalo_group_nick');
 
 // ---- Nhóm ----
@@ -157,19 +157,23 @@ function exportCsv(): void {
 function greet(): void {
   const id = nick.value?.id;
   if (!id || !group.value) return;
-  const draft = outreach.draftOf('zalo', id);
-  draft.source = 'group';
-  draft.group = {
+  const form = bulkForm('zalo', id);
+  form.source = 'group';
+  form.picks.group = { chips: ['all'], plus: [], minus: [] };
+  form.group = {
+    account: id,
+    chat: group.value.chat,
     name: group.value.name,
-    people: selected.value.map((m) => ({
-      to: `u${m.uid}`,
-      name: m.name,
-      avatar: m.avatar,
-      account: id,
-      until: 0,
-      unanswered: false,
-      greetedAt: 0,
-    })),
+    note: '',
+    people: selected.value.map((m) =>
+      makeTarget({
+        to: `u${m.uid}`,
+        name: m.name,
+        avatar: m.avatar,
+        account: id,
+        admin: m.role !== 'member',
+      })
+    ),
   };
   localStorage.setItem(`${OUTREACH_NICK_KEY}zalo`, scopeKey('zalo', id));
   void router.push('/zalo/outreach');

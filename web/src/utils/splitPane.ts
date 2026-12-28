@@ -9,7 +9,7 @@ export interface PaneContext {
   index: Ref<number>;
   /** Đang được chọn: chỉ ô này tính là đã xem, nhận phím tắt và hiện hồ sơ khách */
   selected: Ref<boolean>;
-  /** Hiện hai nút trả lời AI và trả lời tự động */
+  /** Hiện nút ai trả lời khách này */
   showAuto: Ref<boolean>;
   /** Ô hẹp đang mở phần nút phụ */
   more: Ref<boolean>;
@@ -24,9 +24,8 @@ export interface PaneContext {
   view: object;
 }
 
-/** Ô hẹp hơn mức này thì cất bớt nút, thấp hơn mức này thì cất hai nút trả lời AI */
+/** Ô hẹp hơn mức này thì cất bớt nút */
 export const NARROW_PANE = 600;
-export const SHORT_PANE = 420;
 /** Hẹp hơn mức này thì chỉ còn đủ chỗ cho tên khách và vài nút */
 export const TINY_PANE = 340;
 

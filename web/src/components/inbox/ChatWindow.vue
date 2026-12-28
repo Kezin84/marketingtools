@@ -69,7 +69,7 @@ import KhoButton from '@/components/kho/KhoButton.vue';
 import KhoNote from '@/components/kho/KhoNote.vue';
 import KhoSide from '@/components/kho/KhoSide.vue';
 import KhoSuggest from '@/components/kho/KhoSuggest.vue';
-import ChatAutoBar from '@/components/common/ChatAutoBar.vue';
+import ChatAutoButton from '@/components/common/ChatAutoButton.vue';
 import GroupMembersButton from '@/components/common/GroupMembersButton.vue';
 import GroupMembersSide from '@/components/common/GroupMembersSide.vue';
 import ImageEditModal from '@/components/common/ImageEditModal.vue';
@@ -3039,6 +3039,15 @@ async function deleteOrLeaveActiveChat() {
           </button>
         </div>
 
+        <ChatAutoButton
+          v-if="(!pane || pane.showAuto.value) && conv.chatType === 'private' && !isSavedMessagesChat"
+          platform="telegram"
+          :account="conv.accountId"
+          :chat="conv.chatId"
+          :name="conv.chatTitle"
+          :nick="activeAccountNick"
+          :last-message="inboxStore.messages.at(-1)?.id"
+        />
         <!-- Chỉ để hai việc hay làm với khách, phần còn lại nằm trong nút ba chấm -->
         <div class="chat-extra relative flex shrink-0 items-center gap-0.5">
           <CallButtons v-if="callTarget" :target="callTarget" />
@@ -3215,16 +3224,6 @@ async function deleteOrLeaveActiveChat() {
         </div>
         <PaneTools v-if="pane" />
       </header>
-
-      <ChatAutoBar
-        v-if="(!pane || pane.showAuto.value) && conv.chatType === 'private' && !isSavedMessagesChat && !selectionMode"
-        platform="telegram"
-        :account="conv.accountId"
-        :chat="conv.chatId"
-        :name="conv.chatTitle"
-        :nick="activeAccountNick"
-        :last-message="inboxStore.messages.at(-1)?.id"
-      />
 
       <div
         v-if="isViewingHidden"

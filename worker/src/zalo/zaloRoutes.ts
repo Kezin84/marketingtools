@@ -50,7 +50,7 @@ import { cancelZaloQr, startZaloQr, zaloQrStatus } from './zaloQr';
 
 const MUTES: ZaloMute[] = ['1h', '4h', '8am', 'forever', 'off'];
 const QUEUE_ACTIONS: FriendQueueAction[] = ['pause', 'resume', 'retry', 'clear'];
-const POST_ACTIONS: ZaloPostAction[] = ['pause', 'resume', 'now', 'retry', 'delete'];
+const POST_ACTIONS: ZaloPostAction[] = ['pause', 'resume', 'now', 'retry', 'stop', 'delete'];
 const strings = (v: unknown): string[] =>
   Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
 const bool = (v: unknown): boolean | undefined => (typeof v === 'boolean' ? v : undefined);
@@ -183,7 +183,7 @@ export function createZaloRouter(): Router {
     handle((req) => {
       const action = POST_ACTIONS.find((a) => a === req.body?.action);
       if (!action) throw new Error('Lệnh không hợp lệ');
-      return controlZaloPost(str(req.body?.post), action);
+      return controlZaloPost(str(req.body?.post), action, str(req.body?.target));
     })
   );
 

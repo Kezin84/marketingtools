@@ -1,6 +1,6 @@
 import bigInt from 'big-integer';
 import { Api, TelegramClient, utils } from 'teleproto';
-import { dialogStateOf, noteDialogState } from './dialogState';
+import { dialogStateOf, noteDialogState, noteOwnMute } from './dialogState';
 import { accountManager } from './accountManager';
 import { editChat } from './chatBook';
 import {
@@ -459,6 +459,7 @@ export async function getBatchMainOutboxStatus(
         for (const d of res.dialogs || []) {
           if (!(d instanceof Api.Dialog) || !d.peer) continue;
           const cid = utils.getPeerId(d.peer).toString();
+          noteOwnMute(accountId, cid, d.notifySettings);
           noteDialogState(accountId, cid, dialogStateOf(d), asOf);
           const topMsg = messagesByPeer.get(cid);
           const readOutboxMaxId = d.readOutboxMaxId || 0;

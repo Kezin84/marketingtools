@@ -8,6 +8,7 @@ import {
 } from 'teleproto/events';
 import { getNotificationSettings } from '../db/firebase';
 import { localVault } from '../db/localStore';
+import { bulkTalk } from '../outreach/bulkReplies';
 import { accountManager } from './accountManager';
 import {
   handleAutoReplyForIncomingDm,
@@ -27,7 +28,16 @@ import {
   putDialog,
   putMessage,
 } from './chatBook';
-import { applyDialogStateChange, confirmDialogState, isDialogMuted, muteStateOf } from './dialogState';
+import {
+  applyDialogStateChange,
+  confirmDialogState,
+  isDialogMuted,
+  isGroupQuiet,
+  loadGroupDefault,
+  muteStateOf,
+  noteGroupDefault,
+  noteOwnMute,
+} from './dialogState';
 import {
   detectMediaKind,
   entityHasPhoto,
@@ -118,6 +128,7 @@ export function attachInboxListener(accountId: string, client: TelegramClient): 
   if (attachedClients.has(client)) return;
   attachedClients.add(client);
   attachPresenceListener(accountId, client);
+  void loadGroupDefault(accountId, client);
 
   const receive = async (msg: Api.Message, isPrivate: boolean): Promise<void> => {
     try {
@@ -161,10 +172,16 @@ export function attachInboxListener(accountId: string, client: TelegramClient): 
         }
       } else if (
         update instanceof Api.UpdateNotifySettings &&
+        update.peer instanceof Api.NotifyChats
+      ) {
+        noteGroupDefault(accountId, update.notifySettings);
+      } else if (
+        update instanceof Api.UpdateNotifySettings &&
         update.peer instanceof Api.NotifyPeer &&
         update.notifySettings instanceof Api.PeerNotifySettings
       ) {
         const chatId = utils.getPeerId(update.peer.peer).toString();
+        noteOwnMute(accountId, chatId, update.notifySettings);
         applyDialogStateChange(accountId, chatId, muteStateOf(update.notifySettings));
       }
     },
@@ -256,10 +273,11 @@ async function handleIncomingMessage(
   let isArchived = Boolean(meta?.archived);
   let isMuted = isDialogMuted(meta);
   /** Tin sắp được báo: hỏi lại Telegram xem khách này vừa bị lưu trữ hay tắt thông báo không */
+  let isSure = true;
   const confirmQuiet = async (): Promise<void> => {
     // Đang lưu trữ mà không tắt tiếng thì Telegram có thể vừa tự đưa ra ngoài
     if (isOutgoing || isMuted) return;
-    await confirmDialogState(accountId, _client, chatId);
+    isSure = await confirmDialogState(accountId, _client, chatId);
     meta = getCachedDialogMeta(accountId, chatId);
     isArchived = Boolean(meta?.archived);
     isMuted = isDialogMuted(meta);
@@ -271,6 +289,15 @@ async function handleIncomingMessage(
   const call = callOf(msg);
   const heard = isHeard(call, isOutgoing);
   if (call && isPrivate && !isOutgoing) clearTyping(accountId, chatId);
+  if (isPrivate && !isSaved) {
+    const [text, at] = [textOf(msg), (msg.date || 0) * 1000];
+    const { sentBy } = telegramSentBy(accountId, chatId, msg.id, { mine: isOutgoing, text, at });
+    if (sentBy !== 'greet') {
+      const said = buildSnippet(text, detectMediaKind(msg.media));
+      const auto = Boolean(sentBy && sentBy !== 'ai-ok');
+      bulkTalk('telegram', accountId, chatId, [{ mine: isOutgoing, text: said, at, auto }]);
+    }
+  }
   if (call && !isOutgoing) {
     // Khách gọi thì chủ nick tự gọi lại, không để máy trả lời thay
   } else if (isPrivate) {
@@ -386,7 +413,8 @@ async function handleIncomingMessage(
         Date.now() - msg.date * 1000 < GROUP_ALERT_MAX_AGE_MS &&
         !settings.displayFormat?.byAccount?.[accountId]?.muted &&
         !isOwnManagedSender(msg.senderId?.toString()) &&
-        claimGroupAlert(chatId, msg);
+        // Chưa chắc nhóm có bị tắt tiếng không thì nhường nick khác báo
+        (!isSure || claimGroupAlert(chatId, msg));
       if (notifyAsGroup && !triggerReason) triggerReason = 'group';
     } else {
       // Reply/tag/từ khoá/theo dõi có thông báo riêng, các nick khác khỏi báo lại tin này
@@ -396,6 +424,15 @@ async function handleIncomingMessage(
 
   // Skip untargeted noisy chatter in unwatched groups to protect Firestore free quota
   if (!triggerReason) return;
+
+  // Nhóm đã lưu trữ hay tắt tiếng ở một nick thì các nick khác cũng im, trừ khi có người trả lời,
+  // nhắc tên nick đó hoặc nhóm đang được theo dõi. Tin vẫn hiện trong danh sách.
+  const hushed =
+    !isPrivate &&
+    !isOutgoing &&
+    ['group', 'active_chat', 'keyword'].includes(triggerReason) &&
+    (!isSure ||
+      localVault.getAll().some((acc) => isGroupQuiet(acc.id, chatId, settings.muteArchive)));
 
   const chat = await msg.getChat().catch(() => undefined);
   const sender = await msg.getSender().catch(() => undefined);
@@ -430,7 +467,7 @@ async function handleIncomingMessage(
   if (!isOutgoing) {
     // Hard mute checks: per-chat mute OR master Archive mute suppresses all push/bot alerts
     let shouldNotify = false;
-    if (!heard && !isMuted && !(isArchived && settings.muteArchive)) {
+    if (!heard && !hushed && !isMuted && !(isArchived && settings.muteArchive)) {
       if (triggerReason === 'dm') {
         shouldNotify = isArchived ? settings.notifyArchivedDm : settings.notifyDm;
       } else if (triggerReason === 'reply') {
@@ -506,6 +543,7 @@ async function handleIncomingMessage(
     lastMessageId: msg.id,
     ...(isOutgoing ? { lastMessageRead: isSaved } : {}),
     lastTriggerReason: triggerReason,
+    hushed,
     updatedAt: Date.now(),
   };
 

@@ -8,6 +8,7 @@ import { env } from '../config/env';
 import { getNotificationSettings } from '../db/firebase';
 import type { PersonalProxyConfig } from '../facebook/facebookHttp';
 import { resolveUpload, type UploadedFile } from '../facebook/facebookService';
+import { bulkKnows, bulkTalk } from '../outreach/bulkReplies';
 import type { CallInfo } from '../utils/callInfo';
 import { pushChat, type ChatPush } from '../utils/chatPush';
 import { voiceBars } from '../utils/voice';
@@ -157,6 +158,8 @@ export const inboxTiming = {
   /** Nối lại mà giữ được chừng này mới tính là nick đã ổn */
   stable: 10 * 60_000,
   hold: 25_000,
+  /** Khách vừa được nhắn hàng loạt có tin mới thì chờ chút rồi mới đọc */
+  bulk: 1_500,
   /** Gom nhiều thay đổi liền nhau rồi mới báo web một lần */
   settle: 300,
   typingGap: 3_000,
@@ -535,15 +538,44 @@ export function createNickInbox(opt: NickInboxOptions) {
     wake();
   }
 
+  /** Khách vừa được nhắn hàng loạt mà có tin mới: đọc vài tin cuối để ghi vào đợt gửi */
+  const bulkTimers = new Map<string, NodeJS.Timeout>();
+  function noteBulk(id: string, chat: string): void {
+    const key = `${id}|${chat}`;
+    if (bulkTimers.has(key) || !bulkKnows(opt.platform, id, chat)) return;
+    const read = async (): Promise<void> => {
+      bulkTimers.delete(key);
+      const list = (await inboxMessages(id, chat, 0, '').catch(() => null)) as
+        | Array<InboxMessage & { sentBy?: string }>
+        | null;
+      bulkTalk(
+        opt.platform,
+        id,
+        chat,
+        (list || [])
+          .filter((m) => m.kind !== 'notice' && m.status !== 'failed' && m.sentBy !== 'greet')
+          .map((m) => ({
+            mine: m.mine,
+            text: m.text || KIND_LABEL[m.kind] || '[Tin nhắn]',
+            at: m.ts,
+            auto: Boolean(m.sentBy && m.sentBy !== 'ai-ok'),
+          }))
+      );
+    };
+    bulkTimers.set(key, setTimeout(() => void read(), inboxTiming.bulk));
+  }
+
   function onEvent(s: Session, ev: Record<string, unknown>): void {
     const id = s.id;
     switch (ev.event) {
       case 'change':
         bump(id, String(ev.chat));
         listener?.onChange(id, String(ev.chat));
+        noteBulk(id, String(ev.chat));
         break;
       case 'message':
         onIncoming(id, ev as unknown as Parameters<typeof onIncoming>[1]);
+        noteBulk(id, String(ev.chat));
         break;
       case 'typing':
         onTyping(id, String(ev.chat), Number(ev.ms) > 0);

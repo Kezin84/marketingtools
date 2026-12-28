@@ -30,6 +30,7 @@ import {
   type AiLine,
 } from '../ai/aiReply';
 import { env } from '../config/env';
+import { bulkRecent, bulkTalk } from '../outreach/bulkReplies';
 import type { AutoReplySettingsDoc } from '../types';
 import { getPersonalRecord, listPersonalRecords } from './facebookPersonalStore';
 import {
@@ -285,7 +286,16 @@ const chatOfCustomer = new Map<string, string>();
 const pageWanted = (pageId: string): boolean =>
   engine.isEnabled(`page:${pageId}`) || aiWants('page', pageId);
 
+/** Khách Trang vừa nhắn hàng loạt trả lời lại */
+function noteBulk(pageId: string, c: FacebookConversation): void {
+  bulkTalk('page', pageId, c.customerId, [
+    { mine: false, text: c.lastFromCustomer ? c.lastText : '', at: c.lastCustomerAt },
+    ...(c.lastFromCustomer ? [] : [{ mine: true, text: '', at: c.updatedAt }]),
+  ]);
+}
+
 function onChats(pageId: string, items: FacebookConversation[]): void {
+  for (const c of items) noteBulk(pageId, c);
   const accountId = `page:${pageId}`;
   const newest = Math.max(0, ...items.map((c) => c.updatedAt));
   const start = pageStart.get(pageId);
@@ -473,7 +483,7 @@ export function startFacebookAutoReply(): void {
   if (!env.allowedAdminEmail) return;
   startedAt = Date.now();
   engine.load();
-  setChatListener({ wants: pageWanted, onChats });
+  setChatListener({ wants: (id) => pageWanted(id) || bulkRecent('page', id), onChats });
   setInboxListener({ onMessage: onNickMessage, onChange: onNickChange });
 }
 

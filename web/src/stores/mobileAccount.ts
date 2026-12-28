@@ -12,9 +12,6 @@ export const useMobileAccountStore = defineStore('mobileAccount', () => {
   function pickInboxAccount(accountId: string): void {
     inboxAccountId.value = accountId;
   }
-  function pickOutreachAccount(accountId: string): void {
-    outreachAccountId.value = accountId;
-  }
 
   return {
     inboxAccountId,
@@ -22,6 +19,5 @@ export const useMobileAccountStore = defineStore('mobileAccount', () => {
     composerAccountId,
     sheetOpen,
     pickInboxAccount,
-    pickOutreachAccount,
   };
 });

@@ -18,6 +18,8 @@ const props = withDefaults(
     spin?: 'many' | 'one' | '';
     /** Chữ có thẻ in đậm, in nghiêng */
     html?: boolean;
+    /** Ô gõ cao, chiếm cả chiều ngang, các nút nằm bên dưới */
+    tall?: boolean;
   }>(),
   { placeholder: '', label: 'Nội dung', maxFiles: 10, accept: '', maxlength: 5000, spin: 'many' }
 );
@@ -89,7 +91,7 @@ defineExpose({ insert });
         </button>
       </li>
     </ul>
-    <div class="flex items-end gap-0.5">
+    <div class="flex gap-0.5" :class="tall ? 'flex-wrap items-center' : 'items-end'">
       <button
         v-if="!textOnly"
         type="button"
@@ -111,7 +113,12 @@ defineExpose({ insert });
         :maxlength="maxlength"
         :aria-label="label"
         :placeholder="placeholder"
-        class="block max-h-[min(220px,32dvh)] min-h-[44px] min-w-0 flex-1 resize-none overflow-y-auto rounded-[22px] bg-[#0e1621] px-4 py-2.5 text-base leading-normal text-slate-100 ring-(--chat-accent) outline-none placeholder:text-[#7f8fa0] focus:ring-1 lg:text-sm"
+        class="block min-w-0 resize-none overflow-y-auto bg-[#0e1621] px-4 py-2.5 text-base leading-normal text-slate-100 ring-(--chat-accent) outline-none placeholder:text-[#7f8fa0] focus:ring-1 lg:text-sm"
+        :class="
+          tall
+            ? 'order-first max-h-[46dvh] min-h-[180px] basis-full rounded-2xl'
+            : 'max-h-[min(220px,32dvh)] min-h-[44px] flex-1 rounded-[22px]'
+        "
         @paste="onPaste"
       />
       <slot />

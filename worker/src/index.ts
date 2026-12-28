@@ -22,11 +22,13 @@ import { instagramNicks } from './instagram/instagram';
 import { threadsNicks } from './threads/threads';
 import { whatsappNicks } from './whatsapp/whatsapp';
 import { stopBump } from './facebook/bumpPosts';
+import { stopGroupRuns } from './facebook/groupRuns';
 import { stopPersonalPosts } from './facebook/personalPosts';
 import { stopStories } from './facebook/storyQueue';
 import { stopZaloAutoReply } from './zalo/zaloAutoReply';
 import { stopZaloChats } from './zalo/zaloChat';
 import { stopFriendQueue } from './zalo/zaloFriendQueue';
+import { stopPostRuns } from './telegram/postRuns';
 import { stopZaloPosts } from './zalo/zaloPosts';
 import { stopOutreach } from './outreach/outreachEngine';
 import { stopAiReply } from './ai/aiReply';
@@ -253,6 +255,7 @@ async function main(): Promise<void> {
     stopOrderReminders();
     stopTodoAlerts();
     stopPersonalPosts();
+    stopGroupRuns();
     stopStories();
     stopBump();
     stopFacebookAutoReply();
@@ -261,6 +264,7 @@ async function main(): Promise<void> {
     stopZaloAutoReply();
     stopFriendQueue();
     stopZaloPosts();
+    stopPostRuns();
     stopOutreach();
     stopZaloChats();
     await Promise.all([

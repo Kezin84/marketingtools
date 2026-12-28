@@ -49,9 +49,9 @@ const router = createRouter({
       component: () => import('@/views/ComposerView.vue'),
     },
     {
+      // Lịch đã hẹn giờ là một phần của trang Đăng bài
       path: '/scheduler',
-      name: 'scheduler',
-      component: () => import('@/views/SchedulerView.vue'),
+      redirect: (to) => ({ path: '/composer', query: { ...to.query, tab: 'plan' } }),
     },
     {
       path: '/stories',

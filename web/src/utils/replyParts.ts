@@ -11,7 +11,11 @@ import {
   Undo2,
 } from 'lucide-vue-next';
 import type { AutoReplyMenuOption, AutoReplyRuleConfig, MediaAttachment } from '@/types';
-import { getAskSetProblem, getMenuOptionProblem } from '@/utils/autoReplyMenu';
+import {
+  getAskSetProblem,
+  getMenuOptionProblem,
+  PAGE_FOLLOW_LIMIT_MINUTES,
+} from '@/utils/autoReplyMenu';
 
 /** Từng phần của trang Trả lời theo mẫu, mỗi phần là một dòng trong cột giữa. */
 export type ReplyPart =
@@ -135,7 +139,59 @@ export function partSub(
   }
 }
 
-/** Ô đang sửa ở chân trang */
+/** Nhãn dưới mỗi tin xem trước: khách có nhận được tin này không */
+export interface SendLabel {
+  text: string;
+  /** yes = sẽ gửi, wait = chờ người dùng làm nốt, no = không gửi */
+  tone: 'yes' | 'wait' | 'no';
+}
+
+/** Phần menu khách thấy ở tin này, để biết có gì sửa mà chưa lưu */
+export function menuSeen(rule: AutoReplyRuleConfig, key: string): unknown {
+  const labels = (list: AutoReplyMenuOption[] = []): string[] => list.map((o) => o.title);
+  if (key === 'menu') return [labels(rule.menuOptions), rule.menuFooter];
+  if (!key.startsWith('opt:')) return null;
+  const option = findOption(rule.menuOptions, key.slice(4));
+  return option && [option.title, option.action, labels(option.children)];
+}
+
+/** Tin này có được gửi không, chỉ xét nội dung và nút gạt của phần đó. Rỗng = được gửi */
+export function whyNotSent(
+  rule: AutoReplyRuleConfig,
+  part: SwitchPart,
+  key: string,
+  isPage: boolean
+): string {
+  const [kind, id = ''] = key.split(':');
+  const off = 'Phần này đang tắt nên chưa gửi';
+  if (kind === 'menu') {
+    if (!rule.menuOptions.length) return 'Menu chưa có mục nào nên chưa gửi';
+    if (part === 'timed') {
+      if (!textOrFiles(rule.timedHtml, rule.timedAttachments)) return 'Chưa có tin ngoài giờ';
+      return rule.timedEnabled ? '' : off;
+    }
+    // Tắt hẳn tin chào thì menu tự gửi cho khách mới và khách cũ
+    const on = part === 'menu' || !rule.greetingEnabled || partOn(rule, part);
+    return rule.menuEnabled && on ? '' : off;
+  }
+  const option = kind === 'opt' ? findOption(rule.menuOptions, id) : null;
+  const draft = readDraft(rule, key);
+  if (kind !== 'say' && option?.action !== 'submenu') {
+    const empty = !draft || !textOrFiles(draft.html, draft.files || []);
+    if (empty && option?.action === 'human') return 'Không gửi tin, chỉ báo về máy bạn';
+    if (empty) return 'Chưa soạn nên chưa gửi';
+  }
+  if (!partOn(rule, part)) return off;
+  if (kind === 'follow' && isPage) {
+    const waited = rule.followSteps
+      .slice(0, Number(id) + 1)
+      .reduce((sum, s) => sum + s.delayMinutes, 0);
+    if (waited > PAGE_FOLLOW_LIMIT_MINUTES) return 'Quá 24 giờ, Facebook không cho Trang gửi';
+  }
+  return '';
+}
+
+/** Tin đang sửa ở cột bên phải */
 export interface ReplyDraft {
   key: string;
   label: string;

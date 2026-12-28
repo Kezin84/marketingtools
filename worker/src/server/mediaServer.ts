@@ -13,6 +13,8 @@ import { chatSwitchView, setChatSwitch } from '../autoReply/chatSwitch';
 import { startZaloAutoReply } from '../zalo/zaloAutoReply';
 import { startZaloChats } from '../zalo/zaloChat';
 import { startFriendQueue } from '../zalo/zaloFriendQueue';
+import { createPostRunRouter } from '../telegram/postRunRoutes';
+import { startPostRuns } from '../telegram/postRuns';
 import { startZaloPosts } from '../zalo/zaloPosts';
 import { handle as handleJson, str } from '../inbox/inboxRoutes';
 import { openLink } from '../links/openLink';
@@ -35,6 +37,8 @@ import { whatsappNicks } from '../whatsapp/whatsapp';
 import { createWhatsAppRouter } from '../whatsapp/whatsappRoutes';
 import { formatUserStatusLabel, getTelegramPresence } from '../telegram/presence';
 import { startBump } from '../facebook/bumpPosts';
+import { createGroupRunRouter } from '../facebook/groupRunRoutes';
+import { startGroupRuns } from '../facebook/groupRuns';
 import { startPersonalPosts } from '../facebook/personalPosts';
 import { startOutreach } from '../outreach/outreachEngine';
 import { createOutreachRouter } from '../outreach/outreachRoutes';
@@ -352,6 +356,8 @@ export function startMediaServer(): void {
   app.use(PAGE_HOOK_PATH, createPageHookRouter());
   // Chào khách hàng loạt trên Facebook và Zalo
   app.use('/api/outreach', requireFirebaseAuth, createOutreachRouter());
+  app.use('/api/posts', requireFirebaseAuth, createPostRunRouter());
+  app.use('/api/facebook/group-runs', requireFirebaseAuth, createGroupRunRouter());
   app.use(express.json({ limit: '256kb' }));
 
   app.get('/api/health', (_req, res) => {
@@ -938,8 +944,10 @@ export function startMediaServer(): void {
   startZaloChats();
   startFriendQueue();
   startZaloPosts();
+  startPostRuns();
   startOutreach();
   startPersonalPosts();
+  startGroupRuns();
   startStories();
   startBump();
   const server = app.listen(env.mediaServerPort, () => {
