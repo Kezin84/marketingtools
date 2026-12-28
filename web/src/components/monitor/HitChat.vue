@@ -8,7 +8,16 @@ const drafts = new Map<string, { html: string; files: MediaAttachment[] }>();
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { ExternalLink, Loader2, SendHorizontal, Trash2, UserRound, Zap } from 'lucide-vue-next';
+import {
+  CornerUpRight,
+  ExternalLink,
+  Loader2,
+  SendHorizontal,
+  Trash2,
+  UserRound,
+  Users,
+  Zap,
+} from 'lucide-vue-next';
 import TelegramAvatar from '@/components/common/TelegramAvatar.vue';
 import TelegramEditor from '@/components/composer/TelegramEditor.vue';
 import MarkedText from '@/components/monitor/MarkedText.vue';
@@ -264,6 +273,13 @@ async function send(): Promise<void> {
             size="rail"
           />
         </template>
+        <p
+          v-if="m.id === hit.telegramMsgId"
+          class="mt-0.5 mb-1.5 flex w-fit max-w-full items-center gap-1.5 rounded-full bg-white/10 px-2.5 py-1 text-xs font-semibold text-slate-200"
+          :title="hit.chatTitle"
+        >
+          <Users class="h-3.5 w-3.5 shrink-0" /><span class="truncate">{{ hit.chatTitle }}</span>
+        </p>
         <p v-if="m.media" class="text-[13px] opacity-75">[{{ m.media }}]</p>
         <MarkedText
           v-if="m.id === hit.telegramMsgId"
@@ -273,6 +289,14 @@ async function send(): Promise<void> {
         />
         <!-- eslint-disable-next-line vue/no-v-html -->
         <div v-else-if="m.html" class="tg-html break-words" v-html="m.html" />
+        <button
+          v-if="m.id === hit.telegramMsgId"
+          type="button"
+          class="mt-2 flex min-h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-white/10 px-3 text-[13px] font-semibold text-(--chat-tick) hover:bg-white/15"
+          @click="emit('open')"
+        >
+          <CornerUpRight class="h-4 w-4 shrink-0" /> Tới tin này trong nhóm
+        </button>
       </StageBubble>
       <template v-for="s in sent" :key="s.id">
         <button

@@ -375,8 +375,11 @@ const steps = computed(() => [
               :text="(h.text || `[${mediaName(h.mediaKind)}]`).replace(/\s+/g, ' ')"
               :words="h.matchedKeywords"
             />
-            <span class="flex items-center gap-1.5 text-xs text-(--dim)">
-              <Users class="h-3.5 w-3.5 shrink-0" /><span class="truncate">{{ h.chatTitle }}</span>
+            <span
+              class="mt-0.5 flex w-fit max-w-full items-center gap-1.5 rounded-full bg-white/10 px-2 py-0.5 text-xs text-slate-300"
+              :title="h.chatTitle"
+            >
+              <Users class="h-3 w-3 shrink-0" /><span class="truncate">{{ h.chatTitle }}</span>
             </span>
           </template>
           <template #end>
