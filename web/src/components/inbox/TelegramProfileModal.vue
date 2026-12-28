@@ -30,10 +30,13 @@ const props = defineProps<{
   accountId: string;
   target: string; // @username or numeric peer ID
   allowTag?: boolean;
+  /** Mã nhóm đang mở, xem đúng nhóm này thì có nút Thành viên */
+  membersOf?: string;
 }>();
 
 const emit = defineEmits<{
   (e: 'close'): void;
+  (e: 'members'): void;
   (e: 'navigate-target', nextTarget: string): void;
   (e: 'tag-user', user: { id: string; name: string; username: string | null; hasPhoto: boolean }): void;
 }>();
@@ -399,6 +402,16 @@ function handleTagUser() {
               >
                 <AtSign class="h-4 w-4" />
                 <span>Tag @</span>
+              </button>
+
+              <button
+                v-if="membersOf && membersOf === profile.id"
+                type="button"
+                class="flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/10 bg-white/8 px-3.5 py-2.5 font-semibold text-slate-200 transition hover:bg-white/13 hover:text-(--chat-tick)"
+                @click="emit('members')"
+              >
+                <Users class="h-4 w-4" />
+                <span>Thành viên</span>
               </button>
 
               <a

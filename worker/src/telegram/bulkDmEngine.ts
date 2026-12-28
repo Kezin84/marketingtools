@@ -796,7 +796,6 @@ async function startCampaignRunner(campaignId: string): Promise<void> {
               accountId,
               resolvedChatId,
               {
-                archived: false,
                 hasPhoto,
                 lastMessageOut: true,
                 ...(newestMsgId ? { lastMessageId: newestMsgId } : {}),

@@ -257,7 +257,8 @@ async function handleIncomingMessage(
   let isMuted = isDialogMuted(meta);
   /** Tin sắp được báo: hỏi lại Telegram xem khách này vừa bị lưu trữ hay tắt thông báo không */
   const confirmQuiet = async (): Promise<void> => {
-    if (isOutgoing || isArchived || isMuted) return;
+    // Đang lưu trữ mà không tắt tiếng thì Telegram có thể vừa tự đưa ra ngoài
+    if (isOutgoing || isMuted) return;
     await confirmDialogState(accountId, _client, chatId);
     meta = getCachedDialogMeta(accountId, chatId);
     isArchived = Boolean(meta?.archived);
@@ -474,6 +475,8 @@ async function handleIncomingMessage(
     lastMessageOut: isOutgoing,
   });
   invalidateReadReceiptsCache(accountId, chatId);
+  // Có thể vừa được lưu trữ hay lấy ra trong lúc xử lý tin này
+  if (meta) isArchived = Boolean(getCachedDialogMeta(accountId, chatId)?.archived);
 
   const convData = {
     accountId,
@@ -808,6 +811,7 @@ export async function recordOutgoingMessagesToFirestore(params: {
   }
 
   const chatMeta = params.chatMeta;
+  const archived = getCachedDialogMeta(accountId, chatId)?.archived ?? chatMeta?.archived;
   putChat(convId, {
       accountId,
       accountNick,
@@ -818,7 +822,7 @@ export async function recordOutgoingMessagesToFirestore(params: {
       ...(chatMeta?.chatType ? { chatType: chatMeta.chatType } : {}),
       ...(chatMeta?.category ? { category: chatMeta.category } : {}),
       ...(chatMeta?.hasPhoto !== undefined ? { hasPhoto: chatMeta.hasPhoto } : {}),
-      ...(chatMeta?.archived !== undefined ? { archived: chatMeta.archived } : {}),
+      ...(archived !== undefined ? { archived, folderId: archived ? 1 : 0 } : {}),
       lastMessageText: snippet,
       lastMessageSender: accountNick,
       lastMessageOut: true,

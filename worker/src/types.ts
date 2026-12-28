@@ -442,6 +442,9 @@ export interface CrmCustomerDoc {
   chatUsername?: string | null;
   chatType: 'private' | 'group' | 'supergroup' | 'channel';
   tags: string[];
+  /** Tên thật của khách, trống thì dùng tên cuộc trò chuyện */
+  name?: string;
+  birthday?: string;
   phone: string;
   address: string;
   note: string;
@@ -1066,6 +1069,7 @@ export interface CommandDoc {
     | 'send_quick_dm'
     | 'get_crm_state'
     | 'upsert_crm_customer'
+    | 'read_customer_account'
     | 'save_crm_tags'
     | 'create_crm_reminder'
     | 'update_crm_reminder'

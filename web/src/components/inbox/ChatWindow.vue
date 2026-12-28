@@ -68,6 +68,8 @@ import KhoNote from '@/components/kho/KhoNote.vue';
 import KhoSide from '@/components/kho/KhoSide.vue';
 import KhoSuggest from '@/components/kho/KhoSuggest.vue';
 import ChatAutoBar from '@/components/common/ChatAutoBar.vue';
+import GroupMembersButton from '@/components/common/GroupMembersButton.vue';
+import GroupMembersSide from '@/components/common/GroupMembersSide.vue';
 import ImageEditModal from '@/components/common/ImageEditModal.vue';
 import SeenMark from '@/components/common/SeenMark.vue';
 import SendProgress from '@/components/common/SendProgress.vue';
@@ -98,6 +100,7 @@ import { useConfirmStore } from '@/stores/confirm';
 import { useCrmStore } from '@/stores/crm';
 import { useInboxStore } from '@/stores/inbox';
 import { useLayoutStore } from '@/stores/layout';
+import { useMembersStore } from '@/stores/members';
 import { useTelegramPresenceStore } from '@/stores/telegramPresence';
 import { useTelegramStickersStore } from '@/stores/telegramStickers';
 import { useToastStore } from '@/stores/toast';
@@ -1130,7 +1133,10 @@ const activeAccountNick = computed(() => {
   if (!conv.value) return '';
   return accountsStore.getAccountById(conv.value.accountId)?.nick || conv.value.accountNick;
 });
+const membersStore = useMembersStore();
 const isGroupChat = computed(() => Boolean(conv.value && conv.value.chatType !== 'private'));
+/** Kênh thì chỉ quản trị mới xem được người theo dõi */
+const hasMembers = computed(() => ['group', 'supergroup'].includes(conv.value?.chatType || ''));
 const isMainChat = computed(() => Boolean(conv.value && !conv.value.archived));
 
 const crmTarget = computed<CrmTarget | null>(() =>
@@ -3028,6 +3034,7 @@ async function deleteOrLeaveActiveChat() {
         <div class="chat-extra relative flex shrink-0 items-center gap-0.5">
           <CallButtons v-if="callTarget" :target="callTarget" />
           <CustomerButtons v-if="crmTarget" :target="crmTarget" phone="reminder" />
+          <GroupMembersButton v-if="hasMembers" />
           <KhoButton />
           <button
             type="button"
@@ -4590,9 +4597,11 @@ async function deleteOrLeaveActiveChat() {
       :account-id="conv.accountId"
       :target="profileViewerTarget"
       :allow-tag="isGroupChat"
+      :members-of="hasMembers ? conv.chatId : ''"
       @close="profileViewerOpen = false"
       @navigate-target="(next) => openEntityProfile(next)"
       @tag-user="(u) => insertMentionMember(u)"
+      @members="profileViewerOpen = false; membersStore.open = true"
     />
 
     <!-- Readers Modal ("Đã xem bởi") -->
@@ -4684,4 +4693,15 @@ async function deleteOrLeaveActiveChat() {
   </div>
   <CustomerPanel v-if="crmTarget" :target="crmTarget" :lines="customerLines" />
   <KhoSide v-if="conv" :composer="kho" :conv-id="conv.id" />
+  <GroupMembersSide
+    v-if="conv && hasMembers"
+    platform="telegram"
+    :account="conv.accountId"
+    :chat="conv.chatId"
+    :group-name="conv.chatTitle"
+    :nick="activeAccountNick || ''"
+    :can-tag="true"
+    @tag="(p) => insertMentionMember({ ...p, username: p.username || null, hasPhoto: Boolean(p.hasPhoto) })"
+    @profile="(p) => openEntityProfile(p.username ? `@${p.username}` : p.id)"
+  />
 </template>

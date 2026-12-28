@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router';
 import {
   AlarmClock,
+  Cake,
   Check,
   Copy,
   Loader2,
@@ -12,6 +13,7 @@ import {
   Plus,
   Sparkles,
   Trash2,
+  UserRound,
   X,
 } from 'lucide-vue-next';
 import ReminderModal from '@/components/inbox/ReminderModal.vue';
@@ -21,13 +23,19 @@ import { orderConvId, useOrdersStore } from '@/stores/orders';
 import { useToastStore } from '@/stores/toast';
 import type { CrmReminderDoc, CrmTagDef } from '@/types';
 import { CRM_STAGES, crmPlatformOf, isStage, stageOf, type CrmTarget } from '@/utils/crmTarget';
+import { readCustomerAccount, type CustomerAccount } from '@/utils/customerAccount';
 import { suggestContact, type CustomerLine } from '@/utils/customerText';
 import { ORDER_STATUS } from '@/utils/orderStatus';
 import { sharedPath } from '@/utils/platform';
 import { formatDateTimeVN } from '@/utils/time';
 
 /** Nội dung hồ sơ của một khách. Đổi khách thì phần này được tạo lại nên không lẫn dữ liệu. */
-const props = defineProps<{ target: CrmTarget; lines: CustomerLine[] }>();
+const props = defineProps<{
+  target: CrmTarget;
+  lines: CustomerLine[];
+  /** Nằm trong bảng đã có sẵn tên khách và nút đóng */
+  bare?: boolean;
+}>();
 const emit = defineEmits<{ close: [] }>();
 
 const AUTO_SAVE_MS = 900;
@@ -98,10 +106,12 @@ async function removeLabel(t: CrmTagDef): Promise<void> {
   if (ok) await attempt(() => crm.saveTags(crm.tags.filter((x) => x.id !== t.id)), 'Đã xóa nhãn');
 }
 
-// ---- Liên hệ và ghi chú, gõ xong tự lưu ----
-type Field = 'phone' | 'address' | 'note';
-const FIELDS: Field[] = ['phone', 'address', 'note'];
+// ---- Thông tin khách, gõ xong tự lưu ----
+type Field = 'name' | 'birthday' | 'phone' | 'address' | 'note';
+const FIELDS: Field[] = ['name', 'birthday', 'phone', 'address', 'note'];
 const read = (): Record<Field, string> => ({
+  name: customer.value?.name || '',
+  birthday: customer.value?.birthday || '',
   phone: customer.value?.phone || '',
   address: customer.value?.address || '',
   note: customer.value?.note || props.target.note || '',
@@ -169,6 +179,58 @@ function takeFound(): void {
   void save();
 }
 
+// ---- Lấy từ tài khoản của khách: điền ô trống, ô đã ghi thì chỉ gợi ý ----
+const FROM_ACCOUNT = [
+  { key: 'name', label: 'tên' },
+  { key: 'birthday', label: 'ngày sinh' },
+  { key: 'phone', label: 'số điện thoại' },
+] as const;
+const account = ref<CustomerAccount | null>(null);
+const readingAccount = ref(false);
+const sameText = (a: string, b: string): boolean => {
+  const plain = (s: string): string => s.toLowerCase().replace(/[\s.()-]/g, '');
+  return plain(a).replace(/^\+84/, '0') === plain(b).replace(/^\+84/, '0');
+};
+const differs = computed(() =>
+  FROM_ACCOUNT.flatMap(({ key, label }) => {
+    const value = account.value?.[key] || '';
+    return value && !sameText(value, form[key]) ? [{ key, label, value }] : [];
+  })
+);
+const bio = computed(() => {
+  const text = account.value?.bio || '';
+  return form.note.includes(text) ? '' : text;
+});
+function takeBio(): void {
+  form.note = [form.note.trim(), bio.value].filter(Boolean).join('\n').slice(0, 600);
+  account.value = account.value && { ...account.value, bio: '' };
+  void save();
+}
+function takeFromAccount(key: (typeof FROM_ACCOUNT)[number]['key'], value: string): void {
+  form[key] = value;
+  void save();
+}
+async function readAccount(): Promise<void> {
+  if (readingAccount.value) return;
+  readingAccount.value = true;
+  await attempt(async () => {
+    const got = await readCustomerAccount(props.target);
+    account.value = got;
+    const filled = FROM_ACCOUNT.filter(({ key }) => got[key] && !form[key].trim());
+    for (const { key } of filled) form[key] = got[key];
+    const hidden = FROM_ACCOUNT.filter(({ key }) => !got[key]).map((f) => f.label);
+    const no = hidden.length ? `Tài khoản không cho xem ${hidden.join(', ')}.` : '';
+    if (filled.length) {
+      await save();
+      if (saveState.value === 'error') return;
+      toast.success(`Đã điền ${filled.map((f) => f.label).join(', ')}. ${no}`.trim());
+    } else {
+      toast.info(`Không có ô trống nào để điền thêm. ${no}`.trim());
+    }
+  });
+  readingAccount.value = false;
+}
+
 async function copy(text: string, what: string): Promise<void> {
   try {
     await navigator.clipboard.writeText(text);
@@ -180,7 +242,7 @@ async function copy(text: string, what: string): Promise<void> {
 const copyDelivery = (): Promise<void> =>
   copy(
     [
-      `Khách: ${props.target.chatTitle}`,
+      `Khách: ${form.name.trim() || props.target.chatTitle}`,
       form.phone.trim() && `SĐT: ${form.phone.trim()}`,
       form.address.trim() && `Địa chỉ: ${form.address.trim()}`,
       form.note.trim() && `Ghi chú: ${form.note.trim()}`,
@@ -241,7 +303,7 @@ async function createOrder(): Promise<void> {
       platform: crmPlatformOf(props.target.convId),
       accountId: props.target.accountId,
       chatId: props.target.chatId,
-      customerName: props.target.chatTitle,
+      customerName: form.name.trim() || props.target.chatTitle,
       phone: form.phone.trim(),
       address: form.address.trim(),
       ...order,
@@ -277,9 +339,9 @@ const box = 'rounded-xl bg-black/20';
 
 <template>
   <div class="space-y-4 px-4 pt-3 pb-4 text-[13px] text-slate-200">
-    <header class="flex items-center gap-2">
+    <header v-if="!bare || saveState" class="flex items-center gap-2">
       <div class="min-w-0 flex-1">
-        <h2 class="truncate text-sm font-bold text-white">
+        <h2 v-if="!bare" class="truncate text-sm font-bold text-white">
           {{ isPrivate ? 'Hồ sơ khách' : 'Hồ sơ nhóm' }}
         </h2>
         <p class="truncate text-xs text-slate-400" aria-live="polite">
@@ -296,7 +358,13 @@ const box = 'rounded-xl bg-black/20';
           <template v-else>{{ target.chatTitle }}</template>
         </p>
       </div>
-      <button type="button" :class="icon" aria-label="Đóng hồ sơ" @click="emit('close')">
+      <button
+        v-if="!bare"
+        type="button"
+        :class="icon"
+        aria-label="Đóng hồ sơ"
+        @click="emit('close')"
+      >
         <X class="h-4.5 w-4.5" />
       </button>
     </header>
@@ -402,7 +470,7 @@ const box = 'rounded-xl bg-black/20';
 
     <section class="space-y-2">
       <div class="flex items-center justify-between">
-        <h3 :class="title">Liên hệ</h3>
+        <h3 :class="title">{{ isPrivate ? 'Thông tin khách' : 'Liên hệ' }}</h3>
         <button
           v-if="form.phone.trim() || form.address.trim()"
           type="button"
@@ -436,7 +504,67 @@ const box = 'rounded-xl bg-black/20';
           <X class="h-3.5 w-3.5" />
         </button>
       </div>
+      <button
+        v-if="isPrivate"
+        type="button"
+        :disabled="readingAccount"
+        :class="[chip, plain]"
+        title="Điền các ô đang trống bằng thông tin trên tài khoản của khách"
+        @click="readAccount"
+      >
+        <Loader2 v-if="readingAccount" class="h-3.5 w-3.5 animate-spin" />
+        <UserRound v-else class="h-3.5 w-3.5" />Lấy từ tài khoản
+      </button>
+      <ul v-if="differs.length || bio" class="space-y-1.5 p-2.5 text-xs" :class="box">
+        <li v-for="d in differs" :key="d.key" class="flex items-start gap-2">
+          <span class="min-w-0 flex-1 break-words">Tài khoản ghi {{ d.label }}: {{ d.value }}</span>
+          <button
+            type="button"
+            class="shrink-0 cursor-pointer font-semibold text-(--chat-tick) hover:underline"
+            :aria-label="`Dùng ${d.label} này`"
+            @click="takeFromAccount(d.key, d.value)"
+          >
+            Dùng
+          </button>
+        </li>
+        <li v-if="bio">
+          <p class="break-words whitespace-pre-line">Lời giới thiệu: {{ bio }}</p>
+          <button
+            type="button"
+            class="mt-1 cursor-pointer font-semibold text-(--chat-tick) hover:underline"
+            @click="takeBio"
+          >
+            Thêm vào ghi chú
+          </button>
+        </li>
+      </ul>
       <div class="px-3 py-1" :class="box">
+        <template v-if="isPrivate">
+          <div class="flex items-center gap-2.5 border-b border-white/6 py-1">
+            <UserRound class="h-4 w-4 shrink-0 text-slate-400" />
+            <input
+              v-model="form.name"
+              maxlength="120"
+              placeholder="Tên khách"
+              aria-label="Tên khách"
+              :class="[field, 'h-8 lg:h-7']"
+              @input="saveSoon"
+              @change="save"
+            />
+          </div>
+          <div class="flex items-center gap-2.5 border-b border-white/6 py-1">
+            <Cake class="h-4 w-4 shrink-0 text-slate-400" />
+            <input
+              v-model="form.birthday"
+              maxlength="30"
+              placeholder="Ngày sinh"
+              aria-label="Ngày sinh"
+              :class="[field, 'h-8 lg:h-7']"
+              @input="saveSoon"
+              @change="save"
+            />
+          </div>
+        </template>
         <div class="flex items-center gap-2.5 border-b border-white/6 py-1">
           <Phone class="h-4 w-4 shrink-0 text-slate-400" />
           <input

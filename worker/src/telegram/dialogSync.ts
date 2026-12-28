@@ -25,6 +25,7 @@ import {
   putChat,
   putDialog,
 } from './chatBook';
+import { movedSince } from './dialogState';
 import { buildSnippet, entitiesToTelegramHtml, SAVED_MESSAGES_TITLE } from './formatHelper';
 
 export interface CachedDialogMeta {
@@ -152,6 +153,7 @@ export async function syncAccountDialogs(
     }
   }
 
+  const asOf = Date.now();
   // Fetch Main (bên ngoài) and Archive (lưu trữ) separately so neither truncates the other!
   const [mainDialogs, archivedDialogs] = await Promise.all([
     client.getDialogs({ archived: false, limit: limitPerFolder }),
@@ -180,9 +182,14 @@ export async function syncAccountDialogs(
   let mainPinSeq = 0;
   let archivedPinSeq = 0;
 
-  for (const { dialog, archived } of combined) {
+  for (const { dialog, archived: listed } of combined) {
     if (!dialog.id) continue;
     const chatId = dialog.id.toString();
+    // Hỏi chủ đề của từng nhóm khá lâu, trong lúc đó có thể vừa lưu trữ hay lấy ra
+    const inArchive = (): boolean =>
+      movedSince(accountId, chatId, asOf)
+        ? Boolean(getCachedDialogMeta(accountId, chatId)?.archived)
+        : listed;
     const entity = dialog.entity;
     let type: DialogDoc['type'] = 'private';
     let username: string | null = null;
@@ -232,6 +239,7 @@ export async function syncAccountDialogs(
       if (entity.deleted) canSendMessages = false;
     }
 
+    const archived = inArchive();
     const pinned = Boolean(dialog.pinned);
     const pinnedOrder = pinned
       ? archived
@@ -372,35 +380,6 @@ export async function syncAccountDialogs(
     `[Sync][${accountNick}] ✅ Đồng bộ ${total} hội thoại/nhóm (${mainCount} bên ngoài, ${archivedCount} trong Archive)`
   );
   return { total, mainCount, archivedCount };
-}
-
-/**
- * Archives or Unarchives a chat directly on Telegram (2-way sync with real Telegram app!)
- */
-export async function setChatArchived(
-  accountId: string,
-  chatId: string,
-  archived: boolean
-): Promise<void> {
-  const client = accountManager.requireOnlineClient(accountId);
-  const peer = await accountManager.resolveInputPeer(client, chatId);
-  const folderId = archived ? 1 : 0;
-
-  await client.invoke(
-    new Api.folders.EditPeerFolders({
-      folderPeers: [
-        new Api.InputFolderPeer({
-          peer,
-          folderId,
-        }),
-      ],
-    })
-  );
-
-  setCachedDialogMeta(accountId, chatId, { archived }, true);
-  const patch = { archived, folderId, updatedAt: Date.now() };
-  putDialog(accountId, chatId, patch);
-  editChat(convIdOf(accountId, chatId), patch);
 }
 
 /**

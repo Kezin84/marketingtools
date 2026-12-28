@@ -36,7 +36,7 @@ import {
   type FriendQueueAction,
 } from './zaloFriendQueue';
 import { acceptZaloFriend, addZaloFriend, findZaloPerson } from './zaloFriends';
-import { zaloGroupMembers, zaloGroups, zaloTagList } from './zaloGroups';
+import { zaloGroupMembers, zaloGroups, zaloPeople, zaloTagList } from './zaloGroups';
 import {
   controlZaloPost,
   keepMessageFile,
@@ -263,6 +263,10 @@ export function createZaloRouter(): Router {
   router.post(
     '/chat/reconnect',
     handle((req) => reconnectZalo(str(req.body?.id)))
+  );
+  router.get(
+    '/chat/people',
+    onChat((req) => zaloPeople(str(req.query.id), str(req.query.chat)))
   );
   router.get(
     '/chat/members',

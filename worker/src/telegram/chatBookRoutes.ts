@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from 'express';
 import { editChat, getChat, isBookReady, latestMessages, listChats } from './chatBook';
 import { loadDialogs } from './chatBookStart';
+import { groupMembers } from './groupMembers';
 import { localVault } from '../db/localStore';
 
 const text = (v: unknown): string => (typeof v === 'string' ? v.trim().slice(0, 200) : '');
@@ -40,6 +41,17 @@ export function createChatBookRouter(): Router {
   router.get(
     '/dialogs',
     handle((req) => loadDialogs(accountOf(req)))
+  );
+  router.get(
+    '/members',
+    handle((req) =>
+      groupMembers(
+        accountOf(req),
+        text(req.query.chat),
+        text(req.query.q),
+        Math.max(0, Math.floor(Number(req.query.offset)) || 0)
+      )
+    )
   );
   // Ghi chú, và đặt lại số chưa đọc khi mở bằng "Xem ẩn"
   router.post(

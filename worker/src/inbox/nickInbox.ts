@@ -1132,6 +1132,13 @@ export function createNickInbox(opt: NickInboxOptions) {
   const inboxOpen = (id: string, user: string): Promise<{ chat: string; name: string }> =>
     call(active(id), 'open', { user });
 
+  /** Người trong danh sách thành viên có mã kiểu @fb_123:abc, chỉ lấy phần giữa */
+  function inboxPerson(id: string, member: string): Promise<{ chat: string; name: string }> {
+    const user = /^@fb_([^:]+):/.exec(member)?.[1];
+    if (!user) throw new Error('Không nhắn riêng được với người này');
+    return inboxOpen(id, user);
+  }
+
   /** Nhóm trong link mời. Chưa ở trong nhóm mà join = false thì chỉ trả về thông tin nhóm */
   const inboxGroupLink = (id: string, query: string, join: boolean): Promise<GroupLink> =>
     call(active(id), 'group', { query, join });
@@ -1348,6 +1355,7 @@ export function createNickInbox(opt: NickInboxOptions) {
     inboxMembers,
     inboxSearch,
     inboxOpen,
+    inboxPerson,
     inboxGroupLink,
     inboxSend,
     inboxSendMedia,

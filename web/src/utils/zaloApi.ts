@@ -278,6 +278,13 @@ export const zaloChatApi = {
   reconnect: (id: string) => callWorker<null>('zalo/chat/reconnect', { id }, 90_000),
   members: (id: string, chat: string) =>
     callWorker<ChatMember[]>(`zalo/chat/members?${qs({ id, chat, ...keyOf(id) })}`),
+  /** Cả nhóm kèm chức vụ, để xem cạnh khung chat */
+  people: (id: string, chat: string) =>
+    callWorker<{
+      members: Array<ChatMember & { role: 'owner' | 'admin' | '' }>;
+      total: number;
+      hidden: boolean;
+    }>(`zalo/chat/people?${qs({ id, chat, ...keyOf(id) })}`),
   send: (
     id: string,
     input: {

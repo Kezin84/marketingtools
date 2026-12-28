@@ -23,7 +23,7 @@ export interface GuideStep {
 }
 
 /** Bản gói điện thoại mới nhất lúc viết */
-export const GUIDE_PACKAGE = '79';
+export const GUIDE_PACKAGE = '80';
 
 const text = (t: string): GuideBlock => ({ kind: 'text', text: t });
 const title = (t: string): GuideBlock => ({ kind: 'title', text: t });
@@ -374,7 +374,13 @@ export const DAILY_STEPS: GuideStep[] = [
         'Gửi **icon, nhãn dán, GIF** ở mọi khung chat: bấm nút mặt cười cạnh ô nhắn tin (Threads chỉ có icon). Telegram, Zalo và WhatsApp có dấu cộng để thêm bộ nhãn dán mới. Muốn giữ nhãn dán hay GIF khách gửi thì bấm chuột phải vào nó, trên điện thoại bấm nút ba chấm.'
       ),
       text(
-        'Trong khung chat, bấm hình chiếc nhãn ở góc trên để mở **Hồ sơ khách**: chọn khách đang ở bước nào, lưu số điện thoại, địa chỉ, hẹn giờ nhắn lại và tạo đơn. Riêng Telegram trên điện thoại thì bấm nút ba chấm rồi chọn **Hồ sơ khách**. Mọi khách đã lưu nằm chung ở trang [Khách hàng](/customers), kéo thẻ sang cột khác là đổi bước.'
+        'Trong khung chat, bấm hình chiếc nhãn ở góc trên để mở **Hồ sơ khách**: chọn khách đang ở bước nào, lưu số điện thoại, địa chỉ, hẹn giờ nhắn lại và tạo đơn. Riêng Telegram trên điện thoại thì bấm nút ba chấm rồi chọn **Hồ sơ khách**. Mọi khách đã lưu nằm chung ở trang [Khách hàng](/customers), kéo thẻ sang cột khác là đổi bước, bấm vào thẻ là xem và sửa hồ sơ ngay tại đó.'
+      ),
+      text(
+        'Trong hồ sơ khách, bạn tự gõ tên, ngày sinh, số điện thoại, địa chỉ, hoặc bấm **Lấy từ tài khoản** để điền các ô còn trống. Ô bạn đã ghi thì giữ nguyên. Telegram và Zalo chỉ cho xem ngày sinh, số điện thoại khi khách để công khai. WhatsApp cho biết tên và thường có số điện thoại. Các nền tảng còn lại chỉ cho biết tên.'
+      ),
+      text(
+        'Trong nhóm, bấm hình **hai người** ở góc trên để xem **thành viên**: tìm theo tên, tag hoặc nhắn riêng từng người.'
       ),
       text(
         'Trong nhóm, gõ **@** rồi chọn tên để **tag thành viên**. Có ở Telegram, Facebook cá nhân, Zalo, Instagram và WhatsApp, chưa có ở Threads.'

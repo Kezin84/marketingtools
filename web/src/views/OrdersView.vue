@@ -17,7 +17,7 @@ import { useCrmStore } from '@/stores/crm';
 import { useLayoutStore } from '@/stores/layout';
 import { ORDER_OPEN, orderConvId, useOrdersStore } from '@/stores/orders';
 import { useToastStore } from '@/stores/toast';
-import { CRM_PLATFORM_NAMES, crmPlatformOf, crmTabOf } from '@/utils/crmTarget';
+import { CRM_PLATFORM_NAMES, crmPlatformOf, crmTabOf, customerName } from '@/utils/crmTarget';
 import { foldText } from '@/utils/listChips';
 import { useNoPlatformBar } from '@/utils/noPlatformBar';
 import { orderState } from '@/utils/orderStatus';
@@ -107,7 +107,7 @@ const customers = computed(() =>
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .map((c) => ({
       id: c.convId,
-      title: c.chatTitle,
+      title: customerName(c),
       sub: [CRM_PLATFORM_NAMES[crmPlatformOf(c.convId)], c.phone, c.note]
         .filter(Boolean)
         .join(' · '),
@@ -126,7 +126,7 @@ async function create(convId: string): Promise<void> {
       platform: crmPlatformOf(convId),
       accountId: c.accountId,
       chatId: c.chatId,
-      customerName: c.chatTitle,
+      customerName: customerName(c),
       phone: c.phone,
       address: c.address,
       item: '',

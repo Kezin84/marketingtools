@@ -1,7 +1,7 @@
 import { Api, type TelegramClient } from 'teleproto';
 import { onWake } from '../utils/wakeWatch';
 import { accountManager } from './accountManager';
-import { editChat, putDialog } from './chatBook';
+import { editChat, getChat, putDialog } from './chatBook';
 import { getCachedDialogMeta, setCachedDialogMeta } from './dialogSync';
 
 /**
@@ -16,6 +16,8 @@ export const dialogStateTiming = {
 };
 /** Mỗi nick chỉ hỏi chừng này lần trong một phút, tránh bị Telegram bắt chờ */
 const MAX_ASKS = 20;
+/** Cuộc đang lưu trữ thì hỏi ít hơn, để dành lượt cho các cuộc bên ngoài */
+const MAX_ARCHIVED_ASKS = 8;
 const FOREVER = 2147483647;
 
 export interface DialogState {
@@ -44,36 +46,66 @@ const checkedAt = new Map<string, number>();
 const keyOf = (accountId: string, chatId: string): string => `${accountId}__${chatId}`;
 onWake(() => checkedAt.clear());
 
+/** Lần cuối đổi chỗ lưu trữ: danh sách hỏi Telegram trước lúc đó là danh sách cũ */
+const movedAt = new Map<string, number>();
+export const movedSince = (accountId: string, chatId: string, asOf: number): boolean =>
+  (movedAt.get(keyOf(accountId, chatId)) || 0) >= asOf;
+
+type MoveListener = (accountId: string, chatId: string) => void;
+let onMove: MoveListener = () => {};
+/** Báo khi một cuộc vừa vào hoặc ra khỏi mục lưu trữ, xem folderMoves.ts */
+export const listenForMoves = (fn: MoveListener): void => void (onMove = fn);
+
 /** Archive/tắt tiếng ngay trong app Telegram thì áp dụng liền, không phải đợi lần đồng bộ sau. */
 export function applyDialogStateChange(
   accountId: string,
   chatId: string,
   patch: DialogState
 ): void {
+  const key = keyOf(accountId, chatId);
+  const { archived } = patch;
+  const moved =
+    archived !== undefined &&
+    (Boolean(getCachedDialogMeta(accountId, chatId)?.archived) !== archived ||
+      Boolean(getChat(key)?.archived) !== archived ||
+      !getChat(key));
   setCachedDialogMeta(accountId, chatId, patch, true);
   const data = {
     ...patch,
     ...(patch.archived !== undefined ? { folderId: patch.archived ? 1 : 0 } : {}),
     updatedAt: Date.now(),
   };
-  editChat(keyOf(accountId, chatId), data);
+  editChat(key, data);
   putDialog(accountId, chatId, data);
+  if (!moved) return;
+  movedAt.set(key, Date.now());
+  onMove(accountId, chatId);
 }
 
-/** Trạng thái vừa đọc từ Telegram: khác với đang nhớ thì sửa lại */
+const sameState = (known: DialogState | undefined, state: Required<DialogState>): boolean => {
+  const muted = isDialogMuted({ muted: Boolean(known?.muted), muteUntil: known?.muteUntil || null });
+  return (
+    Boolean(known?.archived) === state.archived &&
+    muted === state.muted &&
+    (!muted || (known?.muteUntil || FOREVER) === state.muteUntil)
+  );
+};
+
+/** Trạng thái hỏi Telegram lúc asOf: khác với đang nhớ hoặc đang hiện trên web thì sửa lại */
 export function noteDialogState(
   accountId: string,
   chatId: string,
-  state: Required<DialogState>
+  state: Required<DialogState>,
+  asOf = Date.now()
 ): void {
+  // Vừa lưu trữ hay lấy ra trong lúc chờ Telegram trả lời
+  if (movedSince(accountId, chatId, asOf)) return;
   const key = keyOf(accountId, chatId);
   checkedAt.set(key, Date.now());
-  const meta = getCachedDialogMeta(accountId, chatId);
-  const same =
-    Boolean(meta?.archived) === state.archived &&
-    isDialogMuted(meta) === state.muted &&
-    (!state.muted || (meta?.muteUntil || FOREVER) === state.muteUntil);
-  if (same) return;
+  const row = getChat(key) as DialogState | undefined;
+  if (sameState(getCachedDialogMeta(accountId, chatId), state) && (!row || sameState(row, state))) {
+    return;
+  }
   applyDialogStateChange(accountId, chatId, state);
 }
 
@@ -82,11 +114,12 @@ const asks = new Map<string, number[]>();
 
 async function ask(accountId: string, client: TelegramClient, chatId: string): Promise<void> {
   const peer = await accountManager.resolveInputPeer(client, chatId);
+  const asOf = Date.now();
   const res = await client.invoke(
     new Api.messages.GetPeerDialogs({ peers: [peer] })
   );
   const dialog = res.dialogs.find((d) => d instanceof Api.Dialog);
-  if (dialog instanceof Api.Dialog) noteDialogState(accountId, chatId, dialogStateOf(dialog));
+  if (dialog instanceof Api.Dialog) noteDialogState(accountId, chatId, dialogStateOf(dialog), asOf);
 }
 
 /** Gọi trước khi báo một tin. Không hỏi được thì thôi, tin vẫn phải tới. */
@@ -101,7 +134,8 @@ export async function confirmDialogState(
   let job = asking.get(key);
   if (!job) {
     const recent = (asks.get(accountId) || []).filter((t) => now - t < 60_000);
-    if (recent.length >= MAX_ASKS) return;
+    const archived = getCachedDialogMeta(accountId, chatId)?.archived;
+    if (recent.length >= (archived ? MAX_ARCHIVED_ASKS : MAX_ASKS)) return;
     asks.set(accountId, [...recent, now]);
     job = ask(accountId, client, chatId)
       .catch((err) => {

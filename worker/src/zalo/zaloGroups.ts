@@ -142,6 +142,34 @@ export async function zaloTagList(id: string, chat: string): Promise<InboxMember
     .sort((a, b) => a.name.localeCompare(b.name, 'vi'));
 }
 
+export interface ZaloPeople {
+  members: Array<InboxMember & { role: 'owner' | 'admin' | '' }>;
+  total: number;
+  /** Trưởng nhóm khóa danh sách: chỉ có người đã nhắn trong nhóm */
+  hidden: boolean;
+}
+
+/** Danh sách thành viên cạnh khung chat, gồm cả người chưa đọc được tên. Người gọi đã kiểm tra nhóm ẩn. */
+export async function zaloPeople(id: string, chat: string): Promise<ZaloPeople> {
+  const { g, group, uids } = await readGroup(id, chat, zaloGroupTiming.tagNames);
+  const total = group.total;
+  if (group.locked) {
+    const members = zaloWriters(id, chat).map((m) => ({ ...m, role: '' as const }));
+    return { members, total, hidden: true };
+  }
+  const owner = clean(g.creatorId);
+  const deputies = new Set((g.adminIds || []).map(clean));
+  return {
+    members: uids.map((uid) => ({
+      id: uid,
+      ...(profiles.get(`${id}|${uid}`) || { name: '', avatar: '' }),
+      role: uid === owner ? 'owner' : deputies.has(uid) ? 'admin' : '',
+    })),
+    total,
+    hidden: false,
+  };
+}
+
 export async function zaloGroupMembers(
   id: string,
   chat: string

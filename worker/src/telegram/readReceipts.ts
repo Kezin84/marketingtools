@@ -430,6 +430,7 @@ export async function getBatchMainOutboxStatus(
 
     if (uncached.length > 0) {
       try {
+        const asOf = Date.now();
         const res = await client.invoke(
           new Api.messages.GetPeerDialogs({
             peers: uncached.map((u) => u.peer),
@@ -458,7 +459,7 @@ export async function getBatchMainOutboxStatus(
         for (const d of res.dialogs || []) {
           if (!(d instanceof Api.Dialog) || !d.peer) continue;
           const cid = utils.getPeerId(d.peer).toString();
-          noteDialogState(accountId, cid, dialogStateOf(d));
+          noteDialogState(accountId, cid, dialogStateOf(d), asOf);
           const topMsg = messagesByPeer.get(cid);
           const readOutboxMaxId = d.readOutboxMaxId || 0;
           const topMessageId = d.topMessage || topMsg?.id || null;

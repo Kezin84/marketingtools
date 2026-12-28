@@ -107,6 +107,11 @@ export function mountInboxRoutes(router: Router, prefix: string, inbox: NickInbo
     `${prefix}/members`,
     handle((req) => inbox.inboxMembers(str(req.query.id), str(req.query.chat)))
   );
+  // Nhắn riêng với một người trong nhóm
+  router.post(
+    `${prefix}/person`,
+    handle((req) => inbox.inboxPerson(str(req.body?.id), str(req.body?.member)))
+  );
   router.post(
     `${prefix}/send`,
     handle((req) => {

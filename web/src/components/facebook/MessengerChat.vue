@@ -42,6 +42,8 @@ import ChatBubble from '@/components/common/ChatBubble.vue';
 import ChatSkeleton from '@/components/common/ChatSkeleton.vue';
 import SendProgress from '@/components/common/SendProgress.vue';
 import StagedFiles from '@/components/common/StagedFiles.vue';
+import GroupMembersButton from '@/components/common/GroupMembersButton.vue';
+import GroupMembersSide from '@/components/common/GroupMembersSide.vue';
 import MentionPicker from '@/components/common/MentionPicker.vue';
 import SeenMark from '@/components/common/SeenMark.vue';
 import CustomerButtons from '@/components/crm/CustomerButtons.vue';
@@ -67,6 +69,7 @@ import { useChatPlatform, type ChatPlatformId } from '@/utils/chatPlatform';
 import { crmConvId, type CrmTarget } from '@/utils/crmTarget';
 import type { CustomerLine } from '@/utils/customerText';
 import { renderFacebookText } from '@/utils/facebookText';
+import type { GroupPerson } from '@/utils/groupMembers';
 import { escapeHtml, khoKey, khoText } from '@/utils/kho';
 import { useKhoComposer } from '@/utils/khoComposer';
 import type { ChatFile } from '@/utils/khoSave';
@@ -320,6 +323,18 @@ const mentions = useMentions({
   chosen: messenger.taggedHere,
   choose: messenger.tag,
 });
+
+/** Tag từ bảng thành viên: chèn vào cuối ô nhắn */
+function tagPerson(p: GroupPerson): void {
+  messenger.tag({ id: p.id, name: p.name, avatar: p.avatar || '' });
+  const before = draft.value;
+  draft.value = `${before}${before && !/\s$/.test(before) ? ' ' : ''}@${p.name} `;
+  void nextTick(() => {
+    const el = inputRef.value;
+    el?.focus();
+    el?.setSelectionRange(draft.value.length, draft.value.length);
+  });
+}
 
 function submit(): void {
   if (canSend.value) void messenger.send(draft.value);
@@ -605,6 +620,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
         :nick="row.accountName"
       />
       <CustomerButtons v-if="crmTarget" :target="crmTarget" phone="profile" />
+      <GroupMembersButton v-if="!row.dm" />
       <KhoButton />
       <!-- Zalo có mục này trong nút ba chấm rồi -->
       <button
@@ -1074,4 +1090,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
   </section>
   <CustomerPanel v-if="crmTarget" :target="crmTarget" :lines="customerLines" />
   <KhoSide v-if="crmTarget" :composer="kho" :conv-id="crmTarget.convId" />
+  <GroupMembersSide
+    v-if="row && !row.dm"
+    :platform="props.platform"
+    :account="row.account"
+    :chat="row.id"
+    :group-name="row.name"
+    :nick="row.accountName"
+    :can-tag="messenger.canTag"
+    @tag="tagPerson"
+  />
 </template>

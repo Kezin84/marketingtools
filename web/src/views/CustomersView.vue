@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { AlarmClock, Check, Search, Send, Tag, Users, X } from 'lucide-vue-next';
 import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
 import PlatformIcon from '@/components/common/PlatformIcon.vue';
+import CustomerProfile from '@/components/crm/CustomerProfile.vue';
 import NewsBell from '@/components/layout/NewsBell.vue';
 import ChipPop from '@/components/page/ChipPop.vue';
 import PageWide from '@/components/page/PageWide.vue';
@@ -23,10 +24,10 @@ import {
   CRM_STAGES,
   crmPlatformOf,
   crmTabOf,
+  customerName,
   isStage,
   openCrmChat,
   stageOf,
-  type CrmTarget,
 } from '@/utils/crmTarget';
 import { digitsOf } from '@/utils/customerText';
 import { useNoPlatformBar } from '@/utils/noPlatformBar';
@@ -121,7 +122,9 @@ const cards = computed(() => {
     .filter(({ c, about }) => {
       if (words.length === 0) return true;
       if (digits.length >= 4 && digitsOf(c.phone).includes(digits)) return true;
-      const hay = plainText(`${c.chatTitle} ${c.phone} ${c.address} ${c.note} ${about}`);
+      const hay = plainText(
+        `${c.name || ''} ${c.chatTitle} ${c.birthday || ''} ${c.phone} ${c.address} ${c.note} ${about}`
+      );
       return words.every((w) => hay.includes(w));
     })
     .sort(
@@ -164,7 +167,10 @@ const timeOf = (ms: number): string => {
 };
 
 // ---- Đổi bước ----
-const targetOf = (c: CrmCustomerDoc): CrmTarget => ({ ...c, accountNick: nickOf(c) });
+const targetOf = (c: CrmCustomerDoc): CrmCustomerDoc & { accountNick: string } => ({
+  ...c,
+  accountNick: nickOf(c),
+});
 const moving = ref('');
 async function move(c: CrmCustomerDoc, stageId: string): Promise<void> {
   if (stageOf(c.tags)?.id === stageId || moving.value) return;
@@ -188,7 +194,7 @@ const dragging = ref('');
 const over = ref('');
 function onDrag(e: DragEvent, x: Card): void {
   dragging.value = x.c.convId;
-  e.dataTransfer?.setData('text/plain', x.c.chatTitle);
+  e.dataTransfer?.setData('text/plain', customerName(x.c));
   if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
 }
 function onDrop(stageId: string): void {
@@ -198,6 +204,18 @@ function onDrop(stageId: string): void {
   if (c) void move(c, stageId);
 }
 const open = (c: CrmCustomerDoc | CrmReminderDoc): void => openCrmChat(router, c);
+
+/** Xem và sửa hồ sơ ngay tại đây, khỏi mở cuộc trò chuyện */
+const viewing = ref<ReturnType<typeof targetOf> | null>(null);
+const viewingName = computed(() => {
+  const c = viewing.value;
+  return c ? customerName(crm.customers[c.convId] || c) : '';
+});
+const viewingWhere = computed(() => {
+  const c = viewing.value;
+  if (!c) return '';
+  return [CRM_PLATFORM_NAMES[crmPlatformOf(c.convId)], c.accountNick].filter(Boolean).join(', ');
+});
 
 const empty = computed(() => Object.keys(crm.customers).length === 0);
 const here = computed(() => platformOf(route.path));
@@ -392,11 +410,11 @@ const total = computed(() => Object.keys(crm.customers).length);
             <button
               type="button"
               class="flex w-full cursor-pointer items-center gap-2.5 text-left"
-              :title="`Mở tin nhắn với ${x.c.chatTitle}`"
-              @click="open(x.c)"
+              :title="`Xem hồ sơ ${customerName(x.c)}`"
+              @click="viewing = targetOf(x.c)"
             >
               <span class="relative shrink-0" style="--av: 40px">
-                <FacebookAvatar :name="x.c.chatTitle" size="rail" />
+                <FacebookAvatar :name="customerName(x.c)" size="rail" />
                 <PlatformIcon
                   :name="x.platform"
                   class="absolute -right-1 -bottom-1 h-4.5 w-4.5 rounded-full ring-2 ring-[#17212b] lg:ring-[#0e1621]"
@@ -404,7 +422,7 @@ const total = computed(() => Object.keys(crm.customers).length);
               </span>
               <span class="min-w-0 flex-1">
                 <span class="block truncate text-sm font-semibold text-white">{{
-                  x.c.chatTitle
+                  customerName(x.c)
                 }}</span>
                 <span class="block truncate text-[13px] text-[#93a3b4]">{{
                   x.about || x.where
@@ -437,7 +455,7 @@ const total = computed(() => Object.keys(crm.customers).length);
                 v-if="!layout.isDesktop"
                 :value="x.stage"
                 class="field !w-auto !py-1.5"
-                :aria-label="`Bước của ${x.c.chatTitle}`"
+                :aria-label="`Bước của ${customerName(x.c)}`"
                 @change="move(x.c, ($event.target as HTMLSelectElement).value)"
               >
                 <option v-for="o in CRM_STAGES" :key="o.id" :value="o.id">{{ o.label }}</option>
@@ -445,8 +463,8 @@ const total = computed(() => Object.keys(crm.customers).length);
               <button
                 type="button"
                 class="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-(--chat-main) text-white transition hover:brightness-110"
-                :title="`Nhắn ${x.c.chatTitle}`"
-                :aria-label="`Nhắn ${x.c.chatTitle}`"
+                :title="`Nhắn ${customerName(x.c)}`"
+                :aria-label="`Nhắn ${customerName(x.c)}`"
                 @click="open(x.c)"
               >
                 <Send class="h-4 w-4" />
@@ -468,6 +486,16 @@ const total = computed(() => Object.keys(crm.customers).length);
       </section>
     </div>
 
+    <SidePanel v-if="viewing" :title="viewingName" :sub="viewingWhere" @close="viewing = null">
+      <div class="-mx-4 -mt-1">
+        <CustomerProfile :key="viewing.convId" :target="viewing" :lines="[]" bare />
+      </div>
+      <template #foot>
+        <button type="button" class="pbtn is-main w-full" @click="open(viewing)">
+          <Send class="h-4 w-4" /> Mở tin nhắn
+        </button>
+      </template>
+    </SidePanel>
     <SidePanel
       v-if="todayOpen"
       title="Cần nhắn hôm nay"

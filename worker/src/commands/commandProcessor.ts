@@ -79,14 +79,16 @@ import {
   markKeywordHitsRead,
   sendTestMonitorBotAlert,
 } from '../telegram/keywordMonitorEngine';
+import { customerAccount } from '../crm/customerAccount';
+import { setChatArchived } from '../telegram/folderMoves';
 import {
   clearChatHistory,
+  getCachedDialogMeta,
   deleteBulkNativeScheduledMessages,
   deleteNativeScheduledMessages,
   deleteOrLeaveChat,
   fetchNativeScheduledMessages,
   sendNativeScheduledNow,
-  setChatArchived,
   setChatMuted,
   setChatPinned,
   setChatUnread,
@@ -708,7 +710,7 @@ async function dispatchCommand(cmd: CommandDoc): Promise<Record<string, unknown>
           chatUsername,
           chatType: 'private',
           category: 'dm',
-          archived: false,
+          archived: Boolean(getCachedDialogMeta(accountId, resolvedChatId)?.archived),
           hasPhoto,
           lastMessageText: String(payload.previewText || '').slice(0, 160),
           lastMessageSender: vaultAcc?.nick || accountId,
@@ -730,6 +732,17 @@ async function dispatchCommand(cmd: CommandDoc): Promise<Record<string, unknown>
         convId: string;
       };
       return { ok: true, ...upsertCrmCustomer(customerPayload) };
+    }
+
+    case 'read_customer_account': {
+      return {
+        ok: true,
+        account: await customerAccount(
+          String(payload.platform || ''),
+          String(payload.accountId || accountId || ''),
+          String(payload.chatId || '')
+        ),
+      };
     }
 
     case 'save_crm_tags': {

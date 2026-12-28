@@ -687,6 +687,9 @@ export interface CrmCustomerDoc {
   chatUsername?: string | null;
   chatType: 'private' | 'group' | 'supergroup' | 'channel';
   tags: string[];
+  /** Tên thật của khách, trống thì dùng tên cuộc trò chuyện */
+  name?: string;
+  birthday?: string;
   phone: string;
   address: string;
   note: string;

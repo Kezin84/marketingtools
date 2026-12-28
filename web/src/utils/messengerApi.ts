@@ -131,6 +131,9 @@ export const createInboxApi = (base: string) => ({
     ),
   members: (id: string, chat: string) =>
     callWorker<ChatMember[]>(`${base}/members?${qs({ id, chat })}`),
+  /** Mở cuộc trò chuyện riêng với một người trong nhóm */
+  person: (id: string, member: string) =>
+    callWorker<{ chat: string; name: string }>(`${base}/person`, { id, member }, 90_000),
   send: (
     id: string,
     input: {
@@ -151,7 +154,7 @@ export const createInboxApi = (base: string) => ({
     callWorker<null>(`${base}/read`, { id, chat, seen }),
 });
 
-const MESSENGER_BASE = 'facebook/personal/inbox';
+export const MESSENGER_BASE = 'facebook/personal/inbox';
 export const messengerApi = {
   ...createInboxApi(MESSENGER_BASE),
   enable: (id: string) =>

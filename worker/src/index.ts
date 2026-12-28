@@ -86,6 +86,7 @@ import {
   startTelegramCatchUp,
   stopTelegramCatchUp,
 } from './telegram/catchUp';
+import { folderTiming, startFolderMoves, sweepArchive } from './telegram/folderMoves';
 import { attachInboxListener, fixSavedMessagesTitle } from './telegram/inboxHandler';
 import { stopCalls } from './calls/callHub';
 import { attachCallListener } from './calls/telegramCalls';
@@ -152,6 +153,10 @@ async function main(): Promise<void> {
     attachInboxListener(accountId, client);
     attachCallListener(accountId, client);
     setTimeout(() => void catchUpTelegram(accountId), catchUpTiming.afterConnect);
+    setTimeout(
+      () => void sweepArchive(accountId, folderTiming.sweepAgain),
+      folderTiming.sweepAfterConnect
+    );
     fixSavedMessagesTitle(accountId);
     const lastSyncedLocal = getAccountLastSyncedAtLocal(accountId);
     if (lastSyncedLocal === 0) {
@@ -212,6 +217,7 @@ async function main(): Promise<void> {
   }, 120_000);
 
   // 8. Connect saved Telegram accounts gently (staggered) & start recurring schedulers
+  startFolderMoves();
   await openBook();
   await accountManager.connectSavedAccountsStaggered();
   void finishBook();

@@ -54,6 +54,10 @@ export const crmTabOf = (convId: string): PlatformTab => {
   return p === 'messenger' || p === 'page' ? 'facebook' : p;
 };
 
+/** Tên thật mình đã ghi, chưa ghi thì tên cuộc trò chuyện */
+export const customerName = (c: Pick<CrmCustomerDoc, 'name' | 'chatTitle'>): string =>
+  c.name || c.chatTitle;
+
 /** Đường dẫn mở đúng khung chat của khách */
 export function crmChatRoute(c: Pick<CrmTarget, 'convId' | 'accountId' | 'chatId'>) {
   const platform = crmPlatformOf(c.convId);

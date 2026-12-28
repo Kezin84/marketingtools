@@ -843,6 +843,24 @@ tg-cemoji.is-shown > :not(.tg-sticker-layer) {
     max-height: 490px;
   }
 }
+/* Đang mở bảng bên phải thì đầu khung chat chật: nhường chỗ cho tên cuộc trò chuyện.
+   Hẹn nhắc có sẵn trong hồ sơ khách nên cất bớt */
+@media (min-width: 1024px) and (max-width: 1720px) {
+  :has(~ aside[data-chat]) > .chat-head {
+    gap: 8px;
+    padding-inline: 12px 8px;
+  }
+  :has(~ aside[data-chat]) > .chat-head .chat-extra {
+    gap: 0;
+  }
+  :has(~ aside[data-chat]) > .chat-head .chat-extra > button {
+    width: 30px;
+    height: 32px;
+  }
+  :has(~ aside[data-chat]) > .chat-head .chat-extra > [aria-label='Hẹn nhắc'] {
+    display: none;
+  }
+}
 .split-pane .chat-pop {
   max-height: calc(var(--pane-h) - 110px);
 }

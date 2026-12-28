@@ -22,9 +22,9 @@ const plain = (s: string): string =>
   s.normalize('NFKD').replace(/\p{M}/gu, '').replace(/[đĐ]/g, 'd').toLowerCase().trim();
 
 /** Gõ chữ nào trong tên cũng tìm ra, tên bắt đầu bằng chữ đó thì đứng trước */
-export function matchMembers(list: ChatMember[], query: string): ChatMember[] {
+export function matchMembers(list: ChatMember[], query: string, most = MAX_SHOWN): ChatMember[] {
   const q = plain(query);
-  if (!q) return list.slice(0, MAX_SHOWN);
+  if (!q) return list.slice(0, most);
   const rank = (m: ChatMember): number => {
     const name = plain(m.name);
     if (name.startsWith(q)) return 0;
@@ -34,7 +34,7 @@ export function matchMembers(list: ChatMember[], query: string): ChatMember[] {
     .map((m) => ({ m, r: rank(m) }))
     .filter((x) => x.r < 2)
     .sort((a, b) => a.r - b.r)
-    .slice(0, MAX_SHOWN)
+    .slice(0, most)
     .map((x) => x.m);
 }
 
