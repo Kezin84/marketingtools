@@ -76,6 +76,8 @@ export interface GroupRoamList {
   roams: GroupRoam[];
   today: Record<string, number>;
   reactToday: Record<string, number>;
+  /** Điện thoại đã hỗ trợ chọn câu riêng cho từng tài khoản */
+  lineActors?: boolean;
 }
 
 export interface NewGroupRoam {

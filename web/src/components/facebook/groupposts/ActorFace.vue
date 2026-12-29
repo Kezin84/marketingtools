@@ -4,7 +4,7 @@ import MessengerNickAvatar from '@/components/facebook/MessengerNickAvatar.vue';
 import { facebookPagePicture } from '@/utils/facebookApi';
 
 /** Ảnh của nick hoặc Trang, theo mã "nick:ID" hoặc "page:ID" */
-defineProps<{ actor: string; name: string; size?: 'sm' | 'rail' }>();
+defineProps<{ actor: string; name: string; size?: 'badge' | 'sm' | 'rail' }>();
 </script>
 
 <template>

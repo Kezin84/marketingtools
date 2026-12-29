@@ -11,7 +11,7 @@ defineProps<{
   /** Có dòng này thì nút thành ô to, dòng nhỏ nằm trên */
   over?: string;
 }>();
-defineSlots<{ default(p: { close: () => void }): unknown }>();
+defineSlots<{ default(p: { close: () => void }): unknown; lead?(): unknown }>();
 const open = ref(false);
 const root = ref<HTMLElement | null>(null);
 const box = ref<HTMLElement | null>(null);
@@ -78,13 +78,14 @@ onBeforeUnmount(close);
     <button
       v-else
       type="button"
-      class="chip min-w-0"
+      class="chip min-w-0 max-w-full"
       :class="on ? 'is-on' : ''"
       :aria-expanded="open"
       aria-haspopup="dialog"
       :title="title"
       @click="toggle"
     >
+      <slot name="lead" />
       <component :is="icon" v-if="icon" class="h-3.5 w-3.5 shrink-0" />
       <span class="truncate">{{ label }}</span>
     </button>

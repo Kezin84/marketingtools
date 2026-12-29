@@ -29,7 +29,7 @@ import { useFacebookPersonalStore } from '@/stores/facebookPersonal';
 import { useGroupShareDraftStore, type ShareAcc } from '@/stores/groupShareDraft';
 import { useMessengerStore } from '@/stores/messenger';
 import { useToastStore } from '@/stores/toast';
-import { planCommentTime, ROAM_LIMITS } from '@/utils/commentRunApi';
+import { lineIndicesForActor, planCommentTime, ROAM_LIMITS } from '@/utils/commentRunApi';
 import { khoKey } from '@/utils/kho';
 import { sayMoment } from '@/utils/postCalendar';
 import { confirmRoamRisk } from '@/utils/roamRisk';
@@ -76,6 +76,13 @@ watch(
 // ---- Bước 2: Chọn nick và Trang ----
 const selectedSet = computed(() => new Set(d.value.actors));
 const selectedPages = computed(() => store.selectedActors.filter((a) => a.acc.page));
+const actorOptions = computed(() =>
+  store.selectedActors.map((a) => ({
+    key: a.key,
+    name: a.acc.option.name,
+    page: a.acc.page,
+  }))
+);
 const kho = computed(() =>
   store.selectedActors.map((a) => khoKey(a.acc.page ? 'page' : 'messenger', a.acc.id))
 );
@@ -123,14 +130,14 @@ const duplicateJobs = computed(
 );
 
 const previewIdx = ref(0);
-watch(
-  () => store.jobs.length,
-  (len) => {
-    if (previewIdx.value >= len) previewIdx.value = 0;
-  }
+const previewCount = computed(
+  () => store.jobs.length || store.okPosts.length || store.selectedActors.length
 );
+watch(previewCount, (len) => {
+  if (previewIdx.value >= len) previewIdx.value = 0;
+});
 function turnPreview(step: 1 | -1): void {
-  const total = Math.max(1, store.jobs.length || store.okPosts.length);
+  const total = Math.max(1, previewCount.value);
   previewIdx.value = (previewIdx.value + step + total) % total;
 }
 const preview = computed(() => {
@@ -140,9 +147,15 @@ const preview = computed(() => {
     : store.okPosts[previewIdx.value % Math.max(1, store.okPosts.length)];
   const actor = job
     ? store.selectedActors.find((a) => a.key === job.actor)
-    : store.selectedActors[0];
-  const line =
-    job && job.line >= 0 ? store.filledLines[job.line] : store.filledLines[0] || d.value.lines[0];
+    : store.selectedActors[previewIdx.value % Math.max(1, store.selectedActors.length)];
+  let line = job && job.line >= 0 ? store.usableLines[job.line]?.line : undefined;
+  if (!line && !reactOnly.value && actor) {
+    const pool = lineIndicesForActor(store.usableLines, actor.key);
+    line = pool.length ? store.usableLines[pool[0]!]?.line : undefined;
+  }
+  if (!line && !reactOnly.value && !actor) {
+    line = store.filledLines[0] || d.value.lines[0];
+  }
   return {
     post,
     actorKey: actor?.key || '',
@@ -151,7 +164,6 @@ const preview = computed(() => {
     photo: line?.file?.filename || '',
   };
 });
-const previewCount = computed(() => store.jobs.length || store.okPosts.length);
 
 // ---- Kiểm tra điều kiện chạy ----
 const problem = computed(() => {
@@ -174,6 +186,20 @@ const problem = computed(() => {
     return `Nick đang chọn không quản lý Trang ${badRole.acc.option.name}. Hãy chọn nick khác.`;
   }
   if (!reactOnly.value && !store.filledLines.length) {
+    return 'Viết ít nhất một câu bình luận hoặc thêm ảnh.';
+  }
+  if (
+    !reactOnly.value &&
+    store.hasCustomLineActors &&
+    store.loadState === 'ready' &&
+    !store.supportsLineActors
+  ) {
+    return 'Chọn câu riêng cho từng nick cần gói mới trên điện thoại. Cài gói mới rồi thử lại.';
+  }
+  if (!reactOnly.value && store.missingLineActor) {
+    return `${store.missingLineActor.acc.option.name} chưa có câu bình luận nào`;
+  }
+  if (!reactOnly.value && !store.usableLines.length) {
     return 'Viết ít nhất một câu bình luận hoặc thêm ảnh.';
   }
   if (store.jobs.length > ROAM_LIMITS.maxJobs) {
@@ -390,6 +416,7 @@ async function submit(): Promise<void> {
         v-model:lines="d.lines"
         :width="width"
         :kho="kho"
+        :actors="actorOptions"
         :uploading-line="store.uploadingLine"
         @add-line="store.addLine"
         @remove-line="store.removeLine"

@@ -77,6 +77,8 @@ export interface CommentPost {
 export interface CommentLine {
   text: string;
   file: UploadedFile | null;
+  /** Rỗng hoặc bỏ qua = mọi tài khoản đều dùng; có phần tử = chỉ các tài khoản đó dùng */
+  actors?: string[];
 }
 
 /** key = "nick:ID" hoặc "page:ID". via = nick dùng để bình luận thay Trang. */
@@ -155,6 +157,7 @@ export interface NewCommentRun {
 const MAX_LINKS = 50;
 const MAX_POSTS = 200;
 const MAX_LINES = 50;
+const MAX_LINE_ACTORS = 30;
 const MAX_ACTORS = 30;
 const MAX_JOBS = 1_000;
 const MAX_TEXT = 2_000;
@@ -790,6 +793,38 @@ function toView(r: CommentRun) {
   };
 }
 
+/** Làm sạch danh sách mã tài khoản gắn vào một câu: chuỗi hợp lệ, tối đa 30, bỏ trùng */
+export function cleanLineActors(raw?: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    const key = String(item ?? '')
+      .trim()
+      .slice(0, 100);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(key);
+    if (out.length >= MAX_LINE_ACTORS) break;
+  }
+  return out;
+}
+
+/** Quy tắc chọn câu: tài khoản có câu riêng thì chỉ dùng câu riêng, không có thì dùng câu chung */
+export function lineIndicesForActor(
+  lines: ReadonlyArray<{ actors?: readonly string[] }>,
+  actorKey: string
+): number[] {
+  const own: number[] = [];
+  const shared: number[] = [];
+  lines.forEach((l, i) => {
+    const who = l.actors;
+    if (!who?.length) shared.push(i);
+    else if (who.includes(actorKey)) own.push(i);
+  });
+  return own.length ? own : shared;
+}
+
 export function listCommentRuns() {
   const s = load();
   const today: Record<string, number> = {};
@@ -804,6 +839,7 @@ export function listCommentRuns() {
     reactToday,
     history: Object.keys(s.history),
     reactHistory: Object.keys(s.reactHistory || {}),
+    lineActors: true,
   };
 }
 
@@ -863,7 +899,15 @@ export async function createCommentRun(input: NewCommentRun) {
   );
 
   const { posts, actors } = input;
-  const lines = interact === 'react' ? [] : input.lines;
+  const lines: CommentLine[] =
+    interact === 'react'
+      ? []
+      : input.lines.map((l) => {
+          const who = cleanLineActors(l.actors);
+          return who.length
+            ? { text: l.text, file: l.file, actors: who }
+            : { text: l.text, file: l.file };
+        });
   if (!posts.length) throw new Error('Chưa có bài viết nào để tương tác');
   if (posts.length > MAX_POSTS) throw new Error(`Mỗi đợt tối đa ${MAX_POSTS} bài viết`);
   if (posts.some((p) => !p.feedbackId || !p.url.startsWith('https://')))
@@ -877,6 +921,14 @@ export async function createCommentRun(input: NewCommentRun) {
     throw new Error(`Mỗi đợt tối đa ${MAX_JOBS} lượt, bớt bài hoặc bớt tài khoản`);
 
   for (const a of actors) checkActor(a);
+  const pools = new Map<string, number[]>();
+  if (interact !== 'react') {
+    for (const a of actors) {
+      const pool = lineIndicesForActor(lines, a.key);
+      if (!pool.length) throw new Error(`${a.name} chưa có câu bình luận nào`);
+      pools.set(a.key, pool);
+    }
+  }
   for (const [i, l] of lines.entries()) await checkLine(l, i);
   // Trong lúc chờ kiểm tra tệp có thể đã có lệnh trùng mã chạy trước
   if (same()) return toView(same()!);
@@ -889,6 +941,7 @@ export async function createCommentRun(input: NewCommentRun) {
     throw new Error(`Đang có ${MAX_OPEN} đợt chưa xong. Xoá bớt rồi thử lại.`);
 
   const seenInRun = new Set<string>();
+  const actorCursor = new Map<string, number>();
   const jobs = input.jobs.map((j, i): CommentJob => {
     const post = posts[j.post];
     if (!actors.some((a) => a.key === j.actor) || !post)
@@ -898,12 +951,26 @@ export async function createCommentRun(input: NewCommentRun) {
       throw new Error('Mỗi nick hoặc Trang chỉ tương tác mỗi bài một lần');
     for (const k of keys) seenInRun.add(k);
 
-    const lineIdx =
-      interact === 'react'
-        ? -1
-        : typeof j.line === 'number' && Number.isInteger(j.line) && lines[j.line]
-          ? j.line
-          : i % lines.length;
+    let lineIdx = -1;
+    if (interact !== 'react') {
+      const pool = pools.get(j.actor) || [];
+      if (typeof j.line === 'number') {
+        if (!Number.isInteger(j.line) || !pool.includes(j.line)) {
+          throw new Error('Câu bình luận không khớp với tài khoản của lượt này');
+        }
+        lineIdx = j.line;
+      } else {
+        // Mỗi tài khoản bắt đầu lệch một câu để các nick không cùng gửi một câu
+        const turn =
+          actorCursor.get(j.actor) ??
+          Math.max(
+            0,
+            actors.findIndex((a) => a.key === j.actor)
+          );
+        actorCursor.set(j.actor, turn + 1);
+        lineIdx = pool[turn % pool.length]!;
+      }
+    }
     const text = lineIdx >= 0 ? expandSpin(lines[lineIdx].text).trim() : '';
     const duplicate =
       interact === 'react' ? hasReacted(j.actor, post) : hasCommented(j.actor, post);

@@ -59,6 +59,8 @@ export interface CommentPost {
 export interface CommentLine {
   text: string;
   file: UploadedFile | null;
+  /** Rỗng hoặc bỏ qua = mọi tài khoản đều dùng; có phần tử = chỉ các tài khoản đó dùng */
+  actors?: string[];
 }
 
 export interface CommentActor {
@@ -123,6 +125,8 @@ export interface CommentRunList {
   history: string[];
   /** Khoá "actor::postKey" đã thả cảm xúc trước đó */
   reactHistory?: string[];
+  /** Điện thoại đã hỗ trợ chọn câu riêng cho từng tài khoản */
+  lineActors?: boolean;
 }
 
 export interface NewCommentRun {
@@ -176,27 +180,71 @@ export interface PlannedCommentJob {
   line: number;
 }
 
-/** Chia đều bài cho các nick/Trang, mỗi bài có tối đa perPost tài khoản khác nhau, xoay vòng câu */
+/** Quy tắc chọn câu: tài khoản có câu riêng thì chỉ dùng câu riêng, không có thì dùng câu chung */
+export function lineIndicesForActor(
+  lines: ReadonlyArray<{ actors?: readonly string[] }>,
+  actorKey: string
+): number[] {
+  const own: number[] = [];
+  const shared: number[] = [];
+  lines.forEach((l, i) => {
+    const who = l.actors;
+    if (!who?.length) shared.push(i);
+    else if (who.includes(actorKey)) own.push(i);
+  });
+  return own.length ? own : shared;
+}
+
+/** Bỏ các câu gắn riêng nhưng không còn tài khoản nào đang chọn, giữ lại mã tài khoản đang chạy */
+export function prepareLinesForSend<T extends { actors?: readonly string[] }>(
+  lines: readonly T[],
+  activeActorKeys: readonly string[]
+): Array<{ line: T; actors: string[] }> {
+  const active = new Set(activeActorKeys);
+  const out: Array<{ line: T; actors: string[] }> = [];
+  for (const line of lines) {
+    const raw = line.actors || [];
+    if (!raw.length) {
+      out.push({ line, actors: [] });
+      continue;
+    }
+    const kept = [...new Set(raw.filter((k) => active.has(k)))];
+    if (kept.length) out.push({ line, actors: kept });
+  }
+  return out;
+}
+
+/** Chia đều bài cho các nick/Trang, mỗi bài có tối đa perPost tài khoản khác nhau, mỗi tài khoản xoay vòng riêng */
 export function planCommentJobs(
   postCount: number,
   actors: string[],
-  lineCount: number,
+  lines: ReadonlyArray<{ actors?: readonly string[] }>,
   perPost: number,
   reactOnly = false
 ): PlannedCommentJob[] {
-  if (!postCount || !actors.length || (!reactOnly && !lineCount)) return [];
+  if (!postCount || !actors.length || (!reactOnly && !lines.length)) return [];
   const take = Math.max(1, Math.min(actors.length, Math.round(perPost) || 1));
+  const pools = new Map<string, number[]>();
+  if (!reactOnly) {
+    for (const a of actors) pools.set(a, lineIndicesForActor(lines, a));
+  }
+  const cursors = new Map<string, number>();
   const jobs: PlannedCommentJob[] = [];
   let actorTurn = 0;
-  let lineTurn = 0;
   for (let post = 0; post < postCount; post++) {
     for (let k = 0; k < take; k++) {
-      jobs.push({
-        actor: actors[(actorTurn + k) % actors.length]!,
-        post,
-        line: reactOnly ? -1 : lineTurn % lineCount,
-      });
-      lineTurn++;
+      const actor = actors[(actorTurn + k) % actors.length]!;
+      let line = -1;
+      if (!reactOnly) {
+        const pool = pools.get(actor) || [];
+        if (pool.length) {
+          // Mỗi tài khoản bắt đầu lệch một câu để các nick không cùng gửi một câu
+          const turn = cursors.get(actor) ?? actors.indexOf(actor);
+          cursors.set(actor, turn + 1);
+          line = pool[turn % pool.length]!;
+        }
+      }
+      jobs.push({ actor, post, line });
     }
     actorTurn = (actorTurn + take) % actors.length;
   }

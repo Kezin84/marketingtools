@@ -10,6 +10,7 @@ import {
   checkActor,
   checkLine,
   claimRoamNick,
+  cleanLineActors,
   cleanReactions,
   DailyLimitError,
   DEFAULT_REACT_PER_DAY,
@@ -21,6 +22,7 @@ import {
   hasReacted,
   interactFreeAt,
   isRoamNickBusy,
+  lineIndicesForActor,
   markCommented,
   markReacted,
   MAX_REACT_PER_DAY,
@@ -129,6 +131,8 @@ export interface GroupRoam {
   createdAt: number;
   updatedAt: number;
   lineCursor: number;
+  /** Con trỏ xoay câu riêng của từng tài khoản; lượt cũ thiếu trường này sẽ khởi tạo dần */
+  lineCursors?: Record<string, number>;
   stopped: Record<string, string>;
   strikes: Record<string, number>;
   resting: Record<string, number>;
@@ -238,6 +242,7 @@ function load(): Saved {
       ? {
           roams: (raw.roams || []).map((r) => ({
             ...r,
+            lineCursors: r.lineCursors || {},
             inflight: r.inflight || {},
             stopped: r.stopped || {},
             strikes: r.strikes || {},
@@ -496,7 +501,15 @@ async function validateRoamConfig(input: NewGroupRoam) {
     MAX_REACT_PER_DAY,
     DEFAULT_REACT_PER_DAY
   );
-  const lines = interact === 'react' ? [] : input.lines || [];
+  const lines: CommentLine[] =
+    interact === 'react'
+      ? []
+      : (input.lines || []).map((l) => {
+          const who = cleanLineActors(l.actors);
+          return who.length
+            ? { text: l.text, file: l.file, actors: who }
+            : { text: l.text, file: l.file };
+        });
   if (interact !== 'react' && !lines.length) throw new Error('Hãy viết ít nhất một câu bình luận');
   if (lines.length > MAX_LINES) throw new Error(`Tối đa ${MAX_LINES} câu bình luận`);
   for (const [i, l] of lines.entries()) await checkLine(l, i);
@@ -512,6 +525,13 @@ async function validateRoamConfig(input: NewGroupRoam) {
     const groups = cleanGroups(a.groups || []);
     if (!groups.length) throw new Error(`${a.name} chưa chọn nhóm nào`);
     actors.push({ key: a.key, via: a.via, name: a.name.slice(0, 100), groups });
+  }
+  if (interact !== 'react') {
+    for (const a of actors) {
+      if (!lineIndicesForActor(lines, a.key).length) {
+        throw new Error(`${a.name} chưa có câu bình luận nào`);
+      }
+    }
   }
 
   const minMin = between(input.minMin, MIN_GAP, MAX_GAP, DEFAULT_MIN_GAP);
@@ -707,6 +727,7 @@ export function listGroupRoams() {
     roams: [...s.roams].sort((a, b) => b.createdAt - a.createdAt).map(toView),
     today,
     reactToday,
+    lineActors: true,
   };
 }
 
@@ -736,6 +757,7 @@ export async function createGroupRoam(input: NewGroupRoam) {
     createdAt: now,
     updatedAt: now,
     lineCursor: 0,
+    lineCursors: {},
     stopped: {},
     strikes: {},
     resting: {},
@@ -851,8 +873,15 @@ async function roamOne(r: GroupRoam, actor: RoamActorPlan, group: RoamGroupRef):
     return;
   }
 
-  // Lượt đã bị người dùng tạm dừng hoặc xoá trong lúc đang đọc nhóm
-  if (r.state !== 'running' || !load().roams.includes(r)) return;
+  // Lượt đã bị người dùng tạm dừng, xoá hoặc sửa bỏ tài khoản này trong lúc đang đọc nhóm
+  if (
+    r.state !== 'running' ||
+    !load().roams.includes(r) ||
+    r.stopped[actor.key] ||
+    !r.actors.some((a) => a.key === actor.key)
+  ) {
+    return;
+  }
 
   const evalNow = groupRoamTiming.now();
   const matched = stories.filter((st) => {
@@ -865,17 +894,27 @@ async function roamOne(r: GroupRoam, actor: RoamActorPlan, group: RoamGroupRef):
   if (!matched.length) return;
 
   const chosen = matched[Math.floor(Math.random() * matched.length)]!;
-  const claimKeys = postKeys(chosen).flatMap((k) => [`${actor.key}::${k}`, `any::${k}`]);
-  for (const ck of claimKeys) claimingPosts.add(ck);
-
   let text = '';
   let file = null;
-  if (r.interact !== 'react' && r.lines.length) {
-    const line = r.lines[r.lineCursor % r.lines.length]!;
-    r.lineCursor = (r.lineCursor + 1) % r.lines.length;
+  if (r.interact !== 'react') {
+    const pool = lineIndicesForActor(r.lines, actor.key);
+    if (!pool.length) return;
+    const cursors = (r.lineCursors ??= {});
+    // Mỗi tài khoản bắt đầu lệch một câu để các nick không cùng gửi một câu
+    const turn =
+      cursors[actor.key] ??
+      Math.max(
+        0,
+        r.actors.findIndex((a) => a.key === actor.key)
+      );
+    cursors[actor.key] = turn + 1;
+    const line = r.lines[pool[turn % pool.length]!]!;
     text = expandSpin(line.text).trim();
     file = line.file;
   }
+
+  const claimKeys = postKeys(chosen).flatMap((k) => [`${actor.key}::${k}`, `any::${k}`]);
+  for (const ck of claimKeys) claimingPosts.add(ck);
 
   const snippet = chosen.text.replace(/\s+/g, ' ').trim().slice(0, 220);
   r.inflight[actor.key] = {

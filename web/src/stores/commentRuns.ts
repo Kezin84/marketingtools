@@ -5,8 +5,10 @@ import { useGroupShareDraftStore, type ShareAcc } from '@/stores/groupShareDraft
 import { useToastStore } from '@/stores/toast';
 import {
   commentRunApi,
+  lineIndicesForActor,
   planCommentJobs,
   postHistoryKeys,
+  prepareLinesForSend,
   ROAM_LIMITS,
   type CommentRunAction,
   type CommentRunDetail,
@@ -29,6 +31,8 @@ export interface RoamDraftLine {
   id: string;
   text: string;
   file: DraftFile | null;
+  /** Rỗng = mọi tài khoản đều dùng; có phần tử = chỉ các tài khoản đó dùng */
+  actors: string[];
 }
 
 export interface RoamDraftPost extends ReadLinkItem {
@@ -53,7 +57,12 @@ export interface RoamDraft {
   scheduleAt: string;
 }
 
-const newLine = (): RoamDraftLine => ({ id: crypto.randomUUID(), text: '', file: null });
+const newLine = (): RoamDraftLine => ({
+  id: crypto.randomUUID(),
+  text: '',
+  file: null,
+  actors: [],
+});
 const emptyDraft = (): RoamDraft => ({
   linksText: '',
   readerId: '',
@@ -77,6 +86,14 @@ function readDraft(): RoamDraft {
     if (saved && typeof saved === 'object') {
       const merged = { ...emptyDraft(), ...saved };
       if (!Array.isArray(merged.lines) || !merged.lines.length) merged.lines = [newLine()];
+      else {
+        merged.lines = merged.lines.map((l) => ({
+          id: l.id || crypto.randomUUID(),
+          text: typeof l.text === 'string' ? l.text : '',
+          file: l.file || null,
+          actors: Array.isArray(l.actors) ? l.actors.filter((x) => typeof x === 'string') : [],
+        }));
+      }
       if (!Array.isArray(merged.posts)) merged.posts = [];
       if (!Array.isArray(merged.actors)) merged.actors = [];
       if (!Array.isArray(merged.reactions) || !merged.reactions.length)
@@ -111,11 +128,25 @@ export const useCommentRunsStore = defineStore('commentRuns', () => {
       return draft.value.actors.includes(key) ? [{ key, acc }] : [];
     })
   );
+  const usableLines = computed(() =>
+    prepareLinesForSend(
+      filledLines.value,
+      selectedActors.value.map((a) => a.key)
+    )
+  );
+  const hasCustomLineActors = computed(() => usableLines.value.some((x) => x.actors.length > 0));
+  const missingLineActor = computed(() => {
+    if (draft.value.interact === 'react') return null;
+    return (
+      selectedActors.value.find((a) => !lineIndicesForActor(usableLines.value, a.key).length) ||
+      null
+    );
+  });
   const jobs = computed(() =>
     planCommentJobs(
       okPosts.value.length,
       selectedActors.value.map((a) => a.key),
-      filledLines.value.length,
+      usableLines.value,
       draft.value.perPost,
       draft.value.interact === 'react'
     )
@@ -275,6 +306,7 @@ export const useCommentRunsStore = defineStore('commentRuns', () => {
   const reactToday = ref<Record<string, number>>({});
   const history = ref<Set<string>>(new Set());
   const reactHistory = ref<Set<string>>(new Set());
+  const supportsLineActors = ref(true);
   const loadState = ref<'idle' | 'ready' | 'outdated' | 'error'>('idle');
   const loadError = ref('');
   const opened = ref('');
@@ -289,6 +321,7 @@ export const useCommentRunsStore = defineStore('commentRuns', () => {
     reactToday.value = list.reactToday || {};
     history.value = new Set(list.history || []);
     reactHistory.value = new Set(list.reactHistory || []);
+    supportsLineActors.value = Boolean(list.lineActors);
     loadState.value = 'ready';
     loadError.value = '';
   }
@@ -381,11 +414,13 @@ export const useCommentRunsStore = defineStore('commentRuns', () => {
       snippet: p.snippet,
       createdAt: p.createdAt,
     }));
+    const prepared = usableLines.value;
     const lines = reactOnly
       ? []
-      : filledLines.value.map((l) => ({
+      : prepared.map(({ line: l, actors: who }) => ({
           text: l.text.trim(),
           file: l.file ? toUploaded(l.file) : null,
+          ...(who.length ? { actors: who } : {}),
         }));
     const actors = selectedActors.value.map((a) => ({
       key: a.key,
@@ -395,7 +430,7 @@ export const useCommentRunsStore = defineStore('commentRuns', () => {
     const planned = planCommentJobs(
       posts.length,
       actors.map((a) => a.key),
-      lines.length,
+      lines,
       d.perPost,
       reactOnly
     );
@@ -467,6 +502,7 @@ export const useCommentRunsStore = defineStore('commentRuns', () => {
           id: crypto.randomUUID(),
           text: l.text,
           file: l.file ? toDraftFile(l.file) : null,
+          actors: Array.isArray(l.actors) ? [...l.actors] : [],
         }))
       : [newLine()];
     draft.value.actors = r.actors.map((a) => a.key);
@@ -483,6 +519,9 @@ export const useCommentRunsStore = defineStore('commentRuns', () => {
     okPosts,
     badPosts,
     filledLines,
+    usableLines,
+    hasCustomLineActors,
+    missingLineActor,
     selectedActors,
     jobs,
     addLine,
@@ -501,6 +540,7 @@ export const useCommentRunsStore = defineStore('commentRuns', () => {
     reactToday,
     history,
     reactHistory,
+    supportsLineActors,
     hasCommentedBefore,
     hasReactedBefore,
     loadState,

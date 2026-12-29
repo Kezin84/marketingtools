@@ -107,7 +107,15 @@ const fileUrl = (filename: string): string => buildUploadedMediaUrl(filename, au
             :key="i"
             class="rounded-xl bg-[#0e1621] p-2.5 text-[13px] text-[#c3cfda]"
           >
-            <p class="text-xs font-bold text-(--chat-tick)">Câu {{ i + 1 }}</p>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <p class="text-xs font-bold text-(--chat-tick)">Câu {{ i + 1 }}</p>
+              <span
+                v-if="ln.actors?.length"
+                class="rounded-full bg-white/8 px-2 py-0.5 text-[11px] text-[#dbe7f3]"
+              >
+                {{ ln.actors.map((k) => actorName(k)).join(', ') }}
+              </span>
+            </div>
             <p v-if="ln.text" class="mt-1 break-words whitespace-pre-wrap">{{ ln.text }}</p>
             <img
               v-if="ln.file"

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import {
   AlertTriangle,
   ChevronRight,
@@ -25,6 +25,7 @@ import { useFacebookPersonalStore } from '@/stores/facebookPersonal';
 import { groupAccKey, useGroupRoamsStore } from '@/stores/groupRoams';
 import { useGroupShareDraftStore, type ShareAcc } from '@/stores/groupShareDraft';
 import { useToastStore } from '@/stores/toast';
+import { lineIndicesForActor } from '@/utils/commentRunApi';
 import { GROUP_ROAM_LIMITS } from '@/utils/groupRoamApi';
 import { khoKey } from '@/utils/kho';
 import { confirmRoamRisk } from '@/utils/roamRisk';
@@ -52,6 +53,13 @@ const pickingAcc = computed(() =>
 const kho = computed(() =>
   store.actors.map((a) => khoKey(a.acc.page ? 'page' : 'messenger', a.acc.id))
 );
+const actorOptions = computed(() =>
+  store.actors.map((a) => ({
+    key: a.key,
+    name: a.acc.option.name,
+    page: a.acc.page,
+  }))
+);
 
 const actorReady = (acc: ShareAcc): boolean => Boolean(accounts.readerOf(acc));
 function openPicker(acc: ShareAcc): void {
@@ -66,18 +74,53 @@ function openPicker(acc: ShareAcc): void {
   store.picking = groupAccKey(acc);
 }
 
-// ---- Xem trước ở cột phải ----
+// ---- Xem trước ở cột phải: ghép đúng câu của từng tài khoản ----
 const previewIdx = ref(0);
 const matchedTests = computed(() => store.testPosts.filter((p) => p.ok));
+const previewSlots = computed(() => {
+  if (!store.actors.length) {
+    const first = store.filledLines[0] || d.value.lines[0];
+    return [{ actorKey: '', actorName: 'Chưa chọn nick', line: first }];
+  }
+  const out: Array<{
+    actorKey: string;
+    actorName: string;
+    line: (typeof store.filledLines)[number] | undefined;
+  }> = [];
+  for (const a of store.actors) {
+    if (reactOnly.value) {
+      out.push({ actorKey: a.key, actorName: a.acc.option.name, line: undefined });
+      continue;
+    }
+    const pool = lineIndicesForActor(store.usableLines, a.key);
+    if (!pool.length) {
+      out.push({ actorKey: a.key, actorName: a.acc.option.name, line: undefined });
+    } else {
+      for (const idx of pool) {
+        out.push({
+          actorKey: a.key,
+          actorName: a.acc.option.name,
+          line: store.usableLines[idx]?.line,
+        });
+      }
+    }
+  }
+  return out;
+});
+const previewCount = computed(() => Math.max(previewSlots.value.length, matchedTests.value.length));
+watch(previewCount, (len) => {
+  if (previewIdx.value >= len) previewIdx.value = 0;
+});
 function turnPreview(step: 1 | -1): void {
-  const total = Math.max(1, matchedTests.value.length);
+  const total = Math.max(1, previewCount.value);
   previewIdx.value = (previewIdx.value + step + total) % total;
 }
 const previewPost = computed(
   () => matchedTests.value[previewIdx.value % Math.max(1, matchedTests.value.length)]
 );
-const previewActor = computed(() => store.actors[0]);
-const previewLine = computed(() => store.filledLines[0] || d.value.lines[0]);
+const previewSlot = computed(
+  () => previewSlots.value[previewIdx.value % Math.max(1, previewSlots.value.length)]!
+);
 
 // ---- Kiểm tra điều kiện bật ----
 const problem = computed(() => {
@@ -103,6 +146,20 @@ const problem = computed(() => {
     return `Nhóm ${noIdGroup.name} thiếu mã từ Facebook. Mở chọn nhóm rồi bấm Lấy nhóm mới.`;
   }
   if (!reactOnly.value && !store.filledLines.length) {
+    return 'Viết ít nhất một câu bình luận hoặc thêm ảnh.';
+  }
+  if (
+    !reactOnly.value &&
+    store.hasCustomLineActors &&
+    store.loadState === 'ready' &&
+    !store.supportsLineActors
+  ) {
+    return 'Chọn câu riêng cho từng nick cần gói mới trên điện thoại. Cài gói mới rồi thử lại.';
+  }
+  if (!reactOnly.value && store.missingLineActor) {
+    return `${store.missingLineActor.acc.option.name} chưa có câu bình luận nào`;
+  }
+  if (!reactOnly.value && !store.usableLines.length) {
     return 'Viết ít nhất một câu bình luận hoặc thêm ảnh.';
   }
   if (typeof minMin !== 'number' || typeof maxMin !== 'number') return 'Nhập đủ hai số phút nghỉ.';
@@ -170,8 +227,8 @@ async function submit(): Promise<void> {
 <template>
   <PostCompose
     over="Xem trước dạo nhóm"
-    :place="matchedTests.length > 1 ? `Bài ${previewIdx + 1}/${matchedTests.length}` : ''"
-    :many="matchedTests.length > 1"
+    :place="previewCount > 1 ? `Mẫu ${previewIdx + 1}/${previewCount}` : ''"
+    :many="previewCount > 1"
     :facts="facts"
     :problem="problem"
     :hint="d.editingId ? 'Đang sửa cấu hình, nhật ký cũ vẫn được giữ nguyên.' : ''"
@@ -280,6 +337,7 @@ async function submit(): Promise<void> {
         v-model:lines="d.lines"
         :width="width"
         :kho="kho"
+        :actors="actorOptions"
         :uploading-line="store.uploadingLine"
         @add-line="store.addLine"
         @remove-line="store.removeLine"
@@ -442,12 +500,12 @@ async function submit(): Promise<void> {
           :snippet="
             previewPost?.snippet || 'Bấm Đọc thử ở bước 2 để xem trước bài lọc được tại đây.'
           "
-          :actor-key="previewActor?.key || ''"
-          :actor-name="previewActor?.acc.option.name || 'Chưa chọn nick'"
+          :actor-key="previewSlot.actorKey"
+          :actor-name="previewSlot.actorName"
           :interact="d.interact"
           :reactions="d.reactions"
-          :comment-text="previewLine?.text || ''"
-          :photo-filename="previewLine?.file?.filename || ''"
+          :comment-text="previewSlot.line?.text || ''"
+          :photo-filename="previewSlot.line?.file?.filename || ''"
         />
       </PostStage>
     </template>

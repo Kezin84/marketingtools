@@ -1,6 +1,7 @@
 import express, { Router, type Request, type Response } from 'express';
 import { readFile, str } from '../inbox/inboxRoutes';
 import {
+  cleanLineActors,
   controlCommentRun,
   createCommentRun,
   getReadLinksJob,
@@ -62,10 +63,14 @@ export function createCommentRunRouter(): Router {
           snippet: str(p.snippet).slice(0, 300),
           createdAt: Number(p.createdAt) || 0,
         })),
-        lines: list(b.lines).map((l) => ({
-          text: String(l.text ?? ''),
-          file: l.file && typeof l.file === 'object' ? readFile(l.file as Raw) : null,
-        })),
+        lines: list(b.lines).map((l) => {
+          const actors = cleanLineActors(l.actors);
+          return {
+            text: String(l.text ?? ''),
+            file: l.file && typeof l.file === 'object' ? readFile(l.file as Raw) : null,
+            ...(actors.length ? { actors } : {}),
+          };
+        }),
         actors: list(b.actors).map((a) => ({
           key: str(a.key),
           via: str(a.via),

@@ -1,6 +1,6 @@
 import express, { Router, type Request, type Response } from 'express';
 import { readFile, str } from '../inbox/inboxRoutes';
-import type { InteractMode } from './commentRuns';
+import { cleanLineActors, type InteractMode } from './commentRuns';
 import {
   controlGroupRoam,
   createGroupRoam,
@@ -50,10 +50,14 @@ const readRoamBody = (b: Raw): NewGroupRoam => ({
     name: str(a.name).slice(0, 100),
     groups: readGroups(a.groups),
   })),
-  lines: list(b.lines).map((l) => ({
-    text: String(l.text ?? ''),
-    file: l.file && typeof l.file === 'object' ? readFile(l.file as Raw) : null,
-  })),
+  lines: list(b.lines).map((l) => {
+    const actors = cleanLineActors(l.actors);
+    return {
+      text: String(l.text ?? ''),
+      file: l.file && typeof l.file === 'object' ? readFile(l.file as Raw) : null,
+      ...(actors.length ? { actors } : {}),
+    };
+  }),
   interact: (b.interact === 'react' || b.interact === 'both'
     ? b.interact
     : 'comment') as InteractMode,

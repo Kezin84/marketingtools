@@ -6,7 +6,12 @@ import { fbIdOf } from '@/stores/groupPosts';
 import { useGroupShareStore, type ShareGroup } from '@/stores/groupShare';
 import { useGroupShareDraftStore, type ShareAcc } from '@/stores/groupShareDraft';
 import { useToastStore } from '@/stores/toast';
-import type { InteractMode, ReactionKind } from '@/utils/commentRunApi';
+import {
+  lineIndicesForActor,
+  prepareLinesForSend,
+  type InteractMode,
+  type ReactionKind,
+} from '@/utils/commentRunApi';
 import { WorkerOutdatedError } from '@/utils/facebookApi';
 import {
   GROUP_ROAM_LIMITS,
@@ -50,7 +55,12 @@ export interface GroupRoamDraft {
   toHour: number | '';
 }
 
-const newLine = (): RoamDraftLine => ({ id: crypto.randomUUID(), text: '', file: null });
+const newLine = (): RoamDraftLine => ({
+  id: crypto.randomUUID(),
+  text: '',
+  file: null,
+  actors: [],
+});
 const emptyDraft = (): GroupRoamDraft => ({
   editingId: '',
   name: '',
@@ -79,6 +89,14 @@ function readDraft(): GroupRoamDraft {
     if (saved && typeof saved === 'object') {
       const merged = { ...emptyDraft(), ...saved };
       if (!Array.isArray(merged.lines) || !merged.lines.length) merged.lines = [newLine()];
+      else {
+        merged.lines = merged.lines.map((l) => ({
+          id: l.id || crypto.randomUUID(),
+          text: typeof l.text === 'string' ? l.text : '',
+          file: l.file || null,
+          actors: Array.isArray(l.actors) ? l.actors.filter((x) => typeof x === 'string') : [],
+        }));
+      }
       if (!Array.isArray(merged.include)) merged.include = [];
       if (!Array.isArray(merged.exclude)) merged.exclude = [];
       if (!Array.isArray(merged.reactions) || !merged.reactions.length)
@@ -125,6 +143,17 @@ export const useGroupRoamsStore = defineStore('groupRoams', () => {
   const filledLines = computed(() =>
     draft.value.lines.filter((l) => Boolean(l.text.trim() || l.file))
   );
+  const usableLines = computed(() =>
+    prepareLinesForSend(
+      filledLines.value,
+      actors.value.map((a) => a.key)
+    )
+  );
+  const hasCustomLineActors = computed(() => usableLines.value.some((x) => x.actors.length > 0));
+  const missingLineActor = computed(() => {
+    if (draft.value.interact === 'react') return null;
+    return actors.value.find((a) => !lineIndicesForActor(usableLines.value, a.key).length) || null;
+  });
   const skipAuthors = computed(() =>
     draft.value.skipAuthorsText
       .split('\n')
@@ -287,6 +316,7 @@ export const useGroupRoamsStore = defineStore('groupRoams', () => {
   const roams = ref<GroupRoamList['roams']>([]);
   const today = ref<Record<string, number>>({});
   const reactToday = ref<Record<string, number>>({});
+  const supportsLineActors = ref(true);
   const loadState = ref<'idle' | 'ready' | 'outdated' | 'error'>('idle');
   const loadError = ref('');
   const opened = ref('');
@@ -299,6 +329,7 @@ export const useGroupRoamsStore = defineStore('groupRoams', () => {
     roams.value = list.roams;
     today.value = list.today || {};
     reactToday.value = list.reactToday || {};
+    supportsLineActors.value = Boolean(list.lineActors);
     loadState.value = 'ready';
     loadError.value = '';
   }
@@ -383,9 +414,10 @@ export const useGroupRoamsStore = defineStore('groupRoams', () => {
       })),
       lines: reactOnly
         ? []
-        : filledLines.value.map((l) => ({
+        : usableLines.value.map(({ line: l, actors: who }) => ({
             text: l.text.trim(),
             file: l.file ? toUploaded(l.file) : null,
+            ...(who.length ? { actors: who } : {}),
           })),
       interact: d.interact,
       reactions: d.reactions.length ? d.reactions : ['like', 'love'],
@@ -470,6 +502,7 @@ export const useGroupRoamsStore = defineStore('groupRoams', () => {
             id: crypto.randomUUID(),
             text: l.text,
             file: l.file ? toDraftFile(l.file) : null,
+            actors: Array.isArray(l.actors) ? [...l.actors] : [],
           }))
         : [newLine()],
       minMin: r.minMin,
@@ -513,6 +546,9 @@ export const useGroupRoamsStore = defineStore('groupRoams', () => {
     pickedOf,
     totalGroups,
     filledLines,
+    usableLines,
+    hasCustomLineActors,
+    missingLineActor,
     skipAuthors,
     addLine,
     removeLine,
@@ -527,6 +563,7 @@ export const useGroupRoamsStore = defineStore('groupRoams', () => {
     roams,
     today,
     reactToday,
+    supportsLineActors,
     loadState,
     loadError,
     opened,

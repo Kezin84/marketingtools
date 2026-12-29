@@ -1,22 +1,28 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { Plus } from 'lucide-vue-next';
-import RoamLineEditor from '@/components/facebook/roam/RoamLineEditor.vue';
+import ActorFace from '@/components/facebook/groupposts/ActorFace.vue';
+import RoamLineEditor, {
+  type RoamActorOption,
+} from '@/components/facebook/roam/RoamLineEditor.vue';
 import BulkStep from '@/components/outreach/BulkStep.vue';
 import SegTabs from '@/components/page/SegTabs.vue';
 import type { RoamDraftLine } from '@/stores/commentRuns';
 import {
   APP_REACTIONS,
+  lineIndicesForActor,
+  prepareLinesForSend,
   ROAM_LIMITS,
   type InteractMode,
   type ReactionKind,
 } from '@/utils/commentRunApi';
 
 /** Bước 3 dùng chung cho cả Dán link và Chọn nhóm: chọn việc làm, loại cảm xúc và câu xoay vòng. */
-defineProps<{
+const props = defineProps<{
   step?: number;
   width: number;
   kho: string[];
+  actors: RoamActorOption[];
   uploadingLine: string;
 }>();
 const interact = defineModel<InteractMode>('interact', { required: true });
@@ -41,6 +47,20 @@ const modeVal = computed({
 
 const showReact = computed(() => interact.value === 'react' || interact.value === 'both');
 const showComment = computed(() => interact.value === 'comment' || interact.value === 'both');
+
+const hasCustomActors = computed(() => lines.value.some((l) => (l.actors?.length || 0) > 0));
+const actorSummary = computed(() => {
+  if (!hasCustomActors.value || !props.actors.length) return [];
+  const filled = lines.value.filter((l) => Boolean(l.text.trim() || l.file));
+  const usable = prepareLinesForSend(
+    filled,
+    props.actors.map((a) => a.key)
+  );
+  return props.actors.map((a) => ({
+    ...a,
+    count: lineIndicesForActor(usable, a.key).length,
+  }));
+});
 
 function toggleReaction(id: ReactionKind): void {
   const cur = reactions.value;
@@ -107,6 +127,7 @@ function updateLine(idx: number, val: RoamDraftLine): void {
           :model-value="ln"
           :index="idx"
           :kho="kho"
+          :actors="actors"
           :uploading="uploadingLine === ln.id"
           :can-remove="lines.length > 1"
           @update:model-value="updateLine(idx, $event)"
@@ -114,6 +135,26 @@ function updateLine(idx: number, val: RoamDraftLine): void {
           @remove="emit('removeLine', ln.id)"
         />
       </ul>
+      <div
+        v-if="actorSummary.length"
+        class="flex flex-wrap items-center gap-1.5 rounded-xl bg-[#0e1621] px-3 py-2 text-xs"
+      >
+        <span class="font-semibold text-[#93a3b4]">Mỗi tài khoản:</span>
+        <span
+          v-for="item in actorSummary"
+          :key="item.key"
+          class="inline-flex max-w-full items-center gap-1.5 rounded-full border px-2 py-0.5 font-semibold"
+          :class="
+            item.count === 0
+              ? 'border-[#ffd685]/40 bg-[#8a5d10]/30 text-[#ffd685]'
+              : 'border-white/8 bg-[#17212b] text-[#dbe7f3]'
+          "
+        >
+          <ActorFace :actor="item.key" :name="item.name" size="badge" />
+          <span class="truncate">{{ item.name }}:</span>
+          <span class="shrink-0">{{ item.count ? `${item.count} câu` : 'chưa có câu' }}</span>
+        </span>
+      </div>
       <div class="flex flex-wrap items-center justify-between gap-2">
         <button
           v-if="lines.length < ROAM_LIMITS.maxLines"
