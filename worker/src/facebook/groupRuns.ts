@@ -6,7 +6,12 @@ import { dispatchPushNotification } from '../db/firebase';
 import { expandSpin } from '../utils/spintax';
 import { getPostJob, startPost } from './facebookPosts';
 import { getPersonalRecord, type PersonalAccountRecord } from './facebookPersonalStore';
-import { resolveUpload, type UploadedFile } from './facebookService';
+import {
+  canUsePostApi,
+  hasPageApi,
+  resolveUpload,
+  type UploadedFile,
+} from './facebookService';
 import { getFacebookState } from './facebookStore';
 import { exclusive, isNickBusy } from './personalComments';
 import { openAsPage } from './personalGroups';
@@ -457,7 +462,15 @@ async function wallOfPage(r: GroupRun, j: GroupJob): Promise<StoryResult> {
 
 async function publish(r: GroupRun, j: GroupJob): Promise<StoryResult> {
   const actor = actorOf(r, j.actor);
-  if (j.kind === 'wall' && j.actor.startsWith('page:')) return wallOfPage(r, j);
+  // Trang có API và đủ quyền đăng bài thì đăng tường bằng API; thiếu thì tự chuyển sang đăng bằng cookie
+  if (
+    j.kind === 'wall' &&
+    j.actor.startsWith('page:') &&
+    hasPageApi(j.actor.slice(5)) &&
+    canUsePostApi()
+  ) {
+    return wallOfPage(r, j);
+  }
   let share = '';
   if (j.kind === 'share') {
     const wall = r.jobs.find((x) => x.kind === 'wall' && x.actor === j.actor && x.post === j.post);

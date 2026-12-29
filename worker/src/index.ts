@@ -25,6 +25,7 @@ import { stopBump } from './facebook/bumpPosts';
 import { stopCommentRuns } from './facebook/commentRuns';
 import { stopGroupRoams } from './facebook/groupRoams';
 import { stopGroupRuns } from './facebook/groupRuns';
+import { stopCookiePagePosts } from './facebook/pageCookiePosts';
 import { stopPersonalPosts } from './facebook/personalPosts';
 import { stopStories } from './facebook/storyQueue';
 import { stopZaloAutoReply } from './zalo/zaloAutoReply';
@@ -257,6 +258,7 @@ async function main(): Promise<void> {
     stopOrderReminders();
     stopTodoAlerts();
     stopPersonalPosts();
+    stopCookiePagePosts();
     stopGroupRuns();
     stopCommentRuns();
     stopGroupRoams();

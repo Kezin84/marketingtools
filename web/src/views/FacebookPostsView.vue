@@ -75,11 +75,8 @@ const shownTab = computed<PostTab>({
 });
 
 // ---- Trang và nick ----
-/** Trang chỉ đăng được khi đã kết nối và đủ quyền, thiếu gì thì ô chọn nơi đăng nói rõ */
-const pagesReady = computed(() => {
-  const s = fb.status;
-  return Boolean(s?.connected && !s.needsReconnect && s.canPost && !fb.postsOutdated);
-});
+/** Trang đăng được lên tường khi có API đủ quyền hoặc có nick cookie quản lý */
+const pagesReady = computed(() => fb.postEnabledPages.length > 0);
 const mine = computed(() => {
   if (store.pageId) return [];
   return personalPosts.posts.filter((p) => !store.nickId || p.accountId === store.nickId);
@@ -121,8 +118,8 @@ const railRows = computed<PickRow[]>(() => {
     return n ? `${n} bài chờ` : 'Chưa hẹn bài';
   };
   return [
-    // Đăng vào nhóm nhờ nick quản lý, không cần quyền đăng bài của Trang
-    ...(pagesReady.value || grouping.value ? fb.enabledPages : []).map((p) => {
+    // Đăng vào nhóm dùng được cho mọi Trang đang bật; đăng lên tường dùng cho Trang có API hoặc cookie
+    ...(grouping.value ? fb.enabledPages : fb.postEnabledPages).map((p) => {
       const off = !grouping.value && Boolean(errorOf(p.id));
       const id = `page:${p.id}`;
       return {
@@ -186,7 +183,7 @@ const topSub = computed(() => {
   if (grouping.value) return `Đã chọn ${groupPosts.total} nhóm`;
   if (tab.value === 'new')
     return picked.value.size ? `Sẽ đăng ${picked.value.size} nơi` : 'Chọn hết';
-  const pages = pagesReady.value ? fb.enabledPages.length : 0;
+  const pages = fb.postEnabledPages.length;
   return [pages && `${pages} Trang`, store.nicks.length && `${store.nicks.length} nick`]
     .filter(Boolean)
     .join(', ');
@@ -203,8 +200,8 @@ const sub = computed(() => {
 
 // ---- Bài của Trang ----
 const pageIds = computed(() =>
-  pagesReady.value && !store.nickId
-    ? fb.enabledPages.map((p) => p.id).filter((id) => !store.pageId || id === store.pageId)
+  !store.nickId
+    ? fb.postEnabledPages.map((p) => p.id).filter((id) => !store.pageId || id === store.pageId)
     : []
 );
 const load = (kind: PostKind): void => void store.load(kind, false, pageIds.value);
@@ -219,7 +216,7 @@ watch(
   (ids) => ids && load('published')
 );
 const listErrors = computed(() =>
-  fb.enabledPages
+  fb.postEnabledPages
     .filter((p) => pageIds.value.includes(p.id) && errorOf(p.id))
     .map((p) => ({ id: p.id, name: p.name, error: errorOf(p.id) }))
 );
@@ -378,7 +375,7 @@ const menu = [
 </script>
 
 <template>
-  <FacebookGate need="post" :skip="store.nicks.length > 0">
+  <FacebookGate need="post" :skip="store.nicks.length > 0 || fb.postEnabledPages.length > 0">
     <PostPage v-model="shownTab" :sub="sub" :plans="planCount" :live="live.length" :menu="menu">
       <template #rail>
         <PageRail

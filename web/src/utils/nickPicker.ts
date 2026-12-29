@@ -107,7 +107,7 @@ export function useNickPicker() {
     top: {
       ...allNicks(0, fb.waitingCount + messenger.unreadCount),
       name: 'Tất cả Trang và nick',
-      sub: `${fb.enabledPages.length} Trang · ${messenger.enabledIds.length} nick`,
+      sub: `${fb.apiEnabledPages.length} Trang · ${messenger.enabledIds.length} nick`,
     },
     picked: scope.value,
     addTo: '/facebook/pages',
@@ -123,7 +123,7 @@ export function useNickPicker() {
           src: messengerPlatform.nickAvatar(id),
         };
       }),
-      ...fb.enabledPages.map((p) => {
+      ...fb.apiEnabledPages.map((p) => {
         const off = Boolean(fb.pageErrors[p.id]);
         return {
           id: `page:${p.id}`,

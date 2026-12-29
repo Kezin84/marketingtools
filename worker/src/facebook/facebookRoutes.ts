@@ -15,6 +15,7 @@ import {
   moderateConversation,
   reactToMessage,
   refreshPages,
+  removeCookiePage,
   saveFacebookConfig,
   sendAttachment,
   sendText,
@@ -90,6 +91,7 @@ import {
   updatePersonalPost,
 } from './personalPosts';
 import { checkPageRole, readJoinedGroups, readPageGroups } from './personalGroups';
+import { importPagesFromNick } from './personalPages';
 import { keepRemoteFile } from '../utils/keepFile';
 import { findPages, readExtras } from './postExtras';
 import {
@@ -210,6 +212,13 @@ export function createFacebookRouter(): Router {
       if (!ids) throw new Error('Thiếu danh sách Trang');
       await releasePageCalls(ids);
       setEnabledPages(ids);
+      return facebookStatus();
+    })
+  );
+  router.post(
+    '/pages/remove',
+    handle((req) => {
+      removeCookiePage(str(req.body?.pageId));
       return facebookStatus();
     })
   );
@@ -550,6 +559,15 @@ export function createFacebookRouter(): Router {
     handle(async (req) => {
       await checkPageRole(str(req.body?.id), str(req.body?.pageId));
       return listPersonalAccounts();
+    })
+  );
+
+  // Lấy danh sách Trang mà nick cá nhân đang quản lý bằng cookie
+  router.post(
+    '/personal/pages',
+    handle(async (req) => {
+      const res = await importPagesFromNick(str(req.body?.id));
+      return { ...res, status: facebookStatus(), accounts: listPersonalAccounts() };
     })
   );
 

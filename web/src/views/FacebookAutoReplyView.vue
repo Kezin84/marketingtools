@@ -25,7 +25,7 @@ const problemText = ref('');
 
 const idOf = (key: string): string => key.slice(5);
 const accounts = computed<AutoReplyAccount[]>(() => [
-  ...fb.enabledPages.map((p) => ({
+  ...fb.apiEnabledPages.map((p) => ({
     id: `page:${p.id}`,
     name: p.name,
     channel: 'page' as const,

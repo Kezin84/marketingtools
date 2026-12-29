@@ -4,7 +4,7 @@ import { Layers, Plus } from 'lucide-vue-next';
 import FacebookPageRail from '@/components/facebook/FacebookPageRail.vue';
 import { useFacebookStore } from '@/stores/facebook';
 import { useChatPlatform } from '@/utils/chatPlatform';
-import { facebookPagePicture } from '@/utils/facebookApi';
+import { facebookPagePicture, type FacebookStatus } from '@/utils/facebookApi';
 import type { RailNick } from '@/utils/facebookRail';
 import { usePagePicker } from '@/utils/pagePicker';
 
@@ -18,6 +18,7 @@ const props = withDefaults(
     counts?: Record<string, number>;
     countTitle?: string;
     errors?: Record<string, string>;
+    pages?: FacebookStatus['pages'];
   }>(),
   {
     allName: 'Tất cả Trang',
@@ -31,11 +32,12 @@ const emit = defineEmits<{ select: [scope: string] }>();
 const fb = useFacebookStore();
 const messenger = useChatPlatform('messenger');
 const menu = [{ label: 'Thêm nick cá nhân', icon: Plus, to: '/facebook/personal' }];
-const sub = computed(() => `${fb.enabledPages.length} Trang`);
+const pageList = computed(() => props.pages ?? fb.apiEnabledPages);
+const sub = computed(() => `${pageList.value.length} Trang`);
 
 usePagePicker(() => ({
   title: 'Chọn Trang hoặc nick',
-  sub: `${fb.enabledPages.length} Trang, ${props.nicks.length} nick`,
+  sub: `${pageList.value.length} Trang, ${props.nicks.length} nick`,
   top: {
     id: 'all',
     name: props.allName,
@@ -57,7 +59,7 @@ usePagePicker(() => ({
       src: messenger.nickAvatar(n.id),
       section: 'Nick cá nhân',
     })),
-    ...fb.enabledPages.map((p) => ({
+    ...pageList.value.map((p) => ({
       id: `page:${p.id}`,
       name: p.name,
       live: !props.errors[p.id],
@@ -82,6 +84,7 @@ usePagePicker(() => ({
     :count-title="countTitle"
     :errors="errors"
     :nicks="nicks"
+    :pages="pageList"
     :menu="menu"
     @select="emit('select', $event)"
   />

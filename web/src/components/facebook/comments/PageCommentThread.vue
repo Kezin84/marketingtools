@@ -6,6 +6,7 @@ import CommentInput from '@/components/facebook/comments/CommentInput.vue';
 import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
 import PageHead from '@/components/page/PageHead.vue';
 import { useConfirmStore } from '@/stores/confirm';
+import { useFacebookStore } from '@/stores/facebook';
 import { authorOf, NEW_COMMENT, useFacebookCommentsStore } from '@/stores/facebookComments';
 import { useToastStore } from '@/stores/toast';
 import {
@@ -21,6 +22,7 @@ const MAX_PUBLIC = 8000;
 const MAX_PRIVATE = 2000;
 const PRIVATE_WINDOW_MS = 7 * 24 * 60 * 60_000;
 
+const fb = useFacebookStore();
 const store = useFacebookCommentsStore();
 const confirm = useConfirmStore();
 const toast = useToastStore();
@@ -31,6 +33,10 @@ const editing = ref<{ id: string; text: string } | null>(null);
 const busyId = ref('');
 
 const post = computed(() => store.activePost);
+const pageHasApiComment = computed(() => {
+  const p = fb.enabledPages.find((x) => x.id === post.value?.pageId);
+  return Boolean(p && fb.hasPageApi(p) && fb.status?.canComment);
+});
 const thread = computed(() => store.activeThread);
 const writingNew = computed(() => store.activeId === NEW_COMMENT);
 const comments = computed(() =>
@@ -203,24 +209,28 @@ async function remove(c: FacebookComment): Promise<void> {
           <span v-if="c.hidden" class="px-1 font-semibold text-[#ffc857]">Đang ẩn</span>
           <Loader2 v-if="busyId === c.id" class="h-3 w-3 animate-spin" />
           <button
+            v-if="pageHasApiComment || !c.likedByPage"
             type="button"
             :class="c.likedByPage ? 'text-(--chat-tick)' : ''"
             @click="act(c, c.likedByPage ? 'unlike' : 'like')"
           >
             {{ c.likedByPage ? 'Đã thích' : 'Thích' }}
           </button>
+          <span v-else class="px-1 text-(--chat-tick)">Đã thích</span>
           <button type="button" @click="answer">Trả lời</button>
           <button v-if="canPrivate(c)" type="button" @click="startPrivate(c)">Nhắn riêng</button>
-          <button
-            v-if="!c.fromPage"
-            type="button"
-            :title="c.hidden ? '' : 'Chỉ người viết và bạn bè của họ còn thấy, họ không được báo'"
-            @click="act(c, c.hidden ? 'unhide' : 'hide')"
-          >
-            {{ c.hidden ? 'Bỏ ẩn' : 'Ẩn' }}
-          </button>
-          <button v-else type="button" @click="editing = { id: c.id, text: c.text }">Sửa</button>
-          <button type="button" @click="remove(c)">Xoá</button>
+          <template v-if="pageHasApiComment">
+            <button
+              v-if="!c.fromPage"
+              type="button"
+              :title="c.hidden ? '' : 'Chỉ người viết và bạn bè của họ còn thấy, họ không được báo'"
+              @click="act(c, c.hidden ? 'unhide' : 'hide')"
+            >
+              {{ c.hidden ? 'Bỏ ẩn' : 'Ẩn' }}
+            </button>
+            <button v-else type="button" @click="editing = { id: c.id, text: c.text }">Sửa</button>
+            <button type="button" @click="remove(c)">Xoá</button>
+          </template>
           <a v-if="c.link" :href="c.link" target="_blank" rel="noopener noreferrer"
             >Mở trên Facebook</a
           >

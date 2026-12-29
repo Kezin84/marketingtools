@@ -33,7 +33,8 @@ const tab = ref<Tab>('all');
 
 const scopeName = computed(
   () =>
-    fb.enabledPages.find((p) => p.id === store.pageId)?.name || `${fb.enabledPages.length} Trang`
+    fb.commentEnabledPages.find((p) => p.id === store.pageId)?.name ||
+    `${fb.commentEnabledPages.length} Trang`
 );
 const inPage = computed(() =>
   store.focus
@@ -54,7 +55,7 @@ const visible = computed(() => {
   );
 });
 const errorRows = computed(() =>
-  fb.enabledPages
+  fb.commentEnabledPages
     .map((p) => ({ id: p.id, name: p.name, error: store.errors[p.id] }))
     .filter((x) => x.error)
 );
@@ -69,7 +70,9 @@ const lastText = (t: CommentThread): string => {
 const reload = () => (store.focus ? store.loadFocus() : store.refresh());
 
 async function doneAll(): Promise<void> {
-  const ids = fb.enabledPages.map((p) => p.id).filter((id) => !store.pageId || store.pageId === id);
+  const ids = fb.commentEnabledPages
+    .map((p) => p.id)
+    .filter((id) => !store.pageId || store.pageId === id);
   const ok = await confirm.ask({
     title: `Đánh dấu ${waiting.value} bình luận đã xử lý?`,
     message:

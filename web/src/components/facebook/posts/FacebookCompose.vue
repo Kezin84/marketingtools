@@ -74,6 +74,15 @@ const idsOf = (kind: 'page:' | 'nick:') =>
     .filter((p) => p.id.startsWith(kind))
     .map((p) => ({ id: p.id.slice(5), name: p.name }));
 const pages = computed(() => idsOf('page:'));
+const cookiePages = computed(() =>
+  pages.value.filter((p) => {
+    const found = fb.enabledPages.find((x) => x.id === p.id);
+    return Boolean(found && !(fb.hasPageApi(found) && fb.status?.canPost));
+  })
+);
+const apiPages = computed(() =>
+  pages.value.filter((p) => !cookiePages.value.some((c) => c.id === p.id))
+);
 const nicks = computed(() => idsOf('nick:'));
 const kho = computed(() => [
   ...pages.value.map((p) => khoKey('page', p.id)),
@@ -112,6 +121,8 @@ const isVideo = computed(() => d.value.files.some((f) => f.mimeType.startsWith('
 const feelingBlocked = computed(() => {
   if (nicks.value.length && auto.value)
     return 'Bài tự đăng của nick chưa gắn được cảm xúc. Chọn "Nhắc mình đăng" thì gắn được.';
+  if (cookiePages.value.length)
+    return 'Trang dùng cookie chưa gắn được cảm xúc.';
   if (!pages.value.length) return '';
   if (isVideo.value) return 'Bài có video của Trang chưa gắn được cảm xúc.';
   return d.value.scheduleOn ? 'Facebook không cho Trang hẹn giờ bài có cảm xúc.' : '';
@@ -127,6 +138,8 @@ const problem = computed(() => {
     return `${feelingBlocked.value} Hoặc bỏ cảm xúc ra.`;
   if (d.value.extras.place && placeBlocked.value)
     return `${placeBlocked.value} Bỏ vị trí ra trước.`;
+  if (cookiePages.value.length && isVideo.value)
+    return 'Trang dùng cookie chỉ kèm được ảnh, chưa đăng được video.';
   if (nicks.value.length && personalPosts.loadState === 'outdated')
     return 'Điện thoại chưa có phần đăng bài cho nick cá nhân. Cài bản mới, hoặc bỏ chọn nick.';
   if (nicks.value.length && auto.value) {
@@ -143,8 +156,11 @@ const problem = computed(() => {
   return pages.value.length ? pageTimeProblem(at.value, props.now) : '';
 });
 const notes = computed(() => [
-  ...(at.value && pages.value.length
-    ? ['Trang: Facebook tự đăng đúng giờ, không cần bật điện thoại.']
+  ...(at.value && apiPages.value.length
+    ? ['Trang API: Facebook tự đăng đúng giờ, không cần bật điện thoại.']
+    : []),
+  ...(at.value && cookiePages.value.length
+    ? ['Trang dùng cookie: tới giờ điện thoại tự đăng, nhớ để điện thoại bật.']
     : []),
   ...(at.value && nicks.value.length
     ? [`Nick: tới giờ điện thoại ${auto.value ? 'tự đăng' : 'nhắc bạn'}, nhớ để điện thoại bật.`]
@@ -187,9 +203,9 @@ const go = computed(() => {
 });
 
 onMounted(() => {
-  // Chỉ có một Trang thì chọn sẵn luôn
-  if (!props.picked.size && fb.enabledPages.length === 1)
-    d.value.pageIds = [fb.enabledPages[0]!.id];
+  // Chỉ có một Trang đăng được thì chọn sẵn luôn
+  if (!props.picked.size && fb.postEnabledPages.length === 1)
+    d.value.pageIds = [fb.postEnabledPages[0]!.id];
 });
 async function submit(): Promise<void> {
   if (problem.value || store.posting) return;

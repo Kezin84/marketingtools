@@ -99,6 +99,12 @@ export const useGroupShareDraftStore = defineStore('groupShareDraft', () => {
     const id = acc.page ? admins.value[acc.id] : acc.id;
     if (cookieNicks.value.some((a) => a.id === id)) return id;
     if (!acc.page) return '';
+    // Ưu tiên nick đã lấy Trang này bằng cookie (còn sống trước)
+    const via = fb.status?.pages.find((p) => p.id === acc.id)?.viaNickIds || [];
+    const linked =
+      cookieNicks.value.find((a) => via.includes(a.id) && a.status === 'live') ||
+      cookieNicks.value.find((a) => via.includes(a.id));
+    if (linked) return linked.id;
     const manager = cookieNicks.value.find((a) => personal.managesPage(a.id, acc.id));
     return (manager || cookieNicks.value[0])?.id || '';
   }

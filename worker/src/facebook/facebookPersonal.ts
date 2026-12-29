@@ -24,6 +24,7 @@ import {
   type PersonalAccountView,
   type PersonalAuthMethod,
 } from './facebookPersonalStore';
+import { unlinkNickPages } from './facebookStore';
 
 const REQUEST_TIMEOUT_MS = 18_000;
 const MAX_REDIRECTS = 6;
@@ -1238,7 +1239,10 @@ export function updatePersonalAccountMeta(
 
 export function removePersonalAccount(id: string): { deleted: boolean } {
   const deleted = deletePersonalRecord(id);
-  if (deleted) clearAvatarCache(id);
+  if (deleted) {
+    clearAvatarCache(id);
+    unlinkNickPages(id);
+  }
   return { deleted };
 }
 

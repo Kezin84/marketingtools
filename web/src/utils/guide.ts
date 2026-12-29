@@ -23,7 +23,7 @@ export interface GuideStep {
 }
 
 /** Bản gói điện thoại mới nhất lúc viết */
-export const GUIDE_PACKAGE = '93';
+export const GUIDE_PACKAGE = '94';
 
 const text = (t: string): GuideBlock => ({ kind: 'text', text: t });
 const title = (t: string): GuideBlock => ({ kind: 'title', text: t });
@@ -254,7 +254,7 @@ export const SETUP_STEPS: GuideStep[] = [
           ],
           [
             '**Trang Facebook**',
-            'Tạo app ở [developers.facebook.com](https://developers.facebook.com/), dán App ID và App Secret, rồi đăng nhập và tick Trang cần dùng.',
+            'Tạo app ở [developers.facebook.com](https://developers.facebook.com/), dán App ID và App Secret, rồi đăng nhập và tick Trang cần dùng. Hoặc bấm **Lấy Trang** trực tiếp từ nick cá nhân đã dán cookie (không cần API cho đăng tường, bình luận, đi nhóm, bình luận dạo, up bài).',
             '[Trang & kết nối](/facebook/pages)',
           ],
           [

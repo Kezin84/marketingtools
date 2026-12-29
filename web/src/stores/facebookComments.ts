@@ -79,7 +79,7 @@ export const useFacebookCommentsStore = defineStore('facebookComments', () => {
 
   const recentThreads = computed(() =>
     newestFirst(
-      fb.enabledPages.flatMap((p) =>
+      fb.commentEnabledPages.flatMap((p) =>
         (byPage.value[p.id] || []).flatMap((x) => x.comments.map((c) => toThread(x.post, c)))
       )
     )
@@ -103,10 +103,10 @@ export const useFacebookCommentsStore = defineStore('facebookComments', () => {
     activeId.value === NEW_COMMENT ? focus.value?.post || null : activeThread.value?.post || null
   );
 
-  const pageOn = (id: string): boolean => fb.enabledPages.some((p) => p.id === id);
+  const pageOn = (id: string): boolean => fb.commentEnabledPages.some((p) => p.id === id);
 
   function alertNew(pageId: string, fresh: CommentThread[], since: number, known: Set<string>): void {
-    const page = fb.enabledPages.find((p) => p.id === pageId);
+    const page = fb.commentEnabledPages.find((p) => p.id === pageId);
     if (!page) return;
     const incoming = fresh.flatMap(({ post, comment }) =>
       [comment, ...comment.replies]
@@ -161,9 +161,9 @@ export const useFacebookCommentsStore = defineStore('facebookComments', () => {
     }
   }
 
-  async function refresh(ids = fb.enabledPages.map((p) => p.id)): Promise<void> {
-    if (!fb.status?.canComment) return;
+  async function refresh(ids = fb.commentEnabledPages.map((p) => p.id)): Promise<void> {
     const queue = ids.filter(pageOn);
+    if (!queue.length && !(focus.value && ids.includes(focus.value.post.pageId))) return;
     const next = async () => {
       for (let id = queue.shift(); id; id = queue.shift()) await refreshOne(id);
     };
@@ -171,9 +171,18 @@ export const useFacebookCommentsStore = defineStore('facebookComments', () => {
     await Promise.all([next(), next(), next(), focused ? loadFocus() : null]);
   }
 
-  /** Tải các Trang chưa có bình luận, ví dụ vừa cấp quyền hoặc lần trước bị lỗi. */
+  /** Tải nền chỉ cho các Trang API (tránh mở Facebook bằng cookie khi chưa xem trang Bình luận). */
   async function ensure(): Promise<void> {
-    const missing = fb.enabledPages.map((p) => p.id).filter((id) => !byPage.value[id]);
+    if (!fb.status?.canComment) return;
+    const missing = fb.apiEnabledPages.map((p) => p.id).filter((id) => !byPage.value[id]);
+    if (missing.length > 0) await refresh(missing);
+  }
+
+  /** Khi người dùng thật sự mở trang Bình luận thì tải thêm các Trang cookie chưa có dữ liệu. */
+  async function ensureVisible(): Promise<void> {
+    const missing = fb.commentEnabledPages
+      .map((p) => p.id)
+      .filter((id) => !byPage.value[id] && !errors.value[id]);
     if (missing.length > 0) await refresh(missing);
   }
 
@@ -220,7 +229,7 @@ export const useFacebookCommentsStore = defineStore('facebookComments', () => {
 
   /** Mở từ link thông báo, lúc đó có thể chưa tải bài nào. */
   function focusById(pageId: string, postId: string, commentId: string | null): void {
-    const page = fb.enabledPages.find((p) => p.id === pageId);
+    const page = fb.commentEnabledPages.find((p) => p.id === pageId);
     if (!page) return;
     focusPost(
       {
@@ -410,6 +419,7 @@ export const useFacebookCommentsStore = defineStore('facebookComments', () => {
     commentUrl,
     refresh,
     ensure,
+    ensureVisible,
     loadFocus,
     focusPost,
     focusById,

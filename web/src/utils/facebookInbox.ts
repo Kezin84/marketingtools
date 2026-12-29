@@ -17,7 +17,7 @@ export function useFacebookInbox() {
       messenger.selectedAccount = v.startsWith('nick:') ? v.slice(5) : 'all';
     },
   });
-  const showPages = computed(() => fb.enabledPages.length > 0 && !scope.value.startsWith('nick:'));
+  const showPages = computed(() => fb.apiEnabledPages.length > 0 && !scope.value.startsWith('nick:'));
   const showNicks = computed(
     () => messenger.enabledIds.length > 0 && !scope.value.startsWith('page:')
   );

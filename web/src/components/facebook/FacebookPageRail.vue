@@ -6,7 +6,7 @@ import MessengerNickAvatar from '@/components/facebook/MessengerNickAvatar.vue';
 import RailItem from '@/components/layout/RailItem.vue';
 import RailShell from '@/components/layout/RailShell.vue';
 import { useFacebookStore } from '@/stores/facebook';
-import { facebookPagePicture } from '@/utils/facebookApi';
+import { facebookPagePicture, type FacebookStatus } from '@/utils/facebookApi';
 import type { RailNick } from '@/utils/facebookRail';
 import type { MoreItem } from '@/utils/moreMenu';
 import { useRailDrag } from '@/utils/railDrag';
@@ -23,14 +23,17 @@ const props = defineProps<{
   errors: Record<string, string>;
   nicks: RailNick[];
   menu?: MoreItem[];
+  /** Mặc định dùng danh sách Trang API; trang Bình luận truyền thêm Trang cookie */
+  pages?: FacebookStatus['pages'];
 }>();
 const emit = defineEmits<{ select: [scope: string] }>();
 
 const fb = useFacebookStore();
 const drag = useRailDrag((from, to) => fb.movePage(from, to));
+const pageList = computed(() => props.pages ?? fb.apiEnabledPages);
 const summary = computed(() =>
   [
-    fb.enabledPages.length ? `${fb.enabledPages.length} Trang` : '',
+    pageList.value.length ? `${pageList.value.length} Trang` : '',
     props.nicks.length ? `${props.nicks.length} nick` : '',
   ]
     .filter(Boolean)
@@ -72,15 +75,15 @@ const summary = computed(() =>
       <MessengerNickAvatar :id="n.id" size="rail" />
     </RailItem>
     <div
-      v-if="fb.enabledPages.length && nicks.length"
+      v-if="pageList.length && nicks.length"
       class="mx-2 my-1.5 border-t border-white/10"
     />
     <RailItem
-      v-for="p in fb.enabledPages"
+      v-for="p in pageList"
       :key="p.id"
       v-bind="drag(p.id)"
       :name="p.name"
-      :sub="errors[p.id] ? 'Đang lỗi' : 'Trang · Đang nhận tin'"
+      :sub="errors[p.id] ? 'Đang lỗi' : fb.hasPageApi(p) ? 'Trang · Đang nhận tin' : 'Trang · Cookie'"
       :on="scope === `page:${p.id}`"
       :live="!errors[p.id]"
       :off="Boolean(errors[p.id])"

@@ -109,7 +109,7 @@ const isFilled = (p: { text: string; files: unknown[] }): boolean =>
 
 /** Còn thiếu gì thì chưa đăng được, rỗng = đủ */
 const problem = computed(() => {
-  const { posts, minMin, maxMin, perDay, mode } = d.value;
+  const { posts, minMin, maxMin, perDay } = d.value;
   if (store.loadState === 'outdated')
     return 'Điện thoại chưa có phần đăng vào nhóm. Cài gói mới trên điện thoại rồi thử lại.';
   if (!store.actors.length) return 'Chọn nhóm cho ít nhất một nick hoặc Trang.';
@@ -135,8 +135,6 @@ const problem = computed(() => {
       return `Nhóm ${unknown.name} thêm bằng tay nên không tự đăng được. Bấm "Lấy nhóm mới" hoặc chọn "Tự bấm".`;
     if (typeof perDay !== 'number' || perDay < 1 || perDay > MAX_DAY)
       return `Mỗi ngày từ 1 tới ${MAX_DAY} lượt vào nhóm.`;
-    if (mode === 'wall' && !props.pagesReady && store.actors.some((a) => a.acc.page))
-      return 'Trang chưa kết nối đủ quyền đăng bài nên chưa đăng lên tường được.';
   }
   if (!d.value.scheduleOn) return '';
   if (!at.value) return 'Chọn ngày và giờ đăng.';

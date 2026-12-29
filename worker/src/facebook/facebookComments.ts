@@ -1,14 +1,24 @@
 import { FacebookError, graph } from './graphClient';
 import {
   assertGraphId,
+  canReadComments,
+  canUseCommentApi,
   flagsOf,
   guarded,
+  hasPageApi,
+  requireEnabledPage,
   requirePage,
   setConversationFlags,
   type UploadedFile,
 } from './facebookService';
 import { feedOptions, toPost, uploadPhoto, type FacebookPost } from './facebookPosts';
 import { allCommentsKey, isCommentKey, type FacebookPage } from './facebookStore';
+import {
+  likeCookieComment,
+  postCookieComments,
+  recentCookieComments,
+  writeCookieComment,
+} from './pageCookieComments';
 
 const MAX_COMMENT = 8000;
 const MAX_PRIVATE = 2000;
@@ -143,7 +153,11 @@ export function markCommentsDone(pageId: string, commentId: string, at: number):
 export async function recentComments(
   pageId: string
 ): Promise<{ posts: CommentedPost[]; done: Record<string, number> }> {
-  const page = requirePage(pageId);
+  const page = requireEnabledPage(pageId);
+  if (!hasPageApi(pageId) || !canReadComments()) {
+    const posts = await recentCookieComments(page);
+    return { posts, done: doneOf(pageId) };
+  }
   const cached = recentCache.get(pageId);
   if (cached && Date.now() - cached.at < CACHE_MS) {
     return { posts: cached.value, done: doneOf(pageId) };
@@ -191,8 +205,11 @@ export async function postComments(
   postId: string,
   after = ''
 ): Promise<{ comments: FacebookComment[]; after: string; done: Record<string, number> }> {
-  const page = requirePage(pageId);
+  const page = requireEnabledPage(pageId);
   assertGraphId(postId, 'Bài đăng');
+  if (!hasPageApi(pageId) || !canReadComments()) {
+    return { comments: await postCookieComments(page, postId), after: '', done: doneOf(pageId) };
+  }
   if (after) assertGraphId(after, 'Trang tiếp theo');
   const res = await withFields((fields) =>
     guarded(() =>
@@ -224,7 +241,14 @@ export async function writeComment(
   text: string,
   photo?: UploadedFile
 ): Promise<{ id: string }> {
-  const { page, clean } = prepare(pageId, targetId, text, MAX_COMMENT, Boolean(photo));
+  const page = requireEnabledPage(pageId);
+  assertGraphId(targetId, 'Bình luận');
+  const clean = text.trim();
+  if (!clean && !photo) throw new Error('Chưa nhập nội dung');
+  if (clean.length > MAX_COMMENT) throw new Error(`Nội dung dài quá ${MAX_COMMENT} ký tự`);
+  if (!hasPageApi(pageId) || !canUseCommentApi()) {
+    return writeCookieComment(page, targetId, clean, photo);
+  }
   const attachment = photo ? { attachment_id: await uploadPhoto(page, photo, false) } : {};
   const res = await guarded(() =>
     graph<{ id: string }>(`${targetId}/comments`, {
@@ -274,8 +298,17 @@ export async function actOnComment(
   action: string,
   text = ''
 ): Promise<void> {
-  const page = requirePage(pageId);
+  const page = requireEnabledPage(pageId);
   assertGraphId(commentId, 'Bình luận');
+  if (!hasPageApi(pageId) || !canUseCommentApi()) {
+    if (action === 'like') {
+      await likeCookieComment(page, commentId);
+      return;
+    }
+    throw new Error(
+      'Thao tác này cần kết nối API của Trang (bản cookie hiện hỗ trợ đọc, trả lời và thích bình luận)'
+    );
+  }
   const options = feedOptions(page);
   const run = (path: string, extra: { method: 'POST' | 'DELETE'; body?: unknown }) =>
     guarded(() => graph(path, { ...options, ...extra }));

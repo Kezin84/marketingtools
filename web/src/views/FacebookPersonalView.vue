@@ -31,12 +31,15 @@ import PageHead from '@/components/page/PageHead.vue';
 import SegTabs from '@/components/page/SegTabs.vue';
 import SwitchToggle from '@/components/page/SwitchToggle.vue';
 import { useConfirmStore } from '@/stores/confirm';
+import { useFacebookStore } from '@/stores/facebook';
 import { useFacebookPersonalStore } from '@/stores/facebookPersonal';
 import { useMessengerStore } from '@/stores/messenger';
 import { useToastStore } from '@/stores/toast';
 import { useAuthStore } from '@/stores/auth';
 import {
+  facebookApi,
   facebookPersonalAvatarUrl,
+  WorkerOutdatedError,
   type FacebookPersonalAccount,
   type FacebookPersonalAuthMethod,
   type FacebookPersonalProxyInput,
@@ -50,6 +53,7 @@ import { usePickedNick } from '@/utils/pickedNick';
 import { proxyFormFrom, proxyInput, proxyProblem } from '@/utils/proxyForm';
 import { formatRelativeTime } from '@/utils/time';
 
+const fb = useFacebookStore();
 const personal = useFacebookPersonalStore();
 const messenger = useMessengerStore();
 const authStore = useAuthStore();
@@ -213,6 +217,25 @@ const check = (a: FacebookPersonalAccount): Promise<void> =>
     } else if (now.status === 'checkpoint') toast.error(`Facebook đang bắt ${now.name} xác minh`);
     else toast.error(now.lastError || `${now.name} đã hết hạn đăng nhập`);
   });
+const managedPagesOf = (nickId: string): number =>
+  (fb.status?.pages || []).filter((p) => p.viaNickIds?.includes(nickId)).length;
+const importPages = (a: FacebookPersonalAccount): Promise<void> =>
+  withBusy(a.id, 'pages', async () => {
+    try {
+      const res = await facebookApi.importNickPages(a.id);
+      personal.accounts = res.accounts;
+      fb.applyStatus(res.status);
+      if (!res.found) toast.info('Không thấy Trang nào do nick này quản lý');
+      else
+        toast.success(
+          `Lấy được ${res.found} Trang${res.added ? `, ${res.added} Trang mới` : ''}. Mở mục Trang và kết nối để bật.`
+        );
+    } catch (err) {
+      throw err instanceof WorkerOutdatedError
+        ? new Error('Điện thoại chưa có phần lấy Trang từ nick, hãy cài gói cập nhật mới')
+        : err;
+    }
+  });
 async function checkAll(): Promise<void> {
   try {
     const { checked, skipped } = await personal.checkAll();
@@ -264,6 +287,7 @@ async function remove(a: FacebookPersonalAccount): Promise<void> {
   if (!ok) return;
   await withBusy(a.id, 'delete', async () => {
     await personal.remove(a.id);
+    void fb.loadStatus();
     toast.success(`Đã xoá ${a.name}`);
     back();
   });
@@ -565,6 +589,26 @@ const menu = computed<MoreItem[]>(() => [
             <template v-if="inbox && !inbox.history && messenger.pinFor === acc.id" #more>
               <MessengerPin :id="acc.id" />
             </template>
+          </InfoRow>
+          <InfoRow
+            v-if="acc.hasCookie"
+            title="Trang Facebook của nick"
+            :sub="
+              managedPagesOf(acc.id)
+                ? `Đã lấy ${managedPagesOf(acc.id)} Trang. Mở mục Trang và kết nối để bật dùng.`
+                : 'Lấy danh sách Trang nick này quản lý mà không cần API'
+            "
+          >
+            <button
+              type="button"
+              class="pbtn"
+              :disabled="Boolean(busy[acc.id]) || acc.status !== 'live'"
+              @click="importPages(acc)"
+            >
+              <Loader2 v-if="busy[acc.id] === 'pages'" class="h-4 w-4 animate-spin" />
+              <Flag v-else class="h-4 w-4" />
+              {{ managedPagesOf(acc.id) ? 'Cập nhật Trang' : 'Lấy Trang' }}
+            </button>
           </InfoRow>
           <InfoRow
             title="Kiểm tra nick"

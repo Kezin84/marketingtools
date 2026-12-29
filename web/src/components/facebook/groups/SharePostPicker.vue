@@ -29,7 +29,7 @@ const pickedSource = ref(localStorage.getItem(SOURCE_KEY) || 'all');
 const source = computed({
   get: () => {
     const id = pickedSource.value.slice(5);
-    const list = pickedSource.value.startsWith('nick:') ? personal.accounts : fb.enabledPages;
+    const list = pickedSource.value.startsWith('nick:') ? personal.accounts : fb.postEnabledPages;
     return list.some((x) => x.id === id) ? pickedSource.value : 'all';
   },
   set: (v) => {
@@ -38,15 +38,17 @@ const source = computed({
   },
 });
 const options = computed<AccountOption[]>(() => [
-  { value: 'all', kind: 'all', id: '', name: `Tất cả Trang (${fb.enabledPages.length})` },
-  ...draft.allAccs.map((a): AccountOption => ({
-    ...a.option,
-    value: `${a.page ? 'page' : 'nick'}:${a.id}`,
-  })),
+  { value: 'all', kind: 'all', id: '', name: `Tất cả Trang (${fb.postEnabledPages.length})` },
+  ...fb.postEnabledPages.map(
+    (p): AccountOption => ({ value: `page:${p.id}`, kind: 'page', id: p.id, name: p.name })
+  ),
+  ...draft.allAccs
+    .filter((a) => !a.page)
+    .map((a): AccountOption => ({ ...a.option, value: `nick:${a.id}` })),
 ]);
 const nick = computed(() => (source.value.startsWith('nick:') ? source.value.slice(5) : ''));
 const pages = computed(() =>
-  fb.enabledPages
+  fb.postEnabledPages
     .map((p) => p.id)
     .filter((id) => source.value === 'all' || source.value === `page:${id}`)
 );

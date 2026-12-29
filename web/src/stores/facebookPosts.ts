@@ -109,7 +109,7 @@ export const useFacebookPostsStore = defineStore('facebookPosts', () => {
     scheduled: emptyList(),
   });
   const wantedIds = (): string[] =>
-    fb.enabledPages.map((p) => p.id).filter((id) => !pageId.value || pageId.value === id);
+    fb.postEnabledPages.map((p) => p.id).filter((id) => !pageId.value || pageId.value === id);
 
   function visible(kind: PostKind): FacebookPost[] {
     const all = wantedIds().flatMap((id) => lists.value[kind].items[id] || []);
@@ -244,7 +244,7 @@ export const useFacebookPostsStore = defineStore('facebookPosts', () => {
       scheduleAt: d.scheduleOn ? new Date(d.scheduleAt).getTime() : 0,
       draft: d,
       rows: [
-        ...fb.enabledPages
+        ...fb.postEnabledPages
           .filter((p) => picked.has(`page:${p.id}`))
           .map((p) => place('page', p.id, p.name)),
         ...nicks.value

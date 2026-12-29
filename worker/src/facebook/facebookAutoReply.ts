@@ -227,8 +227,8 @@ registerAiChannel('page', {
   accounts: () => {
     const s = getFacebookState();
     return s.pages
-      .filter((p) => p.enabled)
-      .map((p) => ({ id: p.id, name: p.name, ready: !s.needsReconnect }));
+      .filter((p) => p.enabled && Boolean(p.token))
+      .map((p) => ({ id: p.id, name: p.name, ready: Boolean(s.userToken && !s.needsReconnect) }));
   },
   history: async (pageId, chat, limit) =>
     pageLines(pageId, chat, await listMessages(pageId, splitPageChat(chat).conversationId)).slice(-limit),

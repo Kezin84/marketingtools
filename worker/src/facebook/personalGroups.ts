@@ -10,7 +10,7 @@ import {
   updatePersonalRecord,
   type PersonalAccountRecord,
 } from './facebookPersonalStore';
-import { getFacebookState } from './facebookStore';
+import { getFacebookState, setPageProfileId } from './facebookStore';
 import { exclusive, pageData, walk, type Obj } from './personalComments';
 import { dig, errorOf, mutate, openPage, openSession } from './personalWeb';
 
@@ -156,46 +156,76 @@ export async function openAsPage(
   pageId: string,
   url = GROUPS_URL
 ): Promise<{ rec: PersonalAccountRecord; html: string }> {
+  const trySwitch = async (profileId: string) => {
+    const base = getPersonalRecord(nick.id)?.cookie || nick.cookie;
+    const res = await fetchFacebookPageWithCookie(
+      url,
+      `${base}; i_user=${profileId}`,
+      nick.userAgent,
+      nick.proxy
+    );
+    if (isCheckpointUrl(res.finalUrl)) {
+      throw new Error('Facebook đòi xác minh nick. Mở Facebook trên điện thoại để xác minh rồi thử lại.');
+    }
+    if (res.sessionInvalidated || isLoginUrl(res.finalUrl)) {
+      throw new Error('Nick đã bị đăng xuất, hãy dán cookie mới.');
+    }
+    if (res.cookieChanged && getPersonalRecord(nick.id)?.cookie === base) {
+      const cookie = res.cookieHeader
+        .split(/;\s*/)
+        .filter((c) => c && !c.startsWith('i_user='))
+        .join('; ');
+      updatePersonalRecord(nick.id, { cookie, cookieUpdatedAt: Date.now() });
+    }
+    if (res.status !== 200) throw new Error(`Facebook trả mã ${res.status}`);
+    const sig = extractCookieHtmlSignals(res.html);
+    if (sig.userId !== profileId) return { ok: false as const, sig };
+    notePageRole(nick.id, pageId, true);
+    setPageProfileId(pageId, profileId);
+    // Bỏ id để các lệnh sau dùng cookie này và không ghi đè cookie của nick
+    return {
+      ok: true as const,
+      html: res.html,
+      rec: {
+        ...nick,
+        id: '',
+        uid: profileId,
+        cookie: res.cookieHeader,
+        fbDtsg: sig.fbDtsg,
+        lsd: sig.lsd,
+      },
+    };
+  };
+
+  // Đã nhớ sẵn mã hồ sơ i_user của Trang thì chuyển thẳng, đỡ phải mở thêm trang Giới thiệu
+  const cachedProfile = getFacebookState().pages.find((p) => p.id === pageId)?.profileId || '';
+  let quickSigUserId = '';
+  if (cachedProfile) {
+    const quick = await trySwitch(cachedProfile);
+    if (quick.ok) return { html: quick.html, rec: quick.rec };
+    quickSigUserId = quick.sig.userId;
+    await rest();
+  }
+
   const about = await openPage(nick.id, `https://www.facebook.com/${pageId}`);
   const profileId = findPageProfile(pageData(about.html), pageId);
   if (!profileId) throw new Error('Không tìm được hồ sơ của Trang này. Có thể Trang chưa chuyển sang kiểu mới.');
-  await rest();
-
-  const base = getPersonalRecord(nick.id)?.cookie || nick.cookie;
-  const res = await fetchFacebookPageWithCookie(
-    url,
-    `${base}; i_user=${profileId}`,
-    nick.userAgent,
-    nick.proxy
-  );
-  if (isCheckpointUrl(res.finalUrl)) {
-    throw new Error('Facebook đòi xác minh nick. Mở Facebook trên điện thoại để xác minh rồi thử lại.');
-  }
-  if (res.sessionInvalidated || isLoginUrl(res.finalUrl)) {
-    throw new Error('Nick đã bị đăng xuất, hãy dán cookie mới.');
-  }
-  if (res.cookieChanged && getPersonalRecord(nick.id)?.cookie === base) {
-    const cookie = res.cookieHeader
-      .split(/;\s*/)
-      .filter((c) => c && !c.startsWith('i_user='))
-      .join('; ');
-    updatePersonalRecord(nick.id, { cookie, cookieUpdatedAt: Date.now() });
-  }
-  if (res.status !== 200) throw new Error(`Facebook trả mã ${res.status}`);
-  const sig = extractCookieHtmlSignals(res.html);
-  // Không chuyển được thì Facebook vẫn mở bằng nick, làm tiếp sẽ nhầm sang nick
-  if (sig.userId !== profileId) {
+  if (profileId === cachedProfile) {
     const text = 'Nick này không chuyển sang Trang được. Hãy chọn nick đang quản lý Trang.';
-    if (sig.userId !== nick.uid) throw new Error(text);
+    if (quickSigUserId !== nick.uid) throw new Error(text);
     notePageRole(nick.id, pageId, false);
     throw new NotManagerError(text);
   }
-  notePageRole(nick.id, pageId, true);
-  // Bỏ id để các lệnh sau dùng cookie này và không ghi đè cookie của nick
-  return {
-    html: res.html,
-    rec: { ...nick, id: '', uid: profileId, cookie: res.cookieHeader, fbDtsg: sig.fbDtsg, lsd: sig.lsd },
-  };
+  await rest();
+
+  const switched = await trySwitch(profileId);
+  if (!switched.ok) {
+    const text = 'Nick này không chuyển sang Trang được. Hãy chọn nick đang quản lý Trang.';
+    if (switched.sig.userId !== nick.uid) throw new Error(text);
+    notePageRole(nick.id, pageId, false);
+    throw new NotManagerError(text);
+  }
+  return { html: switched.html, rec: switched.rec };
 }
 
 /** Thử chuyển nick sang Trang để biết nick có quản lý Trang không. Không đăng hay đổi gì. */

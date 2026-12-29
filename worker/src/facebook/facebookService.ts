@@ -6,9 +6,16 @@ import { env } from '../config/env';
 import type { VoiceInfo } from '../utils/voice';
 import { FacebookError, GRAPH_VERSION, graph } from './graphClient';
 import {
+  getPersonalRecord,
+  listPersonalRecords,
+  updatePersonalRecord,
+} from './facebookPersonalStore';
+import {
   isCommentKey,
   clearFacebookConnection,
+  deleteCookiePage,
   getFacebookState,
+  mergeApiPages,
   updateFacebookState,
   type FacebookFlags,
   type FacebookPage,
@@ -76,7 +83,7 @@ export function facebookStatus() {
   const s = getFacebookState();
   return {
     /** Để web biết worker trên điện thoại có đủ chức năng chưa */
-    version: 31,
+    version: 33,
     appId: s.appId,
     hasSecret: Boolean(s.appSecret),
     configId: s.configId,
@@ -91,6 +98,8 @@ export function facebookStatus() {
       name: p.name,
       enabled: p.enabled,
       calls: p.calls === true,
+      hasApi: Boolean(p.token),
+      viaNickIds: (p.viaNickIds || []).filter((id) => Boolean(getPersonalRecord(id))),
     })),
   };
 }
@@ -98,6 +107,14 @@ export function facebookStatus() {
 const hasScopes = (wanted: string[]): boolean =>
   wanted.every((x) => getFacebookState().scopes?.includes(x));
 export const canReadComments = (): boolean => hasScopes(['pages_read_user_content']);
+export const canUsePostApi = (): boolean => hasScopes(POST_SCOPES);
+export const canUseCommentApi = (): boolean => hasScopes(COMMENT_SCOPES);
+/** Trang có mã truy cập API đang dùng được hay không */
+export function hasPageApi(pageId: string): boolean {
+  const s = getFacebookState();
+  if (!s.userToken || s.needsReconnect) return false;
+  return Boolean(s.pages.find((p) => p.id === pageId && p.enabled && p.token));
+}
 
 /** Không đọc được thì trả về undefined, không làm hỏng việc đăng nhập. */
 async function fetchScopes(userToken: string): Promise<string[] | undefined> {
@@ -224,9 +241,8 @@ export async function connectWithUserToken(shortToken: string): Promise<void> {
 }
 
 async function fetchPages(userToken: string): Promise<FacebookPage[]> {
-  const { appSecret, pages: old } = getFacebookState();
-  const known = new Map(old.map((p) => [p.id, p]));
-  const out: FacebookPage[] = [];
+  const { appSecret } = getFacebookState();
+  const incoming: Array<{ id: string; name: string; token: string }> = [];
   let after = '';
   for (let i = 0; i < 10; i++) {
     const res = await graph<{
@@ -238,22 +254,12 @@ async function fetchPages(userToken: string): Promise<FacebookPage[]> {
       params: { fields: 'id,name,access_token', limit: '100', ...(after ? { after } : {}) },
     });
     for (const p of res.data) {
-      // Trang mới luôn tắt, người dùng tự chọn Trang nào đưa vào SUPER SONAI
-      if (p.access_token) {
-        const { enabled = false, calls } = known.get(p.id) || {};
-        out.push({
-          id: p.id,
-          name: p.name,
-          token: p.access_token,
-          enabled,
-          ...(calls ? { calls } : {}),
-        });
-      }
+      if (p.access_token) incoming.push({ id: p.id, name: p.name, token: p.access_token });
     }
     after = res.paging?.next ? res.paging.cursors?.after || '' : '';
     if (!after) break;
   }
-  return out;
+  return mergeApiPages(incoming);
 }
 
 export async function refreshPages(): Promise<void> {
@@ -276,6 +282,17 @@ export function setEnabledPages(ids: string[]): void {
     pages: getFacebookState().pages.map((p) => ({ ...p, enabled: wanted.has(p.id) })),
   });
   listCache.clear();
+}
+
+/** Xoá một Trang lấy từ cookie khỏi danh sách và gỡ dấu quản lý tương ứng. */
+export function removeCookiePage(pageId: string): void {
+  deleteCookiePage(pageId);
+  listCache.clear();
+  for (const rec of listPersonalRecords()) {
+    if (!rec.pageRoles?.[pageId]) continue;
+    const { [pageId]: _removed, ...rest } = rec.pageRoles;
+    updatePersonalRecord(rec.id, { pageRoles: rest });
+  }
 }
 
 /** Gỡ app khỏi nick Facebook để mã cũ chết hẳn, rồi xóa mã trên máy. */
@@ -346,9 +363,18 @@ export async function guarded<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
-export function requirePage(pageId: string): FacebookPage {
+/** Kiểm tra Trang đã được bật, dùng chung cho cả Trang API lẫn Trang cookie. */
+export function requireEnabledPage(pageId: string): FacebookPage {
   const page = getFacebookState().pages.find((p) => p.id === pageId && p.enabled);
   if (!page) throw new Error('Trang này chưa được bật trong SUPER SONAI');
+  return page;
+}
+
+export function requirePage(pageId: string): FacebookPage {
+  const page = requireEnabledPage(pageId);
+  if (!page.token) {
+    throw new Error('Trang này lấy từ nick cookie, chưa có kết nối API cho tính năng này');
+  }
   return page;
 }
 
@@ -911,7 +937,7 @@ export function setConversationFlags(
   conversationId: string,
   patch: FlagPatch
 ): FacebookFlags {
-  requirePage(pageId);
+  requireEnabledPage(pageId);
   assertGraphId(conversationId, 'Cuộc trò chuyện');
   const current = getFacebookState().flags[conversationId];
   if (patch.pinned && !current?.pinned) {

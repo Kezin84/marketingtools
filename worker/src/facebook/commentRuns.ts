@@ -671,7 +671,9 @@ async function runReadLinks(job: ReadLinksJob, queue: QueuedLink[]): Promise<voi
           }
           for (const k of ids) seenPosts.add(k);
           const inGroup = Boolean(story.groupId) || link.includes('/groups/');
-          const page = getFacebookState().pages.find((p) => p.id === story.owner);
+          const page = getFacebookState().pages.find(
+            (p) => p.id === story.owner || p.profileId === story.owner
+          );
           const owner = listPersonalRecords().find((r) => r.uid === story.owner);
           const placeName = inGroup
             ? story.groupName || 'Nhóm Facebook'

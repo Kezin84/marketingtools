@@ -51,7 +51,7 @@ const link = ref('');
 const adding = ref('');
 
 const pageOptions = computed<AccountOption[]>(() =>
-  fb.enabledPages.map((p) => ({ value: p.id, kind: 'page', id: p.id, name: p.name }))
+  fb.postEnabledPages.map((p) => ({ value: p.id, kind: 'page', id: p.id, name: p.name }))
 );
 const nickOptions = computed<AccountOption[]>(() =>
   personal.accounts

@@ -64,25 +64,33 @@ const open = computed(() => Boolean(store.nickId ? openPost.value : store.active
 
 // Bấm vào thông báo: mở đúng bình luận, chờ biết Trang nào đang bật nếu vừa mở web
 watch(
-  () => [route.query, fb.enabledPages] as const,
+  () => [route.query, fb.commentEnabledPages] as const,
   ([{ page, post, comment }]) => {
     if (typeof page !== 'string' || typeof post !== 'string') return;
-    if (!fb.enabledPages.some((p) => p.id === page)) return;
+    if (!fb.commentEnabledPages.some((p) => p.id === page)) return;
     store.focusById(page, post, typeof comment === 'string' ? comment : null);
     void router.replace({ path: route.path });
   },
   { immediate: true }
 );
 
+watch(
+  () => fb.commentEnabledPages.map((p) => p.id).join(),
+  (ids) => {
+    if (ids && !store.nickId) void store.ensureVisible();
+  }
+);
+
 onMounted(() => {
   store.viewing = !store.nickId;
   void personal.load(personal.loadState === 'ready');
+  if (!store.nickId) void store.ensureVisible();
 });
 onBeforeUnmount(() => (store.viewing = false));
 </script>
 
 <template>
-  <FacebookGate need="comment" :skip="Boolean(store.nickId)">
+  <FacebookGate need="comment" :skip="Boolean(store.nickId) || fb.commentEnabledPages.length > 0">
     <template v-if="railNicks.length" #extra>
       <button
         v-for="n in railNicks"
@@ -103,6 +111,7 @@ onBeforeUnmount(() => (store.viewing = false));
           count-title="Bình luận chưa trả lời"
           :errors="store.errors"
           :nicks="railNicks"
+          :pages="fb.commentEnabledPages"
           @select="store.selectScope"
         />
       </template>

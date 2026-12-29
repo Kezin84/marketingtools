@@ -15,6 +15,7 @@ import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
 import MoreMenu from '@/components/layout/MoreMenu.vue';
 import SidePanel from '@/components/page/SidePanel.vue';
 import { useConfirmStore } from '@/stores/confirm';
+import { useFacebookStore } from '@/stores/facebook';
 import { useFacebookCommentsStore } from '@/stores/facebookComments';
 import { useFacebookPostsStore } from '@/stores/facebookPosts';
 import { useGroupShareStore } from '@/stores/groupShare';
@@ -29,6 +30,7 @@ import { toLocalDateTimeInput } from '@/utils/time';
 const props = defineProps<{ post: FacebookPost; now: number }>();
 const emit = defineEmits<{ close: [] }>();
 const router = useRouter();
+const fb = useFacebookStore();
 const store = useFacebookPostsStore();
 const comments = useFacebookCommentsStore();
 const groupShare = useGroupShareStore();
@@ -110,16 +112,24 @@ function shareToGroups(): void {
   groupShare.pick(props.post);
   void router.push('/facebook/groups');
 }
-const menu = computed<MoreItem[]>(() => [
-  ...(waiting.value
-    ? [{ label: 'Đăng luôn bây giờ', icon: Send, run: () => void publishNow() }]
-    : [{ label: 'Sửa bài', icon: Pencil, run: startEdit }]),
-  {
-    label: waiting.value ? 'Huỷ bài này' : 'Xoá khỏi Trang',
-    icon: Trash2,
-    run: () => void remove(),
-  },
-]);
+const pageHasApiPost = computed(() => {
+  const p = fb.enabledPages.find((x) => x.id === props.post.pageId);
+  return Boolean(p && fb.hasPageApi(p) && fb.status?.canPost);
+});
+const menu = computed<MoreItem[]>(() => {
+  if (waiting.value) {
+    return [
+      { label: 'Đăng luôn bây giờ', icon: Send, run: () => void publishNow() },
+      { label: 'Sửa bài', icon: Pencil, run: startEdit },
+      { label: 'Huỷ bài này', icon: Trash2, run: () => void remove() },
+    ];
+  }
+  if (!pageHasApiPost.value) return [];
+  return [
+    { label: 'Sửa bài', icon: Pencil, run: startEdit },
+    { label: 'Xoá khỏi Trang', icon: Trash2, run: () => void remove() },
+  ];
+});
 </script>
 
 <template>
@@ -132,7 +142,7 @@ const menu = computed<MoreItem[]>(() => [
     "
     @close="emit('close')"
   >
-    <template #actions><MoreMenu :items="menu" label="Việc khác" /></template>
+    <template v-if="menu.length" #actions><MoreMenu :items="menu" label="Việc khác" /></template>
     <form v-if="editing" id="fb-edit" class="space-y-3" @submit.prevent="saveEdit">
       <textarea
         v-model="editing.text"

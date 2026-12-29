@@ -341,7 +341,7 @@ function belongsToGroup(story: FoundStory, group: RoamGroupRef): boolean {
 function ownProfileIds(): Set<string> {
   return new Set([
     ...listPersonalRecords().map((r) => r.uid),
-    ...getFacebookState().pages.map((p) => p.id),
+    ...getFacebookState().pages.flatMap((p) => (p.profileId ? [p.id, p.profileId] : [p.id])),
   ]);
 }
 

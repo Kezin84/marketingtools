@@ -75,7 +75,7 @@ let timer: NodeJS.Timeout | null = null;
 
 const enabledPages = (): FacebookPage[] => {
   const s = getFacebookState();
-  return s.userToken && !s.needsReconnect ? s.pages.filter((p) => p.enabled) : [];
+  return s.userToken && !s.needsReconnect ? s.pages.filter((p) => p.enabled && Boolean(p.token)) : [];
 };
 
 interface ChatListener {

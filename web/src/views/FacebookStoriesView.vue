@@ -65,7 +65,7 @@ const pagesBlocked = computed(() => {
   return fb.status.canPost ? '' : 'Chưa có quyền đăng bài lên Trang.';
 });
 const usable = computed(() => [
-  ...(pagesBlocked.value ? [] : fb.enabledPages.map((p) => `page:${p.id}`)),
+  ...(pagesBlocked.value ? [] : fb.apiEnabledPages.map((p) => `page:${p.id}`)),
   ...personal.accounts.map((a) => `nick:${a.id}`),
 ]);
 // Trang vừa tắt hoặc nick vừa xoá thì bỏ khỏi phần đã chọn
@@ -108,7 +108,7 @@ function turn(id: string): string {
     : `Đăng sau ${i * d.gapMinutes} phút`;
 }
 const rows = computed<PickRow[]>(() => [
-  ...fb.enabledPages.map((p) => ({
+  ...fb.apiEnabledPages.map((p) => ({
     id: `page:${p.id}`,
     name: p.name,
     count: 0,
@@ -145,8 +145,8 @@ const top = computed(() => ({
 const target = computed(
   () =>
     store.draft.targets[0] ||
-    (fb.enabledPages[0]
-      ? `page:${fb.enabledPages[0].id}`
+    (fb.apiEnabledPages[0]
+      ? `page:${fb.apiEnabledPages[0].id}`
       : `nick:${personal.accounts[0]?.id || ''}`)
 );
 const targetName = computed(() => rows.value.find((r) => r.id === target.value)?.name || '');

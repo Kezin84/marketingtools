@@ -18,7 +18,7 @@ import {
 import { postComments, writeComment } from './facebookComments';
 import { getPersonalRecord, listPersonalRecords } from './facebookPersonalStore';
 import { readPost } from './facebookPosts';
-import type { UploadedFile } from './facebookService';
+import { canUseCommentApi, hasPageApi, type UploadedFile } from './facebookService';
 import { getFacebookState } from './facebookStore';
 import { FacebookError } from './graphClient';
 import {
@@ -189,9 +189,13 @@ const mediaOf = (line: BumpLine | undefined): BumpLog['media'] => {
   return isVideoFile(line.file) ? 'video' : 'photo';
 };
 
-/** Trang bình luận bài của chính mình bằng API chính thức, trừ khi kèm thứ API không nhận */
+/** Trang bình luận bài của chính mình bằng API chính thức khi đủ API và quyền, thiếu thì tự dùng cookie */
 const isOfficial = (post: BumpPost, a: BumpActor, line: BumpLine): boolean =>
-  a.kind === 'page' && post.pageId === a.id && ['', 'photo'].includes(mediaOf(line));
+  a.kind === 'page' &&
+  post.pageId === a.id &&
+  hasPageApi(a.id) &&
+  canUseCommentApi() &&
+  ['', 'photo'].includes(mediaOf(line));
 
 /** Lý do tài khoản không gửi được câu này, rỗng = gửi được */
 function blocker(post: BumpPost, a: BumpActor, line: BumpLine): string {
@@ -315,7 +319,9 @@ export function addPostByUrl(nickId: string, rawUrl: string): Promise<BumpPost> 
     const story = pickStory(html, rec.uid, '', finalUrl);
     const link = story.url || cleanPostUrl(finalUrl);
     const inGroup = Boolean(story.groupId) || link.includes('/groups/');
-    const page = getFacebookState().pages.find((p) => p.id === story.owner);
+    const page = getFacebookState().pages.find(
+      (p) => p.id === story.owner || p.profileId === story.owner
+    );
     const owner = listPersonalRecords().find((r) => r.uid === story.owner);
     return addPost({
       url: link,
@@ -483,7 +489,7 @@ class FreshError extends Error {}
 const ourIds = (): Set<string> =>
   new Set([
     ...listPersonalRecords().map((r) => r.uid),
-    ...getFacebookState().pages.map((p) => p.id),
+    ...getFacebookState().pages.flatMap((p) => (p.profileId ? [p.id, p.profileId] : [p.id])),
   ]);
 
 async function comment(

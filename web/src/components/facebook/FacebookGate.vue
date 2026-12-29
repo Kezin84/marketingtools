@@ -52,10 +52,10 @@ const notice = computed<Notice | null>(() => {
       action: 'pages',
     };
   }
-  if (fb.enabledPages.length === 0) {
+  if (fb.apiEnabledPages.length === 0) {
     return {
-      title: 'Chưa bật Trang nào',
-      text: 'Chọn những Trang muốn dùng trong SUPER SONAI.',
+      title: 'Chưa bật Trang nào kết nối API',
+      text: 'Chọn và bật Trang có kết nối API trong mục Trang và kết nối.',
       action: 'pages',
     };
   }

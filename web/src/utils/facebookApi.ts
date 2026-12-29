@@ -10,6 +10,10 @@ export const FACEBOOK_POSTS_VERSION = 17;
 export const FACEBOOK_EXTRAS_VERSION = 25;
 export const FACEBOOK_SEEN_VERSION = 30;
 export const FACEBOOK_CALLS_VERSION = 31;
+/** Từ bản này có lấy danh sách Trang trực tiếp từ nick cá nhân dùng cookie */
+export const FACEBOOK_COOKIE_PAGES_VERSION = 32;
+/** Từ bản này Trang cookie đăng được bài lên tường và đọc, trả lời bình luận */
+export const FACEBOOK_COOKIE_POST_COMMENT_VERSION = 33;
 
 export interface FacebookStatus {
   version?: number;
@@ -23,7 +27,16 @@ export interface FacebookStatus {
   /** Nick đã cho app quyền đăng bài, quyền đọc và trả lời bình luận */
   canPost?: boolean;
   canComment?: boolean;
-  pages: Array<{ id: string; name: string; enabled: boolean; calls?: boolean }>;
+  pages: Array<{
+    id: string;
+    name: string;
+    enabled: boolean;
+    calls?: boolean;
+    /** false = Trang lấy từ nick cookie, chưa nối API */
+    hasApi?: boolean;
+    /** Các nick cá nhân quản lý Trang này qua cookie */
+    viaNickIds?: string[];
+  }>;
 }
 
 export interface FacebookConversation {
@@ -463,6 +476,7 @@ export const facebookApi = {
   connectToken: (token: string) => call<FacebookStatus>('connect-token', { token }),
   refreshPages: () => call<FacebookStatus>('refresh-pages', {}),
   setPages: (enabledIds: string[]) => call<FacebookStatus>('pages', { enabledIds }),
+  removeCookiePage: (pageId: string) => call<FacebookStatus>('pages/remove', { pageId }),
   /** Bật, tắt gọi điện cho một Trang. base = địa chỉ web để Meta báo cuộc gọi về */
   setPageCalls: (pageId: string, on: boolean, base: string) =>
     call<FacebookStatus>('page-calls', { pageId, on, base }),
@@ -498,7 +512,7 @@ export const facebookApi = {
   seen: (pageId: string, customerId: string) => call<null>('seen', { pageId, customerId }),
 
   posts: (pageId: string, kind: 'published' | 'scheduled', after = '') =>
-    call<{ items: FacebookPost[]; after: string }>(`posts?${qs({ pageId, kind, after })}`),
+    call<{ items: FacebookPost[]; after: string }>(`posts?${qs({ pageId, kind, after })}`, undefined, 120_000),
   /** Tìm Trang để gắn thẻ hoặc làm vị trí. q là tên, link hoặc mã số */
   findPages: (q: string, places: boolean) =>
     call<{ items: FoundPage[]; note: string }>(
@@ -546,10 +560,12 @@ export const facebookApi = {
     call<{
       posts: Array<{ post: FacebookPost; comments: FacebookComment[] }>;
       done: Record<string, number>;
-    }>(`comments/recent?${qs({ pageId })}`),
+    }>(`comments/recent?${qs({ pageId })}`, undefined, 170_000),
   postComments: (pageId: string, postId: string, after = '') =>
     call<{ comments: FacebookComment[]; after: string; done: Record<string, number> }>(
-      `comments/post?${qs({ pageId, postId, after })}`
+      `comments/post?${qs({ pageId, postId, after })}`,
+      undefined,
+      90_000
     ),
   writeComment: (pageId: string, targetId: string, text: string, photo?: UploadedFile) =>
     call<{ id: string }>('comments/write', { pageId, targetId, text, photo }, 120_000),
@@ -636,6 +652,15 @@ export const facebookApi = {
   personalGroups: (id: string) => call<JoinedGroups>('personal/groups', { id }, 170_000),
   checkPageRole: (id: string, pageId: string) =>
     call<FacebookPersonalAccount[]>('personal/page-role', { id, pageId }, 170_000),
+  /** Đọc danh sách Trang mà nick cá nhân đang quản lý bằng cookie */
+  importNickPages: (id: string) =>
+    call<{
+      found: number;
+      added: number;
+      pages: Array<{ id: string; profileId: string; name: string }>;
+      status: FacebookStatus;
+      accounts: FacebookPersonalAccount[];
+    }>('personal/pages', { id }, 170_000),
   /** id = nick đang quản lý Trang */
   pageGroups: (id: string, pageId: string) =>
     call<JoinedGroups>('personal/page-groups', { id, pageId }, 170_000),

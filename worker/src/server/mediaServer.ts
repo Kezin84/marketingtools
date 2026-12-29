@@ -43,6 +43,7 @@ import { createGroupRoamRouter } from '../facebook/groupRoamRoutes';
 import { startGroupRoams } from '../facebook/groupRoams';
 import { createGroupRunRouter } from '../facebook/groupRunRoutes';
 import { startGroupRuns } from '../facebook/groupRuns';
+import { startCookiePagePosts } from '../facebook/pageCookiePosts';
 import { startPersonalPosts } from '../facebook/personalPosts';
 import { startOutreach } from '../outreach/outreachEngine';
 import { createOutreachRouter } from '../outreach/outreachRoutes';
@@ -953,6 +954,7 @@ export function startMediaServer(): void {
   startPostRuns();
   startOutreach();
   startPersonalPosts();
+  startCookiePagePosts();
   startGroupRuns();
   startCommentRuns();
   startGroupRoams();

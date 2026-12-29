@@ -1,12 +1,24 @@
 import { FacebookError, graph } from './graphClient';
 import {
   assertGraphId,
+  canUsePostApi,
   guarded,
+  hasPageApi,
   readUpload,
+  requireEnabledPage,
   requirePage,
   type UploadedFile,
 } from './facebookService';
 import { getFacebookState, type FacebookPage } from './facebookStore';
+import {
+  deleteCookiePagePost,
+  listCookiePagePosts,
+  publishPagePostByCookie,
+  readCookiePagePost,
+  scheduleCookiePagePost,
+  updateCookiePagePost,
+} from './pageCookiePosts';
+import { requireCookieNickForPage } from './personalPages';
 import { withMentions, withoutMentions, type PostExtras } from './postExtras';
 import { expandSpin } from '../utils/spintax';
 
@@ -79,9 +91,12 @@ export async function listPosts(
   kind: string,
   after = ''
 ): Promise<{ items: FacebookPost[]; after: string }> {
-  const page = requirePage(pageId);
+  const page = requireEnabledPage(pageId);
   if (after) assertGraphId(after, 'Trang tiếp theo');
   const scheduled = kind === 'scheduled';
+  if (!hasPageApi(pageId) || (scheduled && !canUsePostApi())) {
+    return listCookiePagePosts(page, scheduled ? 'scheduled' : 'published');
+  }
   const base = 'id,message,story,created_time,permalink_url,full_picture';
   const res = await guarded(() =>
     graph<{ data: RawPost[]; paging?: { next?: string; cursors?: { after?: string } } }>(
@@ -109,8 +124,9 @@ export async function listPosts(
 
 /** Một bài đã đăng của Trang */
 export async function readPost(pageId: string, postId: string): Promise<FacebookPost> {
-  const page = requirePage(pageId);
+  const page = requireEnabledPage(pageId);
   assertGraphId(postId, 'Bài đăng');
+  if (!hasPageApi(pageId)) return readCookiePagePost(page, postId);
   const fields = 'id,message,story,created_time,permalink_url,full_picture';
   const res = await guarded(() => graph<RawPost>(postId, { ...feedOptions(page), params: { fields } }));
   return { ...toPost(res, page), scheduledAt: 0 };
@@ -160,7 +176,8 @@ export function startPost(jobId: string, input: NewPost): PostJob {
   const existing = jobs.get(jobId);
   if (existing) return existing.job;
 
-  const page = requirePage(input.pageId);
+  const page = requireEnabledPage(input.pageId);
+  const useApi = hasPageApi(page.id) && canUsePostApi();
   const message = expandSpin(input.message).trim();
   const firstComment = expandSpin(input.firstComment);
   assertMessage(message);
@@ -181,6 +198,27 @@ export function startPost(jobId: string, input: NewPost): PostJob {
   }
   if (input.scheduleAt && feeling) throw new Error('Facebook không cho hẹn giờ bài có cảm xúc');
 
+  if (!useApi) {
+    requireCookieNickForPage(page.id);
+    if (videos.length) {
+      throw new Error('Trang đang dùng cookie chỉ kèm được ảnh, chưa hỗ trợ đăng video');
+    }
+    if (feeling) throw new Error('Trang đang dùng cookie chưa gắn được cảm xúc');
+    if (input.scheduleAt) {
+      const scheduled = scheduleCookiePagePost(page, jobId, { ...input, message, firstComment });
+      const doneJob: PostJob = {
+        state: 'done',
+        step: '',
+        postId: scheduled.id,
+        error: '',
+        unsure: false,
+        warning: '',
+      };
+      jobs.set(jobId, { at: Date.now(), job: doneJob });
+      return doneJob;
+    }
+  }
+
   const job: PostJob = {
     state: 'running',
     step: 'Chờ tới lượt',
@@ -192,7 +230,13 @@ export function startPost(jobId: string, input: NewPost): PostJob {
   jobs.set(jobId, { at: Date.now(), job });
   // Lần lượt từng bài, để điện thoại không phải giữ nhiều video trong bộ nhớ cùng lúc
   queue = queue
-    .then(() => publish(page, { ...input, message, firstComment }, photos, videos[0], job))
+    .then(() =>
+      useApi
+        ? publish(page, { ...input, message, firstComment }, photos, videos[0], job)
+        : publishPagePostByCookie(page, { ...input, message, firstComment }, job, jobId).then(
+            () => undefined
+          )
+    )
     .catch((err) => {
       job.state = 'failed';
       job.error = (err as Error).message;
@@ -352,24 +396,34 @@ export interface PostPatch {
 }
 
 export async function updatePost(pageId: string, postId: string, patch: PostPatch): Promise<void> {
-  const page = requirePage(pageId);
+  requireEnabledPage(pageId);
   assertGraphId(postId, 'Bài đăng');
+  if (patch.message !== undefined) assertMessage(patch.message);
+  if (patch.scheduleAt && !patch.publishNow) assertScheduleTime(patch.scheduleAt);
+  if (await updateCookiePagePost(pageId, postId, patch)) return;
+  if (!hasPageApi(pageId) || !canUsePostApi()) {
+    throw new Error(
+      'Trang đang dùng cookie chỉ sửa được bài đang hẹn giờ trên điện thoại; bài đã lên hãy sửa trên Facebook'
+    );
+  }
+  const page = requirePage(pageId);
   const body: Record<string, unknown> = {};
-  if (patch.message !== undefined) {
-    assertMessage(patch.message);
-    body.message = patch.message.trim();
-  }
+  if (patch.message !== undefined) body.message = patch.message.trim();
   if (patch.publishNow) body.is_published = true;
-  else if (patch.scheduleAt) {
-    assertScheduleTime(patch.scheduleAt);
-    body.scheduled_publish_time = Math.floor(patch.scheduleAt / 1000);
-  }
+  else if (patch.scheduleAt) body.scheduled_publish_time = Math.floor(patch.scheduleAt / 1000);
   if (Object.keys(body).length === 0) throw new Error('Không có gì để đổi');
   await guarded(() => graph(postId, { ...feedOptions(page), method: 'POST', body }));
 }
 
 export async function deletePost(pageId: string, postId: string): Promise<void> {
-  const page = requirePage(pageId);
+  requireEnabledPage(pageId);
   assertGraphId(postId, 'Bài đăng');
+  if (deleteCookiePagePost(pageId, postId)) return;
+  if (!hasPageApi(pageId) || !canUsePostApi()) {
+    throw new Error(
+      'Trang đang dùng cookie chỉ xoá được bài đang hẹn giờ trên điện thoại; bài đã lên hãy xoá trên Facebook'
+    );
+  }
+  const page = requirePage(pageId);
   await guarded(() => graph(postId, { ...feedOptions(page), method: 'DELETE' }));
 }

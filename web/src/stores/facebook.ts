@@ -8,6 +8,8 @@ import { useFacebookPostsStore } from '@/stores/facebookPosts';
 import { useToastStore } from '@/stores/toast';
 import type { MediaAttachment } from '@/types';
 import {
+  FACEBOOK_COOKIE_PAGES_VERSION,
+  FACEBOOK_COOKIE_POST_COMMENT_VERSION,
   FACEBOOK_EXTRAS_VERSION,
   FACEBOOK_POSTS_VERSION,
   FACEBOOK_SEEN_VERSION,
@@ -133,6 +135,33 @@ export const useFacebookStore = defineStore('facebook', () => {
       .sort((a, b) => a.at - b.at)
       .map((x) => x.p);
   });
+  /** Trang này có kết nối Graph API đang hoạt động hay không */
+  const hasPageApi = (p: { hasApi?: boolean }): boolean =>
+    Boolean(status.value?.connected && !status.value.needsReconnect && p.hasApi !== false);
+  /** Trang này có gắn với nick cá nhân dùng cookie hay không */
+  const hasPageCookie = (p: { viaNickIds?: string[] }): boolean =>
+    Boolean(p.viaNickIds && p.viaNickIds.length > 0);
+  const cookiePostCommentReady = computed(
+    () => (status.value?.version || 0) >= FACEBOOK_COOKIE_POST_COMMENT_VERSION
+  );
+  /** Các Trang đang bật và có API (dùng cho hộp thư, gọi điện, story, tự động trả lời) */
+  const apiEnabledPages = computed(() => enabledPages.value.filter(hasPageApi));
+  /** Các Trang đăng được bài lên tường (API có quyền hoặc cookie) */
+  const postEnabledPages = computed(() =>
+    enabledPages.value.filter(
+      (p) =>
+        (hasPageApi(p) && Boolean(status.value?.canPost) && !postsOutdated.value) ||
+        (cookiePostCommentReady.value && hasPageCookie(p))
+    )
+  );
+  /** Các Trang đọc và trả lời được bình luận (API có quyền hoặc cookie) */
+  const commentEnabledPages = computed(() =>
+    enabledPages.value.filter(
+      (p) =>
+        (hasPageApi(p) && Boolean(status.value?.canComment) && !postsOutdated.value) ||
+        (cookiePostCommentReady.value && hasPageCookie(p))
+    )
+  );
   /** Khách đã đổi tên trên SUPER SONAI thì hiện tên đó */
   function withName(c: FacebookConversation): FacebookConversation {
     const real = c.realName ?? c.customerName;
@@ -141,7 +170,7 @@ export const useFacebookStore = defineStore('facebook', () => {
     return c.realName === undefined ? c : { ...c, customerName: real, realName: undefined };
   }
   const allConversations = computed(() =>
-    enabledPages.value
+    apiEnabledPages.value
       .flatMap((p) => (byPage.value[p.id] || []).map(withName))
       .sort(
         (a, b) =>
@@ -183,6 +212,9 @@ export const useFacebookStore = defineStore('facebook', () => {
   const extrasOutdated = computed(() => (status.value?.version || 0) < FACEBOOK_EXTRAS_VERSION);
   const workerForgetsSeen = computed(() => (status.value?.version || 0) < FACEBOOK_SEEN_VERSION);
   const postsOutdated = computed(() => (status.value?.version || 0) < FACEBOOK_POSTS_VERSION);
+  const cookiePagesOutdated = computed(
+    () => (status.value?.version || 0) < FACEBOOK_COOKIE_PAGES_VERSION
+  );
   /** Trang đang gần hết hạn mức gọi Facebook nên tin mới hiện chậm: id → số giây */
   const slowPages = ref<Record<string, number>>({});
 
@@ -192,14 +224,14 @@ export const useFacebookStore = defineStore('facebook', () => {
   const waitingCount = computed(() => allConversations.value.filter(isLoud).length);
   const waitingByPage = computed<Record<string, number>>(() =>
     Object.fromEntries(
-      enabledPages.value.map((p) => [
+      apiEnabledPages.value.map((p) => [
         p.id,
         (byPage.value[p.id] || []).filter(isLoud).length,
       ])
     )
   );
   const canLoadMore = computed(() =>
-    enabledPages.value.some(
+    apiEnabledPages.value.some(
       (p) =>
         (selectedPageId.value === 'all' || selectedPageId.value === p.id) && nextCursor.value[p.id]
     )
@@ -231,11 +263,11 @@ export const useFacebookStore = defineStore('facebook', () => {
   }
 
   function applyStatus(next: FacebookStatus): void {
-    const enabledBefore = enabledPages.value.map((p) => p.id).join();
+    const apiBefore = apiEnabledPages.value.map((p) => p.id).join();
     status.value = next;
     loadState.value = 'ready';
     loadError.value = '';
-    const on = new Set(next.pages.filter((p) => p.enabled).map((p) => p.id));
+    const on = new Set(apiEnabledPages.value.map((p) => p.id));
     byPage.value = Object.fromEntries(Object.entries(byPage.value).filter(([id]) => on.has(id)));
     nextCursor.value = Object.fromEntries(
       Object.entries(nextCursor.value).filter(([id]) => on.has(id))
@@ -246,8 +278,8 @@ export const useFacebookStore = defineStore('facebook', () => {
     }
     if (main.open.activeId.value && !main.open.activeConversation.value) select(null);
     void useFacebookCommentsStore().ensure();
-    // Vừa đổi Trang thì khỏi chờ hết lượt nghe đang dở
-    if (enabledPages.value.map((p) => p.id).join() !== enabledBefore) {
+    // Vừa đổi Trang API thì khỏi chờ hết lượt nghe đang dở
+    if (apiEnabledPages.value.map((p) => p.id).join() !== apiBefore) {
       listening?.abort();
       wakeUp?.();
     }
@@ -417,6 +449,7 @@ export const useFacebookStore = defineStore('facebook', () => {
   const appliedNo = new Map<string, number>();
 
   async function refreshPage(pageId: string): Promise<void> {
+    if (!apiEnabledPages.value.some((x) => x.id === pageId)) return;
     const no = (requestNo.get(pageId) || 0) + 1;
     requestNo.set(pageId, no);
     const version = flagsVersion;
@@ -425,7 +458,7 @@ export const useFacebookStore = defineStore('facebook', () => {
       const res = await facebookApi.conversations(pageId);
       // Kết quả của lần hỏi cũ về trễ thì bỏ
       if (no < (appliedNo.get(pageId) || 0)) return;
-      if (!enabledPages.value.some((x) => x.id === pageId)) return;
+      if (!apiEnabledPages.value.some((x) => x.id === pageId)) return;
       appliedNo.set(pageId, no);
       if (res.flags && version === flagsVersion) applyFlags(pageId, res.flags);
       const first = !byPage.value[pageId];
@@ -438,7 +471,7 @@ export const useFacebookStore = defineStore('facebook', () => {
     pageErrors.value = error ? { ...others, [pageId]: error } : others;
   }
 
-  async function refreshList(ids = enabledPages.value.map((p) => p.id)): Promise<void> {
+  async function refreshList(ids = apiEnabledPages.value.map((p) => p.id)): Promise<void> {
     loadingPages.value++;
     const stampOf = (x: Session): number | undefined => x.open.activeConversation.value?.updatedAt;
     const before = new Map(sessions.value.map((x) => [x, stampOf(x)]));
@@ -462,7 +495,7 @@ export const useFacebookStore = defineStore('facebook', () => {
     avatarBusy = true;
     try {
       const now = Date.now();
-      for (const p of enabledPages.value) {
+      for (const p of apiEnabledPages.value) {
         const ids = (byPage.value[p.id] || [])
           .map((c) => c.customerId)
           .filter((id) => !avatars.value[id] && now - (avatarTriedAt.get(id) || 0) > AVATAR_RETRY_MS);
@@ -487,7 +520,7 @@ export const useFacebookStore = defineStore('facebook', () => {
     if (loadingMore.value) return;
     loadingMore.value = true;
     try {
-      const targets = enabledPages.value.filter(
+      const targets = apiEnabledPages.value.filter(
         (p) =>
           (selectedPageId.value === 'all' || selectedPageId.value === p.id) &&
           nextCursor.value[p.id]
@@ -943,7 +976,7 @@ export const useFacebookStore = defineStore('facebook', () => {
     const failed = ids.filter((id) => pageErrors.value[id]);
     if (failed.length === 0) return;
     window.setTimeout(() => {
-      const still = failed.filter((id) => enabledPages.value.some((p) => p.id === id));
+      const still = failed.filter((id) => apiEnabledPages.value.some((p) => p.id === id));
       if (run === listenRun && still.length > 0) {
         void refreshList(still).then(() => retryFailed(run, still));
       }
@@ -957,13 +990,13 @@ export const useFacebookStore = defineStore('facebook', () => {
     while (run === listenRun) {
       if (!status.value) await loadStatus();
       if (run !== listenRun) return;
-      if (!status.value?.connected || status.value.needsReconnect || !enabledPages.value.length) {
-        // Chưa kết nối hoặc worker chưa trả lời: thử lại sau, khỏi phải tải lại trang
+      if (!status.value?.connected || status.value.needsReconnect || !apiEnabledPages.value.length) {
+        // Chưa kết nối hoặc chưa bật Trang API: thử lại sau, khỏi phải tải lại trang
         await pause(status.value ? 2_000 : RETRY_MS);
         continue;
       }
-      // Trang vừa được bật thì chưa có danh sách
-      const missing = enabledPages.value
+      // Trang API vừa được bật thì chưa có danh sách
+      const missing = apiEnabledPages.value
         .map((p) => p.id)
         .filter((id) => !byPage.value[id] && !pageErrors.value[id]);
       if (missing.length > 0) await refreshList(missing);
@@ -1066,6 +1099,11 @@ export const useFacebookStore = defineStore('facebook', () => {
     avatars,
     avatarIssue,
     enabledPages,
+    apiEnabledPages,
+    postEnabledPages,
+    commentEnabledPages,
+    hasPageApi,
+    hasPageCookie,
     allConversations,
     waitingCount,
     flagsFor,
@@ -1077,6 +1115,7 @@ export const useFacebookStore = defineStore('facebook', () => {
     workerOutdated,
     postsOutdated,
     extrasOutdated,
+    cookiePagesOutdated,
     openUrl,
     openLogin,
     slowPages,
