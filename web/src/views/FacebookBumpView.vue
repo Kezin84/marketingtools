@@ -155,6 +155,7 @@ function status(p: BumpPost): { text: string; tone: string } {
         count-title="Bài tới giờ, chờ mình chấm"
         :errors="pageStopped"
         :nicks="railNicks"
+        :pages="fb.enabledPages"
         @select="pickScope"
       />
     </template>
