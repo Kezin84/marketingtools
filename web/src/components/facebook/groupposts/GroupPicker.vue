@@ -13,9 +13,15 @@ import { timeAgo } from '@/utils/clock';
 import { foldText } from '@/utils/listChips';
 import { sayMoment } from '@/utils/postCalendar';
 
-/** Chọn các nhóm mà một nick hoặc một Trang sẽ đăng vào */
-const props = defineProps<{ acc: ShareAcc }>();
-const emit = defineEmits<{ close: [] }>();
+/** Chọn các nhóm mà một nick hoặc một Trang sẽ dùng. Mặc định gắn với store Đăng nhóm; truyền pickedIds để dùng cho trang khác. */
+const props = defineProps<{
+  acc: ShareAcc;
+  /** Khi truyền vào thì dùng danh sách chọn bên ngoài thay vì store groupPosts */
+  pickedIds?: string[];
+  /** Gọn cho trang không cần kiểm tra nội quy đăng bài (ví dụ Bình luận dạo) */
+  simple?: boolean;
+}>();
+const emit = defineEmits<{ close: []; 'update:pickedIds': [ids: string[]] }>();
 const store = useGroupPostsStore();
 const share = useGroupShareStore();
 const accounts = useGroupShareDraftStore();
@@ -24,9 +30,14 @@ const PAGE = 100;
 const key = computed(() => accKey(props.acc));
 const groups = computed(() => store.groupsOf(props.acc));
 const picked = computed({
-  get: () =>
-    (store.draft.picks[key.value] || []).filter((id) => groups.value.some((g) => g.id === id)),
-  set: (ids: string[]) => (store.draft.picks = { ...store.draft.picks, [key.value]: ids }),
+  get: () => {
+    const raw = props.pickedIds !== undefined ? props.pickedIds : store.draft.picks[key.value] || [];
+    return raw.filter((id) => groups.value.some((g) => g.id === id));
+  },
+  set: (ids: string[]) => {
+    if (props.pickedIds !== undefined) emit('update:pickedIds', ids);
+    else store.draft.picks = { ...store.draft.picks, [key.value]: ids };
+  },
 });
 const pickedSet = computed(() => new Set(picked.value));
 const flip = (id: string): void => {
@@ -53,6 +64,10 @@ function flipAll(): void {
 }
 
 function say(g: ShareGroup): { text: string; warn: boolean } {
+  if (props.simple) {
+    if (!fbIdOf(g)) return { text: 'Thêm bằng tay nên thiếu mã nhóm, bấm Lấy nhóm mới', warn: true };
+    return { text: 'Nhóm đã lưu', warn: false };
+  }
   const next = store.freeAt(g);
   if (next) return { text: `Nội quy cho đăng lại từ ${sayMoment(next)}`, warn: true };
   if (store.draft.way === 'auto' && !fbIdOf(g))

@@ -12,6 +12,7 @@ import {
   ListTodo,
   MessageCircle,
   MessageSquareHeart,
+  MessageSquareText,
   PenSquare,
   Radar,
   ScanSearch,
@@ -184,6 +185,12 @@ export function useNavMenu() {
           TrendingUp,
           'Bình luận cho bài đã đăng nổi lên lại',
           fbBump.dueCount
+        ),
+        item(
+          '/facebook/roam',
+          'Bình luận dạo',
+          MessageSquareText,
+          'Dán link hoặc chọn nhóm để điện thoại tự bình luận, thả cảm xúc'
         ),
       ];
     }

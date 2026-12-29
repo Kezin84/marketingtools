@@ -27,9 +27,9 @@ import {
   exclusive,
   isNickBusy,
   noteSent,
+  pickStory,
   readFacebookHtml,
   tooManySent,
-  type FoundStory,
 } from './personalComments';
 import { openAsPage } from './personalGroups';
 import { openPage, openSession, UnsureError } from './personalWeb';
@@ -303,18 +303,6 @@ export async function addPagePost(pageId: string, postId: string): Promise<BumpP
     picture: found.picture,
     createdAt: found.createdAt,
   });
-}
-
-function pickStory(html: string, uid: string, storyId: string, url: string): FoundStory {
-  const { stories } = readFacebookHtml(html, uid);
-  const story =
-    stories.find((s) => s.id === storyId) ||
-    stories.find((s) => s.id && url.includes(s.id)) ||
-    (!storyId || stories.length === 1 ? stories[0] : undefined);
-  if (!story?.feedbackId) {
-    throw new Error('Tài khoản này không xem được bài. Có thể chưa vào nhóm, hoặc bài đã bị xóa.');
-  }
-  return { ...story, groupId: story.groupId || url.match(/\/groups\/(\d+)/)?.[1] || '' };
 }
 
 /** Bài trong nhóm, trên tường nick, hoặc bài bất kỳ mà nick xem được */

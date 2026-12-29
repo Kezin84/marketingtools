@@ -23,7 +23,7 @@ export interface GuideStep {
 }
 
 /** Bản gói điện thoại mới nhất lúc viết */
-export const GUIDE_PACKAGE = '91';
+export const GUIDE_PACKAGE = '92';
 
 const text = (t: string): GuideBlock => ({ kind: 'text', text: t });
 const title = (t: string): GuideBlock => ({ kind: 'title', text: t });
@@ -335,6 +335,7 @@ export const DAILY_STEPS: GuideStep[] = [
             '[Đăng bài](/zalo/posts)',
           ],
           ['**Làm bài cũ nổi lên**', '', '[Up bài](/facebook/bump)', ''],
+          ['**Bình luận dạo và thả cảm xúc**', '', '[Bình luận dạo](/facebook/roam) (Dán link, Chọn nhóm)', ''],
           ['**Đăng story**', '[Đăng Story](/stories)', '[Đăng Story](/facebook/stories)', ''],
           [
             '**Nhắn lời chào cho nhiều người**',

@@ -58,6 +58,7 @@ const MAX_REPLY = 2000;
 const REFRESH_GAP_MS = 2 * 60_000;
 const REPLY_GAP_MS = 15_000;
 const REPLIES_PER_DAY = 40;
+const REACTS_PER_DAY = 20;
 const DAY_MS = 24 * 60 * 60_000;
 export const commentTiming = { minGap: 1_200, maxGap: 2_800 };
 
@@ -73,10 +74,29 @@ const COMMENT_PROVIDERS = {
   groups_comet_use_glv: false,
 };
 
+// Lấy từ mã nguồn trang web Facebook thật
+const REACT_DOC_ID = '29394295053516066';
+const REACT_PROVIDERS = { CometUFIReactionsEnableShortName: false };
+
+export const REACTION_IDS = {
+  like: '1635855486666999',
+  love: '1678524932434102',
+  haha: '115940658764963',
+  wow: '478547315650144',
+  care: '613557422527858',
+  sad: '908563459236466',
+  angry: '444813342392137',
+} as const;
+export type ReactionKind = keyof typeof REACTION_IDS;
+/** 5 loại cảm xúc cho chọn trên app */
+export const APP_REACTIONS: ReactionKind[] = ['like', 'love', 'haha', 'wow', 'care'];
+
 interface Store {
   walls: Record<string, PersonalWall>;
-  /** Giờ của các lần trả lời trong 24 giờ qua, theo nick */
+  /** Giờ của các lần trả lời/bình luận trong 24 giờ qua, theo nick */
   replies: Record<string, number[]>;
+  /** Giờ của các lần thả cảm xúc trong 24 giờ qua, theo nick */
+  reactions?: Record<string, number[]>;
 }
 const filePath = path.join(env.dataDir, 'facebook-personal-comments.enc');
 let store: Store | null = null;
@@ -190,6 +210,7 @@ const encodeId = (plain: string): string => Buffer.from(plain, 'utf8').toString(
 
 export interface FoundStory extends Omit<PersonalWallPost, 'readAt' | 'error' | 'comments'> {
   owner: string;
+  ownerName: string;
   /** Rỗng = không phải bài trong nhóm */
   groupId: string;
   groupName: string;
@@ -220,6 +241,11 @@ export function readFacebookHtml(
           old?.owner ||
           deep(o, 'actors', (v) => (Array.isArray(v) ? str(dig(v[0], 'id')) || undefined : undefined)) ||
           deep(o, 'owning_profile', (v) => str(dig(v, 'id')) || undefined) ||
+          '',
+        ownerName:
+          old?.ownerName ||
+          deep(o, 'actors', (v) => (Array.isArray(v) ? str(dig(v[0], 'name')) || undefined : undefined)) ||
+          deep(o, 'owning_profile', (v) => str(dig(v, 'name')) || undefined) ||
           '',
         groupId: old?.groupId || deep(o, 'associated_group', (v) => str(dig(v, 'id')) || undefined) || '',
         groupName:
@@ -316,7 +342,13 @@ export function refreshPersonalWall(id: string): Promise<PersonalWall> {
     let posts = wallOf(id).posts;
     for (const s of readFacebookHtml(html, rec.uid).stories) {
       if (s.owner !== rec.uid || posts.some((p) => p.id === s.id)) continue;
-      const { owner: _owner, groupId: _group, groupName: _name, ...story } = s;
+      const {
+        owner: _owner,
+        ownerName: _ownerName,
+        groupId: _group,
+        groupName: _name,
+        ...story
+      } = s;
       posts = put(posts, {
         ...story,
         url: story.url || wallUrl(rec.uid, story.id),
@@ -402,7 +434,62 @@ const sentToday = (id: string): number[] =>
 export const noteSent = (id: string): void =>
   save({ ...load(), replies: { ...load().replies, [id]: [...sentToday(id), Date.now()] } });
 
+/** Số bình luận nick đã gửi trong 24 giờ qua (dùng chung cho trả lời, up bài và bình luận dạo) */
+export const sentTodayCount = (id: string): number => sentToday(id).length;
+
+/** Giờ các bình luận nick đã gửi trong 24 giờ qua, xếp từ cũ tới mới */
+export const sentTodayTimes = (id: string): number[] => [...sentToday(id)].sort((a, b) => a - b);
+
 export const tooManySent = (id: string): boolean => sentToday(id).length >= REPLIES_PER_DAY;
+
+/** Giờ các lần thả cảm xúc trong 24 giờ qua, tách riêng khỏi sổ đếm bình luận */
+const reactedToday = (id: string): number[] =>
+  (load().reactions?.[id] || []).filter((at) => Date.now() - at < DAY_MS);
+
+/** Ghi trước khi gửi cảm xúc để lần không rõ kết quả vẫn được tính */
+export const noteReacted = (id: string): void => {
+  const cur = load();
+  save({
+    ...cur,
+    reactions: { ...(cur.reactions || {}), [id]: [...reactedToday(id), Date.now()] },
+  });
+};
+
+export const reactedTodayCount = (id: string): number => reactedToday(id).length;
+
+export const reactedTodayTimes = (id: string): number[] =>
+  [...reactedToday(id)].sort((a, b) => a - b);
+
+export const tooManyReacted = (id: string): boolean =>
+  reactedToday(id).length >= REACTS_PER_DAY;
+
+/** Gửi đúng lệnh thả cảm xúc của trang web Facebook */
+export async function reactFeedback(
+  rec: PersonalAccountRecord,
+  input: { feedbackId: string; reaction: ReactionKind }
+): Promise<void> {
+  const reactionId = REACTION_IDS[input.reaction];
+  if (!reactionId) throw new Error('Loại cảm xúc không hợp lệ');
+  const { lines, res } = await mutate(rec, 'CometUFIFeedbackReactMutation', REACT_DOC_ID, {
+    canUseNicknameOnComet: false,
+    input: {
+      client_mutation_id: '1',
+      actor_id: rec.uid,
+      feedback_id: input.feedbackId,
+      feedback_reaction_id: reactionId,
+      feedback_source: 'OBJECT',
+      is_tracking_encrypted: true,
+      tracking: [],
+      session_id: crypto.randomUUID(),
+    },
+    scale: 1,
+    useDefaultActor: false,
+    ...relayVars(REACT_PROVIDERS),
+  });
+  if (!lines.some((l) => Boolean(dig(l, 'data', 'feedback_react')))) {
+    throw mutationError(lines, res);
+  }
+}
 
 /** Gửi đúng lệnh mà trang web Facebook gửi khi bấm đăng bình luận. Trả về link bình luận nếu có. */
 export async function createComment(
@@ -492,4 +579,17 @@ export function replyPersonalComment(
       posts: put(wall.posts, { ...now, comments: [...now.comments, made] }),
     });
   });
+}
+
+/** Tìm đúng bài đang mở trong trang vừa tải */
+export function pickStory(html: string, uid: string, storyId: string, url: string): FoundStory {
+  const { stories } = readFacebookHtml(html, uid);
+  const story =
+    stories.find((s) => s.id === storyId) ||
+    stories.find((s) => s.id && url.includes(s.id)) ||
+    (!storyId || stories.length === 1 ? stories[0] : undefined);
+  if (!story?.feedbackId) {
+    throw new Error('Tài khoản này không xem được bài. Có thể chưa vào nhóm, hoặc bài đã bị xoá.');
+  }
+  return { ...story, groupId: story.groupId || url.match(/\/groups\/(\d+)/)?.[1] || '' };
 }

@@ -5,7 +5,16 @@ import { foldText } from '@/utils/listChips';
 import { lookOf, postLine, type PostView } from '@/utils/postView';
 
 /** Các đợt đang đăng hoặc đã đăng */
-const props = defineProps<{ runs: PostView[]; now: number; empty: string }>();
+const props = withDefaults(
+  defineProps<{
+    runs: PostView[];
+    now: number;
+    empty: string;
+    unit?: string;
+    freshLabel?: string;
+  }>(),
+  { unit: 'nơi', freshLabel: 'Soạn bài' }
+);
 const emit = defineEmits<{ open: [id: string]; fresh: [] }>();
 const search = ref('');
 const shown = computed(() => {
@@ -62,7 +71,7 @@ const pct = (r: PostView, n: number): string => `${(n / Math.max(1, r.count.tota
             class="shrink-0 text-right text-[13px] text-[#93a3b4]"
           >
             <b class="block text-[15px] text-white tabular-nums"
-              >{{ r.planned ? '' : `${r.count.sent}/` }}{{ r.count.total }} nơi</b
+              >{{ r.planned ? '' : `${r.count.sent}/` }}{{ r.count.total }} {{ unit }}</b
             >
             <span v-if="r.count.failed && !r.planned" class="text-[#ffb4a8]"
               >{{ r.count.failed }} lỗi</span
@@ -74,7 +83,7 @@ const pct = (r: PostView, n: number): string => `${(n / Math.max(1, r.count.tota
     <div v-if="!shown.length" class="py-16 text-center text-[#93a3b4]">
       <p>{{ search ? 'Không có bài nào khớp.' : empty }}</p>
       <button v-if="!search" type="button" class="pbtn is-main mt-4" @click="emit('fresh')">
-        <PencilLine class="h-4 w-4" /> Soạn bài
+        <PencilLine class="h-4 w-4" /> {{ freshLabel }}
       </button>
     </div>
   </div>

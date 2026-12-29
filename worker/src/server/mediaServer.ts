@@ -37,6 +37,10 @@ import { whatsappNicks } from '../whatsapp/whatsapp';
 import { createWhatsAppRouter } from '../whatsapp/whatsappRoutes';
 import { formatUserStatusLabel, getTelegramPresence } from '../telegram/presence';
 import { startBump } from '../facebook/bumpPosts';
+import { createCommentRunRouter } from '../facebook/commentRunRoutes';
+import { startCommentRuns } from '../facebook/commentRuns';
+import { createGroupRoamRouter } from '../facebook/groupRoamRoutes';
+import { startGroupRoams } from '../facebook/groupRoams';
 import { createGroupRunRouter } from '../facebook/groupRunRoutes';
 import { startGroupRuns } from '../facebook/groupRuns';
 import { startPersonalPosts } from '../facebook/personalPosts';
@@ -358,6 +362,8 @@ export function startMediaServer(): void {
   app.use('/api/outreach', requireFirebaseAuth, createOutreachRouter());
   app.use('/api/posts', requireFirebaseAuth, createPostRunRouter());
   app.use('/api/facebook/group-runs', requireFirebaseAuth, createGroupRunRouter());
+  app.use('/api/facebook/comment-runs', requireFirebaseAuth, createCommentRunRouter());
+  app.use('/api/facebook/group-roams', requireFirebaseAuth, createGroupRoamRouter());
   app.use(express.json({ limit: '256kb' }));
 
   app.get('/api/health', (_req, res) => {
@@ -948,6 +954,8 @@ export function startMediaServer(): void {
   startOutreach();
   startPersonalPosts();
   startGroupRuns();
+  startCommentRuns();
+  startGroupRoams();
   startStories();
   startBump();
   const server = app.listen(env.mediaServerPort, () => {

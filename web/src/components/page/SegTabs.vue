@@ -7,20 +7,28 @@ defineProps<{
   label?: string;
   /** Mỗi mục rộng theo chữ của nó thay vì chia đều */
   fit?: boolean;
+  /** Cho cuộn ngang trong thanh tab khi nhiều mục trên màn hẹp, không làm tràn trang */
+  scroll?: boolean;
 }>();
 const picked = defineModel<string>({ required: true });
 </script>
 
 <template>
-  <div role="tablist" :aria-label="label" class="flex gap-1 rounded-xl bg-[#0e1621] p-1">
+  <div
+    role="tablist"
+    :aria-label="label"
+    class="flex gap-1 rounded-xl bg-[#0e1621] p-1"
+    :class="scroll ? 'max-w-full overflow-x-auto' : ''"
+  >
     <button
       v-for="t in tabs"
       :key="t.id"
       type="button"
       role="tab"
       :aria-selected="picked === t.id"
-      class="flex h-8 min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3 text-[13px] font-semibold whitespace-nowrap transition"
+      class="flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3 text-[13px] font-semibold whitespace-nowrap transition"
       :class="[
+        scroll ? 'shrink-0' : 'min-w-0',
         fit ? 'flex-auto' : 'flex-1',
         picked === t.id
           ? 'bg-(--chat-own) text-white'

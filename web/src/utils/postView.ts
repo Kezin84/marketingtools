@@ -42,6 +42,8 @@ export interface PostRow {
   go?: string;
   /** Nói thêm về nơi này: "chờ quản trị nhóm duyệt" */
   note?: string;
+  /** Không hiện nút thử lại (ví dụ mất kết nối chưa rõ đã gửi hay chưa) */
+  noRetry?: boolean;
 }
 
 const POST_LOOK = {
@@ -78,3 +80,20 @@ export function postLine(p: PostView, now: number): string {
 export const waitingName = (p: PostView): string =>
   p.kind === 'remind' ? 'Chờ bạn đăng' : 'Chưa tới lượt';
 export type PostTab = 'new' | 'plan' | 'live' | 'done';
+
+/** Đổi chữ trên PostRunScreen cho trang khác (ví dụ Bình luận dạo), bỏ trống thì giữ như Đăng bài */
+export interface PostRunLabels {
+  sent?: string;
+  sending?: string;
+  resume?: string;
+  retry?: string;
+  retryAll?: (n: number) => string;
+  stop?: string;
+  copy?: string;
+  aside?: string;
+  panelPost?: string;
+  viewPost?: string;
+  unit?: string;
+  search?: string;
+  empty?: string;
+}

@@ -22,6 +22,8 @@ import { instagramNicks } from './instagram/instagram';
 import { threadsNicks } from './threads/threads';
 import { whatsappNicks } from './whatsapp/whatsapp';
 import { stopBump } from './facebook/bumpPosts';
+import { stopCommentRuns } from './facebook/commentRuns';
+import { stopGroupRoams } from './facebook/groupRoams';
 import { stopGroupRuns } from './facebook/groupRuns';
 import { stopPersonalPosts } from './facebook/personalPosts';
 import { stopStories } from './facebook/storyQueue';
@@ -256,6 +258,8 @@ async function main(): Promise<void> {
     stopTodoAlerts();
     stopPersonalPosts();
     stopGroupRuns();
+    stopCommentRuns();
+    stopGroupRoams();
     stopStories();
     stopBump();
     stopFacebookAutoReply();

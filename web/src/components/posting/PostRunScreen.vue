@@ -17,7 +17,14 @@ import MoreMenu from '@/components/layout/MoreMenu.vue';
 import SidePanel from '@/components/page/SidePanel.vue';
 import { foldText } from '@/utils/listChips';
 import type { MoreItem } from '@/utils/moreMenu';
-import { lookOf, postLine, waitingName, type PostRow, type PostView } from '@/utils/postView';
+import {
+  lookOf,
+  postLine,
+  waitingName,
+  type PostRow,
+  type PostRunLabels,
+  type PostView,
+} from '@/utils/postView';
 import { shortClock } from '@/utils/restTime';
 
 /** Một đợt đăng: tới đâu rồi, nơi nào đã đăng, nơi nào lỗi vì sao. */
@@ -29,6 +36,7 @@ const props = defineProps<{
   now: number;
   busy: boolean;
   nickName: (id: string) => string;
+  labels?: PostRunLabels;
 }>();
 const emit = defineEmits<{
   back: [];
@@ -62,10 +70,30 @@ watch(
 );
 watch([filter, search], () => (limit.value = PAGE));
 const plan = computed(() => props.run.kind === 'plan');
+const lb = computed(() => ({
+  sent: props.labels?.sent ?? (plan.value ? 'Đã hẹn' : 'Đã đăng'),
+  sending: props.labels?.sending ?? 'Đang đăng',
+  resume: props.labels?.resume ?? 'Đăng tiếp',
+  retry: props.labels?.retry ?? (plan.value ? 'Hẹn lại' : 'Đăng lại'),
+  retryAll: props.labels?.retryAll ?? ((n: number) => `Đăng lại ${n} nơi lỗi`),
+  stop: props.labels?.stop ?? 'Dừng hẳn, bỏ nơi chưa đăng',
+  copy: props.labels?.copy ?? 'Soạn bài mới giống vậy',
+  aside: props.labels?.aside ?? (plan.value ? 'Bài đã hẹn' : 'Bài đã đăng'),
+  panelPost: props.labels?.panelPost ?? 'Bài đã soạn',
+  viewPost: props.labels?.viewPost ?? 'Xem bài đã soạn',
+  unit: props.labels?.unit ?? 'nơi',
+  search: props.labels?.search ?? 'Tìm nhóm hoặc nick',
+  empty: props.labels?.empty ?? 'Không có nơi nào.',
+}));
+const retryableCount = computed(() =>
+  props.rows.length
+    ? props.rows.filter((r) => r.state === 'failed' && !r.noRetry).length
+    : props.run.count.failed
+);
 const tiles = computed(() => {
   const c = props.run.count;
   return [
-    { id: 'sent', label: plan.value ? 'Đã hẹn' : 'Đã đăng', n: c.sent, cls: 'text-[#4dcd7e]' },
+    { id: 'sent', label: lb.value.sent, n: c.sent, cls: 'text-[#4dcd7e]' },
     { id: 'failed', label: 'Lỗi', n: c.failed, cls: c.failed ? 'text-[#ff8a7a]' : 'text-white' },
     { id: 'waiting', label: waitingName(props.run), n: c.waiting, cls: 'text-white' },
   ] as const;
@@ -90,11 +118,11 @@ const matched = computed(() => {
 function sayRow(r: PostRow): string {
   const nick = [r.note, props.nickName(r.account)].filter(Boolean).join(', ');
   if (r.state === 'failed') return `${r.error}, ${nick}`;
-  if (r.state === 'sending') return `Đang đăng, ${nick}`;
+  if (r.state === 'sending') return `${lb.value.sending}, ${nick}`;
   if (r.state === 'waiting') return `${r.error || 'Chưa tới lượt'}, ${nick}`;
   return r.plan
     ? `Sẽ đăng lúc ${shortClock(r.plan)}, ${nick}`
-    : `Đã đăng ${shortClock(r.at)}, ${nick}`;
+    : `${lb.value.sent} ${shortClock(r.at)}, ${nick}`;
 }
 const nicks = computed(() =>
   props.run.accounts.map((id) => {
@@ -104,7 +132,7 @@ const nicks = computed(() =>
     return {
       id,
       text: [
-        `${plan.value ? 'Đã hẹn' : 'Đã đăng'} ${n('sent')}`,
+        `${lb.value.sent} ${n('sent')}`,
         n('failed') && `lỗi ${n('failed')}`,
         left && `còn ${left}`,
       ]
@@ -131,23 +159,23 @@ const menu = computed<MoreItem[]>(() => [
   ...(wide.value
     ? []
     : [
-        { label: 'Xem bài đã soạn', icon: FileText, run: () => (panel.value = 'post') },
+        { label: lb.value.viewPost, icon: FileText, run: () => (panel.value = 'post') },
         ...(nicks.value.length
           ? [{ label: 'Từng nick', icon: Users, run: () => (panel.value = 'nicks') }]
           : []),
       ]),
-  ...(props.run.count.failed && props.run.state !== 'running'
+  ...(retryableCount.value && props.run.state !== 'running'
     ? [
         {
-          label: `Đăng lại ${props.run.count.failed} nơi lỗi`,
+          label: lb.value.retryAll(retryableCount.value),
           icon: RotateCcw,
           run: () => emit('retry'),
         },
       ]
     : []),
-  { label: 'Soạn bài mới giống vậy', icon: Copy, run: () => emit('copy') },
+  { label: lb.value.copy, icon: Copy, run: () => emit('copy') },
   ...(props.run.state !== 'done' && !props.run.locked
-    ? [{ label: 'Dừng hẳn, bỏ nơi chưa đăng', icon: Square, run: () => emit('act', 'stop') }]
+    ? [{ label: lb.value.stop, icon: Square, run: () => emit('act', 'stop') }]
     : []),
   ...(props.run.state !== 'running'
     ? [{ label: 'Xoá khỏi danh sách', icon: Trash2, run: () => emit('act', 'delete') }]
@@ -198,16 +226,16 @@ const menu = computed<MoreItem[]>(() => [
             :disabled="busy"
             @click="emit('act', 'resume')"
           >
-            <Play class="h-4 w-4" /> Đăng tiếp
+            <Play class="h-4 w-4" /> {{ lb.resume }}
           </button>
           <button
-            v-else-if="run.count.failed && width >= 520"
+            v-else-if="retryableCount && width >= 520"
             type="button"
             class="pbtn"
             :disabled="busy"
             @click="emit('retry')"
           >
-            <RotateCcw class="h-4 w-4" /> Đăng lại {{ run.count.failed }} nơi lỗi
+            <RotateCcw class="h-4 w-4" /> {{ lb.retryAll(retryableCount) }}
           </button>
           <span class="-mr-2"><MoreMenu :items="menu" label="Tuỳ chọn" /></span>
         </div>
@@ -258,8 +286,8 @@ const menu = computed<MoreItem[]>(() => [
         <input
           v-model="search"
           type="search"
-          placeholder="Tìm nhóm hoặc nick"
-          aria-label="Tìm nhóm hoặc nick"
+          :placeholder="lb.search"
+          :aria-label="lb.search"
           class="w-full min-w-0 bg-transparent text-base outline-none placeholder:text-[#7f8fa0] lg:text-[13.5px]"
         />
       </label>
@@ -282,7 +310,7 @@ const menu = computed<MoreItem[]>(() => [
             </p>
           </div>
           <div
-            v-if="r.state === 'failed'"
+            v-if="r.state === 'failed' && (r.go || !r.noRetry)"
             class="flex shrink-0 gap-1.5"
             :class="width >= 520 ? '' : 'flex-col'"
           >
@@ -290,14 +318,24 @@ const menu = computed<MoreItem[]>(() => [
               {{ r.go }}
             </button>
             <button
+              v-if="!r.noRetry"
               type="button"
               class="pbtn"
               :disabled="busy || run.locked"
               @click="emit('retry', r)"
             >
-              {{ plan ? 'Hẹn lại' : 'Đăng lại' }}
+              {{ lb.retry }}
             </button>
           </div>
+          <button
+            v-else-if="r.state === 'failed' && r.open"
+            type="button"
+            class="pbtn"
+            :aria-label="`Xem bài trong ${r.name}`"
+            @click="emit('open', r)"
+          >
+            <ExternalLink class="h-4 w-4" /> <template v-if="width >= 440">Xem bài</template>
+          </button>
           <button v-else-if="r.go" type="button" class="pbtn is-main" @click="emit('open', r)">
             {{ r.go }}
           </button>
@@ -318,20 +356,20 @@ const menu = computed<MoreItem[]>(() => [
         class="pbtn w-full"
         @click="limit += PAGE * 2"
       >
-        Xem thêm, còn {{ matched.length - limit }} nơi
+        Xem thêm, còn {{ matched.length - limit }} {{ lb.unit }}
       </button>
       <p v-if="!matched.length" class="py-12 text-center text-[#93a3b4]">
-        {{ loading ? 'Đang tải danh sách' : 'Không có nơi nào.' }}
+        {{ loading ? 'Đang tải danh sách' : lb.empty }}
       </p>
     </div>
 
     <aside
       v-if="wide"
-      aria-label="Bài đã đăng"
+      :aria-label="lb.aside"
       class="flex w-[290px] shrink-0 flex-col border-l border-black/30 bg-[#17212b] xl:w-[320px]"
     >
       <h3 class="flex h-[47px] shrink-0 items-center px-4 font-bold text-white">
-        {{ plan ? 'Bài đã hẹn' : 'Bài đã đăng' }}
+        {{ lb.aside }}
       </h3>
       <slot name="preview" />
       <div v-if="nicks.length" class="max-h-[40%] shrink-0 overflow-y-auto p-4">
@@ -349,7 +387,7 @@ const menu = computed<MoreItem[]>(() => [
     </aside>
     <SidePanel
       v-else-if="panel"
-      :title="panel === 'post' ? 'Bài đã soạn' : 'Từng nick'"
+      :title="panel === 'post' ? lb.panelPost : 'Từng nick'"
       :sub="run.name"
       @close="panel = ''"
     >
