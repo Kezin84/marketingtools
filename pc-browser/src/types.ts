@@ -96,9 +96,26 @@ export interface LiveSessionInfo {
   currentAction: string;
 }
 
+export type DeviceOs = 'windows' | 'macos' | 'linux';
+export type WebRtcMode = 'auto' | 'block' | 'allow';
+
+export interface WebGlPreset {
+  vendor: string;
+  renderer: string;
+}
+
+export interface FingerprintPresetsResponse {
+  webglByOs: Record<DeviceOs, WebGlPreset[]>;
+  screens: Array<[number, number]>;
+  cpuOptions: number[];
+  dprOptions: number[];
+  locales: Array<{ locale: string; timezone: string; label: string }>;
+}
+
 export interface DeviceFingerprintDetails {
   initialized: boolean;
   engine: string;
+  osKey: DeviceOs;
   os: string;
   platform: string;
   userAgent: string;
@@ -115,10 +132,28 @@ export interface DeviceFingerprintDetails {
   fontSeed: number;
   locale: string;
   timezone: string;
+  webrtcMode: WebRtcMode;
   webrtcBlocked: boolean;
   webdriverHidden: boolean;
   profileDir: string;
   createdAt: number;
+}
+
+export interface UpdateFingerprintInput {
+  osKey?: DeviceOs;
+  screenWidth?: number;
+  screenHeight?: number;
+  windowWidth?: number;
+  windowHeight?: number;
+  devicePixelRatio?: number;
+  cpuCores?: number;
+  webglVendor?: string;
+  webglRenderer?: string;
+  canvasOffset?: number;
+  fontSeed?: number;
+  locale?: string;
+  timezone?: string;
+  webrtcMode?: WebRtcMode;
 }
 
 /** Dữ liệu an toàn gửi ra web UI — không bao giờ trả mật khẩu proxy hay cookie gốc. */

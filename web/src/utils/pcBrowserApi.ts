@@ -139,9 +139,26 @@ export interface PcProxyTestResult {
   latencyMs: number;
 }
 
+export type PcDeviceOs = 'windows' | 'macos' | 'linux';
+export type PcWebRtcMode = 'auto' | 'block' | 'allow';
+
+export interface PcWebGlPreset {
+  vendor: string;
+  renderer: string;
+}
+
+export interface PcFingerprintPresets {
+  webglByOs: Record<PcDeviceOs, PcWebGlPreset[]>;
+  screens: Array<[number, number]>;
+  cpuOptions: number[];
+  dprOptions: number[];
+  locales: Array<{ locale: string; timezone: string; label: string }>;
+}
+
 export interface PcDeviceFingerprint {
   initialized: boolean;
   engine: string;
+  osKey: PcDeviceOs;
   os: string;
   platform: string;
   userAgent: string;
@@ -158,10 +175,28 @@ export interface PcDeviceFingerprint {
   fontSeed: number;
   locale: string;
   timezone: string;
+  webrtcMode: PcWebRtcMode;
   webrtcBlocked: boolean;
   webdriverHidden: boolean;
   profileDir: string;
   createdAt: number;
+}
+
+export interface PcUpdateFingerprintInput {
+  osKey?: PcDeviceOs;
+  screenWidth?: number;
+  screenHeight?: number;
+  windowWidth?: number;
+  windowHeight?: number;
+  devicePixelRatio?: number;
+  cpuCores?: number;
+  webglVendor?: string;
+  webglRenderer?: string;
+  canvasOffset?: number;
+  fontSeed?: number;
+  locale?: string;
+  timezone?: string;
+  webrtcMode?: PcWebRtcMode;
 }
 
 export interface PcBrowserConnectionConfig {
@@ -370,17 +405,31 @@ export const pcBrowserApi = {
       timeoutMs: 90_000,
     }),
 
+  getFingerprintPresets: (conn: PcBrowserConnectionConfig) =>
+    request<{ ok: boolean; presets: PcFingerprintPresets }>(conn, '/api/fingerprint/presets'),
+
   getFingerprint: (conn: PcBrowserConnectionConfig, id: string) =>
     request<{ ok: boolean; fingerprint: PcDeviceFingerprint }>(
       conn,
       `/api/profiles/${encodeURIComponent(id)}/fingerprint`
     ),
 
-  regenerateFingerprint: (conn: PcBrowserConnectionConfig, id: string) =>
+  updateFingerprint: (
+    conn: PcBrowserConnectionConfig,
+    id: string,
+    patch: PcUpdateFingerprintInput
+  ) =>
+    request<{ ok: boolean; fingerprint: PcDeviceFingerprint }>(
+      conn,
+      `/api/profiles/${encodeURIComponent(id)}/fingerprint`,
+      { method: 'PATCH', body: patch }
+    ),
+
+  regenerateFingerprint: (conn: PcBrowserConnectionConfig, id: string, osKey?: PcDeviceOs) =>
     request<{ ok: boolean; fingerprint: PcDeviceFingerprint }>(
       conn,
       `/api/profiles/${encodeURIComponent(id)}/fingerprint/regenerate`,
-      { method: 'POST' }
+      { method: 'POST', body: osKey ? { osKey } : {} }
     ),
 
   // ---- Kho Proxy ----

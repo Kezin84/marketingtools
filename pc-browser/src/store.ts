@@ -589,8 +589,9 @@ export function resolveProfileProxy(
 export function readProfileDeviceSummary(profileId: string): string {
   try {
     const devicePath = path.join(getProfileDir(profileId), 'device.json');
-    if (!fs.existsSync(devicePath)) return 'Windows · Bấm xem để khởi tạo dấu vân tay';
+    if (!fs.existsSync(devicePath)) return 'Windows · Bấm Thông số để xem/chỉnh';
     const parsed = JSON.parse(fs.readFileSync(devicePath, 'utf8')) as {
+      osKey?: string;
       window?: [number, number];
       fingerprint?: {
         screen?: { width?: number; height?: number };
@@ -598,18 +599,22 @@ export function readProfileDeviceSummary(profileId: string): string {
       };
       webglConfig?: [string, string];
     };
+    const osLabel =
+      parsed.osKey === 'macos' ? 'macOS' : parsed.osKey === 'linux' ? 'Linux' : 'Windows';
     const w = parsed.fingerprint?.screen?.width || parsed.window?.[0] || 0;
     const h = parsed.fingerprint?.screen?.height || parsed.window?.[1] || 0;
     const cpu = parsed.fingerprint?.navigator?.hardwareConcurrency || 0;
     const gpuRaw = parsed.webglConfig?.[0] || parsed.webglConfig?.[1] || '';
-    const gpu = /nvidia/i.test(gpuRaw)
-      ? 'NVIDIA'
-      : /intel/i.test(gpuRaw)
-        ? 'Intel'
-        : /amd|ati|radeon/i.test(gpuRaw)
-          ? 'AMD'
-          : '';
-    const parts = ['Windows'];
+    const gpu = /apple/i.test(gpuRaw)
+      ? 'Apple'
+      : /nvidia/i.test(gpuRaw)
+        ? 'NVIDIA'
+        : /intel/i.test(gpuRaw)
+          ? 'Intel'
+          : /amd|ati|radeon/i.test(gpuRaw)
+            ? 'AMD'
+            : '';
+    const parts = [osLabel];
     if (w && h) parts.push(`${w}×${h}`);
     if (cpu) parts.push(`${cpu} CPU`);
     if (gpu) parts.push(gpu);

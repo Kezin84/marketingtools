@@ -3,8 +3,10 @@ import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import {
   ensureCamoufoxInstalled,
   getCamoufoxStatus,
+  getFingerprintPresets,
   getProfileFingerprintDetails,
   regenerateDeviceProfile,
+  updateDeviceProfile,
 } from './browserLauncher.js';
 import { testProxyConnection } from './proxyTest.js';
 import {
@@ -40,7 +42,13 @@ import {
   updateProxy,
   updateSettings,
 } from './store.js';
-import type { ProxyConfig, ProxyType, SurfSettings } from './types.js';
+import type {
+  DeviceOs,
+  ProxyConfig,
+  ProxyType,
+  SurfSettings,
+  UpdateFingerprintInput,
+} from './types.js';
 
 const MAX_BODY_BYTES = 1024 * 1024; // 1 MB
 
@@ -139,6 +147,11 @@ export function createPcBrowserServer(): http.Server {
 
       if (method === 'GET' && pathname === '/api/state') {
         return sendJson(res, 200, getFullState());
+      }
+
+      if (method === 'GET' && pathname === '/api/fingerprint/presets') {
+        const presets = await getFingerprintPresets();
+        return sendJson(res, 200, { ok: true, presets });
       }
 
       if (method === 'POST' && pathname === '/api/setup/camoufox') {
@@ -381,6 +394,24 @@ export function createPcBrowserServer(): http.Server {
           return sendJson(res, 200, { ok: true, fingerprint });
         }
 
+        if (action === 'fingerprint' && method === 'PATCH') {
+          const rec = getProfile(id);
+          if (!rec) return sendJson(res, 404, { error: 'Không tìm thấy hồ sơ' });
+          if (isProfileBusy(id)) {
+            return sendJson(res, 409, {
+              error: 'Hãy đóng trình duyệt của hồ sơ này trước khi sửa thông số.',
+            });
+          }
+          const body = await readJsonBody(req);
+          const fingerprint = await updateDeviceProfile(rec, body as UpdateFingerprintInput);
+          pushLog(
+            'info',
+            `Đã tùy chỉnh thông số máy ảo (${fingerprint.osKey}, ${fingerprint.screenWidth}×${fingerprint.screenHeight}, ${fingerprint.cpuCores} CPU, ${fingerprint.locale})`,
+            { id: rec.id, name: rec.name }
+          );
+          return sendJson(res, 200, { ok: true, fingerprint });
+        }
+
         if (action === 'fingerprint/regenerate' && method === 'POST') {
           const rec = getProfile(id);
           if (!rec) return sendJson(res, 404, { error: 'Không tìm thấy hồ sơ' });
@@ -389,11 +420,16 @@ export function createPcBrowserServer(): http.Server {
               error: 'Hãy đóng trình duyệt của hồ sơ này trước khi đổi dấu vân tay.',
             });
           }
-          await regenerateDeviceProfile(id);
+          const body = await readJsonBody(req);
+          const osKey =
+            body.osKey === 'windows' || body.osKey === 'macos' || body.osKey === 'linux'
+              ? (body.osKey as DeviceOs)
+              : undefined;
+          await regenerateDeviceProfile(id, osKey);
           const fingerprint = await getProfileFingerprintDetails(rec);
           pushLog(
             'warn',
-            `Đã tạo mới dấu vân tay máy ảo (${fingerprint.screenWidth}×${fingerprint.screenHeight}, ${fingerprint.cpuCores} CPU)`,
+            `Đã tạo mới dấu vân tay máy ảo (${fingerprint.osKey}, ${fingerprint.screenWidth}×${fingerprint.screenHeight}, ${fingerprint.cpuCores} CPU)`,
             { id: rec.id, name: rec.name }
           );
           return sendJson(res, 200, { ok: true, fingerprint });
