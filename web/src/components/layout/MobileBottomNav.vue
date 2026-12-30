@@ -42,7 +42,10 @@ const own = computed<NavItem[]>(() => [
 ]);
 const sections = computed(() => [
   { title: `Riêng ${active.value.label}`, items: own.value },
-  { title: 'Dùng chung', items: [shared.value[0], shared.value[2], ...system.value] },
+  {
+    title: 'Dùng chung',
+    items: [shared.value[0], shared.value[2], ...shared.value.slice(4), ...system.value],
+  },
 ]);
 const moreActive = computed(() => sections.value.some((s) => s.items.some((i) => isActive(i.to))));
 /** Có việc cần làm nằm trong bảng Thêm */
