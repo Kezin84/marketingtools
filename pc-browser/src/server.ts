@@ -14,6 +14,7 @@ import {
   closeAllManual,
   closeProfileBrowser,
   enqueueSurf,
+  exportCookiesFromProfile,
   getFullState,
   importCookiesToProfile,
   isProfileBusy,
@@ -428,6 +429,11 @@ export function createPcBrowserServer(): http.Server {
           const body = await readJsonBody(req);
           const rawCookie = typeof body.cookie === 'string' ? body.cookie : '';
           const result = await importCookiesToProfile(id, rawCookie);
+          return sendJson(res, 200, { ok: true, ...result });
+        }
+
+        if (action === 'export-cookies' && method === 'POST') {
+          const result = await exportCookiesFromProfile(id);
           return sendJson(res, 200, { ok: true, ...result });
         }
 

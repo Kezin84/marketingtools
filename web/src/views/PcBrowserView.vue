@@ -30,16 +30,25 @@ import {
   Settings2,
   Square,
   Trash2,
+  Upload,
   Users,
   X,
 } from 'lucide-vue-next';
+import PcFbImportBatchDialog from '@/components/browser/PcFbImportBatchDialog.vue';
+import PcFbPushDialog from '@/components/browser/PcFbPushDialog.vue';
 import PageDialog from '@/components/page/PageDialog.vue';
 import PageWide from '@/components/page/PageWide.vue';
 import SegTabs from '@/components/page/SegTabs.vue';
 import SwitchToggle from '@/components/page/SwitchToggle.vue';
 import { useConfirmStore } from '@/stores/confirm';
+import { useFacebookPersonalStore } from '@/stores/facebookPersonal';
 import { usePcBrowserStore } from '@/stores/pcBrowser';
 import { useToastStore } from '@/stores/toast';
+import {
+  facebookApi,
+  WorkerOutdatedError,
+  type FacebookPersonalAccount,
+} from '@/utils/facebookApi';
 import {
   DEFAULT_PC_BROWSER_URL,
   pcBrowserApi,
@@ -59,10 +68,14 @@ import { parseQuickProxy } from '@/utils/proxyForm';
 import { formatDateTimeVN, formatRelativeTime } from '@/utils/time';
 
 const store = usePcBrowserStore();
+const fbPersonal = useFacebookPersonalStore();
 const confirmModal = useConfirmStore();
 const toast = useToastStore();
 
-onMounted(() => store.setViewing(true));
+onMounted(() => {
+  store.setViewing(true);
+  void fbPersonal.load(fbPersonal.loadState === 'ready');
+});
 onBeforeUnmount(() => store.setViewing(false));
 
 type TabId = 'profiles' | 'proxies' | 'automation' | 'logs';
@@ -845,32 +858,110 @@ async function copyFingerprintSummary(): Promise<void> {
   }
 }
 
-// ---- Dialog Nạp cookie Facebook ----
+// ---- Dialog Nạp cookie Facebook & Đồng bộ 2 chiều với Nick FB ----
+const fbBatchOpen = ref(false);
+const pushProfile = ref<PcBrowserProfile | null>(null);
+
 const cookieOpen = ref(false);
 const cookieProfile = ref<PcBrowserProfile | null>(null);
+const cookieMode = ref<'pick' | 'paste'>('pick');
+const cookiePickedNickId = ref('');
+const cookieNickSearch = ref('');
+const cookieCopyProxy = ref(true);
 const cookieText = ref('');
 const cookieBusy = ref(false);
 const cookieErr = ref('');
+
+const FB_STATUS_RANK: Record<FacebookPersonalAccount['status'], number> = {
+  live: 0,
+  checkpoint: 1,
+  expired: 2,
+  error: 3,
+};
+
+const fbCookieAccounts = computed(() => {
+  const targetUid = cookieProfile.value?.fbUid || '';
+  return [...fbPersonal.accounts]
+    .filter((a) => a.hasCookie)
+    .sort((a, b) => {
+      if (targetUid) {
+        if (a.uid === targetUid && b.uid !== targetUid) return -1;
+        if (b.uid === targetUid && a.uid !== targetUid) return 1;
+      }
+      return FB_STATUS_RANK[a.status] - FB_STATUS_RANK[b.status] || a.name.localeCompare(b.name, 'vi');
+    });
+});
+
+const filteredFbCookieAccounts = computed(() => {
+  const q = cookieNickSearch.value.trim().toLowerCase();
+  if (!q) return fbCookieAccounts.value;
+  return fbCookieAccounts.value.filter((a) =>
+    `${a.name} ${a.uid} ${a.username} ${a.note} ${a.proxySummary}`.toLowerCase().includes(q)
+  );
+});
+
+const pickedFbAccount = computed(
+  () => fbCookieAccounts.value.find((a) => a.id === cookiePickedNickId.value) || null
+);
 
 function openCookieDialog(p: PcBrowserProfile): void {
   cookieProfile.value = p;
   cookieText.value = '';
   cookieErr.value = '';
+  cookieNickSearch.value = '';
+  cookieCopyProxy.value = true;
+  void fbPersonal.load(true);
+  const exact = fbPersonal.accounts.find((a) => a.hasCookie && p.fbUid && a.uid === p.fbUid);
+  const hasAny = fbPersonal.accounts.some((a) => a.hasCookie);
+  cookieMode.value = hasAny ? 'pick' : 'paste';
+  cookiePickedNickId.value = exact?.id || '';
   cookieOpen.value = true;
 }
 
 async function submitCookies(): Promise<void> {
   if (!cookieProfile.value) return;
-  if (!cookieText.value.trim()) {
+  if (cookieMode.value === 'pick') {
+    if (!cookiePickedNickId.value) {
+      cookieErr.value = 'Hãy chọn một nick Facebook trong danh sách bên trên.';
+      return;
+    }
+  } else if (!cookieText.value.trim()) {
     cookieErr.value = 'Hãy dán chuỗi cookie Facebook vào ô bên trên.';
     return;
   }
+
   cookieBusy.value = true;
   cookieErr.value = '';
   try {
-    const res = await store.importCookies(cookieProfile.value.id, cookieText.value);
+    let rawCookie = cookieText.value;
+    let copiedProxy = false;
+
+    if (cookieMode.value === 'pick') {
+      let session;
+      try {
+        session = await facebookApi.personalExportSession(cookiePickedNickId.value);
+      } catch (err) {
+        if (err instanceof WorkerOutdatedError) {
+          throw new Error(
+            'Điện thoại chưa cập nhật gói v97 để lấy cookie từ nick FB. Hãy cập nhật gói điện thoại v97 hoặc chuyển sang tab Dán tay.'
+          );
+        }
+        throw err;
+      }
+      rawCookie = session.cookie;
+      if (cookieCopyProxy.value && session.proxy) {
+        await store.updateProfile(cookieProfile.value.id, {
+          proxyId: null,
+          proxy: session.proxy,
+        });
+        copiedProxy = true;
+      }
+    }
+
+    const res = await store.importCookies(cookieProfile.value.id, rawCookie);
     cookieOpen.value = false;
-    if (res.status === 'ready') toast.success(res.message);
+    const suffix = copiedProxy ? ' (đã chép kèm Proxy)' : '';
+    if (res.status === 'ready') toast.success(`${res.message}${suffix}`);
     else toast.error(res.message);
   } catch (err) {
     cookieErr.value = (err as Error).message;
@@ -1313,10 +1404,22 @@ const isProfileActive = (p: PcBrowserProfile): boolean =>
                 Dừng hẳn
               </button>
 
-              <button type="button" class="pbtn sm:ml-auto" @click="openCreateProfile">
-                <Plus class="h-4 w-4" />
-                Tạo hồ sơ mới
-              </button>
+              <div class="flex flex-wrap items-center gap-2 sm:ml-auto">
+                <button
+                  type="button"
+                  class="pbtn"
+                  :disabled="!store.state.camoufoxInstalled"
+                  title="Chọn một hoặc nhiều nick Facebook đã lưu trên điện thoại để nạp sang Trình duyệt ảo"
+                  @click="fbBatchOpen = true"
+                >
+                  <Download class="h-4 w-4" />
+                  Lấy từ nick FB
+                </button>
+                <button type="button" class="pbtn" @click="openCreateProfile">
+                  <Plus class="h-4 w-4" />
+                  Tạo hồ sơ mới
+                </button>
+              </div>
             </div>
           </div>
 
@@ -1330,15 +1433,21 @@ const isProfileActive = (p: PcBrowserProfile): boolean =>
               Mỗi hồ sơ là 1 máy ảo Camoufox độc lập với dấu vân tay, cookie và proxy riêng — dùng
               được cho Facebook, TikTok, Instagram, Gmail hay bất kỳ web nào.
             </p>
-            <button
-              v-if="store.profiles.length === 0"
-              type="button"
-              class="pbtn is-main mt-4"
-              @click="openCreateProfile"
-            >
-              <Plus class="h-4 w-4" />
-              Tạo hồ sơ đầu tiên
-            </button>
+            <div v-if="store.profiles.length === 0" class="mt-4 flex flex-wrap justify-center gap-2">
+              <button
+                type="button"
+                class="pbtn is-main"
+                :disabled="!store.state.camoufoxInstalled"
+                @click="fbBatchOpen = true"
+              >
+                <Download class="h-4 w-4" />
+                Lấy từ nick FB đã lưu
+              </button>
+              <button type="button" class="pbtn" @click="openCreateProfile">
+                <Plus class="h-4 w-4" />
+                Tạo hồ sơ mới
+              </button>
+            </div>
           </div>
 
           <!-- Danh sách hồ sơ -->
@@ -1507,6 +1616,20 @@ const isProfileActive = (p: PcBrowserProfile): boolean =>
                     Nạp cookie FB
                   </button>
                 </template>
+
+                <button
+                  v-if="p.status === 'ready' || p.status === 'manual' || Boolean(p.fbUid)"
+                  type="button"
+                  class="pbtn"
+                  :disabled="
+                    p.status === 'queued' || p.status === 'surfing' || !store.state.camoufoxInstalled
+                  "
+                  title="Trích cookie Facebook mới nhất từ hồ sơ này đẩy ngược về mục Nick Facebook trên điện thoại"
+                  @click="pushProfile = p"
+                >
+                  <Upload class="h-4 w-4" />
+                  Đẩy về nick FB
+                </button>
 
                 <button
                   type="button"
@@ -2786,10 +2909,182 @@ const isProfileActive = (p: PcBrowserProfile): boolean =>
     :title="`Nạp cookie Facebook cho ${cookieProfile.name}`"
     sub="Chỉ lưu cục bộ trong thư mục trình duyệt trên máy tính của anh"
     wide
-    @close="cookieOpen = false"
+    @close="!cookieBusy && (cookieOpen = false)"
   >
     <form class="space-y-3.5" @submit.prevent="submitCookies">
-      <div>
+      <!-- Chọn nguồn: Từ nick FB đã lưu hoặc Dán tay -->
+      <div class="grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          class="cursor-pointer rounded-xl border px-3 py-2 text-left transition"
+          :class="
+            cookieMode === 'pick'
+              ? 'border-(--chat-accent) bg-(--chat-accent)/15 text-white'
+              : 'border-white/10 bg-[#0e1621] text-slate-300 hover:border-white/20'
+          "
+          :disabled="cookieBusy"
+          @click="cookieMode = 'pick'"
+        >
+          <span class="block text-[13px] font-semibold">Chọn từ nick FB đã lưu</span>
+          <span class="block text-[11.5px] text-[#93a3b4]">
+            {{ fbCookieAccounts.length }} nick có cookie trên điện thoại
+          </span>
+        </button>
+        <button
+          type="button"
+          class="cursor-pointer rounded-xl border px-3 py-2 text-left transition"
+          :class="
+            cookieMode === 'paste'
+              ? 'border-(--chat-accent) bg-(--chat-accent)/15 text-white'
+              : 'border-white/10 bg-[#0e1621] text-slate-300 hover:border-white/20'
+          "
+          :disabled="cookieBusy"
+          @click="cookieMode = 'paste'"
+        >
+          <span class="block text-[13px] font-semibold">Dán chuỗi cookie tay</span>
+          <span class="block text-[11.5px] text-[#93a3b4]">Dạng c_user=...; xs=... hoặc JSON</span>
+        </button>
+      </div>
+
+      <!-- Chế độ 1: Chọn từ nick FB đã lưu -->
+      <div v-if="cookieMode === 'pick'" class="space-y-3">
+        <div class="flex items-center gap-2">
+          <div class="relative flex-1">
+            <Search class="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#7f8fa0]" />
+            <input
+              v-model="cookieNickSearch"
+              type="search"
+              placeholder="Tìm tên nick, UID, ghi chú..."
+              class="field !pl-9 !py-1.5 text-sm"
+              :disabled="cookieBusy"
+            />
+          </div>
+          <button
+            type="button"
+            class="icon-btn"
+            title="Tải lại danh sách nick FB"
+            :disabled="cookieBusy || fbPersonal.loadState === 'loading'"
+            @click="fbPersonal.load(false)"
+          >
+            <RefreshCw class="h-4 w-4" :class="fbPersonal.loadState === 'loading' && 'animate-spin'" />
+          </button>
+        </div>
+
+        <div
+          v-if="fbPersonal.loadState === 'loading' && !fbCookieAccounts.length"
+          class="py-8 text-center text-xs text-[#93a3b4]"
+        >
+          <Loader2 class="mx-auto mb-2 h-5 w-5 animate-spin text-(--chat-accent)" />
+          Đang tải danh sách nick Facebook...
+        </div>
+
+        <p
+          v-else-if="fbPersonal.loadError && !fbCookieAccounts.length"
+          class="rounded-xl bg-rose-500/10 p-3 text-xs text-rose-200"
+        >
+          {{ fbPersonal.loadError }}
+        </p>
+
+        <div
+          v-else-if="!fbCookieAccounts.length"
+          class="rounded-xl bg-[#0e1621] p-5 text-center text-xs text-[#93a3b4]"
+        >
+          Chưa có nick Facebook nào lưu cookie trên điện thoại. Anh có thể chuyển sang tab
+          <strong>Dán chuỗi cookie tay</strong>.
+        </div>
+
+        <div v-else class="max-h-60 space-y-1.5 overflow-y-auto pr-1">
+          <button
+            v-for="acc in filteredFbCookieAccounts"
+            :key="acc.id"
+            type="button"
+            class="flex w-full cursor-pointer items-start gap-2.5 rounded-xl border px-3 py-2 text-left transition"
+            :class="
+              cookiePickedNickId === acc.id
+                ? 'border-(--chat-accent) bg-(--chat-accent)/15'
+                : 'border-white/8 bg-[#0e1621] hover:border-white/20'
+            "
+            :disabled="cookieBusy"
+            @click="cookiePickedNickId = acc.id"
+          >
+            <span
+              class="mt-0.5 flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-full border transition"
+              :class="
+                cookiePickedNickId === acc.id
+                  ? 'border-(--chat-main) bg-(--chat-main) text-white'
+                  : 'border-slate-500 text-transparent'
+              "
+            >
+              <Check class="h-3 w-3" />
+            </span>
+            <span class="min-w-0 flex-1 space-y-0.5">
+              <span class="flex flex-wrap items-center gap-1.5">
+                <strong class="truncate text-[13.5px] text-white">{{ acc.name || acc.uid }}</strong>
+                <span
+                  class="rounded-full px-2 py-0.5 text-[11px] font-semibold"
+                  :class="
+                    acc.status === 'live'
+                      ? 'bg-emerald-500/15 text-emerald-300'
+                      : acc.status === 'checkpoint'
+                        ? 'bg-rose-500/15 text-rose-300'
+                        : 'bg-amber-500/15 text-amber-200'
+                  "
+                >
+                  {{
+                    acc.status === 'live'
+                      ? 'Hoạt động'
+                      : acc.status === 'checkpoint'
+                        ? 'Checkpoint'
+                        : 'Hết hạn'
+                  }}
+                </span>
+                <span
+                  v-if="cookieProfile.fbUid && acc.uid === cookieProfile.fbUid"
+                  class="rounded-md bg-sky-500/15 px-1.5 py-0.5 text-[11px] text-sky-200"
+                >
+                  Khớp hồ sơ này
+                </span>
+              </span>
+              <span class="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11.5px] text-[#93a3b4]">
+                <span>UID {{ acc.uid }}</span>
+                <span class="inline-flex items-center gap-1">
+                  <Globe class="h-3 w-3" :class="acc.proxyEnabled ? 'text-sky-300' : 'opacity-50'" />
+                  {{ acc.proxyEnabled ? acc.proxySummary : 'Không có proxy' }}
+                </span>
+                <span
+                  v-if="acc.missingDeviceCookies.length"
+                  class="inline-flex items-center gap-1 text-amber-300"
+                >
+                  <AlertTriangle class="h-3 w-3" />
+                  Thiếu {{ acc.missingDeviceCookies.join(', ') }}
+                </span>
+              </span>
+            </span>
+          </button>
+        </div>
+
+        <div
+          v-if="pickedFbAccount?.proxyEnabled"
+          class="flex items-center justify-between gap-3 rounded-xl bg-[#0e1621] p-3"
+        >
+          <div class="min-w-0 flex-1">
+            <p class="text-[13px] font-semibold text-white">
+              Chép kèm Proxy của nick FB sang hồ sơ này
+            </p>
+            <p class="text-xs text-[#93a3b4]">
+              {{ pickedFbAccount.proxySummary }} · Giúp 2 bên dùng cùng IP, giảm checkpoint.
+            </p>
+          </div>
+          <SwitchToggle
+            v-model="cookieCopyProxy"
+            label="Chép kèm Proxy sang hồ sơ này"
+            :disabled="cookieBusy"
+          />
+        </div>
+      </div>
+
+      <!-- Chế độ 2: Dán cookie tay -->
+      <div v-else>
         <label class="block text-[13px] text-[#93a3b4]" for="cookie-input">
           Dán chuỗi cookie (<code>c_user=...; xs=...; datr=...;</code>) hoặc mảng JSON từ tiện ích
           xuất cookie
@@ -2812,7 +3107,13 @@ const isProfileActive = (p: PcBrowserProfile): boolean =>
 
       <div class="flex justify-end gap-2">
         <button type="button" class="pbtn" :disabled="cookieBusy" @click="cookieOpen = false">Hủy</button>
-        <button type="submit" class="pbtn is-main" :disabled="cookieBusy || !cookieText.trim()">
+        <button
+          type="submit"
+          class="pbtn is-main"
+          :disabled="
+            cookieBusy || (cookieMode === 'pick' ? !cookiePickedNickId : !cookieText.trim())
+          "
+        >
           <Loader2 v-if="cookieBusy" class="h-4 w-4 animate-spin" />
           <Cookie v-else class="h-4 w-4" />
           {{ cookieBusy ? 'Đang nạp & kiểm tra...' : 'Nạp vào trình duyệt' }}
@@ -2820,4 +3121,16 @@ const isProfileActive = (p: PcBrowserProfile): boolean =>
       </div>
     </form>
   </PageDialog>
+
+  <PcFbImportBatchDialog
+    v-if="fbBatchOpen"
+    :groups="store.groups"
+    @close="fbBatchOpen = false"
+  />
+
+  <PcFbPushDialog
+    v-if="pushProfile"
+    :profile="pushProfile"
+    @close="pushProfile = null"
+  />
 </template>

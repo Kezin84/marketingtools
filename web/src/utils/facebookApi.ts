@@ -579,6 +579,22 @@ export const facebookApi = {
 
   // Nick cá nhân (Cookie / Access Token)
   personalList: () => call<FacebookPersonalAccount[]>('personal'),
+  personalExportSession: (id: string) =>
+    call<{
+      id: string;
+      uid: string;
+      name: string;
+      note: string;
+      cookie: string;
+      proxy: {
+        enabled: true;
+        type: 'http' | 'https' | 'socks5';
+        host: string;
+        port: number;
+        username?: string;
+        password?: string;
+      } | null;
+    }>('personal/export-session', { id }, 25_000),
   personalTestProxy: (proxy: string | FacebookPersonalProxyInput, accountId?: string) =>
     call<FacebookPersonalProxyTestResult>('personal/test-proxy', { proxy, accountId }, 30_000),
   personalLogin: (input: {

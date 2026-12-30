@@ -408,6 +408,22 @@ export const pcBrowserApi = {
       timeoutMs: 90_000,
     }),
 
+  exportCookies: (conn: PcBrowserConnectionConfig, id: string) =>
+    request<{
+      ok: boolean;
+      cookie: string;
+      uid: string;
+      fbName: string;
+      profileName: string;
+      note: string;
+      keys: string[];
+      missingDeviceCookies: string[];
+      proxy: PcProxyInput | null;
+    }>(conn, `/api/profiles/${encodeURIComponent(id)}/export-cookies`, {
+      method: 'POST',
+      timeoutMs: 60_000,
+    }),
+
   getFingerprintPresets: (conn: PcBrowserConnectionConfig) =>
     request<{ ok: boolean; presets: PcFingerprintPresets }>(conn, '/api/fingerprint/presets'),
 

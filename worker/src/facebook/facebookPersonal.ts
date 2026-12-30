@@ -931,6 +931,47 @@ export function listPersonalAccounts(): PersonalAccountView[] {
   return listPersonalRecords().map(toPersonalAccountView);
 }
 
+export interface ExportedPersonalSession {
+  id: string;
+  uid: string;
+  name: string;
+  note: string;
+  cookie: string;
+  proxy: PersonalProxyConfig | null;
+}
+
+/**
+ * Trả cookie + proxy của đúng 1 nick theo yêu cầu chủ động từ admin để nạp sang Trình duyệt ảo PC.
+ * Không gọi trong danh sách chung; route đã bọc ALLOWED_ADMIN_EMAIL + Cache-Control: no-store.
+ */
+export function exportPersonalSessionForBrowser(id: string): ExportedPersonalSession {
+  const rec = getPersonalRecord(id);
+  if (!rec) throw new Error('Không tìm thấy nick Facebook này');
+  if (!rec.cookie) {
+    throw new Error('Nick này chưa có cookie Facebook (chỉ mới lưu Token hoặc đã xóa cookie)');
+  }
+  console.log(`[fb-personal] Export session for PC Browser: ${rec.name || rec.uid} (${rec.id})`);
+  const proxy =
+    rec.proxy?.enabled && rec.proxy.host && rec.proxy.port
+      ? {
+          enabled: true,
+          type: rec.proxy.type,
+          host: rec.proxy.host,
+          port: rec.proxy.port,
+          ...(rec.proxy.username ? { username: rec.proxy.username } : {}),
+          ...(rec.proxy.password ? { password: rec.proxy.password } : {}),
+        }
+      : null;
+  return {
+    id: rec.id,
+    uid: rec.uid,
+    name: rec.name,
+    note: rec.note,
+    cookie: rec.cookie,
+    proxy,
+  };
+}
+
 export interface LoginPersonalInput {
   mode: PersonalAuthMethod;
   cookie?: string;

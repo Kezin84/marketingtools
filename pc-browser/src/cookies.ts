@@ -111,3 +111,40 @@ export function parseFacebookCookies(raw: string): { cookies: Cookie[]; uid: str
   const uid = out.find((c) => c.name === 'c_user')?.value || '';
   return { cookies: out, uid };
 }
+
+const PREFERRED_ORDER = ['c_user', 'xs', 'datr', 'sb', 'fr', 'wd', 'dpr', 'presence', 'locale'];
+
+/**
+ * Chuyển danh sách Cookie từ Playwright Context thành chuỗi header `c_user=...; xs=...;`
+ * để đồng bộ ngược sang mục Nick Facebook trên Worker.
+ */
+export function formatFacebookCookieHeader(
+  cookies: Cookie[]
+): { cookie: string; uid: string; keys: string[]; missingDeviceCookies: string[] } {
+  const byName = new Map<string, string>();
+  for (const c of cookies) {
+    const domain = (c.domain || '').toLowerCase();
+    if (domain && !domain.includes('facebook.com')) continue;
+    const name = (c.name || '').trim();
+    const value = (c.value || '').trim();
+    if (!name || !value) continue;
+    // Ưu tiên cookie gốc trên .facebook.com
+    if (!byName.has(name) || domain === '.facebook.com' || domain === 'www.facebook.com') {
+      byName.set(name, value);
+    }
+  }
+
+  const uid = byName.get('c_user') || '';
+  const xs = byName.get('xs') || '';
+  if (!/^\d{5,30}$/.test(uid) || xs.length < 10) {
+    throw new Error('Hồ sơ này chưa đăng nhập Facebook hoặc phiên đã hết hạn.');
+  }
+
+  const orderedKeys = [
+    ...PREFERRED_ORDER.filter((k) => byName.has(k)),
+    ...[...byName.keys()].filter((k) => !PREFERRED_ORDER.includes(k)),
+  ];
+  const cookie = orderedKeys.map((k) => `${k}=${byName.get(k)!}`).join('; ');
+  const missingDeviceCookies = ['datr', 'sb'].filter((k) => !byName.has(k));
+  return { cookie, uid, keys: orderedKeys, missingDeviceCookies };
+}

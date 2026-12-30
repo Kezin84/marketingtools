@@ -41,6 +41,7 @@ import {
 } from './facebookPosts';
 import {
   checkPersonalAccount,
+  exportPersonalSessionForBrowser,
   getPersonalAvatarBuffer,
   listPersonalAccounts,
   loginPersonalAccount,
@@ -435,6 +436,10 @@ export function createFacebookRouter(): Router {
 
   // Nick cá nhân (đăng nhập bằng Cookie hoặc Access Token)
   router.get('/personal', handle(() => listPersonalAccounts()));
+  router.post(
+    '/personal/export-session',
+    handle((req) => exportPersonalSessionForBrowser(str(req.body?.id)))
+  );
   router.post(
     '/personal/test-proxy',
     handle((req) => testPersonalProxy(readProxyBody(req.body?.proxy) ?? null, str(req.body?.accountId) || undefined))

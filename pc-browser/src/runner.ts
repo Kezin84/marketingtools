@@ -1,7 +1,7 @@
 import os from 'node:os';
 import type { BrowserContext } from 'playwright-core';
 import { getCamoufoxStatus, launchProfileBrowser } from './browserLauncher.js';
-import { parseFacebookCookies } from './cookies.js';
+import { formatFacebookCookieHeader, parseFacebookCookies } from './cookies.js';
 import {
   DEFAULT_START_URL,
   getProfile,
@@ -11,13 +11,14 @@ import {
   listProfiles,
   listProxies,
   pushLog,
+  resolveProfileProxy,
   toProfileView,
   toProxyPoolView,
   updateProfile,
   vnHour,
 } from './store.js';
 import { inspectFacebookSession, runNewsFeedSurf } from './surfEngine.js';
-import type { LiveSessionInfo, PcBrowserStateResponse } from './types.js';
+import type { LiveSessionInfo, PcBrowserStateResponse, ProxyConfig } from './types.js';
 
 interface ActiveSession {
   profileId: string;
@@ -482,6 +483,107 @@ export async function importCookiesToProfile(
     updateProfile(profileId, { status: 'error', lastError: msg });
     pushLog('error', `Lỗi khi nạp cookie: ${msg}`, { id: profile.id, name: profile.name });
     throw err;
+  } finally {
+    if (context) {
+      await context.close().catch(() => undefined);
+    }
+    activeSessions.delete(profileId);
+    pumpQueue();
+  }
+}
+
+/**
+ * Trích xuất chuỗi cookie Facebook (kèm proxy nếu có) từ hồ sơ Camoufox để đồng bộ ngược về Nick FB.
+ * Nếu hồ sơ đang mở (Mở tay hoặc Đang lướt), đọc thẳng từ phiên đang mở mà không làm gián đoạn.
+ */
+export async function exportCookiesFromProfile(profileId: string): Promise<{
+  cookie: string;
+  uid: string;
+  fbName: string;
+  profileName: string;
+  note: string;
+  keys: string[];
+  missingDeviceCookies: string[];
+  proxy: ProxyConfig | null;
+}> {
+  const profile = getProfile(profileId);
+  if (!profile) throw new Error('Không tìm thấy hồ sơ nick');
+
+  const resolved = resolveProfileProxy(profile);
+  const proxy = resolved.config ? { ...resolved.config } : null;
+
+  // Trường hợp hồ sơ đang mở sẵn trên màn hình -> đọc thẳng cookie sống trong context
+  const liveSession = activeSessions.get(profileId);
+  if (liveSession?.context) {
+    const rawCookies = await liveSession.context.cookies('https://www.facebook.com');
+    const formatted = formatFacebookCookieHeader(rawCookies);
+    if (formatted.uid && formatted.uid !== profile.fbUid) {
+      updateProfile(profileId, { fbUid: formatted.uid });
+    }
+    pushLog('info', `Đã trích xuất cookie Facebook (${formatted.uid}) từ cửa sổ đang mở`, {
+      id: profile.id,
+      name: profile.name,
+    });
+    return {
+      cookie: formatted.cookie,
+      uid: formatted.uid,
+      fbName: profile.fbName,
+      profileName: profile.name,
+      note: profile.note,
+      keys: formatted.keys,
+      missingDeviceCookies: formatted.missingDeviceCookies,
+      proxy,
+    };
+  }
+
+  if (queue.includes(profileId)) {
+    throw new Error('Hồ sơ đang nằm trong hàng đợi lướt. Hãy gỡ khỏi hàng đợi trước khi trích cookie.');
+  }
+
+  // Mở ẩn rất nhanh để đọc cookie lưu sẵn trong thư mục hồ sơ (không cần tải trang Facebook)
+  const session: ActiveSession = {
+    profileId,
+    mode: 'import',
+    context: null,
+    stopRequested: false,
+    live: {
+      profileId,
+      mode: 'import',
+      startedAt: Date.now(),
+      targetSec: 0,
+      elapsedSec: 0,
+      scrollCount: 0,
+      expandedCount: 0,
+      photosViewed: 0,
+      likesDone: 0,
+      currentAction: 'Đang đọc cookie Facebook từ hồ sơ...',
+    },
+  };
+  activeSessions.set(profileId, session);
+
+  let context: BrowserContext | null = null;
+  try {
+    context = await launchProfileBrowser(profile, { headless: true });
+    session.context = context;
+    const rawCookies = await context.cookies('https://www.facebook.com');
+    const formatted = formatFacebookCookieHeader(rawCookies);
+    if (formatted.uid && formatted.uid !== profile.fbUid) {
+      updateProfile(profileId, { fbUid: formatted.uid });
+    }
+    pushLog('info', `Đã trích xuất cookie Facebook (${formatted.uid}) để đồng bộ sang Nick FB`, {
+      id: profile.id,
+      name: profile.name,
+    });
+    return {
+      cookie: formatted.cookie,
+      uid: formatted.uid,
+      fbName: profile.fbName,
+      profileName: profile.name,
+      note: profile.note,
+      keys: formatted.keys,
+      missingDeviceCookies: formatted.missingDeviceCookies,
+      proxy,
+    };
   } finally {
     if (context) {
       await context.close().catch(() => undefined);

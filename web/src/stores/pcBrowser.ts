@@ -7,6 +7,7 @@ import {
   PcBrowserOfflineError,
   savePcBrowserConn,
   type PcBrowserConnectionConfig,
+  type PcBrowserProfile,
   type PcBrowserState,
   type PcProxyInput,
   type PcProxyType,
@@ -112,9 +113,10 @@ export const usePcBrowserStore = defineStore('pcBrowser', () => {
     enabled?: boolean;
     proxyId?: string;
     proxy?: PcProxyInput | null;
-  }): Promise<void> {
-    await pcBrowserApi.createProfile(conn.value, input);
+  }): Promise<PcBrowserProfile> {
+    const res = await pcBrowserApi.createProfile(conn.value, input);
     await refresh(true);
+    return res.profile;
   }
 
   async function updateProfile(
@@ -162,6 +164,12 @@ export const usePcBrowserStore = defineStore('pcBrowser', () => {
 
   async function importCookies(id: string, cookie: string) {
     const res = await pcBrowserApi.importCookies(conn.value, id, cookie);
+    await refresh(true);
+    return res;
+  }
+
+  async function exportCookies(id: string) {
+    const res = await pcBrowserApi.exportCookies(conn.value, id);
     await refresh(true);
     return res;
   }
@@ -279,6 +287,7 @@ export const usePcBrowserStore = defineStore('pcBrowser', () => {
     closeAllManual,
     closeProfile,
     importCookies,
+    exportCookies,
     createProxy,
     bulkCreateProxies,
     updateProxy,
