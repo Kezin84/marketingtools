@@ -34,6 +34,11 @@ const router = createRouter({
       component: () => import('@/views/PcBrowserView.vue'),
     },
     {
+      path: '/pc-power',
+      name: 'pc-power',
+      component: () => import('@/views/PcPowerView.vue'),
+    },
+    {
       path: '/monitor',
       name: 'monitor',
       component: () => import('@/views/MonitorView.vue'),

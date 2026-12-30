@@ -19,13 +19,11 @@ import {
   ListPlus,
   Loader2,
   Monitor,
-  Moon,
   Network,
   Pause,
   Pencil,
   Play,
   Plus,
-  Power,
   RefreshCw,
   ScrollText,
   Search,
@@ -34,7 +32,6 @@ import {
   Trash2,
   Users,
   X,
-  Zap,
 } from 'lucide-vue-next';
 import PageDialog from '@/components/page/PageDialog.vue';
 import PageWide from '@/components/page/PageWide.vue';
@@ -59,201 +56,14 @@ import {
   type PcWebRtcMode,
 } from '@/utils/pcBrowserApi';
 import { parseQuickProxy } from '@/utils/proxyForm';
-import {
-  pcPowerApi,
-  PcPowerOutdatedError,
-  type WorkerPcPowerConfig,
-} from '@/utils/pcPowerApi';
 import { formatDateTimeVN, formatRelativeTime } from '@/utils/time';
 
 const store = usePcBrowserStore();
 const confirmModal = useConfirmStore();
 const toast = useToastStore();
 
-onMounted(() => {
-  store.setViewing(true);
-  void loadPowerConfig();
-});
+onMounted(() => store.setViewing(true));
 onBeforeUnmount(() => store.setViewing(false));
-
-// ---- Bật / Ngủ / Tắt máy tính từ xa (Wake-on-LAN qua Realme C55 + lệnh PC) ----
-const powerOpen = ref(false);
-const powerState = ref<'idle' | 'ready' | 'outdated' | 'error'>('idle');
-const powerConfig = ref<WorkerPcPowerConfig | null>(null);
-const powerLanBroadcasts = ref<string[]>([]);
-const powerError = ref('');
-const powerFormMac = ref('');
-const powerFormName = ref('Máy tính Windows');
-const powerFormBroadcast = ref('');
-const powerSaving = ref(false);
-const powerBusy = ref(false);
-const wakingUntil = ref(0);
-let autoSyncedMac = false;
-
-async function loadPowerConfig(): Promise<void> {
-  try {
-    const res = await pcPowerApi.get();
-    powerState.value = 'ready';
-    powerConfig.value = res.config;
-    powerLanBroadcasts.value = res.lanBroadcasts || [];
-    powerError.value = '';
-    if (res.config) {
-      powerFormMac.value = res.config.mac;
-      powerFormName.value = res.config.name || 'Máy tính Windows';
-      powerFormBroadcast.value = res.config.broadcast || '';
-    }
-    void maybeAutoSyncMac();
-  } catch (err) {
-    if (err instanceof PcPowerOutdatedError) {
-      powerState.value = 'outdated';
-      powerError.value = err.message;
-    } else {
-      powerState.value = 'error';
-      powerError.value = (err as Error).message;
-    }
-  }
-}
-
-/** Tự đồng bộ địa chỉ MAC thật của PC sang điện thoại (chỉ 1 lần khi thấy PC đang bật) */
-async function maybeAutoSyncMac(): Promise<void> {
-  if (autoSyncedMac || powerState.value !== 'ready') return;
-  const mac = store.state?.system.mac;
-  if (!mac) return;
-  if (powerConfig.value?.mac === mac) {
-    autoSyncedMac = true;
-    return;
-  }
-  autoSyncedMac = true;
-  try {
-    const res = await pcPowerApi.save({
-      mac,
-      name: store.state?.system.hostname || 'Máy tính Windows',
-      broadcast: powerConfig.value?.broadcast || '',
-    });
-    powerConfig.value = res.config;
-    powerFormMac.value = res.config.mac;
-    powerFormName.value = res.config.name;
-  } catch {
-    autoSyncedMac = false;
-  }
-}
-
-watch(
-  () => store.state?.system.mac,
-  (mac) => {
-    if (mac) void maybeAutoSyncMac();
-  }
-);
-
-watch(
-  () => store.status,
-  (s) => {
-    if (s === 'online' && wakingUntil.value > Date.now()) {
-      wakingUntil.value = 0;
-      toast.success('Máy tính đã khởi động xong và kết nối Trạm trình duyệt ảo!');
-    }
-  }
-);
-
-function openPowerDialog(): void {
-  if (powerState.value !== 'ready') void loadPowerConfig();
-  if (!powerFormMac.value && store.state?.system.mac) {
-    powerFormMac.value = store.state.system.mac;
-  }
-  if (store.state?.system.hostname && powerFormName.value === 'Máy tính Windows') {
-    powerFormName.value = store.state.system.hostname;
-  }
-  powerOpen.value = true;
-}
-
-async function savePowerMac(): Promise<void> {
-  if (!powerFormMac.value.trim()) {
-    toast.error('Hãy nhập địa chỉ MAC của máy tính (VD: 9C:6B:00:25:97:56).');
-    return;
-  }
-  powerSaving.value = true;
-  try {
-    const res = await pcPowerApi.save({
-      mac: powerFormMac.value.trim(),
-      name: powerFormName.value.trim() || 'Máy tính Windows',
-      broadcast: powerFormBroadcast.value.trim(),
-    });
-    powerConfig.value = res.config;
-    powerFormMac.value = res.config.mac;
-    toast.success(`Đã lưu địa chỉ MAC (${res.config.mac}) vào điện thoại`);
-  } catch (err) {
-    toast.error((err as Error).message);
-  } finally {
-    powerSaving.value = false;
-  }
-}
-
-async function wakePcNow(): Promise<void> {
-  if (powerState.value === 'outdated') {
-    toast.error('Cần cài gói v95 cho điện thoại Realme C55 trước khi dùng nút Bật máy.');
-    return;
-  }
-  if (!powerConfig.value?.mac) {
-    openPowerDialog();
-    toast.info('Chưa có địa chỉ MAC — hãy nhập MAC của máy tính rồi bấm Lưu trước nhé.');
-    return;
-  }
-  powerBusy.value = true;
-  try {
-    const res = await pcPowerApi.wake();
-    wakingUntil.value = Date.now() + 60_000;
-    toast.success(
-      `Đã gửi tín hiệu bật máy tới ${res.mac} qua điện thoại — chờ khoảng 15–30 giây nhé!`
-    );
-    powerOpen.value = false;
-  } catch (err) {
-    toast.error((err as Error).message);
-  } finally {
-    powerBusy.value = false;
-  }
-}
-
-async function sleepPcNow(): Promise<void> {
-  const ok = await confirmModal.ask({
-    title: 'Cho máy tính ngủ (Sleep)?',
-    message:
-      'Trạm PC sẽ đóng gọn các cửa sổ trình duyệt ảo (lưu sạch cookie/phiên) rồi đưa máy tính Windows vào chế độ ngủ. Lần sau bấm Bật máy sẽ lên trong vài giây.',
-    confirmText: 'Cho máy ngủ',
-    variant: 'warning',
-  });
-  if (!ok) return;
-  powerBusy.value = true;
-  try {
-    await pcBrowserApi.sleepPc(store.conn);
-    powerOpen.value = false;
-    toast.info('Đã gửi lệnh cho máy tính ngủ an toàn');
-  } catch (err) {
-    toast.error((err as Error).message);
-  } finally {
-    powerBusy.value = false;
-  }
-}
-
-async function shutdownPcNow(): Promise<void> {
-  const ok = await confirmModal.ask({
-    title: 'Tắt hẳn máy tính Windows?',
-    message:
-      'Trạm PC sẽ đóng gọn mọi cửa sổ trình duyệt ảo (lưu sạch phiên) rồi tắt nguồn máy tính sau 5 giây. Hãy chắc chắn anh không để dở việc chưa lưu trên PC.',
-    confirmText: 'Tắt máy ngay',
-    variant: 'danger',
-  });
-  if (!ok) return;
-  powerBusy.value = true;
-  try {
-    await pcBrowserApi.shutdownPc(store.conn);
-    powerOpen.value = false;
-    toast.info('Đã gửi lệnh tắt máy tính an toàn (sau 5 giây)');
-  } catch (err) {
-    toast.error((err as Error).message);
-  } finally {
-    powerBusy.value = false;
-  }
-}
 
 type TabId = 'profiles' | 'proxies' | 'automation' | 'logs';
 const activeTab = ref<TabId>('profiles');
@@ -1210,15 +1020,6 @@ const isProfileActive = (p: PcBrowserProfile): boolean =>
       <button
         type="button"
         class="pbtn max-sm:px-2.5"
-        title="Bật / Ngủ / Tắt máy tính từ xa"
-        @click="openPowerDialog"
-      >
-        <Power class="h-4 w-4" :class="store.status === 'online' ? 'text-[#7ee0a0]' : 'text-[#ffc857]'" />
-        <span class="hidden sm:inline">Nguồn PC</span>
-      </button>
-      <button
-        type="button"
-        class="pbtn max-sm:px-2.5"
         :title="store.status === 'online' ? 'Cài đặt kết nối Trạm PC' : 'Kết nối Trạm PC'"
         @click="openConnDialog"
       >
@@ -1324,36 +1125,14 @@ const isProfileActive = (p: PcBrowserProfile): boolean =>
                   Dán <strong>Mã kết nối</strong> 1 lần (xem bằng <code class="rounded bg-black/35 px-1.5 py-0.5 text-xs">xem-ma-ket-noi.bat</code>). Nếu trình duyệt hỏi quyền kết nối mạng cục bộ, bấm <strong>Cho phép</strong>.
                 </li>
               </ol>
-              <p
-                v-if="wakingUntil > Date.now()"
-                class="rounded-xl bg-emerald-500/12 px-3 py-2 text-xs text-[#7ee0a0]"
-              >
-                <Loader2 class="mr-1.5 inline h-3.5 w-3.5 animate-spin" />
-                Đã gửi tín hiệu bật máy tới <strong>{{ powerConfig?.mac }}</strong> qua điện thoại — đang chờ Windows khởi động và nối lại (thường 15–30 giây)...
-              </p>
-
               <div class="flex flex-wrap items-center gap-2 pt-1">
-                <button
-                  type="button"
-                  class="pbtn is-main"
-                  :disabled="powerBusy"
-                  @click="wakePcNow"
-                >
-                  <Loader2 v-if="powerBusy" class="h-4 w-4 animate-spin" />
-                  <Zap v-else class="h-4 w-4" />
-                  Bật máy tính từ xa
-                </button>
-                <button type="button" class="pbtn" :disabled="store.loading" @click="store.refresh(false)">
+                <button type="button" class="pbtn is-main" :disabled="store.loading" @click="store.refresh(false)">
                   <RefreshCw class="h-4 w-4" :class="store.loading ? 'animate-spin' : ''" />
                   Kiểm tra lại
                 </button>
                 <button type="button" class="pbtn" @click="openConnDialog">
                   <KeyRound class="h-4 w-4" />
-                  Địa chỉ / Mã kết nối
-                </button>
-                <button type="button" class="pbtn" @click="openPowerDialog">
-                  <Power class="h-4 w-4" />
-                  Cài MAC bật máy
+                  Nhập địa chỉ / Mã kết nối
                 </button>
               </div>
             </div>
@@ -2250,144 +2029,6 @@ const isProfileActive = (p: PcBrowserProfile): boolean =>
       </div>
     </div>
   </PageWide>
-
-  <!-- ==================== DIALOG BẬT / NGỦ / TẮT MÁY TÍNH TỪ XA ==================== -->
-  <PageDialog
-    v-if="powerOpen"
-    title="Điều khiển nguồn máy tính từ xa"
-    sub="Bật máy bằng Wake-on-LAN qua điện thoại · Ngủ / Tắt máy an toàn qua Trạm PC"
-    wide
-    @close="powerOpen = false"
-  >
-    <div class="space-y-4">
-      <!-- Nút thao tác nguồn -->
-      <div class="rounded-xl bg-[#0e1621] p-3.5 space-y-3">
-        <div class="flex items-center justify-between gap-2">
-          <span class="text-sm font-semibold text-white">Trạng thái máy tính</span>
-          <span
-            class="rounded-full px-2.5 py-0.5 text-xs font-semibold"
-            :class="
-              store.status === 'online'
-                ? 'bg-emerald-500/20 text-[#7ee0a0]'
-                : 'bg-white/10 text-slate-300'
-            "
-          >
-            {{ store.status === 'online' ? 'Đang bật (đã kết nối)' : 'Đang tắt / chưa kết nối' }}
-          </span>
-        </div>
-
-        <div v-if="store.status === 'online'" class="flex flex-wrap gap-2">
-          <button type="button" class="pbtn" :disabled="powerBusy" @click="sleepPcNow">
-            <Moon class="h-4 w-4 text-sky-300" />
-            Cho máy ngủ (Sleep)
-          </button>
-          <button type="button" class="pbtn is-bad" :disabled="powerBusy" @click="shutdownPcNow">
-            <Power class="h-4 w-4" />
-            Tắt máy tính hẳn
-          </button>
-        </div>
-
-        <div v-else class="space-y-2">
-          <button
-            type="button"
-            class="pbtn is-main w-full sm:w-auto"
-            :disabled="powerBusy || powerState === 'outdated'"
-            @click="wakePcNow"
-          >
-            <Loader2 v-if="powerBusy" class="h-4 w-4 animate-spin" />
-            <Zap v-else class="h-4 w-4" />
-            Bật máy tính ngay (Wake-on-LAN)
-          </button>
-          <p class="text-xs text-[#93a3b4]">
-            Điện thoại Realme C55 ở nhà sẽ gửi tín hiệu qua mạng Wi-Fi nhà tới cổng LAN của máy tính
-            để bấm nguồn bật máy.
-          </p>
-        </div>
-      </div>
-
-      <!-- Cấu hình Wake-on-LAN trên điện thoại -->
-      <div class="rounded-xl bg-[#0e1621] p-3.5 space-y-3">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <p class="text-sm font-semibold text-white">Địa chỉ MAC lưu trên điện thoại (Wake-on-LAN)</p>
-          <button
-            v-if="store.state?.system.mac"
-            type="button"
-            class="chip h-6 px-2.5 text-[11.5px]"
-            @click="
-              powerFormMac = store.state.system.mac || '';
-              if (store.state.system.hostname) powerFormName = store.state.system.hostname;
-            "
-          >
-            Lấy từ PC ({{ store.state.system.mac }})
-          </button>
-        </div>
-
-        <p
-          v-if="powerState === 'outdated'"
-          class="rounded-lg bg-amber-500/15 px-3 py-2 text-xs text-[#ffc857]"
-        >
-          Điện thoại đang chạy bản cũ chưa có tính năng bật máy tính từ xa. Cài gói cập nhật
-          <strong>v95</strong> lên điện thoại rồi tải lại trang này là dùng được ngay.
-        </p>
-
-        <form v-else class="space-y-3" @submit.prevent="savePowerMac">
-          <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-            <div>
-              <label class="block text-xs text-[#93a3b4]" for="pw-mac">Địa chỉ MAC cổng mạng LAN</label>
-              <input
-                id="pw-mac"
-                v-model="powerFormMac"
-                type="text"
-                spellcheck="false"
-                placeholder="9C:6B:00:25:97:56"
-                class="field mt-1 bg-[#17212b] font-mono text-xs uppercase"
-              />
-            </div>
-            <div>
-              <label class="block text-xs text-[#93a3b4]" for="pw-name">Tên máy tính</label>
-              <input
-                id="pw-name"
-                v-model="powerFormName"
-                type="text"
-                placeholder="Máy tính Windows"
-                class="field mt-1 bg-[#17212b] text-xs"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label class="block text-xs text-[#93a3b4]" for="pw-bcast">
-              Broadcast LAN (để trống = điện thoại tự nhận
-              <template v-if="powerLanBroadcasts.length">: {{ powerLanBroadcasts.join(', ') }}</template>)
-            </label>
-            <input
-              id="pw-bcast"
-              v-model="powerFormBroadcast"
-              type="text"
-              spellcheck="false"
-              placeholder="Để trống để tự động"
-              class="field mt-1 bg-[#17212b] font-mono text-xs"
-            />
-          </div>
-
-          <p class="text-xs leading-relaxed text-[#7f8fa0]">
-            Lưu ý để bật được khi tắt hẳn: máy tính cắm dây LAN, trong BIOS bật
-            <strong>PCIe Devices Power On = Enabled</strong>, và Windows bật tự đăng nhập để vào
-            thẳng desktop chạy Trạm trình duyệt ảo.
-          </p>
-
-          <div class="flex justify-end gap-2">
-            <button type="button" class="pbtn" @click="powerOpen = false">Đóng</button>
-            <button type="submit" class="pbtn is-main" :disabled="powerSaving">
-              <Loader2 v-if="powerSaving" class="h-4 w-4 animate-spin" />
-              <Check v-else class="h-4 w-4" />
-              Lưu vào điện thoại
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
-  </PageDialog>
 
   <!-- ==================== DIALOG KẾT NỐI TRẠM PC ==================== -->
   <PageDialog

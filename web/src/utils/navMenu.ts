@@ -15,6 +15,7 @@ import {
   MessageSquareText,
   Monitor,
   PenSquare,
+  Power,
   Radar,
   ScanSearch,
   Send,
@@ -304,6 +305,12 @@ export function useNavMenu() {
       'Quản lý hồ sơ trình duyệt ảo, kho proxy và kịch bản trên máy tính',
       pcBrowser.activeCount + pcBrowser.manualCount,
       'run'
+    ),
+    item(
+      '/pc-power',
+      'Tắt mở PC',
+      Power,
+      'Bật máy tính từ xa (Wake-on-LAN), cho ngủ hoặc tắt máy an toàn'
     ),
   ]);
   const system = computed<NavItem[]>(() => [
