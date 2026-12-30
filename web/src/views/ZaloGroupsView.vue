@@ -12,8 +12,9 @@ import PageHead from '@/components/page/PageHead.vue';
 import PageRail from '@/components/page/PageRail.vue';
 import ZaloNickGate from '@/components/zalo/ZaloNickGate.vue';
 import { OUTREACH_NICK_KEY, scopeKey } from '@/stores/outreach';
+import { useToastStore } from '@/stores/toast';
 import { bulkForm, makeTarget } from '@/utils/bulkForm';
-import { downloadCsv } from '@/utils/csv';
+import { exportGroupMembersFile } from '@/utils/exportMembers';
 import { WorkerOutdatedError } from '@/utils/facebookApi';
 import { useZaloNickRows } from '@/utils/zaloNickRows';
 import { zaloGroupApi, type ZaloGroup, type ZaloGroupMember } from '@/utils/zaloApi';
@@ -29,6 +30,7 @@ const ROLE: Record<ZaloGroupMember['role'], string> = {
 };
 
 const router = useRouter();
+const toast = useToastStore();
 const { rows: nicks, nick, pick: pickNick } = useZaloNickRows('telehub_zalo_group_nick');
 
 // ---- Nhóm ----
@@ -142,17 +144,20 @@ function toggleAll(): void {
 
 function exportCsv(): void {
   const list = selected.value.length ? selected.value : matched.value;
-  downloadCsv(
-    'thanh-vien-nhom.csv',
-    ['Tên', 'Vai trò', 'Bạn bè', 'UID', 'Nhóm'],
-    list.map((m) => [
-      m.name,
-      ROLE[m.role],
-      m.friend ? 'Có' : 'Không',
-      m.uid,
-      group.value?.name || '',
-    ])
-  );
+  if (!list.length) return;
+  const done = exportGroupMembersFile({
+    platform: 'zalo',
+    groupName: group.value?.name || 'nhom-zalo',
+    format: 'csv',
+    members: list.map((m) => ({
+      id: m.uid,
+      name: m.name,
+      avatar: m.avatar,
+      role: m.role === 'owner' ? 'owner' : m.role === 'deputy' ? 'admin' : '',
+      friend: m.friend,
+    })),
+  });
+  toast.success(`Đã xuất ${done.count.toLocaleString('vi-VN')} thành viên (${done.filename})`);
 }
 function greet(): void {
   const id = nick.value?.id;

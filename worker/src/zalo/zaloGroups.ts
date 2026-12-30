@@ -143,15 +143,19 @@ export async function zaloTagList(id: string, chat: string): Promise<InboxMember
 }
 
 export interface ZaloPeople {
-  members: Array<InboxMember & { role: 'owner' | 'admin' | '' }>;
+  members: Array<InboxMember & { role: 'owner' | 'admin' | ''; friend?: boolean }>;
   total: number;
   /** Trưởng nhóm khóa danh sách: chỉ có người đã nhắn trong nhóm */
   hidden: boolean;
 }
 
-/** Danh sách thành viên cạnh khung chat, gồm cả người chưa đọc được tên. Người gọi đã kiểm tra nhóm ẩn. */
-export async function zaloPeople(id: string, chat: string): Promise<ZaloPeople> {
-  const { g, group, uids } = await readGroup(id, chat, zaloGroupTiming.tagNames);
+/** Danh sách thành viên cạnh khung chat, gồm cả người chưa đọc được tên. full = đọc kỹ tên để xuất file. */
+export async function zaloPeople(id: string, chat: string, full = false): Promise<ZaloPeople> {
+  const { g, group, uids } = await readGroup(
+    id,
+    chat,
+    full ? zaloGroupTiming.names : zaloGroupTiming.tagNames
+  );
   const total = group.total;
   if (group.locked) {
     const members = zaloWriters(id, chat).map((m) => ({ ...m, role: '' as const }));
@@ -159,11 +163,13 @@ export async function zaloPeople(id: string, chat: string): Promise<ZaloPeople> 
   }
   const owner = clean(g.creatorId);
   const deputies = new Set((g.adminIds || []).map(clean));
+  const friends = full ? await zaloFriendChats(id).catch(() => new Set<string>()) : null;
   return {
     members: uids.map((uid) => ({
       id: uid,
       ...(profiles.get(`${id}|${uid}`) || { name: '', avatar: '' }),
       role: uid === owner ? 'owner' : deputies.has(uid) ? 'admin' : '',
+      ...(friends ? { friend: friends.has(`u${uid}`) } : {}),
     })),
     total,
     hidden: false,

@@ -9,8 +9,11 @@ export interface GroupMember {
   id: string;
   name: string;
   username: string | null;
+  /** Số điện thoại nếu người dùng để công khai hoặc có trong danh bạ */
+  phone: string | null;
   hasPhoto: boolean;
   bot: boolean;
+  premium: boolean;
   /** Chính nick này */
   me: boolean;
   role: 'owner' | 'admin' | '';
@@ -50,14 +53,17 @@ function roleOf(p: unknown): Role {
 
 function toMember(u: Api.User, p?: unknown): GroupMember {
   const { label, isOnline } = formatUserStatusLabel(u.status);
+  const rawPhone = typeof u.phone === 'string' ? u.phone.trim() : '';
   return {
     id: String(u.id),
     name:
       [u.firstName, u.lastName].filter(Boolean).join(' ').trim() ||
       (u.deleted ? 'Tài khoản đã xoá' : u.username || `Người dùng ${u.id}`),
     username: u.username || u.usernames?.find((x) => x.active)?.username || null,
+    phone: rawPhone ? (rawPhone.startsWith('+') ? rawPhone : `+${rawPhone}`) : null,
     hasPhoto: entityHasPhoto(u),
     bot: Boolean(u.bot),
+    premium: Boolean(u.premium),
     me: Boolean(u.self),
     ...roleOf(p),
     status: u.bot ? 'Bot' : u.deleted ? '' : label,

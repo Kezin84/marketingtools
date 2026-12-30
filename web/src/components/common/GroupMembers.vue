@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import { AtSign, Loader2, MessageCircle, RefreshCw, Search, X } from 'lucide-vue-next';
+import { AtSign, Download, Loader2, MessageCircle, RefreshCw, Search, X } from 'lucide-vue-next';
 import ActiveBadge from '@/components/common/ActiveBadge.vue';
+import GroupMembersExportDialog from '@/components/common/GroupMembersExportDialog.vue';
 import TelegramAvatar from '@/components/common/TelegramAvatar.vue';
 import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
 import { useInboxStore } from '@/stores/inbox';
@@ -11,6 +12,7 @@ import type { ConversationDoc } from '@/types';
 import { matchMembers } from '@/utils/chatMentions';
 import { useChatPlatform } from '@/utils/chatPlatform';
 import { dispatchWorkerCommand } from '@/utils/commands';
+import { cleanMemberPhone } from '@/utils/exportMembers';
 import { WorkerOutdatedError } from '@/utils/facebookApi';
 import {
   privateChatOf,
@@ -55,6 +57,7 @@ const loading = ref(false);
 const error = ref('');
 const search = ref('');
 const opening = ref('');
+const exportOpen = ref(false);
 /** Chữ đang tìm trên máy chủ Telegram */
 const asked = ref('');
 let run = 0;
@@ -96,6 +99,7 @@ watch(
     people.value = [];
     total.value = 0;
     search.value = asked.value = '';
+    exportOpen.value = false;
     void load();
   },
   { immediate: true }
@@ -137,8 +141,29 @@ const nameless = computed(() => people.value.filter((p) => !p.name).length);
 const nameOf = (p: GroupPerson): string => p.name || 'Chưa đọc được tên';
 const roleOf = (p: GroupPerson): string =>
   p.title || { owner: 'Trưởng nhóm', admin: 'Quản trị', '': '' }[p.role || ''];
-const noteOf = (p: GroupPerson): string =>
-  [p.me ? 'Nick này' : p.status, p.username && `@${p.username}`].filter(Boolean).join(', ');
+const noteOf = (p: GroupPerson): string => {
+  const phone = cleanMemberPhone(props.platform, p);
+  return [
+    p.me ? 'Nick này' : p.status,
+    p.username && `@${p.username}`,
+    phone && phone !== p.name ? phone : '',
+  ]
+    .filter(Boolean)
+    .join(', ');
+};
+
+function onExportLoaded(payload: {
+  members: GroupPerson[];
+  total: number;
+  next: number | null;
+  hidden: boolean;
+}): void {
+  if (search.value.trim()) return;
+  people.value = payload.members;
+  if (payload.total) total.value = payload.total;
+  next.value = payload.next;
+  hidden.value = payload.hidden;
+}
 
 async function message(p: GroupPerson): Promise<void> {
   if (opening.value) return;
@@ -203,6 +228,16 @@ onBeforeUnmount(() => watcher?.disconnect());
           <h2 class="truncate text-[15px] font-bold text-white">Thành viên</h2>
           <p class="truncate text-xs text-[#93a3b4]" :title="groupName">{{ count }}</p>
         </div>
+        <button
+          type="button"
+          class="icon-btn"
+          title="Xuất danh sách thành viên"
+          aria-label="Xuất danh sách thành viên"
+          :disabled="loading && !people.length"
+          @click="exportOpen = true"
+        >
+          <Download class="h-4.5 w-4.5" />
+        </button>
         <button
           type="button"
           class="icon-btn"
@@ -338,5 +373,21 @@ onBeforeUnmount(() => watcher?.disconnect());
       {{ search.trim() ? 'Không có ai khớp tên này.' : 'Chưa đọc được thành viên nhóm này.' }}
     </p>
     <div v-if="next !== null && !loading" ref="end" class="h-px" />
+
+    <GroupMembersExportDialog
+      v-if="exportOpen"
+      :platform="platform"
+      :account="account"
+      :chat="chat"
+      :group-name="groupName"
+      :people="people"
+      :shown="shown"
+      :total="total"
+      :next="next"
+      :hidden="hidden"
+      :search-active="Boolean(search.trim())"
+      @close="exportOpen = false"
+      @loaded="onExportLoaded"
+    />
   </div>
 </template>

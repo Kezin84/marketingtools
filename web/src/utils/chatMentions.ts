@@ -7,6 +7,12 @@ export interface ChatMember {
   id: string;
   name: string;
   avatar: string;
+  /** Có khi nền tảng hỗ trợ (Instagram, Threads, Messenger) */
+  username?: string;
+  /** Có ở WhatsApp */
+  phone?: string;
+  /** Mã thật trên nền tảng khi khác mã nội bộ */
+  uid?: string;
 }
 /** Chỗ tag trong tin, vị trí tính theo chuỗi của JavaScript */
 export interface MentionMark {

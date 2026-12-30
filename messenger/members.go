@@ -59,7 +59,7 @@ func (s *store) members(room string) ([]member, error) {
 	return []member{}, nil
 }
 
-const maxDetails = 100 // nhóm đông thì thôi, mỗi người là một lần đọc
+const maxDetails = 1000 // tra bảng cục bộ nhanh, nhóm quá đông thì bỏ qua để không chậm
 
 // Kèm tên người dùng của Instagram và số điện thoại của WhatsApp
 func (a *app) members(ctx context.Context, room string) ([]member, error) {

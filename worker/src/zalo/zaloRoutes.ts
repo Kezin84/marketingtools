@@ -266,7 +266,7 @@ export function createZaloRouter(): Router {
   );
   router.get(
     '/chat/people',
-    onChat((req) => zaloPeople(str(req.query.id), str(req.query.chat)))
+    onChat((req) => zaloPeople(str(req.query.id), str(req.query.chat), req.query.full === '1'))
   );
   router.get(
     '/chat/members',
