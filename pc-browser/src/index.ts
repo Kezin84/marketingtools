@@ -1,7 +1,14 @@
 import { getCamoufoxStatus } from './browserLauncher.js';
+import { shutdownAllEmulators, startEmulatorScheduler } from './emulatorRunner.js';
+import { clearProxyFromEmulators, countEmulatorsUsingProxy } from './emulatorStore.js';
 import { shutdownAll, startScheduler } from './runner.js';
 import { createPcBrowserServer } from './server.js';
-import { getConfig, pushLog } from './store.js';
+import { getConfig, pushLog, registerExternalProxyHooks } from './store.js';
+
+registerExternalProxyHooks({
+  count: countEmulatorsUsingProxy,
+  onDelete: clearProxyFromEmulators,
+});
 
 const cfg = getConfig();
 const host = process.env.PC_BROWSER_BIND || '127.0.0.1';
@@ -37,6 +44,7 @@ server.listen(port, host, () => {
   console.log('');
   pushLog('info', `Trạm trình duyệt ảo PC đã khởi động trên cổng ${port}`);
   startScheduler();
+  startEmulatorScheduler();
 });
 
 let closing = false;
@@ -45,7 +53,7 @@ async function handleExit(signal: string): Promise<void> {
   closing = true;
   console.log(`\n[PC-Browser] Dang dong gon cac cua so trinh duyet (${signal})...`);
   server.close();
-  await shutdownAll();
+  await Promise.allSettled([shutdownAll(), shutdownAllEmulators()]);
   process.exit(0);
 }
 

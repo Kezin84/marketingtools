@@ -9,6 +9,8 @@ import {
   regenerateDeviceProfile,
   updateDeviceProfile,
 } from './browserLauncher.js';
+import { handleEmulatorRoute } from './emulatorRoutes.js';
+import { shutdownAllEmulators } from './emulatorRunner.js';
 import { testProxyConnection } from './proxyTest.js';
 import {
   closeAllManual,
@@ -150,6 +152,15 @@ export function createPcBrowserServer(): http.Server {
 
       if (method === 'GET' && pathname === '/api/state') {
         return sendJson(res, 200, getFullState());
+      }
+
+      // ---- GIẢ LẬP ANDROID (LDPlayer + ADB) ----
+      if (pathname.startsWith('/api/emulator')) {
+        const handled = await handleEmulatorRoute(req, res, method, pathname, {
+          sendJson,
+          readJsonBody,
+        });
+        if (handled) return;
       }
 
       if (method === 'GET' && pathname === '/api/fingerprint/presets') {
@@ -339,7 +350,7 @@ export function createPcBrowserServer(): http.Server {
         pushLog('warn', 'Nhận lệnh tắt máy tính từ xa — đang đóng gọn các trình duyệt rồi tắt máy...');
         sendJson(res, 200, { ok: true, action: 'shutdown', delaySec: 5 });
         void (async () => {
-          await shutdownAll().catch(() => undefined);
+          await Promise.allSettled([shutdownAll(), shutdownAllEmulators()]);
           spawn('shutdown', ['/s', '/t', '5', '/c', 'SUPER SONAI dang tat may tinh an toan...'], {
             detached: true,
             stdio: 'ignore',
@@ -356,7 +367,7 @@ export function createPcBrowserServer(): http.Server {
         pushLog('info', 'Nhận lệnh cho máy tính ngủ (Sleep) — đang đóng gọn trình duyệt...');
         sendJson(res, 200, { ok: true, action: 'sleep' });
         void (async () => {
-          await shutdownAll().catch(() => undefined);
+          await Promise.allSettled([shutdownAll(), shutdownAllEmulators()]);
           await new Promise((r) => setTimeout(r, 800));
           spawn(
             'powershell',
