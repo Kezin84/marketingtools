@@ -6,11 +6,13 @@ import {
   Check,
   CheckCircle2,
   Cookie,
+  Copy,
   Cpu,
   Download,
   ExternalLink,
   Eye,
   EyeOff,
+  Fingerprint,
   Folder,
   Globe,
   KeyRound,
@@ -42,6 +44,7 @@ import {
   DEFAULT_PC_BROWSER_URL,
   pcBrowserApi,
   type PcBrowserProfile,
+  type PcDeviceFingerprint,
   type PcProfileStatus,
   type PcProxyInput,
   type PcProxyPoolItem,
@@ -632,6 +635,81 @@ async function submitBulkProxies(): Promise<void> {
   }
 }
 
+// ---- Dialog Xem / Đổi Thông số trình duyệt ảo (Fingerprint) ----
+const fpOpen = ref(false);
+const fpProfile = ref<PcBrowserProfile | null>(null);
+const fpData = ref<PcDeviceFingerprint | null>(null);
+const fpLoading = ref(false);
+const fpRegenerating = ref(false);
+const fpErr = ref('');
+
+async function openFingerprintDialog(p: PcBrowserProfile): Promise<void> {
+  fpProfile.value = p;
+  fpData.value = null;
+  fpErr.value = '';
+  fpOpen.value = true;
+  fpLoading.value = true;
+  try {
+    const res = await pcBrowserApi.getFingerprint(store.conn, p.id);
+    fpData.value = res.fingerprint;
+    void store.refresh(true);
+  } catch (err) {
+    fpErr.value = (err as Error).message;
+  } finally {
+    fpLoading.value = false;
+  }
+}
+
+async function regenerateFingerprint(): Promise<void> {
+  if (!fpProfile.value) return;
+  const p = fpProfile.value;
+  const ok = await confirmModal.ask({
+    title: `Đổi dấu vân tay mới cho "${p.name}"?`,
+    message:
+      'Máy ảo sẽ được cấp lại màn hình, số nhân CPU, card đồ họa và mã vẽ Canvas hoàn toàn mới. Lưu ý: nếu nick đã đăng nhập Facebook rồi thì không nên đổi để tránh bị nghi ngờ đổi máy.',
+    confirmText: 'Đổi dấu vân tay mới',
+    variant: 'warning',
+  });
+  if (!ok) return;
+  fpRegenerating.value = true;
+  fpErr.value = '';
+  try {
+    const res = await pcBrowserApi.regenerateFingerprint(store.conn, p.id);
+    fpData.value = res.fingerprint;
+    await store.refresh(true);
+    toast.success('Đã cấp bộ dấu vân tay máy ảo mới');
+  } catch (err) {
+    fpErr.value = (err as Error).message;
+  } finally {
+    fpRegenerating.value = false;
+  }
+}
+
+async function copyFingerprintSummary(): Promise<void> {
+  if (!fpData.value || !fpProfile.value) return;
+  const d = fpData.value;
+  const lines = [
+    `Hồ sơ: ${fpProfile.value.name} (${fpProfile.value.group || 'Facebook'})`,
+    `Lõi: ${d.engine}`,
+    `Hệ điều hành: ${d.os} (${d.platform})`,
+    `Màn hình ảo: ${d.screenWidth}×${d.screenHeight} (${d.devicePixelRatio}x, ${d.colorDepth}-bit)`,
+    `Cửa sổ: ${d.windowWidth}×${d.windowHeight}`,
+    `CPU: ${d.cpuCores} nhân`,
+    `WebGL Vendor: ${d.webglVendor}`,
+    `WebGL Renderer: ${d.webglRenderer}`,
+    `Canvas Offset: ${d.canvasOffset} · Font Seed: ${d.fontSeed}`,
+    `Ngôn ngữ / Múi giờ: ${d.locale} · ${d.timezone}`,
+    `WebRTC: ${d.webrtcBlocked ? 'Chặn rò IP (dùng Proxy)' : 'Theo mạng máy tính'} · WebDriver: Ẩn (false)`,
+    `User-Agent: ${d.userAgent}`,
+  ].join('\n');
+  try {
+    await navigator.clipboard.writeText(lines);
+    toast.success('Đã sao chép toàn bộ thông số trình duyệt ảo');
+  } catch {
+    toast.error('Không sao chép được vào bộ nhớ tạm');
+  }
+}
+
 // ---- Dialog Nạp cookie Facebook ----
 const cookieOpen = ref(false);
 const cookieProfile = ref<PcBrowserProfile | null>(null);
@@ -1177,10 +1255,15 @@ const isProfileActive = (p: PcBrowserProfile): boolean =>
                   <p v-if="p.note" class="text-[13px] text-[#b7c4d1]">{{ p.note }}</p>
 
                   <div class="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-xs text-[#93a3b4]">
-                    <span class="inline-flex items-center gap-1">
-                      <Cpu class="h-3.5 w-3.5 opacity-60" />
+                    <button
+                      type="button"
+                      class="inline-flex cursor-pointer items-center gap-1 rounded-md px-1 -ml-1 text-left transition hover:bg-white/8 hover:text-white"
+                      title="Bấm để xem chi tiết thông số trình duyệt ảo (Fingerprint)"
+                      @click="openFingerprintDialog(p)"
+                    >
+                      <Cpu class="h-3.5 w-3.5 text-sky-300/80" />
                       {{ p.deviceSummary || 'Windows · vi-VN' }}
-                    </span>
+                    </button>
                     <span class="inline-flex items-center gap-1">
                       <Globe class="h-3.5 w-3.5" :class="p.proxyEnabled ? 'text-sky-300' : 'opacity-50'" />
                       <template v-if="p.proxyEnabled">
@@ -1288,6 +1371,16 @@ const isProfileActive = (p: PcBrowserProfile): boolean =>
                     Nạp cookie FB
                   </button>
                 </template>
+
+                <button
+                  type="button"
+                  class="pbtn"
+                  title="Xem chi tiết cấu hình máy ảo & dấu vân tay"
+                  @click="openFingerprintDialog(p)"
+                >
+                  <Fingerprint class="h-4 w-4" />
+                  Thông số
+                </button>
 
                 <div class="ml-auto flex items-center gap-1.5">
                   <button
@@ -2188,6 +2281,110 @@ const isProfileActive = (p: PcBrowserProfile): boolean =>
         </button>
       </div>
     </form>
+  </PageDialog>
+
+  <!-- ==================== DIALOG THÔNG SỐ TRÌNH DUYỆT ẢO ==================== -->
+  <PageDialog
+    v-if="fpOpen && fpProfile"
+    :title="`Thông số trình duyệt ảo — ${fpProfile.name}`"
+    sub="Bộ dấu vân tay (Fingerprint) khóa cố định riêng cho hồ sơ này"
+    wide
+    @close="fpOpen = false"
+  >
+    <div v-if="fpLoading" class="flex items-center justify-center gap-2 py-10 text-sm text-[#93a3b4]">
+      <Loader2 class="h-5 w-5 animate-spin" />
+      Đang đọc thông số máy ảo từ PC...
+    </div>
+
+    <div v-else-if="fpErr" class="space-y-3 py-4">
+      <p class="text-sm text-[#ffb4a8]">{{ fpErr }}</p>
+      <p class="text-xs text-[#93a3b4]">
+        Nếu anh vừa cập nhật app, hãy tắt rồi mở lại cửa sổ <code>bat-trinh-duyet-ao.bat</code> trên máy tính nhé.
+      </p>
+    </div>
+
+    <div v-else-if="fpData" class="space-y-3.5">
+      <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+        <div class="rounded-xl bg-[#0e1621] p-3">
+          <p class="text-[11.5px] text-[#7f8fa0]">Lõi trình duyệt</p>
+          <p class="mt-0.5 font-semibold text-white">{{ fpData.engine }}</p>
+        </div>
+        <div class="rounded-xl bg-[#0e1621] p-3">
+          <p class="text-[11.5px] text-[#7f8fa0]">Hệ điều hành (OS)</p>
+          <p class="mt-0.5 font-semibold text-white">{{ fpData.os }} ({{ fpData.platform }})</p>
+        </div>
+        <div class="rounded-xl bg-[#0e1621] p-3">
+          <p class="text-[11.5px] text-[#7f8fa0]">Màn hình ảo (Screen)</p>
+          <p class="mt-0.5 font-semibold text-white">
+            {{ fpData.screenWidth }} × {{ fpData.screenHeight }} · tỷ lệ {{ fpData.devicePixelRatio }}x · {{ fpData.colorDepth }}-bit
+          </p>
+        </div>
+        <div class="rounded-xl bg-[#0e1621] p-3">
+          <p class="text-[11.5px] text-[#7f8fa0]">Cỡ cửa sổ / Số nhân CPU</p>
+          <p class="mt-0.5 font-semibold text-white">
+            {{ fpData.windowWidth }} × {{ fpData.windowHeight }} · {{ fpData.cpuCores }} nhân CPU
+          </p>
+        </div>
+        <div class="rounded-xl bg-[#0e1621] p-3">
+          <p class="text-[11.5px] text-[#7f8fa0]">Ngôn ngữ & Múi giờ</p>
+          <p class="mt-0.5 font-semibold text-white">{{ fpData.locale }} · {{ fpData.timezone }}</p>
+        </div>
+        <div class="rounded-xl bg-[#0e1621] p-3">
+          <p class="text-[11.5px] text-[#7f8fa0]">Ẩn tự động & Chống rò IP WebRTC</p>
+          <p class="mt-0.5 font-semibold text-[#7ee0a0]">
+            WebDriver: Đã ẩn · {{ fpData.webrtcBlocked ? 'WebRTC: Đang chặn rò IP' : 'WebRTC: Mạng trực tiếp' }}
+          </p>
+        </div>
+      </div>
+
+      <div class="rounded-xl bg-[#0e1621] p-3 space-y-1.5">
+        <p class="text-[11.5px] text-[#7f8fa0]">Card đồ họa giả lập (WebGL)</p>
+        <p class="text-[13px] font-semibold text-sky-200">{{ fpData.webglVendor }}</p>
+        <p class="break-words font-mono text-xs text-slate-300">{{ fpData.webglRenderer }}</p>
+      </div>
+
+      <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+        <div class="rounded-xl bg-[#0e1621] p-3">
+          <p class="text-[11.5px] text-[#7f8fa0]">Mã vẽ Canvas (khóa cố định)</p>
+          <p class="mt-0.5 font-mono text-[13px] font-semibold text-white">aaOffset = {{ fpData.canvasOffset }}</p>
+        </div>
+        <div class="rounded-xl bg-[#0e1621] p-3">
+          <p class="text-[11.5px] text-[#7f8fa0]">Mã khoảng cách Font (khóa cố định)</p>
+          <p class="mt-0.5 font-mono text-[13px] font-semibold text-white">{{ fpData.fontSeed }}</p>
+        </div>
+      </div>
+
+      <div class="rounded-xl bg-[#0e1621] p-3 space-y-1">
+        <p class="text-[11.5px] text-[#7f8fa0]">User-Agent</p>
+        <p class="break-all font-mono text-xs text-slate-200">{{ fpData.userAgent }}</p>
+      </div>
+
+      <div class="rounded-xl bg-[#0e1621] p-3 space-y-1">
+        <p class="text-[11.5px] text-[#7f8fa0]">Thư mục lưu hồ sơ trên máy tính</p>
+        <p class="break-all font-mono text-xs text-[#93a3b4]">{{ fpData.profileDir }}</p>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+        <button
+          type="button"
+          class="pbtn"
+          :disabled="fpRegenerating || isProfileActive(fpProfile)"
+          title="Tạo bộ dấu vân tay máy tính mới (chỉ nên dùng cho hồ sơ mới tạo)"
+          @click="regenerateFingerprint"
+        >
+          <Loader2 v-if="fpRegenerating" class="h-4 w-4 animate-spin" />
+          <RefreshCw v-else class="h-4 w-4" />
+          Đổi dấu vân tay mới
+        </button>
+        <div class="flex items-center gap-2">
+          <button type="button" class="pbtn" @click="copyFingerprintSummary">
+            <Copy class="h-4 w-4" />
+            Sao chép
+          </button>
+          <button type="button" class="pbtn is-main" @click="fpOpen = false">Đóng</button>
+        </div>
+      </div>
+    </div>
   </PageDialog>
 
   <!-- ==================== DIALOG NẠP COOKIE FACEBOOK ==================== -->

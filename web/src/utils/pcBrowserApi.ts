@@ -139,6 +139,31 @@ export interface PcProxyTestResult {
   latencyMs: number;
 }
 
+export interface PcDeviceFingerprint {
+  initialized: boolean;
+  engine: string;
+  os: string;
+  platform: string;
+  userAgent: string;
+  screenWidth: number;
+  screenHeight: number;
+  windowWidth: number;
+  windowHeight: number;
+  devicePixelRatio: number;
+  colorDepth: number;
+  cpuCores: number;
+  webglVendor: string;
+  webglRenderer: string;
+  canvasOffset: number;
+  fontSeed: number;
+  locale: string;
+  timezone: string;
+  webrtcBlocked: boolean;
+  webdriverHidden: boolean;
+  profileDir: string;
+  createdAt: number;
+}
+
 export interface PcBrowserConnectionConfig {
   url: string;
   token: string;
@@ -344,6 +369,19 @@ export const pcBrowserApi = {
       body: { cookie },
       timeoutMs: 90_000,
     }),
+
+  getFingerprint: (conn: PcBrowserConnectionConfig, id: string) =>
+    request<{ ok: boolean; fingerprint: PcDeviceFingerprint }>(
+      conn,
+      `/api/profiles/${encodeURIComponent(id)}/fingerprint`
+    ),
+
+  regenerateFingerprint: (conn: PcBrowserConnectionConfig, id: string) =>
+    request<{ ok: boolean; fingerprint: PcDeviceFingerprint }>(
+      conn,
+      `/api/profiles/${encodeURIComponent(id)}/fingerprint/regenerate`,
+      { method: 'POST' }
+    ),
 
   // ---- Kho Proxy ----
   createProxy: (

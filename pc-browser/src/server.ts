@@ -1,6 +1,11 @@
 import crypto from 'node:crypto';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
-import { ensureCamoufoxInstalled, getCamoufoxStatus } from './browserLauncher.js';
+import {
+  ensureCamoufoxInstalled,
+  getCamoufoxStatus,
+  getProfileFingerprintDetails,
+  regenerateDeviceProfile,
+} from './browserLauncher.js';
 import { testProxyConnection } from './proxyTest.js';
 import {
   closeAllManual,
@@ -310,7 +315,7 @@ export function createPcBrowserServer(): http.Server {
         return sendJson(res, 200, { ok: true });
       }
 
-      const profileMatch = pathname.match(/^\/api\/profiles\/([^/]+)(?:\/([^/]+))?$/);
+      const profileMatch = pathname.match(/^\/api\/profiles\/([^/]+)(?:\/(.+))?$/);
       if (profileMatch) {
         const id = decodeURIComponent(profileMatch[1]!);
         const action = profileMatch[2] || '';
@@ -367,6 +372,31 @@ export function createPcBrowserServer(): http.Server {
           const rawCookie = typeof body.cookie === 'string' ? body.cookie : '';
           const result = await importCookiesToProfile(id, rawCookie);
           return sendJson(res, 200, { ok: true, ...result });
+        }
+
+        if (action === 'fingerprint' && method === 'GET') {
+          const rec = getProfile(id);
+          if (!rec) return sendJson(res, 404, { error: 'Không tìm thấy hồ sơ' });
+          const fingerprint = await getProfileFingerprintDetails(rec);
+          return sendJson(res, 200, { ok: true, fingerprint });
+        }
+
+        if (action === 'fingerprint/regenerate' && method === 'POST') {
+          const rec = getProfile(id);
+          if (!rec) return sendJson(res, 404, { error: 'Không tìm thấy hồ sơ' });
+          if (isProfileBusy(id)) {
+            return sendJson(res, 409, {
+              error: 'Hãy đóng trình duyệt của hồ sơ này trước khi đổi dấu vân tay.',
+            });
+          }
+          await regenerateDeviceProfile(id);
+          const fingerprint = await getProfileFingerprintDetails(rec);
+          pushLog(
+            'warn',
+            `Đã tạo mới dấu vân tay máy ảo (${fingerprint.screenWidth}×${fingerprint.screenHeight}, ${fingerprint.cpuCores} CPU)`,
+            { id: rec.id, name: rec.name }
+          );
+          return sendJson(res, 200, { ok: true, fingerprint });
         }
       }
 

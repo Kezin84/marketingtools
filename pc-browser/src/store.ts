@@ -589,17 +589,30 @@ export function resolveProfileProxy(
 export function readProfileDeviceSummary(profileId: string): string {
   try {
     const devicePath = path.join(getProfileDir(profileId), 'device.json');
-    if (!fs.existsSync(devicePath)) return 'Windows · Tự tạo khi mở lần đầu';
+    if (!fs.existsSync(devicePath)) return 'Windows · Bấm xem để khởi tạo dấu vân tay';
     const parsed = JSON.parse(fs.readFileSync(devicePath, 'utf8')) as {
       window?: [number, number];
-      fingerprint?: { screen?: { width?: number; height?: number } };
+      fingerprint?: {
+        screen?: { width?: number; height?: number };
+        navigator?: { hardwareConcurrency?: number };
+      };
       webglConfig?: [string, string];
     };
     const w = parsed.fingerprint?.screen?.width || parsed.window?.[0] || 0;
     const h = parsed.fingerprint?.screen?.height || parsed.window?.[1] || 0;
+    const cpu = parsed.fingerprint?.navigator?.hardwareConcurrency || 0;
+    const gpuRaw = parsed.webglConfig?.[0] || parsed.webglConfig?.[1] || '';
+    const gpu = /nvidia/i.test(gpuRaw)
+      ? 'NVIDIA'
+      : /intel/i.test(gpuRaw)
+        ? 'Intel'
+        : /amd|ati|radeon/i.test(gpuRaw)
+          ? 'AMD'
+          : '';
     const parts = ['Windows'];
     if (w && h) parts.push(`${w}×${h}`);
-    parts.push('vi-VN');
+    if (cpu) parts.push(`${cpu} CPU`);
+    if (gpu) parts.push(gpu);
     return parts.join(' · ');
   } catch {
     return 'Windows · vi-VN';

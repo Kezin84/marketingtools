@@ -6,7 +6,7 @@ import { CamoufoxFetcher, camoufoxPath, installedVerStr } from 'camoufox-js/dist
 import { getPossiblePairs } from 'camoufox-js/dist/webgl/sample.js';
 import { firefox, type BrowserContext } from 'playwright-core';
 import { getProfileDir, resolveProfileProxy } from './store.js';
-import type { BrowserProfileRecord, ProxyConfig } from './types.js';
+import type { BrowserProfileRecord, DeviceFingerprintDetails, ProxyConfig } from './types.js';
 
 interface LockedDeviceProfile {
   version: number;
@@ -117,6 +117,55 @@ async function loadOrCreateDeviceProfile(profileDir: string): Promise<LockedDevi
   };
   fs.writeFileSync(devicePath, JSON.stringify(device, null, 2), 'utf8');
   return device;
+}
+
+export async function ensureDeviceProfile(profileId: string): Promise<LockedDeviceProfile> {
+  return loadOrCreateDeviceProfile(getProfileDir(profileId));
+}
+
+export async function regenerateDeviceProfile(profileId: string): Promise<LockedDeviceProfile> {
+  const profileDir = getProfileDir(profileId);
+  const devicePath = path.join(profileDir, 'device.json');
+  if (fs.existsSync(devicePath)) {
+    fs.rmSync(devicePath, { force: true });
+  }
+  return loadOrCreateDeviceProfile(profileDir);
+}
+
+export async function getProfileFingerprintDetails(
+  profile: BrowserProfileRecord
+): Promise<DeviceFingerprintDetails> {
+  const profileDir = getProfileDir(profile.id);
+  const device = await loadOrCreateDeviceProfile(profileDir);
+  const cam = getCamoufoxStatus();
+  const { config: effectiveProxy } = resolveProfileProxy(profile);
+  const nav = device.fingerprint.navigator;
+  const scr = device.fingerprint.screen;
+
+  return {
+    initialized: true,
+    engine: cam.version ? `Camoufox ${cam.version} (Firefox)` : 'Camoufox (Firefox)',
+    os: nav.oscpu || 'Windows NT 10.0; Win64; x64',
+    platform: nav.platform || 'Win32',
+    userAgent: nav.userAgent || '',
+    screenWidth: scr.width || device.window[0],
+    screenHeight: scr.height || device.window[1],
+    windowWidth: device.window[0],
+    windowHeight: device.window[1],
+    devicePixelRatio: scr.devicePixelRatio || 1,
+    colorDepth: scr.colorDepth || 24,
+    cpuCores: nav.hardwareConcurrency || 4,
+    webglVendor: device.webglConfig?.[0] || 'Tự động theo máy ảo',
+    webglRenderer: device.webglConfig?.[1] || 'Tự động theo máy ảo',
+    canvasOffset: device.canvasAaOffset,
+    fontSeed: device.fontSeed,
+    locale: 'vi-VN',
+    timezone: 'Asia/Ho_Chi_Minh (UTC+7)',
+    webrtcBlocked: Boolean(effectiveProxy?.enabled),
+    webdriverHidden: true,
+    profileDir,
+    createdAt: device.createdAt || 0,
+  };
 }
 
 function buildPlaywrightProxy(

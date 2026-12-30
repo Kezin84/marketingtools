@@ -96,6 +96,31 @@ export interface LiveSessionInfo {
   currentAction: string;
 }
 
+export interface DeviceFingerprintDetails {
+  initialized: boolean;
+  engine: string;
+  os: string;
+  platform: string;
+  userAgent: string;
+  screenWidth: number;
+  screenHeight: number;
+  windowWidth: number;
+  windowHeight: number;
+  devicePixelRatio: number;
+  colorDepth: number;
+  cpuCores: number;
+  webglVendor: string;
+  webglRenderer: string;
+  canvasOffset: number;
+  fontSeed: number;
+  locale: string;
+  timezone: string;
+  webrtcBlocked: boolean;
+  webdriverHidden: boolean;
+  profileDir: string;
+  createdAt: number;
+}
+
 /** Dữ liệu an toàn gửi ra web UI — không bao giờ trả mật khẩu proxy hay cookie gốc. */
 export interface BrowserProfileView {
   id: string;
