@@ -9,6 +9,7 @@ import { env } from '../config/env';
 import { getAuth, isFirestoreQuotaExceeded } from '../db/firebase';
 import { executeCommandDirect } from '../commands/commandProcessor';
 import { createFacebookRouter } from '../facebook/facebookRoutes';
+import { createPcPowerRouter } from './pcPowerRoutes';
 import { chatSwitchView, setChatSwitch } from '../autoReply/chatSwitch';
 import { startZaloAutoReply } from '../zalo/zaloAutoReply';
 import { startZaloChats } from '../zalo/zaloChat';
@@ -383,6 +384,8 @@ export function startMediaServer(): void {
 
   // Facebook Pages: đăng nhập, danh sách Trang, đọc & trả lời tin nhắn
   app.use('/api/facebook', requireFirebaseAuth, createFacebookRouter());
+  // Bật máy tính từ xa bằng Wake-on-LAN qua mạng Wi-Fi nhà của điện thoại
+  app.use('/api/pc-power', requireFirebaseAuth, createPcPowerRouter());
   // Ảnh và nút "Đã xem" của thông báo điện thoại: vé ký sẵn thay cho phiên đăng nhập
   app.use('/api/push', createPushRouter({ face: loadAvatar, photo: loadPhoto }));
 

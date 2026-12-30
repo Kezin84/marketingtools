@@ -118,6 +118,9 @@ export interface PcBrowserState {
     cpuCount: number;
     platform: string;
     recommendedConcurrency: number;
+    hostname?: string;
+    mac?: string;
+    lanIp?: string;
   };
   runner: {
     activeCount: number;
@@ -512,4 +515,14 @@ export const pcBrowserApi = {
 
   clearLogs: (conn: PcBrowserConnectionConfig) =>
     request<{ ok: boolean }>(conn, '/api/logs/clear', { method: 'POST' }),
+
+  shutdownPc: (conn: PcBrowserConnectionConfig) =>
+    request<{ ok: boolean; action: string; delaySec: number }>(conn, '/api/power/shutdown', {
+      method: 'POST',
+    }),
+
+  sleepPc: (conn: PcBrowserConnectionConfig) =>
+    request<{ ok: boolean; action: string }>(conn, '/api/power/sleep', {
+      method: 'POST',
+    }),
 };

@@ -546,11 +546,38 @@ export async function shutdownAll(): Promise<void> {
   activeSessions.clear();
 }
 
+function detectPrimaryLan(): { mac: string; lanIp: string } {
+  const nets = os.networkInterfaces();
+  const candidates: Array<{ name: string; mac: string; ip: string; score: number }> = [];
+  for (const [name, entries] of Object.entries(nets)) {
+    if (!entries) continue;
+    const lower = name.toLowerCase();
+    for (const info of entries) {
+      if (info.family !== 'IPv4' || info.internal) continue;
+      if (!info.mac || info.mac === '00:00:00:00:00:00') continue;
+      const parts = info.address.split('.').map(Number);
+      // Bỏ qua card ảo Tailscale (100.64.0.0/10) và card ảo Hyper-V/WSL/VMware/Docker
+      if (parts[0] === 100 && parts[1] >= 64 && parts[1] <= 127) continue;
+      if (/tailscale|vethernet|vmware|virtualbox|wsl|docker|loopback/i.test(lower)) continue;
+      const isEthernet = /ethernet|lan|eth/i.test(lower);
+      candidates.push({
+        name,
+        mac: info.mac.toUpperCase(),
+        ip: info.address,
+        score: isEthernet ? 10 : 1,
+      });
+    }
+  }
+  candidates.sort((a, b) => b.score - a.score);
+  return candidates[0] ? { mac: candidates[0].mac, lanIp: candidates[0].ip } : { mac: '', lanIp: '' };
+}
+
 export function getFullState(): PcBrowserStateResponse {
   const totalRamGb = Math.round((os.totalmem() / 1024 ** 3) * 10) / 10;
   const freeRamGb = Math.round((os.freemem() / 1024 ** 3) * 10) / 10;
   const recommendedConcurrency =
     totalRamGb >= 30 ? 5 : totalRamGb >= 15 ? 3 : totalRamGb >= 11 ? 2 : 1;
+  const lan = detectPrimaryLan();
 
   const camoufox = getCamoufoxStatus();
   const profiles = listProfiles().map((p) => {
@@ -575,6 +602,9 @@ export function getFullState(): PcBrowserStateResponse {
       cpuCount: os.cpus().length,
       platform: os.platform(),
       recommendedConcurrency,
+      hostname: os.hostname(),
+      mac: lan.mac,
+      lanIp: lan.lanIp,
     },
     runner: {
       activeCount: activeSurfCount(),

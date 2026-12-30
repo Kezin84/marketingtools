@@ -237,6 +237,9 @@ export interface PcBrowserStateResponse {
     cpuCount: number;
     platform: string;
     recommendedConcurrency: number;
+    hostname: string;
+    mac: string;
+    lanIp: string;
   };
   runner: {
     activeCount: number;

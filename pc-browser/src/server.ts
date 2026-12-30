@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import {
@@ -21,6 +22,7 @@ import {
   pauseRunner,
   pumpQueue,
   resumeRunner,
+  shutdownAll,
   stopRunner,
 } from './runner.js';
 import {
@@ -326,6 +328,48 @@ export function createPcBrowserServer(): http.Server {
       if (method === 'POST' && pathname === '/api/logs/clear') {
         clearLogs();
         return sendJson(res, 200, { ok: true });
+      }
+
+      // ---- ĐIỀU KHIỂN NGUỒN MÁY TÍNH (TẮT / NGỦ AN TOÀN) ----
+      if (method === 'POST' && pathname === '/api/power/shutdown') {
+        if (process.platform !== 'win32') {
+          return sendJson(res, 400, { error: 'Lệnh tắt máy từ xa hiện chỉ hỗ trợ Windows.' });
+        }
+        pushLog('warn', 'Nhận lệnh tắt máy tính từ xa — đang đóng gọn các trình duyệt rồi tắt máy...');
+        sendJson(res, 200, { ok: true, action: 'shutdown', delaySec: 5 });
+        void (async () => {
+          await shutdownAll().catch(() => undefined);
+          spawn('shutdown', ['/s', '/t', '5', '/c', 'SUPER SONAI dang tat may tinh an toan...'], {
+            detached: true,
+            stdio: 'ignore',
+            windowsHide: true,
+          }).unref();
+        })();
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/power/sleep') {
+        if (process.platform !== 'win32') {
+          return sendJson(res, 400, { error: 'Lệnh cho máy ngủ hiện chỉ hỗ trợ Windows.' });
+        }
+        pushLog('info', 'Nhận lệnh cho máy tính ngủ (Sleep) — đang đóng gọn trình duyệt...');
+        sendJson(res, 200, { ok: true, action: 'sleep' });
+        void (async () => {
+          await shutdownAll().catch(() => undefined);
+          await new Promise((r) => setTimeout(r, 800));
+          spawn(
+            'powershell',
+            [
+              '-NoProfile',
+              '-WindowStyle',
+              'Hidden',
+              '-Command',
+              'Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Application]::SetSuspendState([System.Windows.Forms.PowerState]::Suspend, $false, $false)',
+            ],
+            { detached: true, stdio: 'ignore', windowsHide: true }
+          ).unref();
+        })();
+        return;
       }
 
       const profileMatch = pathname.match(/^\/api\/profiles\/([^/]+)(?:\/(.+))?$/);
