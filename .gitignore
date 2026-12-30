@@ -23,6 +23,11 @@ worker/serviceAccountKey.json
 # Worker encrypted vault, Telegram sessions, account seeds & local media cache
 worker/data/
 
+# PC virtual browser local profiles, cookies & pairing token (NEVER commit!)
+pc-browser/data/
+pc-browser/profiles/
+pc-browser/dist/
+
 # Logs & OS files
 *.log
 npm-debug.log*

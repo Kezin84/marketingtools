@@ -1,0 +1,44 @@
+import { getCamoufoxStatus } from './browserLauncher.js';
+import { shutdownAll, startScheduler } from './runner.js';
+import { createPcBrowserServer } from './server.js';
+import { getConfig, pushLog } from './store.js';
+
+const cfg = getConfig();
+const host = process.env.PC_BROWSER_BIND || '127.0.0.1';
+const port = Number(process.env.PC_BROWSER_PORT) || cfg.port;
+
+const server = createPcBrowserServer();
+
+server.listen(port, host, () => {
+  const cam = getCamoufoxStatus();
+  console.log('');
+  console.log('==============================================================');
+  console.log('  SUPER SONAI — TRAM TRINH DUYET AO PC (Camoufox)');
+  console.log('==============================================================');
+  console.log(`  Dia chi ket noi : http://${host}:${port}`);
+  console.log(`  Ma ket noi      : ${cfg.token}`);
+  console.log(
+    `  Loi Camoufox    : ${cam.installed ? `Da san sang (${cam.version})` : 'CHUA TAI (chay "yarn setup" hoac bam tren web)'}`
+  );
+  console.log('--------------------------------------------------------------');
+  console.log('  Mo web SUPER SONAI -> Facebook -> Trinh duyet ao (PC)');
+  console.log('  Dan Ma ket noi o tren 1 lan la dung duoc ngay.');
+  console.log('  (Giu cua so nay mo khi muon luot; dong lai la tat gon.)');
+  console.log('==============================================================');
+  console.log('');
+  pushLog('info', `Trạm trình duyệt ảo PC đã khởi động trên cổng ${port}`);
+  startScheduler();
+});
+
+let closing = false;
+async function handleExit(signal: string): Promise<void> {
+  if (closing) return;
+  closing = true;
+  console.log(`\n[PC-Browser] Dang dong gon cac cua so trinh duyet (${signal})...`);
+  server.close();
+  await shutdownAll();
+  process.exit(0);
+}
+
+process.on('SIGINT', () => void handleExit('SIGINT'));
+process.on('SIGTERM', () => void handleExit('SIGTERM'));

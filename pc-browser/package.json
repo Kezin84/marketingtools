@@ -1,0 +1,22 @@
+{
+  "name": "supersonai-pc-browser",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Trạm trình duyệt ảo Camoufox chạy trên máy tính Windows cho SUPER SONAI",
+  "scripts": {
+    "setup": "camoufox-js fetch",
+    "dev": "tsx watch src/index.ts",
+    "start": "tsx src/index.ts",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "camoufox-js": "^0.8.5",
+    "playwright-core": "1.53.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}

@@ -13,6 +13,7 @@ import {
   MessageCircle,
   MessageSquareHeart,
   MessageSquareText,
+  Monitor,
   PenSquare,
   Radar,
   ScanSearch,
@@ -36,6 +37,7 @@ import { useInboxStore } from '@/stores/inbox';
 import { useMessengerStore } from '@/stores/messenger';
 import { useMonitorStore } from '@/stores/monitor';
 import { useOrdersStore } from '@/stores/orders';
+import { usePcBrowserStore } from '@/stores/pcBrowser';
 import { useTodosStore } from '@/stores/todos';
 import { usePlaybooksStore } from '@/stores/playbooks';
 import { useSeedingStore } from '@/stores/seeding';
@@ -96,6 +98,7 @@ export function useNavMenu() {
   const messenger = useMessengerStore();
   const monitor = useMonitorStore();
   const orders = useOrdersStore();
+  const pcBrowser = usePcBrowserStore();
   const todos = useTodosStore();
   const playbooks = usePlaybooksStore();
   const seeding = useSeedingStore();
@@ -191,6 +194,14 @@ export function useNavMenu() {
           'Bình luận dạo',
           MessageSquareText,
           'Dán link hoặc chọn nhóm để điện thoại tự bình luận, thả cảm xúc'
+        ),
+        item(
+          '/facebook/browser',
+          'Trình duyệt ảo (PC)',
+          Monitor,
+          'Lướt bảng tin nuôi nick bằng trình duyệt thật trên máy tính',
+          pcBrowser.activeCount,
+          'run'
         ),
       ];
     }
