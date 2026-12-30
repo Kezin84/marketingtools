@@ -38,6 +38,7 @@ import {
 import PcEmulatorTab from '@/components/browser/PcEmulatorTab.vue';
 import PcFbImportBatchDialog from '@/components/browser/PcFbImportBatchDialog.vue';
 import PcFbPushDialog from '@/components/browser/PcFbPushDialog.vue';
+import PcWorkflowTab from '@/components/browser/PcWorkflowTab.vue';
 import PageDialog from '@/components/page/PageDialog.vue';
 import PageWide from '@/components/page/PageWide.vue';
 import SegTabs from '@/components/page/SegTabs.vue';
@@ -1790,7 +1791,10 @@ const isProfileActive = (p: PcBrowserProfile): boolean =>
         </template>
 
         <!-- ==================== TAB 3: KỊCH BẢN TỰ ĐỘNG ==================== -->
-        <template v-else-if="store.status === 'online' && store.state && draft && activeTab === 'automation'">
+        <template v-else-if="store.status === 'online' && store.state && activeTab === 'automation'">
+          <PcWorkflowTab>
+            <template #default-settings>
+              <template v-if="draft">
           <!-- Khối 1: Tài nguyên chung -->
           <div class="pcard space-y-4">
             <h2 class="text-[15px] font-bold text-white">Cửa sổ trình duyệt & tài nguyên máy</h2>
@@ -2100,6 +2104,9 @@ const isProfileActive = (p: PcBrowserProfile): boolean =>
               Lưu cấu hình
             </button>
           </div>
+              </template>
+            </template>
+          </PcWorkflowTab>
         </template>
 
         <!-- ==================== TAB 4: NHẬT KÝ ==================== -->

@@ -4,6 +4,7 @@ import { clearProxyFromEmulators, countEmulatorsUsingProxy } from './emulatorSto
 import { shutdownAll, startScheduler } from './runner.js';
 import { createPcBrowserServer } from './server.js';
 import { getConfig, pushLog, registerExternalProxyHooks } from './store.js';
+import { shutdownAllWorkflowRuns } from './workflowRunner.js';
 
 registerExternalProxyHooks({
   count: countEmulatorsUsingProxy,
@@ -53,7 +54,7 @@ async function handleExit(signal: string): Promise<void> {
   closing = true;
   console.log(`\n[PC-Browser] Dang dong gon cac cua so trinh duyet (${signal})...`);
   server.close();
-  await Promise.allSettled([shutdownAll(), shutdownAllEmulators()]);
+  await Promise.allSettled([shutdownAll(), shutdownAllEmulators(), shutdownAllWorkflowRuns()]);
   process.exit(0);
 }
 

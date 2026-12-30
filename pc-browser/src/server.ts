@@ -12,6 +12,8 @@ import {
 import { handleEmulatorRoute } from './emulatorRoutes.js';
 import { shutdownAllEmulators } from './emulatorRunner.js';
 import { testProxyConnection } from './proxyTest.js';
+import { handleWorkflowRoute } from './workflowRoutes.js';
+import { shutdownAllWorkflowRuns } from './workflowRunner.js';
 import {
   closeAllManual,
   closeProfileBrowser,
@@ -157,6 +159,15 @@ export function createPcBrowserServer(): http.Server {
       // ---- GIẢ LẬP ANDROID (LDPlayer + ADB) ----
       if (pathname.startsWith('/api/emulator')) {
         const handled = await handleEmulatorRoute(req, res, method, pathname, {
+          sendJson,
+          readJsonBody,
+        });
+        if (handled) return;
+      }
+
+      // ---- BỘ TẠO KỊCH BẢN (WORKFLOW AUTOMATION + BẮT TỪ KHÓA) ----
+      if (pathname.startsWith('/api/workflows')) {
+        const handled = await handleWorkflowRoute(req, res, method, pathname, {
           sendJson,
           readJsonBody,
         });
@@ -350,7 +361,7 @@ export function createPcBrowserServer(): http.Server {
         pushLog('warn', 'Nhận lệnh tắt máy tính từ xa — đang đóng gọn các trình duyệt rồi tắt máy...');
         sendJson(res, 200, { ok: true, action: 'shutdown', delaySec: 5 });
         void (async () => {
-          await Promise.allSettled([shutdownAll(), shutdownAllEmulators()]);
+          await Promise.allSettled([shutdownAll(), shutdownAllEmulators(), shutdownAllWorkflowRuns()]);
           spawn('shutdown', ['/s', '/t', '5', '/c', 'SUPER SONAI dang tat may tinh an toan...'], {
             detached: true,
             stdio: 'ignore',
@@ -367,7 +378,7 @@ export function createPcBrowserServer(): http.Server {
         pushLog('info', 'Nhận lệnh cho máy tính ngủ (Sleep) — đang đóng gọn trình duyệt...');
         sendJson(res, 200, { ok: true, action: 'sleep' });
         void (async () => {
-          await Promise.allSettled([shutdownAll(), shutdownAllEmulators()]);
+          await Promise.allSettled([shutdownAll(), shutdownAllEmulators(), shutdownAllWorkflowRuns()]);
           await new Promise((r) => setTimeout(r, 800));
           spawn(
             'powershell',
