@@ -2,25 +2,30 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   AlertTriangle,
+  Bot,
   Check,
   CheckCircle2,
   Cookie,
+  Cpu,
   Download,
   ExternalLink,
   Eye,
   EyeOff,
+  Folder,
   Globe,
   KeyRound,
+  ListPlus,
   Loader2,
   Monitor,
+  Network,
   Pause,
   Pencil,
   Play,
   Plus,
   RefreshCw,
   ScrollText,
+  Search,
   Settings2,
-  Sliders,
   Square,
   Trash2,
   Users,
@@ -39,6 +44,7 @@ import {
   type PcBrowserProfile,
   type PcProfileStatus,
   type PcProxyInput,
+  type PcProxyPoolItem,
   type PcProxyTestResult,
   type PcProxyType,
   type PcSurfSettings,
@@ -53,13 +59,23 @@ const toast = useToastStore();
 onMounted(() => store.setViewing(true));
 onBeforeUnmount(() => store.setViewing(false));
 
-type TabId = 'profiles' | 'settings' | 'logs';
+type TabId = 'profiles' | 'proxies' | 'automation' | 'logs';
 const activeTab = ref<TabId>('profiles');
 const tabs = computed(() => [
-  { id: 'profiles', label: 'Hồ sơ nick', icon: Users, count: store.profiles.length || undefined },
-  { id: 'settings', label: 'Cấu hình lướt', icon: Sliders },
+  { id: 'profiles', label: 'Hồ sơ', icon: Users, count: store.profiles.length || undefined },
+  { id: 'proxies', label: 'Kho Proxy', icon: Network, count: store.proxies.length || undefined },
+  { id: 'automation', label: 'Kịch bản', icon: Bot },
   { id: 'logs', label: 'Nhật ký', icon: ScrollText, count: store.logs.length || undefined },
 ]);
+
+const GROUP_PRESETS = ['Facebook', 'TikTok', 'Instagram', 'Threads', 'Gmail', 'Chạy Ads', 'Khác'];
+const URL_PRESETS = [
+  { label: 'Facebook', url: 'https://www.facebook.com/' },
+  { label: 'TikTok', url: 'https://www.tiktok.com/' },
+  { label: 'Instagram', url: 'https://www.instagram.com/' },
+  { label: 'Threads', url: 'https://www.threads.net/' },
+  { label: 'Gmail', url: 'https://mail.google.com/' },
+];
 
 // ---- Kết nối Trạm PC ----
 const connOpen = ref(false);
@@ -95,9 +111,21 @@ async function saveConnection(urlVal = connUrl.value, tokenVal = connToken.value
   }
 }
 
-// ---- Chọn nhiều nick để lướt ----
+// ---- Lọc & Chọn nhiều hồ sơ ----
+const groupFilter = ref('all');
+const searchText = ref('');
 const selectedIds = ref<string[]>([]);
 const selectedSet = computed(() => new Set(selectedIds.value));
+
+const filteredProfiles = computed(() => {
+  const q = searchText.value.trim().toLowerCase();
+  return store.profiles.filter((p) => {
+    if (groupFilter.value !== 'all' && (p.group || 'Facebook') !== groupFilter.value) return false;
+    if (!q) return true;
+    const hay = `${p.name} ${p.group} ${p.note} ${p.fbName} ${p.fbUid} ${p.proxyName} ${p.proxySummary} ${p.startUrl}`.toLowerCase();
+    return hay.includes(q);
+  });
+});
 
 watch(
   () => store.profiles.map((p) => p.id),
@@ -115,15 +143,27 @@ function togglePick(id: string): void {
   }
 }
 
-const allPicked = computed(
-  () => store.profiles.length > 0 && store.profiles.every((p) => selectedSet.value.has(p.id))
+const allFilteredPicked = computed(
+  () =>
+    filteredProfiles.value.length > 0 &&
+    filteredProfiles.value.every((p) => selectedSet.value.has(p.id))
 );
 
 function togglePickAll(): void {
-  selectedIds.value = allPicked.value ? [] : store.profiles.map((p) => p.id);
+  if (allFilteredPicked.value) {
+    const remove = new Set(filteredProfiles.value.map((p) => p.id));
+    selectedIds.value = selectedIds.value.filter((id) => !remove.has(id));
+  } else {
+    const merged = new Set([...selectedIds.value, ...filteredProfiles.value.map((p) => p.id)]);
+    selectedIds.value = [...merged];
+  }
 }
 
-// ---- Điều khiển chạy lướt ----
+function groupCount(name: string): number {
+  return store.profiles.filter((p) => (p.group || 'Facebook') === name).length;
+}
+
+// ---- Điều khiển chạy lướt & mở tay hàng loạt ----
 const runBusy = ref(false);
 
 async function startSurf(ids?: string[]): Promise<void> {
@@ -131,15 +171,39 @@ async function startSurf(ids?: string[]): Promise<void> {
   try {
     const res = await store.startRun(ids);
     if (res.queued > 0) {
-      toast.success(`Đã bắt đầu xếp ${res.queued} nick lướt bảng tin`);
-      if (res.skipped.length > 0) {
-        toast.info(`Bỏ qua: ${res.skipped.join(', ')}`);
-      }
+      toast.success(`Đã xếp ${res.queued} hồ sơ lướt bảng tin Facebook`);
+      if (res.skipped.length > 0) toast.info(`Bỏ qua: ${res.skipped.join(', ')}`);
     } else if (res.skipped.length > 0) {
       toast.error(`Chưa chạy được: ${res.skipped.join(', ')}`);
     } else {
-      toast.error('Chưa có nick nào được bật để lướt');
+      toast.error('Chưa có hồ sơ nào được bật để lướt');
     }
+  } catch (err) {
+    toast.error((err as Error).message);
+  } finally {
+    runBusy.value = false;
+  }
+}
+
+async function openSelectedManual(): Promise<void> {
+  if (selectedIds.value.length === 0) return;
+  runBusy.value = true;
+  try {
+    const res = await store.openManualBatch(selectedIds.value);
+    if (res.opened > 0) toast.success(`Đã mở ${res.opened} cửa sổ trình duyệt trên máy tính`);
+    if (res.skipped.length > 0) toast.info(`Bỏ qua: ${res.skipped.join(', ')}`);
+  } catch (err) {
+    toast.error((err as Error).message);
+  } finally {
+    runBusy.value = false;
+  }
+}
+
+async function closeAllManual(): Promise<void> {
+  runBusy.value = true;
+  try {
+    const n = await store.closeAllManual();
+    toast.info(`Đã đóng ${n} cửa sổ mở tay`);
   } catch (err) {
     toast.error((err as Error).message);
   } finally {
@@ -152,10 +216,10 @@ async function togglePause(): Promise<void> {
   try {
     if (store.paused) {
       await store.resumeRun();
-      toast.success('Đã tiếp tục lướt bảng tin');
+      toast.success('Đã tiếp tục kịch bản');
     } else {
       await store.pauseRun();
-      toast.info('Đã tạm dừng lướt bảng tin');
+      toast.info('Đã tạm dừng kịch bản');
     }
   } catch (err) {
     toast.error((err as Error).message);
@@ -168,7 +232,7 @@ async function stopAll(): Promise<void> {
   runBusy.value = true;
   try {
     await store.stopRun();
-    toast.info('Đã gửi lệnh dừng tất cả lượt lướt');
+    toast.info('Đã gửi lệnh dừng tất cả lượt tự động');
   } catch (err) {
     toast.error((err as Error).message);
   } finally {
@@ -183,7 +247,7 @@ async function openManual(p: PcBrowserProfile): Promise<void> {
   busyProfileId.value = p.id;
   try {
     await store.openManual(p.id);
-    toast.success(`Đã mở cửa sổ trình duyệt cho "${p.name}" trên máy tính`);
+    toast.success(`Đã mở cửa sổ trình duyệt "${p.name}" trên máy tính`);
   } catch (err) {
     toast.error((err as Error).message);
   } finally {
@@ -195,7 +259,7 @@ async function closeBrowser(p: PcBrowserProfile): Promise<void> {
   busyProfileId.value = p.id;
   try {
     await store.closeProfile(p.id);
-    toast.info(`Đã đóng trình duyệt của "${p.name}"`);
+    toast.info(`Đã đóng trình duyệt "${p.name}"`);
   } catch (err) {
     toast.error((err as Error).message);
   } finally {
@@ -214,8 +278,7 @@ async function toggleEnabled(p: PcBrowserProfile, next: boolean): Promise<void> 
 async function removeProfile(p: PcBrowserProfile): Promise<void> {
   const ok = await confirmModal.ask({
     title: `Xóa hồ sơ "${p.name}"?`,
-    message:
-      'Thư mục trình duyệt và phiên đăng nhập Facebook của nick này trên máy tính sẽ bị xóa sạch.',
+    message: 'Thư mục trình duyệt, dấu vân tay và phiên đăng nhập của hồ sơ này trên máy tính sẽ bị xóa sạch.',
     confirmText: 'Xóa hồ sơ',
     variant: 'danger',
   });
@@ -229,12 +292,16 @@ async function removeProfile(p: PcBrowserProfile): Promise<void> {
 }
 
 // ---- Dialog Thêm / Sửa hồ sơ ----
+type ProfileProxyMode = 'none' | 'pool' | 'custom';
 const editOpen = ref(false);
 const editingId = ref('');
 const formName = ref('');
+const formGroup = ref('Facebook');
+const formStartUrl = ref('https://www.facebook.com/');
 const formNote = ref('');
 const formEnabled = ref(true);
-const formProxyEnabled = ref(false);
+const formProxyMode = ref<ProfileProxyMode>('none');
+const formProxyId = ref('');
 const formProxyQuick = ref('');
 const formProxyType = ref<PcProxyType>('http');
 const formProxyHost = ref('');
@@ -251,9 +318,12 @@ const proxyError = ref('');
 function openCreateProfile(): void {
   editingId.value = '';
   formName.value = '';
+  formGroup.value = groupFilter.value !== 'all' ? groupFilter.value : 'Facebook';
+  formStartUrl.value = 'https://www.facebook.com/';
   formNote.value = '';
   formEnabled.value = true;
-  formProxyEnabled.value = false;
+  formProxyMode.value = store.proxies.length > 0 ? 'pool' : 'none';
+  formProxyId.value = '';
   formProxyQuick.value = '';
   formProxyType.value = 'http';
   formProxyHost.value = '';
@@ -270,9 +340,20 @@ function openCreateProfile(): void {
 function openEditProfile(p: PcBrowserProfile): void {
   editingId.value = p.id;
   formName.value = p.name;
+  formGroup.value = p.group || 'Facebook';
+  formStartUrl.value = p.startUrl || 'https://www.facebook.com/';
   formNote.value = p.note;
   formEnabled.value = p.enabled;
-  formProxyEnabled.value = p.proxyEnabled;
+  if (p.proxyId) {
+    formProxyMode.value = 'pool';
+    formProxyId.value = p.proxyId;
+  } else if (p.proxyEnabled) {
+    formProxyMode.value = 'custom';
+    formProxyId.value = '';
+  } else {
+    formProxyMode.value = 'none';
+    formProxyId.value = '';
+  }
   formProxyQuick.value = '';
   formProxyType.value = (p.proxyType || 'http') as PcProxyType;
   formProxyHost.value = p.proxyHost || '';
@@ -298,12 +379,11 @@ function applyQuickProxy(): void {
   proxyError.value = '';
 }
 
-function buildProxyPayload(): PcProxyInput | null {
-  if (!formProxyEnabled.value) return null;
+function buildCustomProxyPayload(): PcProxyInput {
   const host = formProxyHost.value.trim();
   const port = Number(formProxyPort.value);
   if (!host || !Number.isInteger(port) || port < 1 || port > 65535) {
-    throw new Error('Cần nhập đúng địa chỉ và cổng proxy, hoặc tắt proxy.');
+    throw new Error('Cần nhập đúng địa chỉ và cổng proxy.');
   }
   return {
     enabled: true,
@@ -318,14 +398,13 @@ function buildProxyPayload(): PcProxyInput | null {
 async function testFormProxy(): Promise<void> {
   proxyResult.value = null;
   proxyError.value = '';
-  let proxy: PcProxyInput | null;
+  let proxy: PcProxyInput;
   try {
-    proxy = buildProxyPayload();
+    proxy = buildCustomProxyPayload();
   } catch (err) {
     proxyError.value = (err as Error).message;
     return;
   }
-  if (!proxy) return;
   proxyTesting.value = true;
   try {
     proxyResult.value = await pcBrowserApi.testProxy(store.conn, proxy, editingId.value || undefined);
@@ -340,35 +419,50 @@ async function saveProfileForm(): Promise<void> {
   formError.value = '';
   const name = formName.value.trim();
   if (!name) {
-    formError.value = 'Hãy nhập tên gợi nhớ cho hồ sơ nick.';
+    formError.value = 'Hãy nhập tên gợi nhớ cho hồ sơ.';
     return;
   }
-  let proxy: PcProxyInput | null;
-  try {
-    proxy = buildProxyPayload();
-  } catch (err) {
-    formError.value = (err as Error).message;
-    return;
+
+  let proxyId: string | null = null;
+  let proxy: PcProxyInput | null = null;
+  if (formProxyMode.value === 'pool') {
+    if (!formProxyId.value) {
+      formError.value = 'Hãy chọn 1 proxy trong kho, hoặc chuyển sang Mạng trực tiếp.';
+      return;
+    }
+    proxyId = formProxyId.value;
+  } else if (formProxyMode.value === 'custom') {
+    try {
+      proxy = buildCustomProxyPayload();
+    } catch (err) {
+      formError.value = (err as Error).message;
+      return;
+    }
   }
 
   formSaving.value = true;
   try {
+    const payload = {
+      name,
+      group: formGroup.value.trim() || 'Facebook',
+      startUrl: formStartUrl.value.trim() || 'https://www.facebook.com/',
+      note: formNote.value.trim(),
+      enabled: formEnabled.value,
+      proxyId: proxyId || '',
+      proxy,
+    };
     if (editingId.value) {
       await store.updateProfile(editingId.value, {
-        name,
-        note: formNote.value.trim(),
-        enabled: formEnabled.value,
-        proxy,
+        ...payload,
+        proxyId: proxyId,
       });
-      toast.success('Đã cập nhật hồ sơ nick');
+      toast.success('Đã cập nhật hồ sơ');
     } else {
       await store.createProfile({
-        name,
-        note: formNote.value.trim(),
-        enabled: formEnabled.value,
-        proxy,
+        ...payload,
+        proxyId: proxyId || undefined,
       });
-      toast.success(`Đã tạo hồ sơ "${name}". Bấm "Mở tay" hoặc "Nạp cookie" để đăng nhập Facebook.`);
+      toast.success(`Đã tạo hồ sơ "${name}". Bấm "Mở tay" để bắt đầu dùng.`);
     }
     editOpen.value = false;
   } catch (err) {
@@ -378,7 +472,167 @@ async function saveProfileForm(): Promise<void> {
   }
 }
 
-// ---- Dialog Nạp cookie ----
+// ---- Dialog Kho Proxy (Thêm / Sửa & Nhập nhiều dòng) ----
+const poolDialogOpen = ref(false);
+const poolEditId = ref('');
+const poolName = ref('');
+const poolQuick = ref('');
+const poolType = ref<PcProxyType>('http');
+const poolHost = ref('');
+const poolPort = ref('');
+const poolUser = ref('');
+const poolPass = ref('');
+const poolHadAuth = ref(false);
+const poolNote = ref('');
+const poolSaving = ref(false);
+const poolErr = ref('');
+const testingPoolId = ref('');
+
+function openAddPoolProxy(): void {
+  poolEditId.value = '';
+  poolName.value = '';
+  poolQuick.value = '';
+  poolType.value = 'http';
+  poolHost.value = '';
+  poolPort.value = '';
+  poolUser.value = '';
+  poolPass.value = '';
+  poolHadAuth.value = false;
+  poolNote.value = '';
+  poolErr.value = '';
+  poolDialogOpen.value = true;
+}
+
+function openEditPoolProxy(px: PcProxyPoolItem): void {
+  poolEditId.value = px.id;
+  poolName.value = px.name;
+  poolQuick.value = '';
+  poolType.value = px.type;
+  poolHost.value = px.host;
+  poolPort.value = String(px.port);
+  poolUser.value = px.username || '';
+  poolPass.value = '';
+  poolHadAuth.value = px.hasAuth;
+  poolNote.value = px.note || '';
+  poolErr.value = '';
+  poolDialogOpen.value = true;
+}
+
+function applyPoolQuick(): void {
+  const parsed = parseQuickProxy(poolQuick.value, poolType.value);
+  if (!parsed) return;
+  poolType.value = parsed.type;
+  poolHost.value = parsed.host;
+  poolPort.value = parsed.port;
+  poolUser.value = parsed.username;
+  poolPass.value = parsed.password;
+}
+
+async function savePoolProxy(): Promise<void> {
+  poolErr.value = '';
+  const host = poolHost.value.trim();
+  const port = Number(poolPort.value);
+  if (!host || !Number.isInteger(port) || port < 1 || port > 65535) {
+    poolErr.value = 'Nhập đúng địa chỉ và cổng proxy.';
+    return;
+  }
+  poolSaving.value = true;
+  try {
+    if (poolEditId.value) {
+      await store.updateProxy(poolEditId.value, {
+        name: poolName.value.trim(),
+        type: poolType.value,
+        host,
+        port,
+        username: poolUser.value.trim(),
+        ...(poolPass.value ? { password: poolPass.value } : {}),
+        note: poolNote.value.trim(),
+      });
+      toast.success('Đã cập nhật proxy');
+    } else {
+      await store.createProxy({
+        name: poolName.value.trim() || `${host}:${port}`,
+        type: poolType.value,
+        host,
+        port,
+        username: poolUser.value.trim() || undefined,
+        password: poolPass.value || undefined,
+        note: poolNote.value.trim() || undefined,
+      });
+      toast.success('Đã thêm proxy vào Kho Proxy');
+    }
+    poolDialogOpen.value = false;
+  } catch (err) {
+    poolErr.value = (err as Error).message;
+  } finally {
+    poolSaving.value = false;
+  }
+}
+
+async function testSavedPoolProxy(px: PcProxyPoolItem): Promise<void> {
+  testingPoolId.value = px.id;
+  try {
+    const res = await store.testPoolProxy(px.id);
+    toast.success(`${px.name}: IP ${res.ip}${res.country ? ` (${res.country})` : ''} · ${res.latencyMs}ms`);
+  } catch (err) {
+    toast.error(`${px.name}: ${(err as Error).message}`);
+  } finally {
+    testingPoolId.value = '';
+  }
+}
+
+async function removePoolProxy(px: PcProxyPoolItem): Promise<void> {
+  const ok = await confirmModal.ask({
+    title: `Xóa proxy "${px.name}"?`,
+    message:
+      px.assignedCount > 0
+        ? `Proxy này đang gắn cho ${px.assignedCount} hồ sơ. Xóa đi các hồ sơ đó sẽ chuyển về mạng trực tiếp.`
+        : 'Xóa proxy này khỏi Kho Proxy.',
+    confirmText: 'Xóa proxy',
+    variant: 'danger',
+  });
+  if (!ok) return;
+  try {
+    await store.deleteProxy(px.id);
+    toast.success(`Đã xóa proxy "${px.name}"`);
+  } catch (err) {
+    toast.error((err as Error).message);
+  }
+}
+
+// Nhập nhiều proxy cùng lúc
+const bulkOpen = ref(false);
+const bulkText = ref('');
+const bulkType = ref<PcProxyType>('http');
+const bulkBusy = ref(false);
+const bulkErr = ref('');
+
+async function submitBulkProxies(): Promise<void> {
+  if (!bulkText.value.trim()) {
+    bulkErr.value = 'Hãy dán ít nhất 1 dòng proxy.';
+    return;
+  }
+  bulkBusy.value = true;
+  bulkErr.value = '';
+  try {
+    const res = await store.bulkCreateProxies(bulkText.value, bulkType.value);
+    if (res.addedCount > 0) {
+      toast.success(
+        `Đã nhập ${res.addedCount} proxy vào kho${res.invalidLines ? ` (bỏ qua ${res.invalidLines} dòng sai định dạng)` : ''}`
+      );
+      bulkOpen.value = false;
+      bulkText.value = '';
+    } else {
+      bulkErr.value = 'Không đọc được dòng proxy hợp lệ nào. Hãy kiểm tra định dạng host:port:user:pass.';
+    }
+  } catch (err) {
+    bulkErr.value = (err as Error).message;
+  } finally {
+    bulkBusy.value = false;
+  }
+}
+
+// ---- Dialog Nạp cookie Facebook ----
 const cookieOpen = ref(false);
 const cookieProfile = ref<PcBrowserProfile | null>(null);
 const cookieText = ref('');
@@ -403,11 +657,8 @@ async function submitCookies(): Promise<void> {
   try {
     const res = await store.importCookies(cookieProfile.value.id, cookieText.value);
     cookieOpen.value = false;
-    if (res.status === 'ready') {
-      toast.success(res.message);
-    } else {
-      toast.error(res.message);
-    }
+    if (res.status === 'ready') toast.success(res.message);
+    else toast.error(res.message);
   } catch (err) {
     cookieErr.value = (err as Error).message;
   } finally {
@@ -415,7 +666,7 @@ async function submitCookies(): Promise<void> {
   }
 }
 
-// ---- Cấu hình lướt ----
+// ---- Cấu hình kịch bản ----
 const draft = ref<PcSurfSettings | null>(null);
 const settingsDirty = ref(false);
 const settingsSaving = ref(false);
@@ -443,7 +694,7 @@ async function saveSettings(): Promise<void> {
   try {
     await store.saveSettings(draft.value);
     settingsDirty.value = false;
-    toast.success('Đã lưu cấu hình lướt bảng tin');
+    toast.success('Đã lưu cấu hình kịch bản');
   } catch (err) {
     toast.error((err as Error).message);
   } finally {
@@ -480,7 +731,7 @@ async function clearAllLogs(): Promise<void> {
   }
 }
 
-// ---- Tải Camoufox nếu chưa cài ----
+// ---- Tải Camoufox ----
 const installingCamoufox = ref(false);
 async function triggerInstallCamoufox(): Promise<void> {
   installingCamoufox.value = true;
@@ -494,14 +745,14 @@ async function triggerInstallCamoufox(): Promise<void> {
   }
 }
 
-// ---- Hiển thị trạng thái ----
+// ---- Trạng thái & định dạng ----
 const STATUS_META: Record<PcProfileStatus, { label: string; cls: string }> = {
-  new: { label: 'Chưa đăng nhập', cls: 'bg-white/10 text-slate-300' },
+  new: { label: 'Mới tạo', cls: 'bg-white/10 text-slate-300' },
   ready: { label: 'Sẵn sàng', cls: 'bg-emerald-500/20 text-[#7ee0a0]' },
   queued: { label: 'Chờ lượt', cls: 'bg-amber-500/20 text-[#ffc857]' },
   surfing: { label: 'Đang lướt', cls: 'bg-sky-500/25 text-sky-300' },
   manual: { label: 'Đang mở tay', cls: 'bg-cyan-500/20 text-cyan-200' },
-  login_required: { label: 'Cần đăng nhập lại', cls: 'bg-amber-500/20 text-[#ffc857]' },
+  login_required: { label: 'Cần đăng nhập', cls: 'bg-amber-500/20 text-[#ffc857]' },
   checkpoint: { label: 'Bị xác minh (CP)', cls: 'bg-rose-500/25 text-[#ffb4a8]' },
   error: { label: 'Gặp lỗi', cls: 'bg-rose-500/25 text-[#ffb4a8]' },
 };
@@ -518,20 +769,28 @@ function progressPct(p: PcBrowserProfile): number {
   return Math.min(100, Math.round((p.live.elapsedSec / p.live.targetSec) * 100));
 }
 
+function shortHost(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return url;
+  }
+}
+
 const pageSub = computed(() => {
   if (store.status === 'online' && store.state) {
     const sys = store.state.system;
     const parts = [
-      `Trạm PC đã nối`,
+      'Trạm PC đã nối',
       `RAM trống ${sys.freeRamGb}/${sys.totalRamGb} GB`,
       store.activeCount > 0
-        ? `Đang lướt ${store.activeCount}/${store.state.settings.concurrency} cửa sổ`
-        : `${store.profiles.length} hồ sơ`,
+        ? `Đang chạy ${store.activeCount}/${store.state.settings.concurrency} cửa sổ`
+        : `${store.profiles.length} hồ sơ · ${store.proxies.length} proxy`,
     ];
     return parts.join(' · ');
   }
   if (store.status === 'needs_token') return 'Trạm PC đang bật · Cần nhập mã kết nối';
-  return 'Chạy trên máy tính khi bật máy · Không ảnh hưởng điện thoại';
+  return 'Quản lý hồ sơ trình duyệt ảo trên máy tính · Tách biệt với điện thoại';
 });
 
 const isProfileActive = (p: PcBrowserProfile): boolean =>
@@ -541,7 +800,7 @@ const isProfileActive = (p: PcBrowserProfile): boolean =>
 <template>
   <PageWide title="Trình duyệt ảo (PC)" :sub="pageSub">
     <template #tabs>
-      <SegTabs v-model="activeTab" :tabs="tabs" label="Mục trình duyệt ảo" scroll />
+      <SegTabs v-model="activeTab" :tabs="tabs" label="Mục trình duyệt ảo" fit scroll />
     </template>
 
     <template #actions>
@@ -583,8 +842,8 @@ const isProfileActive = (p: PcBrowserProfile): boolean =>
     </template>
 
     <div class="min-h-0 flex-1 overflow-y-auto px-3 py-4 lg:px-6 lg:py-5">
-      <div class="mx-auto max-w-5xl space-y-4">
-        <!-- Trạng thái chưa kết nối hoặc cần mã -->
+      <div class="max-w-6xl space-y-4">
+        <!-- Trạng thái cần nhập mã kết nối -->
         <div
           v-if="store.status === 'needs_token'"
           class="pcard border border-amber-400/25 bg-[#1a2530]"
@@ -624,10 +883,8 @@ const isProfileActive = (p: PcBrowserProfile): boolean =>
           </div>
         </div>
 
-        <div
-          v-else-if="store.status !== 'online'"
-          class="pcard border border-white/10"
-        >
+        <!-- Trạng thái Trạm PC chưa bật -->
+        <div v-else-if="store.status !== 'online'" class="pcard border border-white/10">
           <div class="flex flex-col gap-4 sm:flex-row sm:items-start">
             <div
               class="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white/8 text-sky-300"
@@ -639,20 +896,18 @@ const isProfileActive = (p: PcBrowserProfile): boolean =>
                 Trạm trình duyệt ảo trên máy tính đang tắt
               </h2>
               <p class="text-[13.5px] leading-relaxed text-[#9fb0c2]">
-                Phần này chỉ chạy trên máy tính Windows khi anh bật máy để lướt bảng tin nuôi nick
-                bằng trình duyệt thật (<strong>Camoufox</strong>). Tắt máy đi không ảnh hưởng gì tới
-                worker trên điện thoại.
+                Quản lý nhiều hồ sơ trình duyệt chống lộ dấu vết (<strong>Camoufox</strong>), Kho
+                Proxy dùng chung và kịch bản nuôi nick ngay trên máy tính Windows. Tắt máy không ảnh
+                hưởng tới worker điện thoại.
               </p>
               <ol class="list-decimal space-y-1.5 pl-5 text-[13.5px] text-slate-200">
                 <li>
-                  Mở thư mục <code class="rounded bg-black/35 px-1.5 py-0.5 text-xs">C:\marketingtool\pc-browser</code> và bấm đúp file
+                  Mở thư mục <code class="rounded bg-black/35 px-1.5 py-0.5 text-xs">C:\marketingtool\pc-browser</code> và bấm đúp
                   <code class="rounded bg-black/35 px-1.5 py-0.5 text-xs">bat-trinh-duyet-ao.bat</code>.
                 </li>
+                <li>Copy <strong>Mã kết nối</strong> hiện trên cửa sổ đen (chỉ cần nhập 1 lần).</li>
                 <li>
-                  Copy <strong>Mã kết nối</strong> hiện trên cửa sổ đen (chỉ cần nhập 1 lần).
-                </li>
-                <li>
-                  Nếu trình duyệt Chrome/Edge hiện thông báo hỏi quyền kết nối mạng nội bộ, bấm
+                  Nếu trình duyệt hỏi quyền kết nối thiết bị trên mạng cục bộ, bấm
                   <strong>Cho phép</strong>.
                 </li>
               </ol>
@@ -701,48 +956,87 @@ const isProfileActive = (p: PcBrowserProfile): boolean =>
           </div>
         </div>
 
-        <!-- ==================== TAB 1: HỒ SƠ NICK ==================== -->
+        <!-- ==================== TAB 1: HỒ SƠ MÁY ẢO ==================== -->
         <template v-if="store.status === 'online' && store.state && activeTab === 'profiles'">
-          <!-- Thanh trạng thái nhanh & nút điều khiển -->
+          <!-- Thanh trạng thái, lọc nhóm & nút thao tác hàng loạt -->
           <div class="pcard space-y-3">
+            <!-- Hàng chip trạng thái -->
             <div class="flex flex-wrap items-center gap-2 text-xs">
               <span class="chip is-on">
-                Đang lướt {{ store.activeCount }}/{{ store.state.settings.concurrency }} cửa sổ
+                Đang chạy {{ store.activeCount }}/{{ store.state.settings.concurrency }} luồng
               </span>
               <span v-if="store.queuedCount > 0" class="chip">
-                Đang chờ {{ store.queuedCount }} nick
+                Chờ lượt: {{ store.queuedCount }}
               </span>
               <span v-if="store.manualCount > 0" class="chip">
-                Đang mở tay {{ store.manualCount }}
+                Đang mở tay: {{ store.manualCount }}
               </span>
               <button
                 type="button"
                 class="chip"
-                title="Bấm để đổi nhanh giữa Hiện cửa sổ và Chạy ẩn"
+                title="Đổi nhanh giữa Hiện cửa sổ và Chạy ẩn"
                 @click="toggleHeadlessQuick"
               >
                 <EyeOff v-if="store.state.settings.headless" class="h-3.5 w-3.5" />
                 <Eye v-else class="h-3.5 w-3.5" />
                 {{ store.state.settings.headless ? 'Chạy ẩn (ngầm)' : 'Hiện cửa sổ' }}
               </button>
-              <button type="button" class="chip" @click="activeTab = 'settings'">
-                Lướt {{ store.state.settings.minMinutes }}–{{ store.state.settings.maxMinutes }} phút
-                · {{ store.state.settings.likeEnabled ? `Thả tối đa ${store.state.settings.maxLikesPerSession} Like` : 'Chỉ đọc' }}
+              <button type="button" class="chip" @click="activeTab = 'automation'">
+                Lướt FB {{ store.state.settings.minMinutes }}–{{ store.state.settings.maxMinutes }}p
+                · {{ store.state.settings.likeEnabled ? `Tối đa ${store.state.settings.maxLikesPerSession} Like` : 'Chỉ đọc' }}
               </button>
               <span v-if="store.state.settings.autoScheduleEnabled" class="chip text-[#7ee0a0]">
                 Tự động {{ store.state.settings.scheduleStartHour }}h–{{ store.state.settings.scheduleEndHour }}h
               </span>
             </div>
 
-            <div class="flex flex-wrap items-center gap-2">
+            <!-- Hàng lọc nhóm + tìm kiếm -->
+            <div class="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+              <div class="no-scrollbar flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
+                <button
+                  type="button"
+                  class="chip"
+                  :class="groupFilter === 'all' ? 'is-on' : ''"
+                  @click="groupFilter = 'all'"
+                >
+                  <Folder class="h-3.5 w-3.5" />
+                  Tất cả ({{ store.profiles.length }})
+                </button>
+                <button
+                  v-for="g in store.groups"
+                  :key="g"
+                  type="button"
+                  class="chip"
+                  :class="groupFilter === g ? 'is-on' : ''"
+                  @click="groupFilter = g"
+                >
+                  {{ g }} ({{ groupCount(g) }})
+                </button>
+              </div>
+              <div class="relative w-full sm:w-60">
+                <Search class="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#7f8fa0]" />
+                <input
+                  v-model="searchText"
+                  type="text"
+                  placeholder="Tìm tên, UID, proxy..."
+                  class="field py-1.5 pl-9 text-[13px]"
+                />
+              </div>
+            </div>
+
+            <!-- Hàng nút hành động -->
+            <div class="flex flex-wrap items-center gap-2 border-t border-white/6 pt-3">
               <button
-                v-if="store.profiles.length > 0"
+                v-if="filteredProfiles.length > 0"
                 type="button"
                 class="pbtn"
                 @click="togglePickAll"
               >
-                <CheckCircle2 class="h-4 w-4" :class="allPicked ? 'text-(--chat-tick)' : 'opacity-60'" />
-                {{ allPicked ? 'Bỏ chọn hết' : `Chọn tất cả (${store.profiles.length})` }}
+                <CheckCircle2
+                  class="h-4 w-4"
+                  :class="allFilteredPicked ? 'text-(--chat-tick)' : 'opacity-60'"
+                />
+                {{ allFilteredPicked ? 'Bỏ chọn' : `Chọn tất cả (${filteredProfiles.length})` }}
               </button>
 
               <button
@@ -755,9 +1049,31 @@ const isProfileActive = (p: PcBrowserProfile): boolean =>
                 <Play v-else class="h-4 w-4" />
                 {{
                   selectedIds.length > 0
-                    ? `Lướt ${selectedIds.length} nick đã chọn`
-                    : 'Lướt tất cả nick đang bật'
+                    ? `Lướt FB (${selectedIds.length})`
+                    : 'Lướt FB tất cả hồ sơ bật'
                 }}
+              </button>
+
+              <button
+                v-if="selectedIds.length > 0"
+                type="button"
+                class="pbtn"
+                :disabled="runBusy || !store.state.camoufoxInstalled"
+                @click="openSelectedManual"
+              >
+                <ExternalLink class="h-4 w-4" />
+                Mở tay ({{ selectedIds.length }})
+              </button>
+
+              <button
+                v-if="store.manualCount > 0"
+                type="button"
+                class="pbtn is-bad"
+                :disabled="runBusy"
+                @click="closeAllManual"
+              >
+                <X class="h-4 w-4" />
+                Đóng {{ store.manualCount }} cửa sổ tay
               </button>
 
               <button
@@ -785,29 +1101,36 @@ const isProfileActive = (p: PcBrowserProfile): boolean =>
 
               <button type="button" class="pbtn sm:ml-auto" @click="openCreateProfile">
                 <Plus class="h-4 w-4" />
-                Thêm hồ sơ nick
+                Tạo hồ sơ mới
               </button>
             </div>
           </div>
 
-          <!-- Danh sách rỗng -->
-          <div v-if="store.profiles.length === 0" class="pcard py-10 text-center">
+          <!-- Rỗng -->
+          <div v-if="filteredProfiles.length === 0" class="pcard py-10 text-center">
             <Monitor class="mx-auto h-10 w-10 text-slate-500" />
-            <h3 class="mt-3 text-[15px] font-bold text-white">Chưa có hồ sơ trình duyệt nào</h3>
+            <h3 class="mt-3 text-[15px] font-bold text-white">
+              {{ store.profiles.length === 0 ? 'Chưa có hồ sơ trình duyệt nào' : 'Không thấy hồ sơ khớp bộ lọc' }}
+            </h3>
             <p class="mx-auto mt-1 max-w-md text-[13.5px] text-[#93a3b4]">
-              Mỗi hồ sơ là 1 máy ảo trình duyệt Camoufox riêng biệt, giữ dấu vân tay và phiên đăng
-              nhập độc lập. Anh tạo bao nhiêu hồ sơ tùy thích.
+              Mỗi hồ sơ là 1 máy ảo Camoufox độc lập với dấu vân tay, cookie và proxy riêng — dùng
+              được cho Facebook, TikTok, Instagram, Gmail hay bất kỳ web nào.
             </p>
-            <button type="button" class="pbtn is-main mt-4" @click="openCreateProfile">
+            <button
+              v-if="store.profiles.length === 0"
+              type="button"
+              class="pbtn is-main mt-4"
+              @click="openCreateProfile"
+            >
               <Plus class="h-4 w-4" />
-              Tạo hồ sơ nick đầu tiên
+              Tạo hồ sơ đầu tiên
             </button>
           </div>
 
-          <!-- Danh sách hồ sơ nick -->
+          <!-- Danh sách hồ sơ -->
           <div v-else class="grid grid-cols-1 gap-3">
             <article
-              v-for="p in store.profiles"
+              v-for="p in filteredProfiles"
               :key="p.id"
               class="pcard transition"
               :class="
@@ -819,7 +1142,6 @@ const isProfileActive = (p: PcBrowserProfile): boolean =>
               "
             >
               <div class="flex flex-wrap items-start gap-3">
-                <!-- Checkbox chọn -->
                 <button
                   type="button"
                   class="mt-0.5 flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-md border transition"
@@ -834,10 +1156,12 @@ const isProfileActive = (p: PcBrowserProfile): boolean =>
                   <Check class="h-3.5 w-3.5" />
                 </button>
 
-                <!-- Thông tin chính -->
                 <div class="min-w-0 flex-1 space-y-1.5">
                   <div class="flex flex-wrap items-center gap-2">
                     <h3 class="truncate text-[15px] font-bold text-white">{{ p.name }}</h3>
+                    <span class="rounded-md bg-white/8 px-2 py-0.5 text-[11.5px] font-semibold text-sky-200">
+                      {{ p.group || 'Facebook' }}
+                    </span>
                     <span
                       class="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold"
                       :class="STATUS_META[p.status].cls"
@@ -852,23 +1176,31 @@ const isProfileActive = (p: PcBrowserProfile): boolean =>
 
                   <p v-if="p.note" class="text-[13px] text-[#b7c4d1]">{{ p.note }}</p>
 
-                  <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#93a3b4]">
+                  <div class="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-xs text-[#93a3b4]">
+                    <span class="inline-flex items-center gap-1">
+                      <Cpu class="h-3.5 w-3.5 opacity-60" />
+                      {{ p.deviceSummary || 'Windows · vi-VN' }}
+                    </span>
                     <span class="inline-flex items-center gap-1">
                       <Globe class="h-3.5 w-3.5" :class="p.proxyEnabled ? 'text-sky-300' : 'opacity-50'" />
-                      {{ p.proxyEnabled ? p.proxySummary : 'Mạng trực tiếp máy tính' }}
+                      <template v-if="p.proxyEnabled">
+                        <strong v-if="p.proxyName" class="text-slate-200">{{ p.proxyName }}</strong>
+                        <span v-if="p.proxyName"> ({{ p.proxySummary }})</span>
+                        <span v-else>{{ p.proxySummary }}</span>
+                      </template>
+                      <template v-else>Mạng trực tiếp máy tính</template>
+                    </span>
+                    <span v-if="p.startUrl && !p.startUrl.includes('facebook.com')">
+                      Web: <strong class="text-slate-200">{{ shortHost(p.startUrl) }}</strong>
                     </span>
                     <span>Hôm nay: <strong class="text-slate-200">{{ p.todaySessions }}</strong> lượt</span>
-                    <span>Tổng: <strong class="text-slate-200">{{ p.totalSessions }}</strong></span>
                     <span v-if="p.lastSurfedAt">
                       Lướt cuối: {{ formatRelativeTime(p.lastSurfedAt) }}
                     </span>
                   </div>
 
-                  <!-- Tiến trình trực tiếp khi đang lướt / mở tay -->
-                  <div
-                    v-if="p.live"
-                    class="mt-2 rounded-xl bg-[#0e1621] p-2.5 text-xs text-slate-200"
-                  >
+                  <!-- Tiến trình trực tiếp -->
+                  <div v-if="p.live" class="mt-2 rounded-xl bg-[#0e1621] p-2.5 text-xs text-slate-200">
                     <div class="flex flex-wrap items-center justify-between gap-2">
                       <span class="font-medium text-sky-300">{{ p.live.currentAction }}</span>
                       <span v-if="p.live.mode === 'surf'" class="tabular-nums text-[#93a3b4]">
@@ -895,13 +1227,9 @@ const isProfileActive = (p: PcBrowserProfile): boolean =>
                     </div>
                   </div>
 
-                  <!-- Lỗi gần nhất -->
-                  <p v-if="p.lastError" class="text-xs text-[#ffb4a8]">
-                    {{ p.lastError }}
-                  </p>
+                  <p v-if="p.lastError" class="text-xs text-[#ffb4a8]">{{ p.lastError }}</p>
                 </div>
 
-                <!-- Công tắc bật tự động -->
                 <div class="flex items-center gap-2">
                   <span class="text-xs text-[#93a3b4]">Tự động</span>
                   <SwitchToggle
@@ -913,7 +1241,7 @@ const isProfileActive = (p: PcBrowserProfile): boolean =>
                 </div>
               </div>
 
-              <!-- Hàng nút thao tác từng nick -->
+              <!-- Hàng nút thao tác -->
               <div class="mt-3 flex flex-wrap items-center gap-2 border-t border-white/6 pt-3">
                 <button
                   v-if="isProfileActive(p)"
@@ -928,18 +1256,18 @@ const isProfileActive = (p: PcBrowserProfile): boolean =>
                 <template v-else>
                   <button
                     type="button"
-                    class="pbtn"
+                    class="pbtn is-main"
                     :disabled="busyProfileId === p.id || !store.state.camoufoxInstalled"
-                    title="Mở cửa sổ trình duyệt thật trên màn hình để đăng nhập hoặc xử lý xác minh"
+                    title="Mở cửa sổ trình duyệt thật trên màn hình"
                     @click="openManual(p)"
                   >
                     <Loader2 v-if="busyProfileId === p.id" class="h-4 w-4 animate-spin" />
                     <ExternalLink v-else class="h-4 w-4" />
-                    Mở tay
+                    Mở trình duyệt
                   </button>
                   <button
                     type="button"
-                    class="pbtn is-main"
+                    class="pbtn"
                     :disabled="
                       busyProfileId === p.id ||
                       p.status === 'checkpoint' ||
@@ -948,7 +1276,7 @@ const isProfileActive = (p: PcBrowserProfile): boolean =>
                     @click="startSurf([p.id])"
                   >
                     <Play class="h-4 w-4" />
-                    Lướt ngay
+                    Lướt FB ngay
                   </button>
                   <button
                     type="button"
@@ -957,7 +1285,7 @@ const isProfileActive = (p: PcBrowserProfile): boolean =>
                     @click="openCookieDialog(p)"
                   >
                     <Cookie class="h-4 w-4" />
-                    Nạp cookie
+                    Nạp cookie FB
                   </button>
                 </template>
 
@@ -987,20 +1315,134 @@ const isProfileActive = (p: PcBrowserProfile): boolean =>
           </div>
         </template>
 
-        <!-- ==================== TAB 2: CẤU HÌNH LƯỚT ==================== -->
-        <template v-else-if="store.status === 'online' && store.state && draft && activeTab === 'settings'">
-          <!-- Khối 1: Số cửa sổ & chế độ ẩn/hiện -->
+        <!-- ==================== TAB 2: KHO PROXY ==================== -->
+        <template v-else-if="store.status === 'online' && store.state && activeTab === 'proxies'">
+          <div class="pcard flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 class="text-[15px] font-bold text-white">Kho Proxy dùng chung</h2>
+              <p class="mt-0.5 text-xs text-[#93a3b4]">
+                Lưu sẵn dàn Proxy dân cư tại đây để chọn nhanh khi tạo hồ sơ và theo dõi xem mỗi
+                proxy đang gắn bao nhiêu nick.
+              </p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                class="pbtn"
+                @click="
+                  bulkErr = '';
+                  bulkOpen = true;
+                "
+              >
+                <ListPlus class="h-4 w-4" />
+                Nhập nhiều dòng
+              </button>
+              <button type="button" class="pbtn is-main" @click="openAddPoolProxy">
+                <Plus class="h-4 w-4" />
+                Thêm 1 proxy
+              </button>
+            </div>
+          </div>
+
+          <div v-if="store.proxies.length === 0" class="pcard py-10 text-center">
+            <Network class="mx-auto h-10 w-10 text-slate-500" />
+            <h3 class="mt-3 text-[15px] font-bold text-white">Kho Proxy đang trống</h3>
+            <p class="mx-auto mt-1 max-w-md text-[13.5px] text-[#93a3b4]">
+              Nếu anh chỉ chạy 1–2 nick bằng Wi-Fi nhà thì chưa cần proxy. Từ 3 nick trở lên nên
+              thêm Proxy dân cư VN vào đây để mỗi nick giữ 1 IP sạch cố định.
+            </p>
+          </div>
+
+          <div v-else class="grid grid-cols-1 gap-3">
+            <article v-for="px in store.proxies" :key="px.id" class="pcard">
+              <div class="flex flex-wrap items-start justify-between gap-3">
+                <div class="min-w-0 flex-1 space-y-1">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <h3 class="text-[15px] font-bold text-white">{{ px.name }}</h3>
+                    <span class="rounded-md bg-white/8 px-2 py-0.5 text-[11.5px] font-semibold text-sky-200 uppercase">
+                      {{ px.type }}
+                    </span>
+                    <span
+                      class="rounded-full px-2.5 py-0.5 text-xs font-semibold"
+                      :class="
+                        px.assignedCount === 0
+                          ? 'bg-white/8 text-slate-300'
+                          : px.assignedCount === 1
+                            ? 'bg-emerald-500/20 text-[#7ee0a0]'
+                            : 'bg-amber-500/20 text-[#ffc857]'
+                      "
+                    >
+                      Đang gắn {{ px.assignedCount }} hồ sơ
+                    </span>
+                  </div>
+
+                  <p class="font-mono text-xs text-[#b7c4d1]">{{ px.summary }}</p>
+                  <p v-if="px.note" class="text-xs text-[#93a3b4]">{{ px.note }}</p>
+
+                  <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                    <span v-if="px.lastIp && !px.lastError" class="text-[#7ee0a0]">
+                      ✓ IP {{ px.lastIp
+                      }}<template v-if="px.lastCountry"> · {{ px.lastCountry }}</template> ·
+                      {{ px.lastLatencyMs }}ms
+                    </span>
+                    <span v-else-if="px.lastError" class="text-[#ffb4a8]">
+                      ✗ {{ px.lastError }}
+                    </span>
+                    <span v-if="px.lastCheckedAt" class="text-[#7f8fa0]">
+                      Kiểm tra {{ formatRelativeTime(px.lastCheckedAt) }}
+                    </span>
+                  </div>
+                </div>
+
+                <div class="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    class="pbtn"
+                    :disabled="testingPoolId === px.id"
+                    @click="testSavedPoolProxy(px)"
+                  >
+                    <Loader2 v-if="testingPoolId === px.id" class="h-4 w-4 animate-spin" />
+                    <Globe v-else class="h-4 w-4" />
+                    Kiểm tra IP
+                  </button>
+                  <button
+                    type="button"
+                    class="icon-btn"
+                    title="Sửa proxy"
+                    aria-label="Sửa proxy"
+                    @click="openEditPoolProxy(px)"
+                  >
+                    <Pencil class="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    class="icon-btn text-[#ffb4a8]"
+                    title="Xóa proxy"
+                    aria-label="Xóa proxy"
+                    @click="removePoolProxy(px)"
+                  >
+                    <Trash2 class="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+            </article>
+          </div>
+        </template>
+
+        <!-- ==================== TAB 3: KỊCH BẢN TỰ ĐỘNG ==================== -->
+        <template v-else-if="store.status === 'online' && store.state && draft && activeTab === 'automation'">
+          <!-- Khối 1: Tài nguyên chung -->
           <div class="pcard space-y-4">
             <h2 class="text-[15px] font-bold text-white">Cửa sổ trình duyệt & tài nguyên máy</h2>
 
             <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div class="min-w-0">
-                <p class="font-semibold text-white">Số cửa sổ mở chạy cùng lúc</p>
+                <p class="font-semibold text-white">Số cửa sổ chạy tự động cùng lúc</p>
                 <p class="text-xs text-[#93a3b4]">
                   Máy anh có <strong>{{ store.state.system.totalRamGb }} GB RAM</strong> (đang trống
                   {{ store.state.system.freeRamGb }} GB) · Khuyên dùng
                   <strong>1–{{ store.state.system.recommendedConcurrency }} cửa sổ</strong> cho mượt.
-                  Chọn nhiều nick hơn thì tự xếp hàng đợi.
+                  Chọn nhiều hồ sơ hơn thì tự xếp hàng đợi.
                 </p>
               </div>
               <div class="flex shrink-0 items-center gap-2">
@@ -1040,18 +1482,18 @@ const isProfileActive = (p: PcBrowserProfile): boolean =>
               v-if="draft.concurrency > store.state.system.recommendedConcurrency + 1"
               class="rounded-xl bg-amber-500/12 px-3 py-2 text-xs text-[#ffc857]"
             >
-              Mở {{ draft.concurrency }} cửa sổ cùng lúc có thể tốn nhiều RAM (khoảng
-              {{ Math.round(draft.concurrency * 0.45 * 10) / 10 }} GB). Anh vẫn chạy được bình
-              thường nếu máy còn đủ RAM trống.
+              Mở {{ draft.concurrency }} cửa sổ cùng lúc ước tính cần khoảng
+              {{ Math.round(draft.concurrency * 0.45 * 10) / 10 }} GB RAM. Anh vẫn chỉnh chạy tự do
+              được nếu máy còn đủ RAM trống.
             </p>
 
             <div class="flex items-center justify-between gap-3 border-t border-white/6 pt-4">
               <div class="min-w-0">
                 <p class="font-semibold text-white">Chạy ẩn cửa sổ trình duyệt (chạy ngầm)</p>
                 <p class="text-xs text-[#93a3b4]">
-                  <strong>Tắt (khuyên dùng):</strong> Hiện cửa sổ thật để nhìn máy lướt và ít bị
-                  Facebook soi hơn. <strong>Bật:</strong> Chạy ngầm hoàn toàn cho gọn màn hình.
-                  *(Nút "Mở tay" luôn hiện cửa sổ.)*
+                  <strong>Tắt (khuyên dùng):</strong> Hiện cửa sổ thật để nhìn máy lướt và ít bị soi
+                  hơn. <strong>Bật:</strong> Chạy ngầm hoàn toàn cho gọn màn hình. *(Nút "Mở trình
+                  duyệt" luôn hiện cửa sổ.)*
                 </p>
               </div>
               <SwitchToggle
@@ -1062,13 +1504,18 @@ const isProfileActive = (p: PcBrowserProfile): boolean =>
             </div>
           </div>
 
-          <!-- Khối 2: Kịch bản lướt bảng tin -->
+          <!-- Khối 2: Kịch bản #1 — Lướt bảng tin Facebook -->
           <div class="pcard space-y-4">
-            <div>
-              <h2 class="text-[15px] font-bold text-white">Nhịp lướt bảng tin tự nhiên</h2>
-              <p class="mt-0.5 text-xs text-[#93a3b4]">
-                Chỉ lướt bảng tin nuôi nick — tuyệt đối không đăng bài, không bình luận, không nhắn tin.
-              </p>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 class="text-[15px] font-bold text-white">Kịch bản #1: Lướt bảng tin Facebook</h2>
+                <p class="mt-0.5 text-xs text-[#93a3b4]">
+                  Chỉ cuộn bảng tin nuôi nick tự nhiên — không đăng bài, không bình luận, không nhắn tin.
+                </p>
+              </div>
+              <span class="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-semibold text-[#7ee0a0]">
+                Đang hoạt động
+              </span>
             </div>
 
             <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1102,7 +1549,7 @@ const isProfileActive = (p: PcBrowserProfile): boolean =>
               </div>
 
               <div class="rounded-xl bg-[#0e1621] p-3">
-                <p class="text-xs font-semibold text-[#93a3b4]">Dừng đọc bài mỗi nhịp cuộn (giây)</p>
+                <p class="text-xs font-semibold text-[#93a3b4]">Dừng đọc bài mỗi đợt cuộn (giây)</p>
                 <div class="mt-2 flex items-center gap-2">
                   <span class="text-xs text-slate-400">Từ</span>
                   <input
@@ -1150,7 +1597,7 @@ const isProfileActive = (p: PcBrowserProfile): boolean =>
                 <div>
                   <p class="font-semibold text-white">Mở xem ảnh rồi đóng lại</p>
                   <p class="text-xs text-[#93a3b4]">
-                    Thỉnh thoảng bấm xem ảnh bài viết trong 3–7 giây rồi quay lại bảng tin.
+                    Mở xem ảnh vài giây rồi đóng ngay giữ nguyên vị trí bảng tin (không tải lại trang).
                   </p>
                 </div>
                 <SwitchToggle
@@ -1165,7 +1612,7 @@ const isProfileActive = (p: PcBrowserProfile): boolean =>
                   <div>
                     <p class="font-semibold text-white">Thả Like ngẫu nhiên trên bảng tin</p>
                     <p class="text-xs text-[#93a3b4]">
-                      Mặc định tắt để 100% chỉ đọc bài. Khi bật chỉ bấm nút Thích nhẹ, giới hạn rõ số bài.
+                      Mặc định tắt để 100% chỉ đọc bài. Khi bật chỉ bấm nút Thích nhẹ, có giới hạn.
                     </p>
                   </div>
                   <SwitchToggle
@@ -1195,7 +1642,7 @@ const isProfileActive = (p: PcBrowserProfile): boolean =>
             </div>
           </div>
 
-          <!-- Khối 3: Tự động lướt khi bật máy -->
+          <!-- Khối 3: Tự động chạy định kỳ khi máy tính đang bật -->
           <div class="pcard space-y-4">
             <div class="flex items-center justify-between gap-3">
               <div>
@@ -1211,10 +1658,7 @@ const isProfileActive = (p: PcBrowserProfile): boolean =>
               />
             </div>
 
-            <div
-              v-if="draft.autoScheduleEnabled"
-              class="grid grid-cols-1 gap-3 sm:grid-cols-2"
-            >
+            <div v-if="draft.autoScheduleEnabled" class="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div class="rounded-xl bg-[#0e1621] p-3">
                 <p class="text-xs font-semibold text-[#93a3b4]">Khung giờ sinh hoạt (giờ Việt Nam)</p>
                 <div class="mt-2 flex items-center gap-2">
@@ -1298,12 +1742,12 @@ const isProfileActive = (p: PcBrowserProfile): boolean =>
           </div>
         </template>
 
-        <!-- ==================== TAB 3: NHẬT KÝ ==================== -->
+        <!-- ==================== TAB 4: NHẬT KÝ ==================== -->
         <template v-else-if="store.status === 'online' && store.state && activeTab === 'logs'">
           <div class="pcard space-y-3">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="flex items-center gap-2">
-                <label for="log-filter" class="text-xs text-[#93a3b4]">Lọc theo nick:</label>
+                <label for="log-filter" class="text-xs text-[#93a3b4]">Lọc theo hồ sơ:</label>
                 <select id="log-filter" v-model="logFilter" class="field w-auto py-1.5 text-xs">
                   <option value="all">Tất cả ({{ store.logs.length }})</option>
                   <option v-for="p in store.profiles" :key="p.id" :value="p.id">
@@ -1311,12 +1755,7 @@ const isProfileActive = (p: PcBrowserProfile): boolean =>
                   </option>
                 </select>
               </div>
-              <button
-                v-if="store.logs.length > 0"
-                type="button"
-                class="pbtn is-bad"
-                @click="clearAllLogs"
-              >
+              <button v-if="store.logs.length > 0" type="button" class="pbtn is-bad" @click="clearAllLogs">
                 <Trash2 class="h-4 w-4" />
                 Xóa nhật ký
               </button>
@@ -1409,24 +1848,64 @@ const isProfileActive = (p: PcBrowserProfile): boolean =>
     </form>
   </PageDialog>
 
-  <!-- ==================== DIALOG THÊM / SỬA HỒ SƠ NICK ==================== -->
+  <!-- ==================== DIALOG THÊM / SỬA HỒ SƠ ==================== -->
   <PageDialog
     v-if="editOpen"
-    :title="editingId ? 'Sửa hồ sơ trình duyệt' : 'Thêm hồ sơ nick mới'"
-    sub="Mỗi hồ sơ giữ một dấu vân tay máy tính và phiên đăng nhập riêng"
+    :title="editingId ? 'Sửa hồ sơ trình duyệt' : 'Tạo hồ sơ máy ảo mới'"
+    sub="Mỗi hồ sơ giữ một dấu vân tay máy tính và phiên đăng nhập độc lập"
     wide
     @close="editOpen = false"
   >
     <form class="space-y-4" @submit.prevent="saveProfileForm">
+      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div>
+          <label class="block text-[13px] text-[#93a3b4]" for="prof-name">Tên hồ sơ</label>
+          <input
+            id="prof-name"
+            v-model="formName"
+            type="text"
+            placeholder="VD: FB bán hàng 01"
+            class="field mt-1.5"
+          />
+        </div>
+        <div>
+          <label class="block text-[13px] text-[#93a3b4]" for="prof-group">Nhóm / Thư mục</label>
+          <input
+            id="prof-group"
+            v-model="formGroup"
+            type="text"
+            list="group-presets"
+            placeholder="Facebook, TikTok, Gmail..."
+            class="field mt-1.5"
+          />
+          <datalist id="group-presets">
+            <option v-for="g in [...new Set([...GROUP_PRESETS, ...store.groups])]" :key="g" :value="g" />
+          </datalist>
+        </div>
+      </div>
+
       <div>
-        <label class="block text-[13px] text-[#93a3b4]" for="prof-name">Tên gợi nhớ cho nick</label>
+        <label class="block text-[13px] text-[#93a3b4]" for="prof-url">Trang mở mặc định khi bấm "Mở trình duyệt"</label>
         <input
-          id="prof-name"
-          v-model="formName"
+          id="prof-url"
+          v-model="formStartUrl"
           type="text"
-          placeholder="VD: Nick bán hàng 01"
+          spellcheck="false"
+          placeholder="https://www.facebook.com/"
           class="field mt-1.5"
         />
+        <div class="mt-1.5 flex flex-wrap gap-1.5">
+          <button
+            v-for="u in URL_PRESETS"
+            :key="u.label"
+            type="button"
+            class="chip h-6 px-2.5 text-[11.5px]"
+            :class="formStartUrl === u.url ? 'is-on' : ''"
+            @click="formStartUrl = u.url"
+          >
+            {{ u.label }}
+          </button>
+        </div>
       </div>
 
       <div>
@@ -1435,34 +1914,63 @@ const isProfileActive = (p: PcBrowserProfile): boolean =>
           id="prof-note"
           v-model="formNote"
           type="text"
-          placeholder="VD: Proxy Viettel HCM, nick chính..."
+          placeholder="VD: Nick chính, chạy quảng cáo, proxy Viettel..."
           class="field mt-1.5"
         />
       </div>
 
       <div class="flex items-center justify-between gap-3 rounded-xl bg-[#0e1621] p-3">
         <div>
-          <p class="font-semibold text-white">Cho phép chạy trong lượt tự động</p>
-          <p class="text-xs text-[#93a3b4]">
-            Tắt đi nếu anh chỉ muốn giữ hồ sơ này để mở tay.
-          </p>
+          <p class="font-semibold text-white">Cho phép chạy kịch bản tự động</p>
+          <p class="text-xs text-[#93a3b4]">Tắt đi nếu hồ sơ này chỉ dùng để mở tay.</p>
         </div>
         <SwitchToggle v-model="formEnabled" label="Cho phép chạy tự động" />
       </div>
 
-      <!-- Khối Proxy riêng -->
+      <!-- Khối Proxy 3 chế độ -->
       <div class="space-y-3 rounded-xl bg-[#0e1621] p-3.5">
-        <div class="flex items-center justify-between gap-3">
-          <div>
-            <p class="font-semibold text-white">Gắn Proxy riêng cho nick này</p>
-            <p class="text-xs text-[#93a3b4]">
-              Khuyên dùng 1 proxy dân cư VN cố định cho mỗi nick khi chạy từ 3 nick trở lên.
-            </p>
-          </div>
-          <SwitchToggle v-model="formProxyEnabled" label="Gắn proxy riêng" />
+        <p class="font-semibold text-white">Cấu hình mạng / Proxy</p>
+        <div class="flex flex-wrap gap-1.5">
+          <button
+            type="button"
+            class="chip"
+            :class="formProxyMode === 'none' ? 'is-on' : ''"
+            @click="formProxyMode = 'none'"
+          >
+            Mạng trực tiếp
+          </button>
+          <button
+            type="button"
+            class="chip"
+            :class="formProxyMode === 'pool' ? 'is-on' : ''"
+            @click="formProxyMode = 'pool'"
+          >
+            Chọn từ Kho Proxy ({{ store.proxies.length }})
+          </button>
+          <button
+            type="button"
+            class="chip"
+            :class="formProxyMode === 'custom' ? 'is-on' : ''"
+            @click="formProxyMode = 'custom'"
+          >
+            Nhập proxy riêng
+          </button>
         </div>
 
-        <template v-if="formProxyEnabled">
+        <template v-if="formProxyMode === 'pool'">
+          <div v-if="store.proxies.length === 0" class="text-xs text-[#93a3b4]">
+            Kho Proxy đang trống. Anh có thể sang tab <strong>Kho Proxy</strong> để thêm trước, hoặc
+            chọn <strong>Nhập proxy riêng</strong> ngay đây.
+          </div>
+          <select v-else v-model="formProxyId" class="field bg-[#17212b]">
+            <option value="">-- Chọn 1 proxy trong kho --</option>
+            <option v-for="px in store.proxies" :key="px.id" :value="px.id">
+              {{ px.name }} · {{ px.summary }} ({{ px.assignedCount }} hồ sơ)
+            </option>
+          </select>
+        </template>
+
+        <template v-else-if="formProxyMode === 'custom'">
           <div>
             <label class="block text-xs text-[#93a3b4]" for="p-quick">
               Dán nhanh cả chuỗi (các ô dưới tự điền)
@@ -1567,10 +2075,125 @@ const isProfileActive = (p: PcBrowserProfile): boolean =>
     </form>
   </PageDialog>
 
-  <!-- ==================== DIALOG NẠP COOKIE ==================== -->
+  <!-- ==================== DIALOG THÊM / SỬA 1 PROXY TRONG KHO ==================== -->
+  <PageDialog
+    v-if="poolDialogOpen"
+    :title="poolEditId ? 'Sửa proxy trong kho' : 'Thêm proxy vào Kho Proxy'"
+    wide
+    @close="poolDialogOpen = false"
+  >
+    <form class="space-y-3.5" @submit.prevent="savePoolProxy">
+      <div>
+        <label class="block text-xs text-[#93a3b4]" for="pl-name">Tên gợi nhớ (VD: Viettel HCM #1)</label>
+        <input id="pl-name" v-model="poolName" type="text" placeholder="Để trống tự lấy theo IP:cổng" class="field mt-1" />
+      </div>
+      <div>
+        <label class="block text-xs text-[#93a3b4]" for="pl-quick">Dán nhanh cả chuỗi</label>
+        <input
+          id="pl-quick"
+          v-model="poolQuick"
+          type="text"
+          spellcheck="false"
+          placeholder="103.12.34.56:8080:user:pass hoặc socks5://user:pass@host:port"
+          class="field mt-1"
+          @input="applyPoolQuick"
+        />
+      </div>
+      <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
+        <div class="sm:col-span-3">
+          <label class="block text-xs text-[#93a3b4]" for="pl-type">Loại</label>
+          <select id="pl-type" v-model="poolType" class="field mt-1">
+            <option value="http">HTTP</option>
+            <option value="https">HTTPS</option>
+            <option value="socks5">SOCKS5</option>
+          </select>
+        </div>
+        <div class="sm:col-span-6">
+          <label class="block text-xs text-[#93a3b4]" for="pl-host">Địa chỉ</label>
+          <input id="pl-host" v-model="poolHost" type="text" spellcheck="false" placeholder="103.12.34.56" class="field mt-1" />
+        </div>
+        <div class="sm:col-span-3">
+          <label class="block text-xs text-[#93a3b4]" for="pl-port">Cổng</label>
+          <input id="pl-port" v-model="poolPort" type="text" inputmode="numeric" placeholder="8080" class="field mt-1" />
+        </div>
+      </div>
+      <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+        <div>
+          <label class="block text-xs text-[#93a3b4]" for="pl-user">Tên (nếu có)</label>
+          <input id="pl-user" v-model="poolUser" type="text" spellcheck="false" class="field mt-1" />
+        </div>
+        <div>
+          <label class="block text-xs text-[#93a3b4]" for="pl-pass">Mật khẩu (nếu có)</label>
+          <input
+            id="pl-pass"
+            v-model="poolPass"
+            type="password"
+            autocomplete="new-password"
+            :placeholder="poolHadAuth ? 'Giữ nguyên nếu để trống' : '••••••'"
+            class="field mt-1"
+          />
+        </div>
+      </div>
+      <div>
+        <label class="block text-xs text-[#93a3b4]" for="pl-note">Ghi chú (nhà mạng / ngày hết hạn)</label>
+        <input id="pl-note" v-model="poolNote" type="text" placeholder="VD: Hết hạn 30/01" class="field mt-1" />
+      </div>
+      <p v-if="poolErr" class="text-xs text-[#ffb4a8]">{{ poolErr }}</p>
+      <div class="flex justify-end gap-2">
+        <button type="button" class="pbtn" @click="poolDialogOpen = false">Hủy</button>
+        <button type="submit" class="pbtn is-main" :disabled="poolSaving">
+          <Loader2 v-if="poolSaving" class="h-4 w-4 animate-spin" />
+          <Check v-else class="h-4 w-4" />
+          {{ poolEditId ? 'Lưu proxy' : 'Thêm vào kho' }}
+        </button>
+      </div>
+    </form>
+  </PageDialog>
+
+  <!-- ==================== DIALOG NHẬP NHIỀU PROXY ==================== -->
+  <PageDialog
+    v-if="bulkOpen"
+    title="Nhập nhiều Proxy vào kho"
+    sub="Mỗi dòng 1 proxy — hỗ trợ thêm tên trước dấu |"
+    wide
+    @close="bulkOpen = false"
+  >
+    <form class="space-y-3.5" @submit.prevent="submitBulkProxies">
+      <div>
+        <label class="block text-xs text-[#93a3b4]" for="bk-type">Loại mặc định (nếu dòng không ghi http:// hay socks5://)</label>
+        <select id="bk-type" v-model="bulkType" class="field mt-1 w-40">
+          <option value="http">HTTP</option>
+          <option value="https">HTTPS</option>
+          <option value="socks5">SOCKS5</option>
+        </select>
+      </div>
+      <div>
+        <label class="block text-xs text-[#93a3b4]" for="bk-text">Danh sách proxy</label>
+        <textarea
+          id="bk-text"
+          v-model="bulkText"
+          rows="6"
+          spellcheck="false"
+          placeholder="Viettel HCM 1 | 103.12.34.56:8080:user:pass&#10;socks5://user:pass@103.12.34.57:1080&#10;103.12.34.58:8080"
+          class="field mt-1 font-mono text-xs"
+        />
+      </div>
+      <p v-if="bulkErr" class="text-xs text-[#ffb4a8]">{{ bulkErr }}</p>
+      <div class="flex justify-end gap-2">
+        <button type="button" class="pbtn" @click="bulkOpen = false">Hủy</button>
+        <button type="submit" class="pbtn is-main" :disabled="bulkBusy || !bulkText.trim()">
+          <Loader2 v-if="bulkBusy" class="h-4 w-4 animate-spin" />
+          <ListPlus v-else class="h-4 w-4" />
+          Nhập vào kho
+        </button>
+      </div>
+    </form>
+  </PageDialog>
+
+  <!-- ==================== DIALOG NẠP COOKIE FACEBOOK ==================== -->
   <PageDialog
     v-if="cookieOpen && cookieProfile"
-    :title="`Nạp cookie cho ${cookieProfile.name}`"
+    :title="`Nạp cookie Facebook cho ${cookieProfile.name}`"
     sub="Chỉ lưu cục bộ trong thư mục trình duyệt trên máy tính của anh"
     wide
     @close="cookieOpen = false"
@@ -1590,18 +2213,15 @@ const isProfileActive = (p: PcBrowserProfile): boolean =>
           class="field mt-1.5 font-mono text-xs"
         />
         <p class="mt-1.5 text-xs text-[#93a3b4]">
-          Mẹo: Nên giữ đủ <code>datr</code>, <code>sb</code> và dùng đúng proxy cùng khu vực với lúc
-          lấy cookie để hạn chế xác minh. Hoặc dùng nút <strong>Mở tay</strong> đăng nhập trực tiếp
-          là sạch phiên nhất.
+          Mẹo: Giữ đủ <code>datr</code>, <code>sb</code> hoặc dùng nút <strong>Mở trình duyệt</strong>
+          đăng nhập trực tiếp để phiên bền nhất.
         </p>
       </div>
 
       <p v-if="cookieErr" class="text-xs text-[#ffb4a8]">{{ cookieErr }}</p>
 
       <div class="flex justify-end gap-2">
-        <button type="button" class="pbtn" :disabled="cookieBusy" @click="cookieOpen = false">
-          Hủy
-        </button>
+        <button type="button" class="pbtn" :disabled="cookieBusy" @click="cookieOpen = false">Hủy</button>
         <button type="submit" class="pbtn is-main" :disabled="cookieBusy || !cookieText.trim()">
           <Loader2 v-if="cookieBusy" class="h-4 w-4 animate-spin" />
           <Cookie v-else class="h-4 w-4" />

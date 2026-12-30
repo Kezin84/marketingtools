@@ -3,12 +3,16 @@ import type { BrowserContext } from 'playwright-core';
 import { getCamoufoxStatus, launchProfileBrowser } from './browserLauncher.js';
 import { parseFacebookCookies } from './cookies.js';
 import {
+  DEFAULT_START_URL,
   getProfile,
   getSettings,
+  listGroups,
   listLogs,
   listProfiles,
+  listProxies,
   pushLog,
   toProfileView,
+  toProxyPoolView,
   updateProfile,
   vnHour,
 } from './store.js';
@@ -278,15 +282,19 @@ export async function openManualProfile(profileId: string): Promise<void> {
     const context = await launchProfileBrowser(profile, { headless: false });
     session.context = context;
     const page = context.pages()[0] || (await context.newPage());
-    await page.goto('https://www.facebook.com/', { waitUntil: 'domcontentloaded', timeout: 45_000 }).catch(() => undefined);
+    const startUrl = profile.startUrl || DEFAULT_START_URL;
+    const isFacebookStart = startUrl.toLowerCase().includes('facebook.com');
+    await page.goto(startUrl, { waitUntil: 'domcontentloaded', timeout: 45_000 }).catch(() => undefined);
 
-    session.live.currentAction = 'Cửa sổ đang mở — anh đăng nhập / xác minh xong cứ đóng lại';
-    pushLog('info', 'Đã mở cửa sổ trình duyệt để anh thao tác tay', {
+    session.live.currentAction = 'Cửa sổ đang mở — thao tác xong cứ đóng cửa sổ lại để lưu phiên';
+    pushLog('info', `Đã mở cửa sổ trình duyệt (${startUrl}) để anh thao tác tay`, {
       id: profile.id,
       name: profile.name,
     });
 
-    let lastSeenState: 'ready' | 'login_required' | 'checkpoint' = 'login_required';
+    let lastSeenState: 'ready' | 'login_required' | 'checkpoint' = isFacebookStart
+      ? 'login_required'
+      : 'ready';
     let lastUid = profile.fbUid;
     let lastFbName = profile.fbName;
 
@@ -295,11 +303,15 @@ export async function openManualProfile(profileId: string): Promise<void> {
       try {
         const activePage = session.context.pages()[0];
         if (!activePage || activePage.isClosed()) return;
+        session.live.elapsedSec = Math.round((Date.now() - session.live.startedAt) / 1000);
+        if (!activePage.url().toLowerCase().includes('facebook.com')) {
+          lastSeenState = 'ready';
+          return;
+        }
         const info = await inspectFacebookSession(session.context, activePage);
         lastSeenState = info.state;
         if (info.uid) lastUid = info.uid;
         if (info.fbName) lastFbName = info.fbName;
-        session.live.elapsedSec = Math.round((Date.now() - session.live.startedAt) / 1000);
         if (info.state === 'ready') {
           session.live.currentAction = `Đã nhận đăng nhập (${info.fbName || info.uid}) — đóng cửa sổ để lưu`;
         } else if (info.state === 'checkpoint') {
@@ -332,7 +344,7 @@ export async function openManualProfile(profileId: string): Promise<void> {
         pushLog(
           lastSeenState === 'ready' ? 'ok' : 'info',
           lastSeenState === 'ready'
-            ? `Đã lưu phiên đăng nhập (${lastFbName || lastUid || current.name})`
+            ? `Đã lưu phiên làm việc (${lastFbName || lastUid || current.name})`
             : 'Đã đóng cửa sổ thao tác tay',
           { id: current.id, name: current.name }
         );
@@ -347,6 +359,37 @@ export async function openManualProfile(profileId: string): Promise<void> {
     pushLog('error', `Không mở được cửa sổ tay: ${msg}`, { id: profile.id, name: profile.name });
     throw err;
   }
+}
+
+export async function openManualBatch(
+  profileIds: string[]
+): Promise<{ opened: number; skipped: string[] }> {
+  let opened = 0;
+  const skipped: string[] = [];
+  for (const id of profileIds) {
+    const p = getProfile(id);
+    if (!p) continue;
+    if (activeSessions.has(id)) {
+      skipped.push(`${p.name} (đang mở)`);
+      continue;
+    }
+    try {
+      await openManualProfile(id);
+      opened += 1;
+    } catch (err) {
+      skipped.push(`${p.name} (${(err as Error).message})`);
+    }
+  }
+  return { opened, skipped };
+}
+
+export async function closeAllManual(): Promise<number> {
+  const ids: string[] = [];
+  for (const [id, s] of activeSessions.entries()) {
+    if (s.mode === 'manual') ids.push(id);
+  }
+  await Promise.allSettled(ids.map((id) => closeProfileBrowser(id)));
+  return ids.length;
 }
 
 export async function closeProfileBrowser(profileId: string): Promise<void> {
@@ -540,6 +583,8 @@ export function getFullState(): PcBrowserStateResponse {
       paused,
     },
     settings: getSettings(),
+    groups: listGroups(),
+    proxies: listProxies().map(toProxyPoolView),
     profiles,
     logs: listLogs(),
   };

@@ -5,7 +5,7 @@ import { generateFingerprint } from 'camoufox-js/dist/fingerprints.js';
 import { CamoufoxFetcher, camoufoxPath, installedVerStr } from 'camoufox-js/dist/pkgman.js';
 import { getPossiblePairs } from 'camoufox-js/dist/webgl/sample.js';
 import { firefox, type BrowserContext } from 'playwright-core';
-import { getProfileDir } from './store.js';
+import { getProfileDir, resolveProfileProxy } from './store.js';
 import type { BrowserProfileRecord, ProxyConfig } from './types.js';
 
 interface LockedDeviceProfile {
@@ -143,7 +143,8 @@ export async function launchProfileBrowser(
 
   const profileDir = getProfileDir(profile.id);
   const device = await loadOrCreateDeviceProfile(profileDir);
-  const pwProxy = buildPlaywrightProxy(profile.proxy);
+  const { config: effectiveProxy } = resolveProfileProxy(profile);
+  const pwProxy = buildPlaywrightProxy(effectiveProxy);
 
   const rawOptions = await launchOptions({
     os: 'windows',

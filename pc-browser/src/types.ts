@@ -9,6 +9,45 @@ export interface ProxyConfig {
   password?: string;
 }
 
+export interface ProxyPoolRecord {
+  id: string;
+  name: string;
+  type: ProxyType;
+  host: string;
+  port: number;
+  username?: string;
+  password?: string;
+  note: string;
+  lastIp: string;
+  lastCountry: string;
+  lastLatencyMs: number;
+  lastCheckedAt: number;
+  lastError: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** Dữ liệu Kho Proxy an toàn gửi ra web UI — không bao giờ trả mật khẩu gốc. */
+export interface ProxyPoolView {
+  id: string;
+  name: string;
+  type: ProxyType;
+  host: string;
+  port: number;
+  username: string;
+  hasAuth: boolean;
+  summary: string;
+  note: string;
+  assignedCount: number;
+  lastIp: string;
+  lastCountry: string;
+  lastLatencyMs: number;
+  lastCheckedAt: number;
+  lastError: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export type ProfileStatus =
   | 'new'
   | 'ready'
@@ -22,8 +61,15 @@ export type ProfileStatus =
 export interface BrowserProfileRecord {
   id: string;
   name: string;
+  /** Nhóm / Thư mục chuẩn GPM Login (VD: Facebook, TikTok, Gmail, Chạy Ads...) */
+  group: string;
+  /** Trang mở mặc định khi bấm Mở tay (mặc định https://www.facebook.com/) */
+  startUrl: string;
   note: string;
   enabled: boolean;
+  /** Nếu chọn proxy từ Kho Proxy dùng chung */
+  proxyId?: string;
+  /** Hoặc nhập proxy riêng trực tiếp cho hồ sơ này */
   proxy?: ProxyConfig;
   status: ProfileStatus;
   fbName: string;
@@ -54,8 +100,12 @@ export interface LiveSessionInfo {
 export interface BrowserProfileView {
   id: string;
   name: string;
+  group: string;
+  startUrl: string;
   note: string;
   enabled: boolean;
+  proxyId: string;
+  proxyName: string;
   proxyEnabled: boolean;
   proxySummary: string;
   proxyType: ProxyType | '';
@@ -63,6 +113,7 @@ export interface BrowserProfileView {
   proxyPort: number;
   proxyUsername: string;
   proxyHasAuth: boolean;
+  deviceSummary: string;
   status: ProfileStatus;
   fbName: string;
   fbUid: string;
@@ -134,6 +185,8 @@ export interface PcBrowserStateResponse {
     paused: boolean;
   };
   settings: SurfSettings;
+  groups: string[];
+  proxies: ProxyPoolView[];
   profiles: BrowserProfileView[];
   logs: ActivityLogEntry[];
 }

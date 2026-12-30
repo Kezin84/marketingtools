@@ -21,7 +21,7 @@ server.listen(port, host, () => {
     `  Loi Camoufox    : ${cam.installed ? `Da san sang (${cam.version})` : 'CHUA TAI (chay "yarn setup" hoac bam tren web)'}`
   );
   console.log('--------------------------------------------------------------');
-  console.log('  Mo web SUPER SONAI -> Facebook -> Trinh duyet ao (PC)');
+  console.log('  Mo web SUPER SONAI -> Dung chung -> Trinh duyet ao (PC)');
   console.log('  Dan Ma ket noi o tren 1 lan la dung duoc ngay.');
   console.log('  (Giu cua so nay mo khi muon luot; dong lai la tat gon.)');
   console.log('==============================================================');

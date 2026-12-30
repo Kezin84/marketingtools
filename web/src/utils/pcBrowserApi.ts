@@ -9,6 +9,26 @@ export interface PcProxyInput {
   password?: string;
 }
 
+export interface PcProxyPoolItem {
+  id: string;
+  name: string;
+  type: PcProxyType;
+  host: string;
+  port: number;
+  username: string;
+  hasAuth: boolean;
+  summary: string;
+  note: string;
+  assignedCount: number;
+  lastIp: string;
+  lastCountry: string;
+  lastLatencyMs: number;
+  lastCheckedAt: number;
+  lastError: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export type PcProfileStatus =
   | 'new'
   | 'ready'
@@ -35,8 +55,12 @@ export interface PcLiveSessionInfo {
 export interface PcBrowserProfile {
   id: string;
   name: string;
+  group: string;
+  startUrl: string;
   note: string;
   enabled: boolean;
+  proxyId: string;
+  proxyName: string;
   proxyEnabled: boolean;
   proxySummary: string;
   proxyType: PcProxyType | '';
@@ -44,6 +68,7 @@ export interface PcBrowserProfile {
   proxyPort: number;
   proxyUsername: string;
   proxyHasAuth: boolean;
+  deviceSummary: string;
   status: PcProfileStatus;
   fbName: string;
   fbUid: string;
@@ -101,6 +126,8 @@ export interface PcBrowserState {
     paused: boolean;
   };
   settings: PcSurfSettings;
+  groups?: string[];
+  proxies?: PcProxyPoolItem[];
   profiles: PcBrowserProfile[];
   logs: PcActivityLog[];
 }
@@ -121,7 +148,9 @@ const STORAGE_KEY = 'supersonai_pc_browser_conn';
 export const DEFAULT_PC_BROWSER_URL = 'http://127.0.0.1:3849';
 
 export class PcBrowserOfflineError extends Error {
-  constructor(message = 'Không kết nối được Trạm PC. Hãy kiểm tra máy tính đã bật file bat-trinh-duyet-ao.bat chưa.') {
+  constructor(
+    message = 'Không kết nối được Trạm PC. Hãy kiểm tra máy tính đã bật file bat-trinh-duyet-ao.bat chưa.'
+  ) {
     super(message);
     this.name = 'PcBrowserOfflineError';
   }
@@ -191,7 +220,9 @@ async function request<T>(
   } catch (err) {
     const name = (err as Error)?.name;
     if (name === 'TimeoutError' || name === 'AbortError') {
-      throw new PcBrowserOfflineError('Trạm PC phản hồi quá lâu. Kiểm tra xem máy tính có đang mở Trạm trình duyệt ảo không.');
+      throw new PcBrowserOfflineError(
+        'Trạm PC phản hồi quá lâu. Kiểm tra xem máy tính có đang mở Trạm trình duyệt ảo không.'
+      );
     }
     throw new PcBrowserOfflineError();
   }
@@ -200,7 +231,7 @@ async function request<T>(
   try {
     data = (await res.json()) as Record<string, unknown>;
   } catch {
-    // Có thể không có body JSON
+    // Không có JSON body
   }
 
   if (res.status === 401) {
@@ -236,9 +267,18 @@ export const pcBrowserApi = {
       body: patch,
     }),
 
+  // ---- Hồ sơ ----
   createProfile: (
     conn: PcBrowserConnectionConfig,
-    input: { name: string; note?: string; enabled?: boolean; proxy?: PcProxyInput | null }
+    input: {
+      name: string;
+      group?: string;
+      startUrl?: string;
+      note?: string;
+      enabled?: boolean;
+      proxyId?: string;
+      proxy?: PcProxyInput | null;
+    }
   ) =>
     request<{ ok: boolean; profile: PcBrowserProfile }>(conn, '/api/profiles', {
       method: 'POST',
@@ -248,7 +288,15 @@ export const pcBrowserApi = {
   updateProfile: (
     conn: PcBrowserConnectionConfig,
     id: string,
-    patch: Partial<{ name: string; note: string; enabled: boolean; proxy: PcProxyInput | null }>
+    patch: Partial<{
+      name: string;
+      group: string;
+      startUrl: string;
+      note: string;
+      enabled: boolean;
+      proxyId: string | null;
+      proxy: PcProxyInput | null;
+    }>
   ) =>
     request<{ ok: boolean; profile: PcBrowserProfile }>(
       conn,
@@ -265,6 +313,18 @@ export const pcBrowserApi = {
     request<{ ok: boolean }>(conn, `/api/profiles/${encodeURIComponent(id)}/open-manual`, {
       method: 'POST',
       timeoutMs: 60_000,
+    }),
+
+  openManualBatch: (conn: PcBrowserConnectionConfig, profileIds: string[]) =>
+    request<{ ok: boolean; opened: number; skipped: string[] }>(conn, '/api/run/open-manual-batch', {
+      method: 'POST',
+      body: { profileIds },
+      timeoutMs: 90_000,
+    }),
+
+  closeAllManual: (conn: PcBrowserConnectionConfig) =>
+    request<{ ok: boolean; closed: number }>(conn, '/api/run/close-all-manual', {
+      method: 'POST',
     }),
 
   closeProfile: (conn: PcBrowserConnectionConfig, id: string) =>
@@ -285,6 +345,61 @@ export const pcBrowserApi = {
       timeoutMs: 90_000,
     }),
 
+  // ---- Kho Proxy ----
+  createProxy: (
+    conn: PcBrowserConnectionConfig,
+    input: {
+      name?: string;
+      type: PcProxyType;
+      host: string;
+      port: number;
+      username?: string;
+      password?: string;
+      note?: string;
+    }
+  ) =>
+    request<{ ok: boolean; proxy: PcProxyPoolItem }>(conn, '/api/proxies', {
+      method: 'POST',
+      body: input,
+    }),
+
+  bulkCreateProxies: (conn: PcBrowserConnectionConfig, text: string, type: PcProxyType = 'http') =>
+    request<{ ok: boolean; addedCount: number; invalidLines: number }>(conn, '/api/proxies/bulk', {
+      method: 'POST',
+      body: { text, type },
+    }),
+
+  updateProxy: (
+    conn: PcBrowserConnectionConfig,
+    id: string,
+    patch: Partial<{
+      name: string;
+      type: PcProxyType;
+      host: string;
+      port: number;
+      username: string;
+      password: string;
+      note: string;
+    }>
+  ) =>
+    request<{ ok: boolean; proxy: PcProxyPoolItem }>(
+      conn,
+      `/api/proxies/${encodeURIComponent(id)}`,
+      { method: 'PATCH', body: patch }
+    ),
+
+  deleteProxy: (conn: PcBrowserConnectionConfig, id: string) =>
+    request<{ ok: boolean }>(conn, `/api/proxies/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  testPoolProxy: (conn: PcBrowserConnectionConfig, id: string) =>
+    request<PcProxyTestResult & { proxy: PcProxyPoolItem }>(
+      conn,
+      `/api/proxies/${encodeURIComponent(id)}/test`,
+      { method: 'POST', timeoutMs: 18_000 }
+    ),
+
   testProxy: (conn: PcBrowserConnectionConfig, proxy: PcProxyInput, profileId?: string) =>
     request<PcProxyTestResult>(conn, '/api/proxy/test', {
       method: 'POST',
@@ -292,6 +407,7 @@ export const pcBrowserApi = {
       timeoutMs: 18_000,
     }),
 
+  // ---- Kịch bản chạy ----
   startRun: (conn: PcBrowserConnectionConfig, profileIds?: string[]) =>
     request<{ ok: boolean; queued: number; skipped: string[] }>(conn, '/api/run/start', {
       method: 'POST',

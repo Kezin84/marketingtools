@@ -195,14 +195,6 @@ export function useNavMenu() {
           MessageSquareText,
           'Dán link hoặc chọn nhóm để điện thoại tự bình luận, thả cảm xúc'
         ),
-        item(
-          '/facebook/browser',
-          'Trình duyệt ảo (PC)',
-          Monitor,
-          'Lướt bảng tin nuôi nick bằng trình duyệt thật trên máy tính',
-          pcBrowser.activeCount,
-          'run'
-        ),
       ];
     }
     if (at.value !== 'telegram') return [];
@@ -304,6 +296,14 @@ export function useNavMenu() {
       ListTodo,
       'Việc tự ghi, hẹn nhắc khách và đơn phải giao',
       todos.todayCount
+    ),
+    item(
+      '/browser',
+      'Trình duyệt ảo (PC)',
+      Monitor,
+      'Quản lý hồ sơ trình duyệt ảo, kho proxy và kịch bản trên máy tính',
+      pcBrowser.activeCount + pcBrowser.manualCount,
+      'run'
     ),
   ]);
   const system = computed<NavItem[]>(() => [

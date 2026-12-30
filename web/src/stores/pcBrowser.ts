@@ -9,6 +9,7 @@ import {
   type PcBrowserConnectionConfig,
   type PcBrowserState,
   type PcProxyInput,
+  type PcProxyType,
   type PcSurfSettings,
 } from '@/utils/pcBrowserApi';
 
@@ -26,6 +27,16 @@ export const usePcBrowserStore = defineStore('pcBrowser', () => {
   let inFlight = false;
 
   const profiles = computed(() => state.value?.profiles || []);
+  const proxies = computed(() => state.value?.proxies || []);
+  const groups = computed(() => {
+    const raw = state.value?.groups;
+    if (raw && raw.length > 0) return raw;
+    const set = new Set<string>(['Facebook']);
+    for (const p of profiles.value) {
+      if (p.group) set.add(p.group);
+    }
+    return [...set];
+  });
   const settings = computed(() => state.value?.settings || null);
   const logs = computed(() => state.value?.logs || []);
   const activeCount = computed(() => state.value?.runner.activeCount || 0);
@@ -56,7 +67,6 @@ export const usePcBrowserStore = defineStore('pcBrowser', () => {
         return false;
       }
       if (err instanceof PcBrowserOfflineError) {
-        // Thử ping nhanh nếu chưa có token để phân biệt tắt máy vs chưa nhập mã
         status.value = 'offline';
         state.value = null;
         error.value = err.message;
@@ -96,8 +106,11 @@ export const usePcBrowserStore = defineStore('pcBrowser', () => {
 
   async function createProfile(input: {
     name: string;
+    group?: string;
+    startUrl?: string;
     note?: string;
     enabled?: boolean;
+    proxyId?: string;
     proxy?: PcProxyInput | null;
   }): Promise<void> {
     await pcBrowserApi.createProfile(conn.value, input);
@@ -106,7 +119,15 @@ export const usePcBrowserStore = defineStore('pcBrowser', () => {
 
   async function updateProfile(
     id: string,
-    patch: Partial<{ name: string; note: string; enabled: boolean; proxy: PcProxyInput | null }>
+    patch: Partial<{
+      name: string;
+      group: string;
+      startUrl: string;
+      note: string;
+      enabled: boolean;
+      proxyId: string | null;
+      proxy: PcProxyInput | null;
+    }>
   ): Promise<void> {
     await pcBrowserApi.updateProfile(conn.value, id, patch);
     await refresh(true);
@@ -122,6 +143,18 @@ export const usePcBrowserStore = defineStore('pcBrowser', () => {
     await refresh(true);
   }
 
+  async function openManualBatch(ids: string[]) {
+    const res = await pcBrowserApi.openManualBatch(conn.value, ids);
+    await refresh(true);
+    return res;
+  }
+
+  async function closeAllManual(): Promise<number> {
+    const res = await pcBrowserApi.closeAllManual(conn.value);
+    await refresh(true);
+    return res.closed;
+  }
+
   async function closeProfile(id: string): Promise<void> {
     await pcBrowserApi.closeProfile(conn.value, id);
     await refresh(true);
@@ -133,6 +166,54 @@ export const usePcBrowserStore = defineStore('pcBrowser', () => {
     return res;
   }
 
+  // ---- Kho Proxy ----
+  async function createProxy(input: {
+    name?: string;
+    type: PcProxyType;
+    host: string;
+    port: number;
+    username?: string;
+    password?: string;
+    note?: string;
+  }): Promise<void> {
+    await pcBrowserApi.createProxy(conn.value, input);
+    await refresh(true);
+  }
+
+  async function bulkCreateProxies(text: string, type: PcProxyType = 'http') {
+    const res = await pcBrowserApi.bulkCreateProxies(conn.value, text, type);
+    await refresh(true);
+    return res;
+  }
+
+  async function updateProxy(
+    id: string,
+    patch: Partial<{
+      name: string;
+      type: PcProxyType;
+      host: string;
+      port: number;
+      username: string;
+      password: string;
+      note: string;
+    }>
+  ): Promise<void> {
+    await pcBrowserApi.updateProxy(conn.value, id, patch);
+    await refresh(true);
+  }
+
+  async function deleteProxy(id: string): Promise<void> {
+    await pcBrowserApi.deleteProxy(conn.value, id);
+    await refresh(true);
+  }
+
+  async function testPoolProxy(id: string) {
+    const res = await pcBrowserApi.testPoolProxy(conn.value, id);
+    await refresh(true);
+    return res;
+  }
+
+  // ---- Kịch bản & cài đặt ----
   async function saveSettings(patch: Partial<PcSurfSettings>): Promise<void> {
     await pcBrowserApi.updateSettings(conn.value, patch);
     await refresh(true);
@@ -176,6 +257,8 @@ export const usePcBrowserStore = defineStore('pcBrowser', () => {
     error,
     loading,
     profiles,
+    proxies,
+    groups,
     settings,
     logs,
     activeCount,
@@ -192,8 +275,15 @@ export const usePcBrowserStore = defineStore('pcBrowser', () => {
     updateProfile,
     deleteProfile,
     openManual,
+    openManualBatch,
+    closeAllManual,
     closeProfile,
     importCookies,
+    createProxy,
+    bulkCreateProxies,
+    updateProxy,
+    deleteProxy,
+    testPoolProxy,
     saveSettings,
     startRun,
     pauseRun,

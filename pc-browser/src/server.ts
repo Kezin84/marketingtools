@@ -3,11 +3,13 @@ import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { ensureCamoufoxInstalled, getCamoufoxStatus } from './browserLauncher.js';
 import { testProxyConnection } from './proxyTest.js';
 import {
+  closeAllManual,
   closeProfileBrowser,
   enqueueSurf,
   getFullState,
   importCookiesToProfile,
   isProfileBusy,
+  openManualBatch,
   openManualProfile,
   pauseRunner,
   pumpQueue,
@@ -15,18 +17,25 @@ import {
   stopRunner,
 } from './runner.js';
 import {
+  bulkCreateProxies,
   clearLogs,
   createProfile,
+  createProxy,
   deleteProfile,
+  deleteProxy,
   getConfig,
   getProfile,
+  getProxy,
   normalizeProxyInput,
+  proxyRecordToConfig,
   pushLog,
   toProfileView,
+  toProxyPoolView,
   updateProfile,
+  updateProxy,
   updateSettings,
 } from './store.js';
-import type { ProxyConfig, SurfSettings } from './types.js';
+import type { ProxyConfig, ProxyType, SurfSettings } from './types.js';
 
 const MAX_BODY_BYTES = 1024 * 1024; // 1 MB
 
@@ -112,7 +121,7 @@ export function createPcBrowserServer(): http.Server {
         return sendJson(res, 200, {
           ok: true,
           app: 'supersonai-pc-browser',
-          version: 1,
+          version: 2,
           camoufoxInstalled: cam.installed,
         });
       }
@@ -123,12 +132,10 @@ export function createPcBrowserServer(): http.Server {
         });
       }
 
-      // Trạng thái toàn hệ thống
       if (method === 'GET' && pathname === '/api/state') {
         return sendJson(res, 200, getFullState());
       }
 
-      // Cài đặt lõi Camoufox nếu chưa có
       if (method === 'POST' && pathname === '/api/setup/camoufox') {
         void ensureCamoufoxInstalled()
           .then(() => pushLog('ok', 'Đã tải xong lõi trình duyệt Camoufox'))
@@ -138,29 +145,93 @@ export function createPcBrowserServer(): http.Server {
         return sendJson(res, 200, { ok: true, started: true });
       }
 
-      // Cập nhật cài đặt chung (số cửa sổ, ẩn/hiện, thời gian, lịch tự động...)
       if (method === 'PATCH' && pathname === '/api/settings') {
         const body = await readJsonBody(req);
         const next = updateSettings(body as Partial<SurfSettings>);
-        // Nếu tăng số luồng song song khi đang có hàng đợi thì chạy thêm ngay
         pumpQueue();
         return sendJson(res, 200, { ok: true, settings: next });
       }
 
-      // Tạo hồ sơ nick mới
-      if (method === 'POST' && pathname === '/api/profiles') {
+      // ---- KHO PROXY DÙNG CHUNG ----
+      if (method === 'POST' && pathname === '/api/proxies') {
         const body = await readJsonBody(req);
-        const rec = createProfile({
-          name: String(body.name || ''),
-          note: typeof body.note === 'string' ? body.note : '',
-          enabled: typeof body.enabled === 'boolean' ? body.enabled : true,
-          proxy: (body.proxy as Partial<ProxyConfig> | null | undefined) ?? undefined,
+        const rec = createProxy({
+          name: typeof body.name === 'string' ? body.name : undefined,
+          type: body.type as ProxyType | undefined,
+          host: String(body.host || ''),
+          port: Number(body.port),
+          username: typeof body.username === 'string' ? body.username : undefined,
+          password: typeof body.password === 'string' ? body.password : undefined,
+          note: typeof body.note === 'string' ? body.note : undefined,
         });
-        pushLog('info', `Đã tạo hồ sơ trình duyệt mới`, { id: rec.id, name: rec.name });
-        return sendJson(res, 201, { ok: true, profile: toProfileView(rec, null) });
+        pushLog('info', `Đã thêm proxy "${rec.name}" vào Kho Proxy`);
+        return sendJson(res, 201, { ok: true, proxy: toProxyPoolView(rec) });
       }
 
-      // Thử proxy chưa lưu (từ dialog tạo/sửa hồ sơ)
+      if (method === 'POST' && pathname === '/api/proxies/bulk') {
+        const body = await readJsonBody(req);
+        const text = typeof body.text === 'string' ? body.text : '';
+        const defaultType: ProxyType =
+          body.type === 'https' || body.type === 'socks5' ? body.type : 'http';
+        const resBulk = bulkCreateProxies(text, defaultType);
+        if (resBulk.added.length > 0) {
+          pushLog('ok', `Đã nhập ${resBulk.added.length} proxy vào Kho Proxy`);
+        }
+        return sendJson(res, 201, {
+          ok: true,
+          addedCount: resBulk.added.length,
+          invalidLines: resBulk.invalidLines,
+        });
+      }
+
+      const proxyMatch = pathname.match(/^\/api\/proxies\/([^/]+)(?:\/([^/]+))?$/);
+      if (proxyMatch) {
+        const id = decodeURIComponent(proxyMatch[1]!);
+        const action = proxyMatch[2] || '';
+
+        if (!action && method === 'PATCH') {
+          const body = await readJsonBody(req);
+          const rec = updateProxy(id, {
+            ...(body.name !== undefined ? { name: String(body.name) } : {}),
+            ...(body.type !== undefined ? { type: body.type as ProxyType } : {}),
+            ...(body.host !== undefined ? { host: String(body.host) } : {}),
+            ...(body.port !== undefined ? { port: Number(body.port) } : {}),
+            ...(body.username !== undefined ? { username: String(body.username) } : {}),
+            ...(body.password !== undefined ? { password: String(body.password) } : {}),
+            ...(body.note !== undefined ? { note: String(body.note) } : {}),
+          });
+          return sendJson(res, 200, { ok: true, proxy: toProxyPoolView(rec) });
+        }
+
+        if (!action && method === 'DELETE') {
+          const existing = getProxy(id);
+          deleteProxy(id);
+          if (existing) pushLog('warn', `Đã xóa proxy "${existing.name}" khỏi Kho Proxy`);
+          return sendJson(res, 200, { ok: true });
+        }
+
+        if (action === 'test' && method === 'POST') {
+          const existing = getProxy(id);
+          if (!existing) return sendJson(res, 404, { error: 'Không tìm thấy proxy trong kho' });
+          try {
+            const result = await testProxyConnection(proxyRecordToConfig(existing));
+            const updated = updateProxy(id, {
+              lastIp: result.ip,
+              lastCountry: result.country,
+              lastLatencyMs: result.latencyMs,
+              lastCheckedAt: Date.now(),
+              lastError: '',
+            });
+            return sendJson(res, 200, { ...result, proxy: toProxyPoolView(updated) });
+          } catch (err) {
+            const msg = (err as Error)?.message || 'Không kết nối được proxy';
+            updateProxy(id, { lastCheckedAt: Date.now(), lastError: msg });
+            return sendJson(res, 400, { error: msg });
+          }
+        }
+      }
+
+      // Thử proxy chưa lưu
       if (method === 'POST' && pathname === '/api/proxy/test') {
         const body = await readJsonBody(req);
         const profileId = typeof body.profileId === 'string' ? body.profileId : '';
@@ -176,7 +247,26 @@ export function createPcBrowserServer(): http.Server {
         return sendJson(res, 200, result);
       }
 
-      // Điều khiển hàng đợi lướt bảng tin
+      // ---- HỒ SƠ MÁY ẢO ----
+      if (method === 'POST' && pathname === '/api/profiles') {
+        const body = await readJsonBody(req);
+        const rec = createProfile({
+          name: String(body.name || ''),
+          group: typeof body.group === 'string' ? body.group : undefined,
+          startUrl: typeof body.startUrl === 'string' ? body.startUrl : undefined,
+          note: typeof body.note === 'string' ? body.note : '',
+          enabled: typeof body.enabled === 'boolean' ? body.enabled : true,
+          proxyId: typeof body.proxyId === 'string' ? body.proxyId : undefined,
+          proxy: (body.proxy as Partial<ProxyConfig> | null | undefined) ?? undefined,
+        });
+        pushLog('info', `Đã tạo hồ sơ trình duyệt mới (${rec.group})`, {
+          id: rec.id,
+          name: rec.name,
+        });
+        return sendJson(res, 201, { ok: true, profile: toProfileView(rec, null) });
+      }
+
+      // ---- ĐIỀU KHIỂN CHẠY ----
       if (method === 'POST' && pathname === '/api/run/start') {
         const body = await readJsonBody(req);
         const ids = Array.isArray(body.profileIds)
@@ -184,6 +274,20 @@ export function createPcBrowserServer(): http.Server {
           : undefined;
         const result = enqueueSurf(ids);
         return sendJson(res, 200, { ok: true, ...result });
+      }
+
+      if (method === 'POST' && pathname === '/api/run/open-manual-batch') {
+        const body = await readJsonBody(req);
+        const ids = Array.isArray(body.profileIds)
+          ? body.profileIds.filter((x): x is string => typeof x === 'string')
+          : [];
+        const result = await openManualBatch(ids);
+        return sendJson(res, 200, { ok: true, ...result });
+      }
+
+      if (method === 'POST' && pathname === '/api/run/close-all-manual') {
+        const closed = await closeAllManual();
+        return sendJson(res, 200, { ok: true, closed });
       }
 
       if (method === 'POST' && pathname === '/api/run/pause') {
@@ -206,7 +310,6 @@ export function createPcBrowserServer(): http.Server {
         return sendJson(res, 200, { ok: true });
       }
 
-      // Các route theo từng hồ sơ: /api/profiles/:id[/action]
       const profileMatch = pathname.match(/^\/api\/profiles\/([^/]+)(?:\/([^/]+))?$/);
       if (profileMatch) {
         const id = decodeURIComponent(profileMatch[1]!);
@@ -214,15 +317,20 @@ export function createPcBrowserServer(): http.Server {
 
         if (!action && method === 'PATCH') {
           const body = await readJsonBody(req);
-          if (body.proxy !== undefined && isProfileBusy(id)) {
+          if ((body.proxy !== undefined || body.proxyId !== undefined) && isProfileBusy(id)) {
             return sendJson(res, 409, {
-              error: 'Hãy đóng trình duyệt của nick này trước khi đổi proxy.',
+              error: 'Hãy đóng trình duyệt của hồ sơ này trước khi đổi proxy.',
             });
           }
           const rec = updateProfile(id, {
             ...(body.name !== undefined ? { name: String(body.name) } : {}),
+            ...(body.group !== undefined ? { group: String(body.group) } : {}),
+            ...(body.startUrl !== undefined ? { startUrl: String(body.startUrl) } : {}),
             ...(body.note !== undefined ? { note: String(body.note) } : {}),
             ...(body.enabled !== undefined ? { enabled: Boolean(body.enabled) } : {}),
+            ...(body.proxyId !== undefined
+              ? { proxyId: body.proxyId === null ? null : String(body.proxyId) }
+              : {}),
             ...(body.proxy !== undefined
               ? { proxy: body.proxy as Partial<ProxyConfig> | null }
               : {}),

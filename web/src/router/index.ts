@@ -29,6 +29,11 @@ const router = createRouter({
       component: () => import('@/views/SplitView.vue'),
     },
     {
+      path: '/browser',
+      name: 'pc-browser',
+      component: () => import('@/views/PcBrowserView.vue'),
+    },
+    {
       path: '/monitor',
       name: 'monitor',
       component: () => import('@/views/MonitorView.vue'),
@@ -110,8 +115,7 @@ const router = createRouter({
     },
     {
       path: '/facebook/browser',
-      name: 'facebook-browser',
-      component: () => import('@/views/FacebookBrowserView.vue'),
+      redirect: '/browser',
     },
     {
       path: '/facebook/stories',
