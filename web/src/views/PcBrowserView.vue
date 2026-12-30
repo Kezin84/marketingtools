@@ -1115,13 +1115,14 @@ const isProfileActive = (p: PcBrowserProfile): boolean =>
               </p>
               <ol class="list-decimal space-y-1.5 pl-5 text-[13.5px] text-slate-200">
                 <li>
-                  Mở thư mục <code class="rounded bg-black/35 px-1.5 py-0.5 text-xs">C:\marketingtool\pc-browser</code> và bấm đúp
-                  <code class="rounded bg-black/35 px-1.5 py-0.5 text-xs">bat-trinh-duyet-ao.bat</code>.
+                  <strong>Trên máy tính:</strong> Vào <code class="rounded bg-black/35 px-1.5 py-0.5 text-xs">C:\marketingtool\pc-browser</code>, bấm
+                  <code class="rounded bg-black/35 px-1.5 py-0.5 text-xs">cai-tu-chay-ngam.bat</code> 1 lần để tự chạy ngầm mỗi khi mở Windows (hoặc mở tay bằng <code class="rounded bg-black/35 px-1.5 py-0.5 text-xs">bat-trinh-duyet-ao.bat</code>).
                 </li>
-                <li>Copy <strong>Mã kết nối</strong> hiện trên cửa sổ đen (chỉ cần nhập 1 lần).</li>
                 <li>
-                  Nếu trình duyệt hỏi quyền kết nối thiết bị trên mạng cục bộ, bấm
-                  <strong>Cho phép</strong>.
+                  <strong>Nếu đang mở trên điện thoại:</strong> Bật Tailscale trên điện thoại, đảm bảo máy tính ở nhà đang bật và đã chạy <code class="rounded bg-black/35 px-1.5 py-0.5 text-xs">bat-tailscale-dien-thoai.bat</code>, rồi nhập địa chỉ <code class="rounded bg-black/35 px-1.5 py-0.5 text-xs">https://&lt;tên-máy&gt;.ts.net:8443</code>.
+                </li>
+                <li>
+                  Dán <strong>Mã kết nối</strong> 1 lần (xem bằng <code class="rounded bg-black/35 px-1.5 py-0.5 text-xs">xem-ma-ket-noi.bat</code>). Nếu trình duyệt hỏi quyền kết nối mạng cục bộ, bấm <strong>Cho phép</strong>.
                 </li>
               </ol>
               <div class="flex flex-wrap items-center gap-2 pt-1">
@@ -2033,23 +2034,33 @@ const isProfileActive = (p: PcBrowserProfile): boolean =>
   <PageDialog
     v-if="connOpen"
     title="Kết nối Trạm trình duyệt ảo (PC)"
-    sub="Chỉ kết nối khi máy tính bật file bat-trinh-duyet-ao.bat"
+    sub="Trên máy tính dùng 127.0.0.1 · Trên điện thoại dùng địa chỉ Tailscale HTTPS"
     @close="connOpen = false"
   >
     <form class="space-y-3.5" @submit.prevent="saveConnection()">
       <div>
-        <label class="block text-[13px] text-[#93a3b4]" for="pc-url">Địa chỉ Trạm PC</label>
+        <div class="flex items-center justify-between gap-2">
+          <label class="block text-[13px] text-[#93a3b4]" for="pc-url">Địa chỉ Trạm PC</label>
+          <button
+            type="button"
+            class="chip h-6 px-2 text-[11px]"
+            @click="connUrl = DEFAULT_PC_BROWSER_URL"
+          >
+            Mặc định máy tính
+          </button>
+        </div>
         <input
           id="pc-url"
           v-model="connUrl"
           type="text"
           spellcheck="false"
           autocomplete="off"
-          placeholder="http://127.0.0.1:3849"
+          placeholder="http://127.0.0.1:3849 hoặc https://ten-may.ts.net:8443"
           class="field mt-1.5"
         />
-        <p class="mt-1 text-xs text-[#7f8fa0]">
-          Mở web ngay trên cùng máy tính thì giữ nguyên <code>http://127.0.0.1:3849</code>.
+        <p class="mt-1.5 text-xs leading-relaxed text-[#7f8fa0]">
+          • <strong>Mở trên máy tính:</strong> dùng <code>http://127.0.0.1:3849</code>.<br />
+          • <strong>Mở trên điện thoại (qua Tailscale):</strong> dùng <code>https://&lt;tên-máy&gt;.ts.net:8443</code> (xem chính xác trong file <code>xem-ma-ket-noi.bat</code> trên PC).
         </p>
       </div>
       <div>
@@ -2060,7 +2071,7 @@ const isProfileActive = (p: PcBrowserProfile): boolean =>
           type="text"
           spellcheck="false"
           autocomplete="off"
-          placeholder="Copy dòng Ma ket noi trên cửa sổ đen..."
+          placeholder="Dán mã từ xem-ma-ket-noi.bat..."
           class="field mt-1.5 font-mono text-[13px]"
         />
       </div>

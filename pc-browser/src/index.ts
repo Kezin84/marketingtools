@@ -9,6 +9,15 @@ const port = Number(process.env.PC_BROWSER_PORT) || cfg.port;
 
 const server = createPcBrowserServer();
 
+server.on('error', (err: NodeJS.ErrnoException) => {
+  if (err.code === 'EADDRINUSE') {
+    console.log(`[PC-Browser] Cong ${port} dang duoc dung (Tram PC da chay san roi).`);
+    process.exit(0);
+  }
+  console.error('[PC-Browser] Loi may chu:', err.message);
+  process.exit(1);
+});
+
 server.listen(port, host, () => {
   const cam = getCamoufoxStatus();
   console.log('');
