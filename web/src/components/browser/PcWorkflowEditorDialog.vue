@@ -11,7 +11,6 @@ import {
   pcWorkflowApi,
   type PcWorkflowDefinition,
   type PcWorkflowStep,
-  type PcWorkflowTarget,
 } from '@/utils/pcWorkflowApi';
 
 const props = defineProps<{
@@ -28,7 +27,6 @@ const toast = useToastStore();
 
 const isEdit = Boolean(props.workflow);
 const name = ref(props.workflow?.name || 'Kịch bản tự tạo mới');
-const target = ref<PcWorkflowTarget>(props.workflow?.target || 'browser');
 const description = ref(props.workflow?.description || '');
 
 interface VarRow {
@@ -70,7 +68,6 @@ function buildVariables(): Record<string, string> {
 function exportJson(): void {
   const payload = {
     name: name.value.trim() || 'kich-ban',
-    target: target.value,
     description: description.value.trim(),
     variables: buildVariables(),
     steps: steps.value,
@@ -102,7 +99,6 @@ async function submit(): Promise<void> {
   try {
     const payload = {
       name: name.value.trim(),
-      target: target.value,
       description: description.value.trim(),
       variables: buildVariables(),
       steps: steps.value,
@@ -132,18 +128,9 @@ async function submit(): Promise<void> {
     @close="!saving && emit('close')"
   >
     <form class="space-y-4" @submit.prevent="submit">
-      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <div>
-          <label class="block text-xs font-semibold text-[#93a3b4]">Tên kịch bản</label>
-          <input v-model="name" type="text" class="field mt-1 text-sm" placeholder="VD: Săn khách nhóm BĐS" />
-        </div>
-        <div>
-          <label class="block text-xs font-semibold text-[#93a3b4]">Chạy trên môi trường</label>
-          <select v-model="target" class="field mt-1 text-sm" :disabled="isEdit">
-            <option value="browser">Trình duyệt ảo (Camoufox Web)</option>
-            <option value="android">Giả lập Android (LDPlayer / ADB)</option>
-          </select>
-        </div>
+      <div>
+        <label class="block text-xs font-semibold text-[#93a3b4]">Tên kịch bản</label>
+        <input v-model="name" type="text" class="field mt-1 text-sm" placeholder="VD: Săn khách nhóm BĐS" />
       </div>
 
       <div>
@@ -207,7 +194,7 @@ async function submit(): Promise<void> {
         <p class="text-xs font-bold tracking-wide text-[#93a3b4] uppercase">
           Các bước thực hiện ({{ steps.length }})
         </p>
-        <PcWorkflowStepList v-model:steps="steps" :target="target" />
+        <PcWorkflowStepList v-model:steps="steps" />
       </section>
 
       <p v-if="error" role="alert" class="rounded-xl bg-rose-500/12 p-3 text-xs text-rose-200">

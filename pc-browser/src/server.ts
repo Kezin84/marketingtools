@@ -10,8 +10,6 @@ import {
   regenerateDeviceProfile,
   updateDeviceProfile,
 } from './browserLauncher.js';
-import { handleEmulatorRoute } from './emulatorRoutes.js';
-import { shutdownAllEmulators, startEmulatorScheduler } from './emulatorRunner.js';
 import { testProxyConnection } from './proxyTest.js';
 import { handleWorkflowRoute } from './workflowRoutes.js';
 import { shutdownAllWorkflowRuns } from './workflowRunner.js';
@@ -157,15 +155,6 @@ export function createPcBrowserServer(): http.Server {
         return sendJson(res, 200, getFullState());
       }
 
-      // ---- GIẢ LẬP ANDROID (LDPlayer + ADB) ----
-      if (pathname.startsWith('/api/emulator')) {
-        const handled = await handleEmulatorRoute(req, res, method, pathname, {
-          sendJson,
-          readJsonBody,
-        });
-        if (handled) return;
-      }
-
       // ---- BỘ TẠO KỊCH BẢN (WORKFLOW AUTOMATION + BẮT TỪ KHÓA) ----
       if (pathname.startsWith('/api/workflows')) {
         const handled = await handleWorkflowRoute(req, res, method, pathname, {
@@ -192,7 +181,7 @@ export function createPcBrowserServer(): http.Server {
       if (method === 'PATCH' && pathname === '/api/settings') {
         const body = await readJsonBody(req);
         const next = updateSettings(body as Partial<SurfSettings>);
-        notifySlotFreed('browser');
+        notifySlotFreed();
         return sendJson(res, 200, { ok: true, settings: next });
       }
 
@@ -362,7 +351,7 @@ export function createPcBrowserServer(): http.Server {
         pushLog('warn', 'Nhận lệnh tắt máy tính từ xa — đang đóng gọn các trình duyệt rồi tắt máy...');
         sendJson(res, 200, { ok: true, action: 'shutdown', delaySec: 5 });
         void (async () => {
-          await Promise.allSettled([shutdownAll(), shutdownAllEmulators(), shutdownAllWorkflowRuns()]);
+          await Promise.allSettled([shutdownAll(), shutdownAllWorkflowRuns()]);
           spawn('shutdown', ['/s', '/t', '5', '/c', 'SUPER SONAI dang tat may tinh an toan...'], {
             detached: true,
             stdio: 'ignore',
@@ -379,7 +368,7 @@ export function createPcBrowserServer(): http.Server {
         pushLog('info', 'Nhận lệnh cho máy tính ngủ (Sleep) — đang đóng gọn trình duyệt...');
         sendJson(res, 200, { ok: true, action: 'sleep' });
         void (async () => {
-          await Promise.allSettled([shutdownAll(), shutdownAllEmulators(), shutdownAllWorkflowRuns()]);
+          await Promise.allSettled([shutdownAll(), shutdownAllWorkflowRuns()]);
           await new Promise((r) => setTimeout(r, 800));
           spawn(
             'powershell',
@@ -395,7 +384,6 @@ export function createPcBrowserServer(): http.Server {
           // Máy ngủ thì đồng hồ này cũng dừng, thức dậy mới đếm tiếp: khi đó bật lại lịch tự động
           setTimeout(() => {
             startScheduler();
-            startEmulatorScheduler();
             pushLog('info', 'Máy đã thức dậy, lịch tự động chạy tiếp');
           }, 60_000);
         })();

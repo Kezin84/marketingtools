@@ -5,7 +5,7 @@ import { generateFingerprint } from 'camoufox-js/dist/fingerprints.js';
 import { CamoufoxFetcher, camoufoxPath, installedVerStr } from 'camoufox-js/dist/pkgman.js';
 import { getPossiblePairs } from 'camoufox-js/dist/webgl/sample.js';
 import { firefox, type BrowserContext } from 'playwright-core';
-import { ensureBrowserProxyBridge, stopBrowserProxyBridge } from './emulatorProxyBridge.js';
+import { ensureBrowserProxyBridge, stopBrowserProxyBridge } from './browserProxyBridge.js';
 import { getProfileDir, resolveProfileProxy } from './store.js';
 import type {
   BrowserProfileRecord,

@@ -28,14 +28,12 @@ import {
   ScrollText,
   Search,
   Settings2,
-  Smartphone,
   Square,
   Trash2,
   Upload,
   Users,
   X,
 } from 'lucide-vue-next';
-import PcEmulatorTab from '@/components/browser/PcEmulatorTab.vue';
 import PcFbImportBatchDialog from '@/components/browser/PcFbImportBatchDialog.vue';
 import PcFbPushDialog from '@/components/browser/PcFbPushDialog.vue';
 import PcWorkflowTab from '@/components/browser/PcWorkflowTab.vue';
@@ -81,11 +79,10 @@ onMounted(() => {
 });
 onBeforeUnmount(() => store.setViewing(false));
 
-type TabId = 'profiles' | 'emulator' | 'proxies' | 'automation' | 'logs';
+type TabId = 'profiles' | 'proxies' | 'automation' | 'logs';
 const activeTab = ref<TabId>('profiles');
 const tabs = computed(() => [
   { id: 'profiles', label: 'Hồ sơ', icon: Users, count: store.profiles.length || undefined },
-  { id: 'emulator', label: 'Giả lập Android', icon: Smartphone },
   { id: 'proxies', label: 'Kho Proxy', icon: Network, count: store.proxies.length || undefined },
   { id: 'automation', label: 'Kịch bản', icon: Bot },
   { id: 'logs', label: 'Nhật ký', icon: ScrollText, count: store.logs.length || undefined },
@@ -1671,10 +1668,6 @@ const isProfileActive = (p: PcBrowserProfile): boolean =>
           </div>
         </template>
 
-        <!-- ==================== TAB 1B: GIẢ LẬP ANDROID (LDPlayer + ADB) ==================== -->
-        <template v-else-if="store.status === 'online' && store.state && activeTab === 'emulator'">
-          <PcEmulatorTab />
-        </template>
 
         <!-- ==================== TAB 2: KHO PROXY ==================== -->
         <template v-else-if="store.status === 'online' && store.state && activeTab === 'proxies'">

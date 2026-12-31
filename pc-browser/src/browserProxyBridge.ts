@@ -4,10 +4,9 @@ import tls from 'node:tls';
 import type { ProxyConfig } from './types.js';
 
 /**
- * Cầu nối Proxy cục bộ cho giả lập Android (LDPlayer).
- * Android `settings put global http_proxy` không hỗ trợ mật khẩu và SOCKS5;
- * cầu nối này mở 1 cổng HTTP cục bộ không cần mật khẩu (chỉ chấp nhận kết nối từ mạng nội bộ/VirtualBox)
- * rồi chuyển tiếp mọi kết nối HTTP và HTTPS CONNECT qua proxy gốc (HTTP / HTTPS / SOCKS5 có hoặc không có user/pass).
+ * Cầu nối Proxy cục bộ cho trình duyệt ảo.
+ * Firefox không nhận SOCKS5 có mật khẩu, nên trình duyệt gọi vào một cổng HTTP chỉ mở trên chính máy này,
+ * rồi cầu nối chuyển tiếp mọi kết nối HTTP và HTTPS CONNECT qua proxy gốc (HTTP / HTTPS / SOCKS5).
  */
 
 interface ActiveBridge {
@@ -21,21 +20,6 @@ const bridges = new Map<string, ActiveBridge>();
 /** Các lệnh mở/đóng cùng một cầu nối phải chạy lần lượt để không mở thừa cổng */
 const bridgeChains = new Map<string, Promise<unknown>>();
 const CONNECT_TIMEOUT_MS = 18_000;
-
-/** Chỉ cho phép kết nối từ chính máy tính hoặc dải mạng riêng của VirtualBox / LAN */
-export function isLocalOrPrivateAddress(rawAddr?: string): boolean {
-  if (!rawAddr) return false;
-  const addr = rawAddr.replace(/^::ffff:/i, '');
-  if (addr === '127.0.0.1' || addr === '::1') return true;
-  const m = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(addr);
-  if (!m) return false;
-  const a = Number(m[1]);
-  const b = Number(m[2]);
-  if (a === 10) return true; // 10.0.0.0/8 (gồm cả 10.0.2.x của LDPlayer NAT)
-  if (a === 192 && b === 168) return true; // 192.168.0.0/16
-  if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
-  return false;
-}
 
 function proxySignature(p: ProxyConfig): string {
   return `${p.type}|${p.host}|${p.port}|${p.username || ''}|${p.password || ''}`;
@@ -251,38 +235,19 @@ function runInChain<T>(id: string, fn: () => Promise<T>): Promise<T> {
   return next;
 }
 
-const emulatorKey = (index: number): string => `emu:${index}`;
-const browserKey = (profileId: string): string => `web:${profileId}`;
-
-/**
- * Mở (hoặc dùng lại) cầu nối Proxy cục bộ cho máy ảo chỉ số `index`.
- * Trả về cổng cục bộ trên Windows mà giả lập Android có thể gọi qua `10.0.2.2:<port>`.
- */
-export async function ensureEmulatorProxyBridge(
-  index: number,
-  proxy: ProxyConfig
-): Promise<{ port: number; androidHost: string }> {
-  const port = await ensureBridge(emulatorKey(index), proxy, '0.0.0.0');
-  return { port, androidHost: '10.0.2.2' };
-}
-
 /**
  * Cầu nối cho trình duyệt ảo: Firefox không nhận SOCKS5 có mật khẩu,
  * nên trình duyệt gọi vào cổng HTTP trên chính máy này rồi cầu nối lo phần mật khẩu.
  */
 export function ensureBrowserProxyBridge(profileId: string, proxy: ProxyConfig): Promise<number> {
-  return ensureBridge(browserKey(profileId), proxy, '127.0.0.1');
+  return runInChain(profileId, () => openBridge(profileId, proxy));
 }
 
 export function stopBrowserProxyBridge(profileId: string): Promise<void> {
-  return stopBridge(browserKey(profileId));
+  return runInChain(profileId, () => closeBridge(profileId));
 }
 
-function ensureBridge(id: string, proxy: ProxyConfig, bindHost: string): Promise<number> {
-  return runInChain(id, () => openBridge(id, proxy, bindHost));
-}
-
-async function openBridge(id: string, proxy: ProxyConfig, bindHost: string): Promise<number> {
+async function openBridge(id: string, proxy: ProxyConfig): Promise<number> {
   const key = proxySignature(proxy);
   const existing = bridges.get(id);
   if (existing && existing.proxyKey === key) return existing.port;
@@ -294,12 +259,6 @@ async function openBridge(id: string, proxy: ProxyConfig, bindHost: string): Pro
     : '';
 
   const server = http.createServer((clientReq, clientRes) => {
-    if (!isLocalOrPrivateAddress(clientReq.socket.remoteAddress)) {
-      clientRes.writeHead(403);
-      clientRes.end('Forbidden');
-      return;
-    }
-
     const rawUrl = clientReq.url || '';
     let parsedUrl: URL;
     try {
@@ -391,10 +350,6 @@ async function openBridge(id: string, proxy: ProxyConfig, bindHost: string): Pro
   });
 
   server.on('connection', (sock) => {
-    if (!isLocalOrPrivateAddress(sock.remoteAddress)) {
-      sock.destroy();
-      return;
-    }
     sockets.add(sock);
     sock.on('close', () => sockets.delete(sock));
   });
@@ -403,12 +358,8 @@ async function openBridge(id: string, proxy: ProxyConfig, bindHost: string): Pro
 
   server.on('connect', (req, clientSocket, head) => {
     const sock = clientSocket as net.Socket;
-    // App trong máy ảo có thể ngắt bất cứ lúc nào, kể cả khi đang chờ proxy trả lời
+    // Trình duyệt có thể ngắt bất cứ lúc nào, kể cả khi đang chờ proxy trả lời
     sock.on('error', () => sock.destroy());
-    if (!isLocalOrPrivateAddress(sock.remoteAddress)) {
-      sock.destroy();
-      return;
-    }
     const target = parseAuthority(req.url || '');
     if (!target) {
       sock.write('HTTP/1.1 400 Bad Request\r\n\r\n');
@@ -447,7 +398,7 @@ async function openBridge(id: string, proxy: ProxyConfig, bindHost: string): Pro
 
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
-    server.listen(0, bindHost, () => {
+    server.listen(0, '127.0.0.1', () => {
       server.off('error', reject);
       resolve();
     });
@@ -465,18 +416,6 @@ async function openBridge(id: string, proxy: ProxyConfig, bindHost: string): Pro
   return port;
 }
 
-export function getEmulatorProxyBridgePort(index: number): number {
-  return bridges.get(emulatorKey(index))?.port || 0;
-}
-
-export function stopEmulatorProxyBridge(index: number): Promise<void> {
-  return stopBridge(emulatorKey(index));
-}
-
-function stopBridge(id: string): Promise<void> {
-  return runInChain(id, () => closeBridge(id));
-}
-
 async function closeBridge(id: string): Promise<void> {
   const b = bridges.get(id);
   if (!b) return;
@@ -491,9 +430,4 @@ async function closeBridge(id: string): Promise<void> {
   await new Promise<void>((resolve) => {
     b.server.close(() => resolve());
   });
-}
-
-export async function stopAllEmulatorProxyBridges(): Promise<void> {
-  const ids = [...bridges.keys()].filter((id) => id.startsWith('emu:'));
-  await Promise.allSettled(ids.map((id) => stopBridge(id)));
 }

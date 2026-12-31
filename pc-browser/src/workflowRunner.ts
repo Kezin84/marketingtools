@@ -7,21 +7,8 @@ import {
   registerWorkflowTarget,
   releaseWorkflowTarget,
   startedWorkflowCount,
-  type AutomationKind,
 } from './automationRegistry.js';
 import { launchProfileBrowser } from './browserLauncher.js';
-import {
-  applyProxyToInstance,
-  getEmulatorScreenSize,
-  launchAppOnInstance,
-  launchEmulatorInstance,
-  listRawLdInstances,
-  quitEmulatorInstance,
-  sendEmulatorInput,
-  waitUntilAndroidBooted,
-} from './emulatorController.js';
-import { activeEmulatorRunCount, isEmulatorBusy } from './emulatorRunner.js';
-import { getEmulatorSettings } from './emulatorStore.js';
 import { scanFacebookVisiblePosts, splitKeywordList } from './fbKeywordScanner.js';
 import { activeSurfCount, isProfileBusy } from './runner.js';
 import { getProfile, getSettings, pushLog, updateProfile } from './store.js';
@@ -45,7 +32,6 @@ interface ActiveWorkflowRun {
   runId: string;
   workflowId: string;
   workflowName: string;
-  target: 'browser' | 'android';
   targetId: string;
   targetName: string;
   startedAt: number;
@@ -53,7 +39,7 @@ interface ActiveWorkflowRun {
   hitsFound: number;
   currentStep: string;
   stopRequested: boolean;
-  /** Còn đang chờ tới lượt, chưa mở cửa sổ / máy ảo */
+  /** Còn đang chờ tới lượt, chưa mở cửa sổ */
   waiting: boolean;
   wf: WorkflowDefinition;
   /** Trạng thái nick trước khi chạy, để trả lại nếu bị dừng giữa chừng */
@@ -112,11 +98,6 @@ function defaultStepLabel(step: WorkflowStep): string {
     scan_keywords: 'Quét bài khớp từ khóa',
     loop: 'Vòng lặp',
     notify: 'Gửi thông báo Telegram',
-    android_launch_app: 'Mở ứng dụng Android',
-    android_swipe: 'Vuốt màn hình Android',
-    android_tap: 'Chạm màn hình Android',
-    android_key: 'Bấm phím Android',
-    android_text: 'Gõ chữ trên Android',
   };
   return step.label || names[step.type] || step.type;
 }
@@ -440,151 +421,6 @@ async function executeBrowserSteps(
   return !run.stopRequested;
 }
 
-async function executeAndroidSteps(
-  steps: WorkflowStep[],
-  index: number,
-  size: { width: number; height: number },
-  vars: Record<string, string>,
-  run: ActiveWorkflowRun
-): Promise<boolean> {
-  for (const step of steps) {
-    if (run.stopRequested) return false;
-    if (!step.enabled) continue;
-    const chance = step.chance ?? 100;
-    if (chance < 100 && Math.random() * 100 > chance) continue;
-
-    run.currentStep = defaultStepLabel(step);
-    const p = step.params || {};
-
-    switch (step.type) {
-      case 'android_launch_app': {
-        const app = resolveVars(p.app, vars).trim();
-        if (app && app !== 'current') {
-          await launchAppOnInstance(index, app);
-        }
-        run.stepsDone += 1;
-        break;
-      }
-
-      case 'android_swipe': {
-        const dir = String(p.direction || 'up');
-        const cx = Math.round(size.width * (0.38 + Math.random() * 0.24));
-        const cx2 = Math.round(Math.max(size.width * 0.2, Math.min(size.width * 0.8, cx + randInt(-40, 40))));
-        const cy = Math.round(size.height * (0.4 + Math.random() * 0.2));
-        if (dir === 'down') {
-          await sendEmulatorInput(index, {
-            kind: 'swipe',
-            x1: cx,
-            y1: Math.round(size.height * 0.28),
-            x2: cx2,
-            y2: Math.round(size.height * 0.72),
-            durationMs: randInt(260, 480),
-          });
-        } else if (dir === 'left') {
-          await sendEmulatorInput(index, {
-            kind: 'swipe',
-            x1: Math.round(size.width * 0.82),
-            y1: cy,
-            x2: Math.round(size.width * 0.18),
-            y2: cy,
-            durationMs: randInt(240, 420),
-          });
-        } else if (dir === 'right') {
-          await sendEmulatorInput(index, {
-            kind: 'swipe',
-            x1: Math.round(size.width * 0.18),
-            y1: cy,
-            x2: Math.round(size.width * 0.82),
-            y2: cy,
-            durationMs: randInt(240, 420),
-          });
-        } else {
-          await sendEmulatorInput(index, {
-            kind: 'swipe',
-            x1: cx,
-            y1: Math.round(size.height * (0.72 + Math.random() * 0.08)),
-            x2: cx2,
-            y2: Math.round(size.height * (0.2 + Math.random() * 0.12)),
-            durationMs: randInt(220, 460),
-          });
-        }
-        run.stepsDone += 1;
-        break;
-      }
-
-      case 'android_tap': {
-        const xp = Math.max(0, Math.min(100, Number(p.xPercent ?? 50)));
-        const yp = Math.max(0, Math.min(100, Number(p.yPercent ?? 50)));
-        const x = Math.round((xp / 100) * size.width) + randInt(-6, 6);
-        const y = Math.round((yp / 100) * size.height) + randInt(-6, 6);
-        await sendEmulatorInput(index, { kind: 'tap', x, y });
-        run.stepsDone += 1;
-        break;
-      }
-
-      case 'android_key': {
-        const key = resolveVars(p.key, vars).trim() || 'back';
-        await sendEmulatorInput(index, { kind: 'key', key });
-        run.stepsDone += 1;
-        break;
-      }
-
-      case 'android_text': {
-        const txt = resolveVars(p.text, vars);
-        if (txt) await sendEmulatorInput(index, { kind: 'text', text: txt });
-        run.stepsDone += 1;
-        break;
-      }
-
-      case 'wait': {
-        const minSec = Math.max(1, Number(p.minSec ?? 4));
-        const maxSec = Math.max(minSec, Number(p.maxSec ?? minSec + 4));
-        const ms = randInt(minSec * 1000, maxSec * 1000);
-        run.currentStep = `${defaultStepLabel(step)} (${Math.round(ms / 1000)}s)...`;
-        if (!(await sleepStoppable(ms, run))) return false;
-        run.stepsDone += 1;
-        break;
-      }
-
-      case 'notify': {
-        const msg = resolveVars(p.message, vars).trim();
-        if (msg) await sendTelegramHtmlMessage(msg).catch(() => undefined);
-        run.stepsDone += 1;
-        break;
-      }
-
-      case 'loop': {
-        const inner = step.steps || [];
-        if (!inner.length) break;
-        const mode = String(p.mode || 'duration');
-        if (mode === 'count') {
-          const times = randInt(
-            Math.max(1, Number(p.minTimes ?? 3)),
-            Math.max(1, Number(p.maxTimes ?? p.minTimes ?? 5))
-          );
-          for (let i = 0; i < times && !run.stopRequested; i++) {
-            const ok = await executeAndroidSteps(inner, index, size, vars, run);
-            if (!ok) return false;
-          }
-        } else {
-          const minsMin = Math.max(1, Number(p.minMinutes ?? 3));
-          const minsMax = Math.max(minsMin, Number(p.maxMinutes ?? minsMin));
-          const deadline = Date.now() + randInt(minsMin * 60, minsMax * 60) * 1000;
-          while (Date.now() < deadline && !run.stopRequested) {
-            const ok = await executeAndroidSteps(inner, index, size, vars, run);
-            if (!ok) return false;
-          }
-        }
-        break;
-      }
-
-      default:
-        break;
-    }
-  }
-  return !run.stopRequested;
-}
-
 // ---- Khởi chạy kịch bản trên 1 hoặc nhiều đối tượng ----
 
 function queueRun(wf: WorkflowDefinition, targetId: string, targetName: string): void {
@@ -592,7 +428,6 @@ function queueRun(wf: WorkflowDefinition, targetId: string, targetName: string):
     runId: `run_${crypto.randomBytes(4).toString('hex')}`,
     workflowId: wf.id,
     workflowName: wf.name,
-    target: wf.target,
     targetId,
     targetName,
     startedAt: Date.now(),
@@ -604,12 +439,10 @@ function queueRun(wf: WorkflowDefinition, targetId: string, targetName: string):
     wf,
     context: null,
   };
-  if (wf.target === 'browser') {
-    run.statusBefore = getProfile(targetId)?.status;
-    patchProfile(targetId, { status: 'queued', lastError: '' });
-  }
+  run.statusBefore = getProfile(targetId)?.status;
+  patchProfile(targetId, { status: 'queued', lastError: '' });
   activeRuns.set(run.runId, run);
-  registerWorkflowTarget(wf.target, targetId, () => requestStop(run));
+  registerWorkflowTarget(targetId, () => requestStop(run));
 }
 
 /** Dừng một lượt: đang chờ thì gỡ luôn, đang chạy thì ra hiệu để nó tự đóng gọn */
@@ -618,34 +451,27 @@ function requestStop(run: ActiveWorkflowRun): void {
   run.currentStep = 'Đang dừng...';
   if (!run.waiting) return;
   activeRuns.delete(run.runId);
-  releaseWorkflowTarget(run.target, run.targetId);
-  if (run.target === 'browser' && run.statusBefore) {
-    patchProfile(run.targetId, { status: run.statusBefore });
-  }
+  releaseWorkflowTarget(run.targetId);
+  if (run.statusBefore) patchProfile(run.targetId, { status: run.statusBefore });
 }
 
 /** Mở tiếp các lượt đang chờ, không vượt quá số chạy cùng lúc đã đặt trong cài đặt */
-function pumpWorkflowRuns(kind: AutomationKind): void {
-  const limit = Math.max(
-    1,
-    kind === 'browser' ? getSettings().concurrency : getEmulatorSettings().concurrency
-  );
+function pumpWorkflowRuns(): void {
+  const limit = Math.max(1, getSettings().concurrency);
   for (const run of [...activeRuns.values()]) {
-    if (!run.waiting || run.target !== kind) continue;
-    const others = kind === 'browser' ? activeSurfCount() : activeEmulatorRunCount();
-    if (others + startedWorkflowCount(kind) >= limit) return;
+    if (!run.waiting) continue;
+    if (activeSurfCount() + startedWorkflowCount() >= limit) return;
     run.waiting = false;
     run.startedAt = Date.now();
-    markWorkflowTargetStarted(kind, run.targetId);
-    const job = kind === 'browser' ? runOnBrowserProfile(run) : runOnAndroidVm(run);
-    void job
+    markWorkflowTargetStarted(run.targetId);
+    void runOnBrowserProfile(run)
       .catch((err) => {
         console.error('[PC-Workflow] Loi kich ban:', (err as Error)?.message || err);
       })
       .finally(() => {
         activeRuns.delete(run.runId);
-        releaseWorkflowTarget(run.target, run.targetId);
-        notifySlotFreed(kind);
+        releaseWorkflowTarget(run.targetId);
+        notifySlotFreed();
       });
   }
 }
@@ -735,60 +561,8 @@ async function runOnBrowserProfile(run: ActiveWorkflowRun): Promise<void> {
   }
 }
 
-async function runOnAndroidVm(run: ActiveWorkflowRun): Promise<void> {
-  const { wf, targetName: name } = run;
-  const index = Number(run.targetId);
-  run.currentStep = 'Đang kiểm tra máy ảo Android...';
-
-  try {
-    const emuSettings = getEmulatorSettings();
-    const list = await listRawLdInstances();
-    const inst = list.find((i) => i.index === index);
-    if (!inst) throw new Error(`Không tìm thấy máy ảo #${index}`);
-
-    if (!inst.inAndroid) {
-      if (!emuSettings.autoBootOnRun && !inst.running) {
-        throw new Error('Máy ảo đang tắt. Hãy bật máy trước hoặc bật Tự mở máy trong cài đặt Giả lập.');
-      }
-      run.currentStep = 'Đang bật máy ảo Android...';
-      await launchEmulatorInstance(index);
-      const booted = await waitUntilAndroidBooted(index, 120_000, () => run.stopRequested);
-      if (!booted) throw new Error('Máy ảo khởi động quá lâu hoặc đã bị dừng.');
-      await sleepStoppable(2_500, run);
-    }
-
-    await applyProxyToInstance(index).catch((err) => {
-      throw new Error(
-        `Chưa gắn được proxy nên không chạy, tránh lộ mạng nhà: ${(err as Error).message}`
-      );
-    });
-    const size = await getEmulatorScreenSize(index);
-    const vars: Record<string, string> = { ...wf.variables, profile: name };
-
-    pushLog('info', `Bắt đầu kịch bản Android "${wf.name}" trên ${name} (#${index})`);
-    await executeAndroidSteps(wf.steps, index, size, vars, run);
-
-    const mins = Math.max(1, Math.round((Date.now() - run.startedAt) / 60_000));
-    pushLog(
-      'ok',
-      `${run.stopRequested ? 'Đã dừng' : 'Hoàn tất'} kịch bản "${wf.name}" trên ${name} (#${index}, ${mins}p, ${run.stepsDone} bước)`
-    );
-
-    if (emuSettings.autoQuitAfterRun && !run.stopRequested) {
-      await quitEmulatorInstance(index).catch(() => undefined);
-    }
-  } catch (err) {
-    const msg = (err as Error)?.message || String(err);
-    if (run.stopRequested) pushLog('info', `Đã dừng kịch bản "${wf.name}" trên ${name}`);
-    else pushLog('error', `Lỗi kịch bản Android "${wf.name}" trên ${name}: ${msg}`);
-  }
-}
-
-export function isTargetRunningWorkflow(target: 'browser' | 'android', targetId: string): boolean {
-  for (const r of activeRuns.values()) {
-    if (r.target === target && r.targetId === targetId) return true;
-  }
-  return false;
+function isRunningWorkflow(profileId: string): boolean {
+  return [...activeRuns.values()].some((r) => r.targetId === profileId);
 }
 
 export async function startWorkflowOnTargets(
@@ -801,43 +575,28 @@ export async function startWorkflowOnTargets(
     throw new Error('Kịch bản chưa có bước nào đang bật');
   }
   if (!targetIds.length) {
-    throw new Error('Hãy chọn ít nhất 1 hồ sơ / máy ảo để chạy kịch bản');
+    throw new Error('Hãy chọn ít nhất 1 hồ sơ để chạy kịch bản');
   }
 
   let started = 0;
   const skipped: string[] = [];
 
-  if (wf.target === 'browser') {
-    for (const rawId of targetIds) {
-      const id = String(rawId);
-      const prof = getProfile(id);
-      if (!prof) continue;
-      if (isProfileBusy(id) || isTargetRunningWorkflow('browser', id)) {
-        skipped.push(`${prof.name} (đang bận)`);
-        continue;
-      }
-      if (prof.status === 'checkpoint') {
-        skipped.push(`${prof.name} (đang bị checkpoint)`);
-        continue;
-      }
-      started += 1;
-      queueRun(wf, id, prof.name);
+  for (const rawId of targetIds) {
+    const id = String(rawId);
+    const prof = getProfile(id);
+    if (!prof) continue;
+    if (isProfileBusy(id) || isRunningWorkflow(id)) {
+      skipped.push(`${prof.name} (đang bận)`);
+      continue;
     }
-  } else {
-    const list = await listRawLdInstances();
-    for (const rawId of targetIds) {
-      const idx = Number(rawId);
-      const inst = list.find((i) => i.index === idx);
-      if (!inst) continue;
-      if (isEmulatorBusy(idx) || isTargetRunningWorkflow('android', String(idx))) {
-        skipped.push(`${inst.name} (đang bận)`);
-        continue;
-      }
-      started += 1;
-      queueRun(wf, String(idx), inst.name);
+    if (prof.status === 'checkpoint') {
+      skipped.push(`${prof.name} (đang bị checkpoint)`);
+      continue;
     }
+    started += 1;
+    queueRun(wf, id, prof.name);
   }
-  pumpWorkflowRuns(wf.target);
+  pumpWorkflowRuns();
 
   return { started, skipped };
 }
@@ -868,7 +627,6 @@ export function getWorkflowFullState(): WorkflowStateResponse {
     runId: r.runId,
     workflowId: r.workflowId,
     workflowName: r.workflowName,
-    target: r.target,
     targetId: r.targetId,
     targetName: r.targetName,
     startedAt: r.startedAt,

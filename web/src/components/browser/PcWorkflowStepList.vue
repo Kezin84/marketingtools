@@ -8,7 +8,6 @@ import {
   stepMetaOf,
   type PcWorkflowStep,
   type PcWorkflowStepType,
-  type PcWorkflowTarget,
 } from '@/utils/pcWorkflowApi';
 
 defineOptions({ name: 'PcWorkflowStepList' });
@@ -16,7 +15,6 @@ defineOptions({ name: 'PcWorkflowStepList' });
 const props = withDefaults(
   defineProps<{
     steps: PcWorkflowStep[];
-    target: PcWorkflowTarget;
     depth?: number;
   }>(),
   { depth: 0 }
@@ -27,15 +25,10 @@ const emit = defineEmits<{
 }>();
 
 const availableTypes = computed(() =>
-  STEP_CATALOG.filter((s) => {
-    if (s.type === 'loop' && props.depth >= 2) return false;
-    return s.target === 'both' || s.target === props.target;
-  })
+  STEP_CATALOG.filter((s) => s.type !== 'loop' || props.depth < 2)
 );
 
-const pickType = ref<PcWorkflowStepType>(
-  props.target === 'android' ? 'android_swipe' : 'scan_keywords'
-);
+const pickType = ref<PcWorkflowStepType>('scan_keywords');
 
 function cloneList(): PcWorkflowStep[] {
   return JSON.parse(JSON.stringify(props.steps)) as PcWorkflowStep[];
@@ -442,91 +435,6 @@ function paramBool(s: PcWorkflowStep, key: string, fallback: boolean): boolean {
           />
         </template>
 
-        <!-- ANDROID LAUNCH APP -->
-        <template v-else-if="step.type === 'android_launch_app'">
-          <select
-            :value="paramStr(step, 'app', 'tiktok')"
-            class="field !w-auto !py-1.5 text-xs"
-            @change="patchStep(idx, (s) => (s.params.app = ($event.target as HTMLSelectElement).value))"
-          >
-            <option value="facebook">Facebook</option>
-            <option value="facebook_lite">Facebook Lite</option>
-            <option value="tiktok">TikTok</option>
-            <option value="instagram">Instagram</option>
-            <option value="threads">Threads</option>
-            <option value="zalo">Zalo</option>
-            <option value="shopee">Shopee</option>
-            <option value="{{app}}">Dùng biến &#123;&#123;app&#125;&#125;</option>
-          </select>
-        </template>
-
-        <!-- ANDROID SWIPE -->
-        <template v-else-if="step.type === 'android_swipe'">
-          <div class="flex items-center gap-2 text-[#93a3b4]">
-            <span>Hướng vuốt:</span>
-            <select
-              :value="paramStr(step, 'direction', 'up')"
-              class="field !w-auto !py-1 text-xs"
-              @change="patchStep(idx, (s) => (s.params.direction = ($event.target as HTMLSelectElement).value))"
-            >
-              <option value="up">Vuốt lên (lướt tiếp)</option>
-              <option value="down">Vuốt xuống (quay lại trên)</option>
-              <option value="left">Vuốt sang trái</option>
-              <option value="right">Vuốt sang phải</option>
-            </select>
-          </div>
-        </template>
-
-        <!-- ANDROID TAP -->
-        <template v-else-if="step.type === 'android_tap'">
-          <div class="flex items-center gap-2 text-[#93a3b4]">
-            <span>Chạm tọa độ X:</span>
-            <input
-              :value="paramNum(step, 'xPercent', 50)"
-              type="number"
-              min="0"
-              max="100"
-              class="field !w-16 !py-1 text-center text-xs"
-              @input="patchStep(idx, (s) => (s.params.xPercent = Number(($event.target as HTMLInputElement).value) || 0))"
-            />
-            <span>% · Y:</span>
-            <input
-              :value="paramNum(step, 'yPercent', 50)"
-              type="number"
-              min="0"
-              max="100"
-              class="field !w-16 !py-1 text-center text-xs"
-              @input="patchStep(idx, (s) => (s.params.yPercent = Number(($event.target as HTMLInputElement).value) || 0))"
-            />
-            <span>%</span>
-          </div>
-        </template>
-
-        <!-- ANDROID KEY -->
-        <template v-else-if="step.type === 'android_key'">
-          <select
-            :value="paramStr(step, 'key', 'back')"
-            class="field !w-auto !py-1 text-xs"
-            @change="patchStep(idx, (s) => (s.params.key = ($event.target as HTMLSelectElement).value))"
-          >
-            <option value="back">Quay lại (Back)</option>
-            <option value="home">Màn hình chính (Home)</option>
-            <option value="recents">Đa nhiệm (Recents)</option>
-            <option value="enter">Enter</option>
-          </select>
-        </template>
-
-        <!-- ANDROID TEXT -->
-        <template v-else-if="step.type === 'android_text'">
-          <input
-            :value="paramStr(step, 'text')"
-            type="text"
-            class="field !py-1.5 text-xs"
-            placeholder="Nội dung gõ (không dấu / số)"
-            @input="patchStep(idx, (s) => (s.params.text = ($event.target as HTMLInputElement).value))"
-          />
-        </template>
-
         <!-- LOOP (chứa bước con) -->
         <template v-else-if="step.type === 'loop'">
           <div class="flex flex-wrap items-center gap-2 text-[#b7c4d1]">
@@ -586,7 +494,6 @@ function paramBool(s: PcWorkflowStep, key: string, fallback: boolean): boolean {
           <div class="mt-2.5 border-l-2 border-sky-400/40 pl-3">
             <PcWorkflowStepList
               :steps="step.steps || []"
-              :target="target"
               :depth="depth + 1"
               @update:steps="(sub) => patchStep(idx, (s) => (s.steps = sub))"
             />

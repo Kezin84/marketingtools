@@ -1,15 +1,8 @@
 import { getCamoufoxStatus } from './browserLauncher.js';
-import { shutdownAllEmulators, startEmulatorScheduler } from './emulatorRunner.js';
-import { clearProxyFromEmulators, countEmulatorsUsingProxy } from './emulatorStore.js';
 import { shutdownAll, startScheduler } from './runner.js';
 import { createPcBrowserServer } from './server.js';
-import { getConfig, pushLog, registerExternalProxyHooks } from './store.js';
+import { getConfig, pushLog } from './store.js';
 import { shutdownAllWorkflowRuns } from './workflowRunner.js';
-
-registerExternalProxyHooks({
-  count: countEmulatorsUsingProxy,
-  onDelete: clearProxyFromEmulators,
-});
 
 // Một lỗi lẻ không được làm tắt cả Trạm PC: ghi lại rồi chạy tiếp
 process.on('unhandledRejection', (reason) => {
@@ -54,7 +47,6 @@ server.listen(port, host, () => {
   console.log('');
   pushLog('info', `Trạm trình duyệt ảo PC đã khởi động trên cổng ${port}`);
   startScheduler();
-  startEmulatorScheduler();
 });
 
 let closing = false;
@@ -63,7 +55,7 @@ async function handleExit(signal: string): Promise<void> {
   closing = true;
   console.log(`\n[PC-Browser] Dang dong gon cac cua so trinh duyet (${signal})...`);
   server.close();
-  await Promise.allSettled([shutdownAll(), shutdownAllEmulators(), shutdownAllWorkflowRuns()]);
+  await Promise.allSettled([shutdownAll(), shutdownAllWorkflowRuns()]);
   process.exit(0);
 }
 

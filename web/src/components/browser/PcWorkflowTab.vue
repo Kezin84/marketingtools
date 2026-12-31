@@ -9,7 +9,6 @@ import {
   Download,
   ExternalLink,
   Loader2,
-  Monitor,
   Pencil,
   Play,
   Plus,
@@ -17,7 +16,6 @@ import {
   RotateCcw,
   Search,
   Send,
-  Smartphone,
   Sparkles,
   Square,
   Trash2,
@@ -30,7 +28,6 @@ import { useConfirmStore } from '@/stores/confirm';
 import { usePcBrowserStore } from '@/stores/pcBrowser';
 import { useToastStore } from '@/stores/toast';
 import { downloadCsv, downloadText } from '@/utils/csv';
-import { pcEmulatorApi, type PcEmulatorInstance } from '@/utils/pcEmulatorApi';
 import {
   pcWorkflowApi,
   PcWorkflowOutdatedError,
@@ -54,10 +51,9 @@ const error = ref('');
 const editorOpen = ref(false);
 const editingWorkflow = ref<PcWorkflowDefinition | null>(null);
 
-// Chọn hồ sơ / máy ảo để chạy kịch bản
+// Chọn hồ sơ để chạy kịch bản
 const runTargetWf = ref<PcWorkflowDefinition | null>(null);
-const androidList = ref<PcEmulatorInstance[]>([]);
-const pickedTargets = ref<Array<string | number>>([]);
+const pickedTargets = ref<string[]>([]);
 const runBusy = ref(false);
 
 // Báo Telegram Bot
@@ -167,7 +163,6 @@ function exportWfJson(wf: PcWorkflowDefinition): void {
     JSON.stringify(
       {
         name: wf.name,
-        target: wf.target,
         description: wf.description,
         variables: wf.variables,
         steps: wf.steps,
@@ -192,7 +187,6 @@ async function onImportJsonFile(e: Event): Promise<void> {
     }
     await pcWorkflowApi.create(browserStore.conn, {
       name: parsed.name,
-      target: parsed.target === 'android' ? 'android' : 'browser',
       description: parsed.description || '',
       variables: parsed.variables || {},
       steps: parsed.steps,
@@ -231,25 +225,15 @@ async function restorePresets(): Promise<void> {
   }
 }
 
-async function openRunPicker(wf: PcWorkflowDefinition): Promise<void> {
+function openRunPicker(wf: PcWorkflowDefinition): void {
   runTargetWf.value = wf;
-  pickedTargets.value = [];
-  if (wf.target === 'android') {
-    try {
-      const st = await pcEmulatorApi.getState(browserStore.conn);
-      androidList.value = st.instances;
-    } catch {
-      androidList.value = [];
-    }
-  } else {
-    // Mặc định chọn sẵn các hồ sơ sẵn sàng
-    pickedTargets.value = browserStore.profiles
-      .filter((p) => p.enabled && p.status === 'ready')
-      .map((p) => p.id);
-  }
+  // Mặc định chọn sẵn các hồ sơ sẵn sàng
+  pickedTargets.value = browserStore.profiles
+    .filter((p) => p.enabled && p.status === 'ready')
+    .map((p) => p.id);
 }
 
-function togglePickedTarget(id: string | number): void {
+function togglePickedTarget(id: string): void {
   const set = new Set(pickedTargets.value);
   if (!set.delete(id)) set.add(id);
   pickedTargets.value = [...set];
@@ -262,11 +246,11 @@ async function executeRun(): Promise<void> {
     const res = await pcWorkflowApi.run(browserStore.conn, runTargetWf.value.id, pickedTargets.value);
     if (res.started > 0) {
       toast.success(
-        `Đã khởi chạy "${runTargetWf.value.name}" trên ${res.started} đối tượng${res.skipped.length ? ` (bỏ qua: ${res.skipped.join(', ')})` : ''}`
+        `Đã khởi chạy "${runTargetWf.value.name}" trên ${res.started} hồ sơ${res.skipped.length ? ` (bỏ qua: ${res.skipped.join(', ')})` : ''}`
       );
       runTargetWf.value = null;
     } else {
-      toast.error(res.skipped.length ? `Không chạy được: ${res.skipped.join(', ')}` : 'Không có đối tượng sẵn sàng');
+      toast.error(res.skipped.length ? `Không chạy được: ${res.skipped.join(', ')}` : 'Không có hồ sơ nào sẵn sàng');
     }
     await refresh(true);
   } catch (err) {
@@ -482,7 +466,7 @@ function fmtDur(sec: number): string {
       <!-- Thanh công cụ -->
       <div class="pcard flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 class="text-[15px] font-bold text-white">Tự tạo kịch bản Automation (Web & Android)</h2>
+          <h2 class="text-[15px] font-bold text-white">Tự tạo kịch bản tự động</h2>
           <p class="mt-0.5 text-xs text-[#93a3b4]">
             Tự ghép bước lướt, bắt từ khóa bài viết, bấm nút, gõ chữ, vòng lặp có xác suất ngẫu nhiên — không cần viết code.
           </p>
@@ -516,18 +500,6 @@ function fmtDur(sec: number): string {
             <div class="min-w-0 flex-1 space-y-1">
               <div class="flex flex-wrap items-center gap-2">
                 <h3 class="text-[15px] font-bold text-white">{{ wf.name }}</h3>
-                <span
-                  class="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold"
-                  :class="
-                    wf.target === 'android'
-                      ? 'bg-emerald-500/15 text-emerald-200'
-                      : 'bg-sky-500/15 text-sky-200'
-                  "
-                >
-                  <Smartphone v-if="wf.target === 'android'" class="h-3 w-3" />
-                  <Monitor v-else class="h-3 w-3" />
-                  {{ wf.target === 'android' ? 'Giả lập Android' : 'Trình duyệt ảo' }}
-                </span>
                 <span
                   v-if="wf.builtIn"
                   class="rounded-md bg-white/8 px-2 py-0.5 text-[11px] text-[#93a3b4]"
@@ -767,92 +739,49 @@ function fmtDur(sec: number): string {
       @saved="refresh(true)"
     />
 
-    <!-- Hộp thoại chọn hồ sơ / máy ảo để chạy kịch bản -->
+    <!-- Hộp thoại chọn hồ sơ để chạy kịch bản -->
     <PageDialog
       v-if="runTargetWf"
       :title="`Chạy kịch bản: ${runTargetWf.name}`"
-      :sub="
-        runTargetWf.target === 'android'
-          ? 'Chọn một hoặc nhiều máy ảo Android để chạy kịch bản này'
-          : 'Chọn một hoặc nhiều hồ sơ Trình duyệt ảo để chạy kịch bản này'
-      "
+      sub="Chọn một hoặc nhiều hồ sơ Trình duyệt ảo để chạy kịch bản này"
       @close="!runBusy && (runTargetWf = null)"
     >
       <div class="space-y-3">
-        <template v-if="runTargetWf.target === 'browser'">
-          <div v-if="!browserStore.profiles.length" class="py-6 text-center text-xs text-[#93a3b4]">
-            Chưa có hồ sơ Trình duyệt ảo nào. Hãy tạo hoặc lấy từ nick FB trước.
-          </div>
-          <div v-else class="max-h-72 space-y-1.5 overflow-y-auto pr-1">
-            <button
-              v-for="p in browserStore.profiles"
-              :key="p.id"
-              type="button"
-              class="flex w-full cursor-pointer items-center gap-2.5 rounded-xl border px-3 py-2 text-left transition"
+        <div v-if="!browserStore.profiles.length" class="py-6 text-center text-xs text-[#93a3b4]">
+          Chưa có hồ sơ Trình duyệt ảo nào. Hãy tạo hoặc lấy từ nick FB trước.
+        </div>
+        <div v-else class="max-h-72 space-y-1.5 overflow-y-auto pr-1">
+          <button
+            v-for="p in browserStore.profiles"
+            :key="p.id"
+            type="button"
+            class="flex w-full cursor-pointer items-center gap-2.5 rounded-xl border px-3 py-2 text-left transition"
+            :class="
+              pickedTargets.includes(p.id)
+                ? 'border-(--chat-accent) bg-(--chat-accent)/15'
+                : 'border-white/8 bg-[#0e1621] hover:border-white/20'
+            "
+            :disabled="p.status === 'checkpoint'"
+            @click="togglePickedTarget(p.id)"
+          >
+            <span
+              class="flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-md border"
               :class="
                 pickedTargets.includes(p.id)
-                  ? 'border-(--chat-accent) bg-(--chat-accent)/15'
-                  : 'border-white/8 bg-[#0e1621] hover:border-white/20'
+                  ? 'border-(--chat-main) bg-(--chat-main) text-white'
+                  : 'border-slate-500 text-transparent'
               "
-              :disabled="p.status === 'checkpoint'"
-              @click="togglePickedTarget(p.id)"
             >
-              <span
-                class="flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-md border"
-                :class="
-                  pickedTargets.includes(p.id)
-                    ? 'border-(--chat-main) bg-(--chat-main) text-white'
-                    : 'border-slate-500 text-transparent'
-                "
-              >
-                <Check class="h-3 w-3" />
+              <Check class="h-3 w-3" />
+            </span>
+            <span class="min-w-0 flex-1">
+              <strong class="block truncate text-xs text-white">{{ p.name }}</strong>
+              <span class="block truncate text-[11px] text-[#93a3b4]">
+                {{ p.fbName || p.fbUid || p.group }} · {{ p.proxyEnabled ? p.proxySummary : 'Mạng PC' }}
               </span>
-              <span class="min-w-0 flex-1">
-                <strong class="block truncate text-xs text-white">{{ p.name }}</strong>
-                <span class="block truncate text-[11px] text-[#93a3b4]">
-                  {{ p.fbName || p.fbUid || p.group }} · {{ p.proxyEnabled ? p.proxySummary : 'Mạng PC' }}
-                </span>
-              </span>
-            </button>
-          </div>
-        </template>
-
-        <template v-else>
-          <div v-if="!androidList.length" class="py-6 text-center text-xs text-[#93a3b4]">
-            Chưa tìm thấy máy ảo Android (LDPlayer) nào.
-          </div>
-          <div v-else class="max-h-72 space-y-1.5 overflow-y-auto pr-1">
-            <button
-              v-for="vm in androidList"
-              :key="vm.index"
-              type="button"
-              class="flex w-full cursor-pointer items-center gap-2.5 rounded-xl border px-3 py-2 text-left transition"
-              :class="
-                pickedTargets.includes(vm.index)
-                  ? 'border-(--chat-accent) bg-(--chat-accent)/15'
-                  : 'border-white/8 bg-[#0e1621] hover:border-white/20'
-              "
-              @click="togglePickedTarget(vm.index)"
-            >
-              <span
-                class="flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-md border"
-                :class="
-                  pickedTargets.includes(vm.index)
-                    ? 'border-(--chat-main) bg-(--chat-main) text-white'
-                    : 'border-slate-500 text-transparent'
-                "
-              >
-                <Check class="h-3 w-3" />
-              </span>
-              <span class="min-w-0 flex-1">
-                <strong class="block truncate text-xs text-white">{{ vm.name }} (#{{ vm.index }})</strong>
-                <span class="block truncate text-[11px] text-[#93a3b4]">
-                  {{ vm.device.manufacturer }} {{ vm.device.model }} · {{ vm.proxyEnabled ? vm.proxySummary : 'Mạng PC' }}
-                </span>
-              </span>
-            </button>
-          </div>
-        </template>
+            </span>
+          </button>
+        </div>
       </div>
 
       <template #foot>

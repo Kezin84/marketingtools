@@ -9,7 +9,6 @@ import type {
   WorkflowDefinition,
   WorkflowStep,
   WorkflowStepType,
-  WorkflowTarget,
 } from './workflowTypes.js';
 
 const WORKFLOWS_PATH = path.join(DATA_DIR, 'workflows.json');
@@ -42,11 +41,6 @@ const VALID_STEP_TYPES = new Set<WorkflowStepType>([
   'type_text',
   'view_photo',
   'scan_keywords',
-  'android_launch_app',
-  'android_swipe',
-  'android_tap',
-  'android_key',
-  'android_text',
 ]);
 
 function uid(prefix: string): string {
@@ -67,7 +61,6 @@ export function buildPresetWorkflows(): WorkflowDefinition[] {
     {
       id: 'preset_fb_keyword_feed',
       name: 'Bắt từ khóa bài viết (Bảng tin Facebook)',
-      target: 'browser',
       builtIn: true,
       description:
         'Lướt bảng tin Facebook tự nhiên, đọc các bài viết đi qua màn hình, tự lọc bỏ bài quảng cáo/loại trừ, lưu bài khớp và bắn báo ngay về Telegram.',
@@ -148,7 +141,6 @@ export function buildPresetWorkflows(): WorkflowDefinition[] {
     {
       id: 'preset_fb_keyword_groups',
       name: 'Săn bài theo từ khóa trong Nhóm Facebook',
-      target: 'browser',
       builtIn: true,
       description:
         'Mỗi lượt chọn ngẫu nhiên một link Nhóm Facebook trong biến group_urls, lướt đọc bài mới và báo ngay bài khớp từ khóa về bảng Bài khớp + Telegram.',
@@ -222,7 +214,6 @@ export function buildPresetWorkflows(): WorkflowDefinition[] {
     {
       id: 'preset_fb_warmup',
       name: 'Nuôi nick Facebook đọc bài & xem ảnh (Web)',
-      target: 'browser',
       builtIn: true,
       description:
         'Lướt bảng tin nhẹ nhàng, thỉnh thoảng bấm Xem thêm và mở ảnh xem vài giây rồi đóng gọn — không thả Like hay bình luận.',
@@ -290,61 +281,6 @@ export function buildPresetWorkflows(): WorkflowDefinition[] {
       createdAt: now,
       updatedAt: now,
     },
-    {
-      id: 'preset_android_tiktok',
-      name: 'Tự vuốt lướt TikTok (Giả lập Android)',
-      target: 'android',
-      builtIn: true,
-      description:
-        'Mở ứng dụng TikTok trên máy ảo LDPlayer, tự vuốt xem video theo nhịp ngẫu nhiên giống người dùng thật.',
-      variables: { app: 'tiktok' },
-      steps: [
-        {
-          id: 'st_and_app',
-          type: 'android_launch_app',
-          label: 'Mở ứng dụng TikTok',
-          enabled: true,
-          chance: 100,
-          params: { app: '{{app}}' },
-        },
-        {
-          id: 'st_and_wait0',
-          type: 'wait',
-          label: 'Chờ ứng dụng tải',
-          enabled: true,
-          chance: 100,
-          params: { minSec: 5, maxSec: 8 },
-        },
-        {
-          id: 'st_and_loop',
-          type: 'loop',
-          label: 'Vuốt xem video 5–8 phút',
-          enabled: true,
-          chance: 100,
-          params: { mode: 'duration', minMinutes: 5, maxMinutes: 8 },
-          steps: [
-            {
-              id: 'st_and_watch',
-              type: 'wait',
-              label: 'Xem video ngẫu nhiên',
-              enabled: true,
-              chance: 100,
-              params: { minSec: 6, maxSec: 18 },
-            },
-            {
-              id: 'st_and_swipe',
-              type: 'android_swipe',
-              label: 'Vuốt lên video kế tiếp',
-              enabled: true,
-              chance: 100,
-              params: { direction: 'up' },
-            },
-          ],
-        },
-      ],
-      createdAt: now,
-      updatedAt: now,
-    },
   ];
 }
 
@@ -399,7 +335,10 @@ function loadWorkflowsStore(): StoredWorkflows {
             botToken: typeof parsed.alertConfig?.botToken === 'string' ? parsed.alertConfig.botToken : '',
             chatId: typeof parsed.alertConfig?.chatId === 'string' ? parsed.alertConfig.chatId : '',
           },
-          workflows: parsed.workflows,
+          // Bản cũ có kịch bản cho giả lập Android, phần đó đã bỏ
+          workflows: parsed.workflows.filter(
+            (w) => (w as { target?: string }).target !== 'android'
+          ),
         };
         return wfCache;
       }
@@ -454,7 +393,6 @@ export function getWorkflow(id: string): WorkflowDefinition | undefined {
 
 export function createWorkflow(input: {
   name: string;
-  target?: WorkflowTarget;
   description?: string;
   variables?: Record<string, string>;
   steps?: WorkflowStep[];
@@ -465,7 +403,6 @@ export function createWorkflow(input: {
   const wf: WorkflowDefinition = {
     id: uid('wf'),
     name,
-    target: input.target === 'android' ? 'android' : 'browser',
     description: String(input.description || '').trim(),
     variables: sanitizeVariables(input.variables),
     steps: sanitizeSteps(input.steps),
@@ -482,7 +419,6 @@ export function updateWorkflow(
   id: string,
   patch: Partial<{
     name: string;
-    target: WorkflowTarget;
     description: string;
     variables: Record<string, string>;
     steps: WorkflowStep[];
@@ -496,7 +432,6 @@ export function updateWorkflow(
     if (!n) throw new Error('Tên kịch bản không được để trống');
     wf.name = n;
   }
-  if (patch.target === 'browser' || patch.target === 'android') wf.target = patch.target;
   if (patch.description !== undefined) wf.description = String(patch.description).trim();
   if (patch.variables !== undefined) wf.variables = sanitizeVariables(patch.variables);
   if (patch.steps !== undefined) wf.steps = sanitizeSteps(patch.steps);
@@ -510,7 +445,6 @@ export function cloneWorkflow(id: string, newName?: string): WorkflowDefinition 
   if (!src) throw new Error('Không tìm thấy kịch bản gốc');
   return createWorkflow({
     name: (newName || '').trim() || `${src.name} (Bản sao)`,
-    target: src.target,
     description: src.description,
     variables: { ...src.variables },
     steps: JSON.parse(JSON.stringify(src.steps)) as WorkflowStep[],

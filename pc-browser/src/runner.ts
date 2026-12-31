@@ -88,7 +88,7 @@ export function isProfileBusy(profileId: string): boolean {
   return (
     activeSessions.has(profileId) ||
     queue.includes(profileId) ||
-    isWorkflowTargetBusy('browser', profileId)
+    isWorkflowTargetBusy(profileId)
   );
 }
 
@@ -98,7 +98,7 @@ export function pumpQueue(): void {
   const settings = getSettings();
   const limit = Math.max(1, settings.concurrency);
 
-  while (activeSurfCount() + startedWorkflowCount('browser') < limit && queue.length > 0) {
+  while (activeSurfCount() + startedWorkflowCount() < limit && queue.length > 0) {
     const nextId = queue.shift()!;
     if (activeSessions.has(nextId)) continue;
     const profile = getProfile(nextId);
@@ -107,9 +107,7 @@ export function pumpQueue(): void {
   }
 }
 
-onSlotFreed((kind) => {
-  if (kind === 'browser') pumpQueue();
-});
+onSlotFreed(pumpQueue);
 
 async function startSurfSession(profileId: string): Promise<void> {
   const profile = getProfile(profileId);
@@ -205,7 +203,7 @@ async function startSurfSession(profileId: string): Promise<void> {
     }
     activeSessions.delete(profileId);
     pumpQueue();
-    notifySlotFreed('browser');
+    notifySlotFreed();
   }
 }
 
@@ -285,7 +283,7 @@ export async function openManualProfile(profileId: string): Promise<void> {
   if (activeSessions.has(profileId)) {
     throw new Error('Hồ sơ này đang mở hoặc đang lướt rồi');
   }
-  if (isWorkflowTargetBusy('browser', profileId)) {
+  if (isWorkflowTargetBusy(profileId)) {
     throw new Error('Hồ sơ này đang chạy kịch bản. Hãy dừng kịch bản trước khi mở tay.');
   }
   const qIdx = queue.indexOf(profileId);
@@ -440,7 +438,7 @@ export async function closeAllManual(): Promise<number> {
 }
 
 export async function closeProfileBrowser(profileId: string): Promise<void> {
-  stopWorkflowTarget('browser', profileId);
+  stopWorkflowTarget(profileId);
   const qIdx = queue.indexOf(profileId);
   if (qIdx >= 0) {
     queue.splice(qIdx, 1);
@@ -585,7 +583,7 @@ export async function exportCookiesFromProfile(profileId: string): Promise<{
     };
   }
 
-  if (isWorkflowTargetBusy('browser', profileId)) {
+  if (isWorkflowTargetBusy(profileId)) {
     throw new Error('Hồ sơ đang chạy kịch bản. Hãy dừng kịch bản trước khi trích cookie.');
   }
   if (queue.includes(profileId)) {

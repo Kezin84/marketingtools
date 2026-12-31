@@ -458,18 +458,6 @@ export function updateProxy(
   return rec;
 }
 
-let externalProxyCounter: ((proxyId: string) => number) | null = null;
-let externalProxyDeleter: ((proxyId: string) => void) | null = null;
-
-/** Đăng ký thêm bộ đếm/gỡ liên kết proxy từ phân hệ khác (ví dụ Giả lập Android) */
-export function registerExternalProxyHooks(hooks: {
-  count: (proxyId: string) => number;
-  onDelete: (proxyId: string) => void;
-}): void {
-  externalProxyCounter = hooks.count;
-  externalProxyDeleter = hooks.onDelete;
-}
-
 export function deleteProxy(id: string): void {
   const list = loadProxies();
   const idx = list.findIndex((p) => p.id === id);
@@ -486,13 +474,10 @@ export function deleteProxy(id: string): void {
     }
   }
   if (profilesChanged) saveProfiles();
-  externalProxyDeleter?.(id);
 }
 
 export function toProxyPoolView(rec: ProxyPoolRecord): ProxyPoolView {
-  const assignedCount =
-    loadProfiles().filter((p) => p.proxyId === rec.id).length +
-    (externalProxyCounter ? externalProxyCounter(rec.id) : 0);
+  const assignedCount = loadProfiles().filter((p) => p.proxyId === rec.id).length;
   return {
     id: rec.id,
     name: rec.name,

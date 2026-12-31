@@ -1,5 +1,3 @@
-export type WorkflowTarget = 'browser' | 'android';
-
 export type WorkflowStepType =
   // Dùng chung
   | 'wait'
@@ -12,13 +10,7 @@ export type WorkflowStepType =
   | 'click_selector'
   | 'type_text'
   | 'view_photo'
-  | 'scan_keywords'
-  // Giả lập Android (LDPlayer / ADB)
-  | 'android_launch_app'
-  | 'android_swipe'
-  | 'android_tap'
-  | 'android_key'
-  | 'android_text';
+  | 'scan_keywords';
 
 export interface WorkflowStep {
   id: string;
@@ -35,7 +27,6 @@ export interface WorkflowStep {
 export interface WorkflowDefinition {
   id: string;
   name: string;
-  target: WorkflowTarget;
   description: string;
   builtIn?: boolean;
   /** Biến dùng chung trong kịch bản, thay thế dạng {{ten_bien}} */
@@ -81,7 +72,6 @@ export interface WorkflowRunView {
   runId: string;
   workflowId: string;
   workflowName: string;
-  target: WorkflowTarget;
   targetId: string;
   targetName: string;
   startedAt: number;

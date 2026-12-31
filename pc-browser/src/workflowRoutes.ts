@@ -15,7 +15,7 @@ import {
   updateTelegramAlertConfig,
   updateWorkflow,
 } from './workflowStore.js';
-import type { WorkflowStep, WorkflowTarget } from './workflowTypes.js';
+import type { WorkflowStep } from './workflowTypes.js';
 
 export interface WorkflowRouteHelpers {
   sendJson: (res: ServerResponse, status: number, payload: unknown) => void;
@@ -40,7 +40,6 @@ export async function handleWorkflowRoute(
     const body = await readJsonBody(req);
     const wf = createWorkflow({
       name: String(body.name || ''),
-      target: body.target === 'android' ? 'android' : 'browser',
       description: typeof body.description === 'string' ? body.description : '',
       variables: (body.variables as Record<string, string> | undefined) || {},
       steps: (body.steps as WorkflowStep[] | undefined) || [],
@@ -112,7 +111,6 @@ export async function handleWorkflowRoute(
     const body = await readJsonBody(req);
     const wf = updateWorkflow(id, {
       ...(body.name !== undefined ? { name: String(body.name) } : {}),
-      ...(body.target !== undefined ? { target: body.target as WorkflowTarget } : {}),
       ...(body.description !== undefined ? { description: String(body.description) } : {}),
       ...(body.variables !== undefined ? { variables: body.variables as Record<string, string> } : {}),
       ...(body.steps !== undefined ? { steps: body.steps as WorkflowStep[] } : {}),
