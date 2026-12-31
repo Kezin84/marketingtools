@@ -8,6 +8,7 @@ import MessageMeta from '@/components/telegram/MessageMeta.vue';
 import TgSticker from '@/components/telegram/TgSticker.vue';
 import VideoBubble from '@/components/telegram/VideoBubble.vue';
 import VoiceBubble from '@/components/telegram/VoiceBubble.vue';
+import MessageTranslation from '@/components/voice/MessageTranslation.vue';
 import { mediaWidth, nameColor, type BubbleView } from '@/utils/chatLook';
 import { sentByTag } from '@/utils/sentBy';
 
@@ -18,6 +19,14 @@ const props = defineProps<{
   arrived?: boolean;
   /** Tải trước khung hình đầu làm ảnh bìa video */
   peekVideo?: boolean;
+  /** Mã cuộc trò chuyện cho tính năng dịch & nhận diện ngôn ngữ */
+  convKey?: string;
+  /** Chữ gốc không định dạng để dịch */
+  plainText?: string;
+  /** Người dùng bấm Dịch từ menu tin nhắn */
+  translateManual?: boolean;
+  /** Vài tin gần nhất làm ngữ cảnh dịch */
+  translateContext?: string[];
 }>();
 const emit = defineEmits<{
   menu: [e: MouseEvent];
@@ -25,6 +34,7 @@ const emit = defineEmits<{
   zoom: [url: string];
   sticker: [];
   jump: [id: string];
+  closeTranslate: [];
 }>();
 
 const GRID_WIDTH = 300;
@@ -254,6 +264,7 @@ const meta = computed(() => ({
           :src="view.voice"
           :duration="view.voiceInfo && view.voiceInfo.ms / 1000"
           :wave="view.voiceInfo?.wave"
+          :conv-key="convKey"
           class="py-0.5"
         />
         <FileBubble
@@ -284,6 +295,15 @@ const meta = computed(() => ({
           >
             {{ view.note }}
           </p>
+          <MessageTranslation
+            v-if="convKey && plainText"
+            :text="plainText"
+            :conv-key="convKey"
+            :mine="view.mine"
+            :manual="translateManual"
+            :context="translateContext"
+            @close="emit('closeTranslate')"
+          />
         </div>
 
         <MessageMeta

@@ -48,7 +48,8 @@ export async function inspectFacebookSession(
   page: Page
 ): Promise<SessionInspection> {
   const url = page.url().toLowerCase();
-  const cookies = await context.cookies('https://www.facebook.com').catch(() => []);
+  // Cửa sổ đã đóng thì báo lỗi, không được hiểu nhầm là chưa đăng nhập
+  const cookies = await context.cookies('https://www.facebook.com');
   const uid = cookies.find((c) => c.name === 'c_user')?.value || '';
   const hasXs = cookies.some((c) => c.name === 'xs' && c.value.length > 0);
 
@@ -584,6 +585,22 @@ export async function runNewsFeedSurf(
     };
   } catch (err) {
     const msg = (err as Error)?.message || String(err);
+    // Chờ một nhịp để biết lỗi này có phải do người dùng vừa đóng cửa sổ hay không
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    if (control.isStopped()) {
+      return {
+        status: 'ready',
+        uid,
+        fbName,
+        error: '',
+        scrollCount,
+        expandedCount,
+        photosViewed,
+        likesDone,
+        elapsedSec: Math.max(1, Math.round((Date.now() - startedAt) / 1000)),
+        stoppedByUser: true,
+      };
+    }
     return {
       status: 'error',
       uid,

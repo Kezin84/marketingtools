@@ -163,6 +163,8 @@ export interface AiSettings {
   waitSec: number;
   pauseMinutes: number;
   dailyMax: number;
+  /** Tự trả lời đúng ngôn ngữ khách đang nhắn (mặc định bật) */
+  autoLanguage?: boolean;
   /** Mấy ký tự cuối của khóa đang lưu, rỗng = chưa có khóa */
   keyTail: string;
   maxKnowledge: number;
@@ -241,7 +243,7 @@ export const aiApi = {
   /** Khóa và model chỉ gửi cho worker cũ, apiKey rỗng = giữ khóa đang lưu */
   saveSettings: (
     input: Pick<AiSettings, 'knowledge' | 'style' | 'waitSec' | 'pauseMinutes' | 'dailyMax'> &
-      Partial<Pick<AiSettings, 'baseUrl' | 'model'>> & { apiKey?: string }
+      Partial<Pick<AiSettings, 'baseUrl' | 'model' | 'autoLanguage'>> & { apiKey?: string }
   ) =>
     callWorker<AiSettings>('ai/settings', input),
   models: () => callWorker<AiModelsView>('ai/models'),

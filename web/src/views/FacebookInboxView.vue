@@ -14,6 +14,7 @@ import RailResizer from '@/components/layout/RailResizer.vue';
 import { useFacebookStore } from '@/stores/facebook';
 import { LAYOUT_DEFAULTS, useLayoutStore } from '@/stores/layout';
 import { useMessengerStore } from '@/stores/messenger';
+import { useChatStage } from '@/utils/chatStage';
 import { useFacebookInbox } from '@/utils/facebookInbox';
 import type { RailNick } from '@/utils/facebookRail';
 import { PHASE_LABEL } from '@/utils/messengerApi';
@@ -52,7 +53,13 @@ const railMenu = [
   },
 ];
 
-const chatOpen = computed(() => Boolean(fb.activeId || messenger.active));
+const { listEl, paneEl, listClass, paneClass } = useChatStage({
+  chat: () => fb.activeId || (messenger.active ? `${messenger.active.account}|${messenger.active.chat}` : ''),
+  close: () => {
+    fb.select(null);
+    messenger.select(null);
+  },
+});
 
 // Chỉ mở một cuộc trò chuyện một lúc: mở bên này thì đóng bên kia
 watch(
@@ -128,7 +135,7 @@ onBeforeUnmount(() => {
         Bật tin nhắn nick cá nhân
       </button>
     </template>
-    <div class="flex h-full w-full overflow-hidden">
+    <div class="relative flex h-full w-full overflow-hidden">
       <!-- Cột Trang, dùng chung độ rộng với cột nick bên Telegram -->
       <FacebookPageRail
         v-if="!layoutStore.accountRailHidden"
@@ -145,9 +152,10 @@ onBeforeUnmount(() => {
       />
       <RailResizer v-if="!layoutStore.accountRailHidden" />
       <div
+        ref="listEl"
         :style="layoutStore.isDesktop ? { width: `${layoutStore.inboxListWidth}px` } : undefined"
-        class="min-h-0 w-full shrink-0 lg:flex"
-        :class="chatOpen ? 'hidden' : 'flex'"
+        class="flex min-h-0 w-full shrink-0"
+        :class="listClass"
       >
         <FacebookConversationList @manage="managing = true" />
       </div>
@@ -158,7 +166,7 @@ onBeforeUnmount(() => {
         :default-width="LAYOUT_DEFAULTS.inboxListWidth"
         tooltip="Kéo đổi rộng danh sách tin nhắn · Nhấn đúp để mặc định"
       />
-      <div class="chat-pane min-h-0 min-w-0 flex-1 lg:flex" :class="chatOpen ? 'flex' : 'hidden'">
+      <div ref="paneEl" class="min-h-0 min-w-0 flex-1" :class="paneClass">
         <MessengerChat
           v-if="messenger.active"
           :activity="messenger.activity.text"

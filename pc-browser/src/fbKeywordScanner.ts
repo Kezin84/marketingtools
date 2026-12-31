@@ -3,6 +3,7 @@ import type { Page } from 'playwright-core';
 
 export interface ScannedFbPost {
   dedupeKey: string;
+  otherKeys: string[];
   author: string;
   groupName: string;
   text: string;
@@ -47,27 +48,60 @@ export function splitKeywordList(raw: unknown): string[] {
   return out;
 }
 
+interface WordToken {
+  /** Chữ có dấu, dấu thanh đưa về cuối để "hòa" và "hoà" là một */
+  exact: string;
+  /** Chữ không dấu */
+  plain: string;
+  /** Cả dòng gõ không dấu thì mới được so theo chữ không dấu */
+  loose: boolean;
+}
+
+const TONE_MARKS = /[\u0300\u0301\u0303\u0309\u0323]/g;
+
+function tokenizeWords(raw: string): WordToken[] {
+  const out: WordToken[] = [];
+  for (const line of raw.split(/[\r\n]+/)) {
+    const words = line.normalize('NFC').toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+    const lineTokens = words.map((w) => {
+      const nfd = w.normalize('NFD');
+      return {
+        exact: nfd.replace(TONE_MARKS, '') + (nfd.match(TONE_MARKS) || []).sort().join(''),
+        plain: foldVietnamese(w),
+      };
+    });
+    const loose = lineTokens.every((t) => t.exact === t.plain);
+    for (const t of lineTokens) out.push({ ...t, loose });
+  }
+  return out;
+}
+
+/**
+ * So theo từng từ trọn vẹn: "bán sỉ" không dính "bạn sinh viên", "cần mua" không dính "căn mua".
+ * Bài hoặc từ khóa gõ không dấu thì so theo chữ không dấu.
+ */
+function containsPhrase(text: WordToken[], phrase: WordToken[]): boolean {
+  if (phrase.length === 0) return false;
+  for (let i = 0; i + phrase.length <= text.length; i++) {
+    const ok = phrase.every((p, j) => {
+      const t = text[i + j]!;
+      return t.exact === p.exact || ((t.loose || p.loose) && t.plain === p.plain);
+    });
+    if (ok) return true;
+  }
+  return false;
+}
+
 /** Kiểm tra văn bản có khớp danh sách từ khóa cần có và không dính từ loại trừ */
 export function matchPostKeywords(
   text: string,
   includeKeywords: string[],
   excludeKeywords: string[]
 ): string[] {
-  const foldedText = foldVietnamese(text);
-  if (!foldedText) return [];
-
-  for (const ex of excludeKeywords) {
-    const f = foldVietnamese(ex);
-    if (f && foldedText.includes(f)) return [];
-  }
-
-  if (includeKeywords.length === 0) return [];
-  const matched: string[] = [];
-  for (const inc of includeKeywords) {
-    const f = foldVietnamese(inc);
-    if (f && foldedText.includes(f)) matched.push(inc);
-  }
-  return matched;
+  const words = tokenizeWords(text);
+  if (!words.length) return [];
+  if (excludeKeywords.some((k) => containsPhrase(words, tokenizeWords(k)))) return [];
+  return includeKeywords.filter((k) => containsPhrase(words, tokenizeWords(k)));
 }
 
 function normalizeFbPostUrl(rawUrl: string): string {
@@ -136,9 +170,9 @@ async function extractVisibleArticles(page: Page): Promise<RawExtractedArticle[]
         if (!fullRaw) continue;
 
         // Nhận diện bài quảng cáo / Được tài trợ
-        const headText = fullRaw.slice(0, 260);
+        const headText = fullRaw.slice(0, 260).normalize('NFC');
         const sponsored =
-          /\b(Được tài trợ|Sponsored)\b/i.test(headText) ||
+          /(?:^|[^\p{L}])(?:Được tài trợ|Sponsored)(?!\p{L})/iu.test(headText) ||
           Boolean(el.querySelector('a[aria-label="Được tài trợ"], a[aria-label="Sponsored"]'));
 
         // Đọc tên người đăng và nhóm từ tiêu đề bài
@@ -311,11 +345,15 @@ export async function scanFacebookVisiblePosts(
     }
 
     const dedupeKey = buildPostDedupeKey(postUrl, item.author, item.text);
-    if (sessionSeen.has(dedupeKey)) continue;
+    const textKey = buildPostDedupeKey('', item.author, item.text);
+    const seenBefore = sessionSeen.has(dedupeKey) || sessionSeen.has(textKey);
     sessionSeen.add(dedupeKey);
+    sessionSeen.add(textKey);
+    if (seenBefore) continue;
 
     hits.push({
       dedupeKey,
+      otherKeys: [textKey],
       author: item.author || 'Không rõ tác giả',
       groupName: item.groupName,
       text: item.text,

@@ -79,8 +79,16 @@ class StreamPeer implements CallPeer {
   }
 
   private onPacket(type: number, body: Uint8Array<ArrayBuffer>): void {
-    if (type === MEDIA.audio) this.node?.port.postMessage(body.buffer, [body.buffer]);
-    else if (type === MEDIA.askKey) this.sender?.askKey();
+    if (type === MEDIA.audio) {
+      if (this.hooks.onRemotePcm16k && body.byteLength >= 2) {
+        const samples = body.byteLength >> 1;
+        const view = new DataView(body.buffer, body.byteOffset, body.byteLength);
+        const pcm = new Float32Array(samples);
+        for (let i = 0; i < samples; i++) pcm[i] = view.getInt16(i * 2, true) / 32768;
+        this.hooks.onRemotePcm16k(pcm);
+      }
+      this.node?.port.postMessage(body.buffer, [body.buffer]);
+    } else if (type === MEDIA.askKey) this.sender?.askKey();
     else if ((type === MEDIA.key || type === MEDIA.delta) && body.length > 4) {
       // Hai bit đầu là số lần xoay hình
       const at = new DataView(body.buffer).getUint32(0, true);

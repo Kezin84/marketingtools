@@ -24,6 +24,7 @@ import { useZaloChatStore } from '@/stores/zaloChat';
 import { crmConvId } from '@/utils/crmTarget';
 import { clampToScreen } from '@/utils/menuPosition';
 import type { PersonalChatRow } from '@/utils/personalChat';
+import { vSheetDrag } from '@/utils/sheetDrag';
 import type { ZaloFlagPatch } from '@/utils/zaloApi';
 
 /** Bảng chuột phải của một cuộc trò chuyện Zalo, trên điện thoại là nhấn giữ. */
@@ -159,6 +160,7 @@ const normal = 'text-slate-100 hover:bg-white/8';
 
 <template>
   <Teleport to="body">
+    <Transition name="sheet">
     <div
       v-if="row"
       class="fixed inset-0 z-50"
@@ -168,6 +170,7 @@ const normal = 'text-slate-100 hover:bg-white/8';
     >
       <div
         ref="panel"
+        v-sheet-drag="close"
         role="menu"
         :aria-label="`Tuỳ chọn cho ${row.name}`"
         class="overflow-y-auto border-white/10 bg-[#1d2935] p-1.5 shadow-2xl"
@@ -314,5 +317,6 @@ const normal = 'text-slate-100 hover:bg-white/8';
         </button>
       </div>
     </div>
+    </Transition>
   </Teleport>
 </template>

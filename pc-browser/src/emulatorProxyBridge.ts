@@ -11,14 +11,15 @@ import type { ProxyConfig } from './types.js';
  */
 
 interface ActiveBridge {
-  index: number;
   server: http.Server;
   port: number;
   proxyKey: string;
   sockets: Set<net.Socket>;
 }
 
-const bridges = new Map<number, ActiveBridge>();
+const bridges = new Map<string, ActiveBridge>();
+/** Các lệnh mở/đóng cùng một cầu nối phải chạy lần lượt để không mở thừa cổng */
+const bridgeChains = new Map<string, Promise<unknown>>();
 const CONNECT_TIMEOUT_MS = 18_000;
 
 /** Chỉ cho phép kết nối từ chính máy tính hoặc dải mạng riêng của VirtualBox / LAN */
@@ -40,8 +41,13 @@ function proxySignature(p: ProxyConfig): string {
   return `${p.type}|${p.host}|${p.port}|${p.username || ''}|${p.password || ''}`;
 }
 
+/** Đọc đúng số byte cần, phần dư trả lại luồng để bước sau đọc tiếp */
 function readExactBytes(socket: net.Socket, minBytes: number): Promise<Buffer> {
   return new Promise((resolve, reject) => {
+    if (socket.destroyed) {
+      reject(new Error('Proxy đóng kết nối sớm'));
+      return;
+    }
     const chunks: Buffer[] = [];
     let total = 0;
     const onData = (chunk: Buffer): void => {
@@ -49,7 +55,10 @@ function readExactBytes(socket: net.Socket, minBytes: number): Promise<Buffer> {
       total += chunk.length;
       if (total >= minBytes) {
         cleanup();
-        resolve(Buffer.concat(chunks));
+        const all = Buffer.concat(chunks);
+        socket.pause();
+        if (all.length > minBytes) socket.unshift(all.subarray(minBytes));
+        resolve(all.subarray(0, minBytes));
       }
     };
     const onErr = (err: Error): void => {
@@ -68,6 +77,7 @@ function readExactBytes(socket: net.Socket, minBytes: number): Promise<Buffer> {
     socket.on('data', onData);
     socket.on('error', onErr);
     socket.on('close', onClose);
+    socket.resume();
   });
 }
 
@@ -77,32 +87,52 @@ async function openSocks5Target(
   targetPort: number
 ): Promise<net.Socket> {
   const socket = net.connect({ host: proxy.host, port: proxy.port });
+  // Luôn có người nghe lỗi, nếu không một lần rớt mạng sẽ làm tắt cả Trạm PC
+  socket.on('error', () => undefined);
+  const onTimeout = (): void => {
+    socket.destroy(new Error('Proxy SOCKS5 phản hồi quá lâu'));
+  };
   socket.setTimeout(CONNECT_TIMEOUT_MS);
-  await new Promise<void>((resolve, reject) => {
-    socket.once('connect', () => resolve());
-    socket.once('error', reject);
-    socket.once('timeout', () => reject(new Error('Proxy SOCKS5 phản hồi quá lâu')));
-  });
+  socket.on('timeout', onTimeout);
+  try {
+    await new Promise<void>((resolve, reject) => {
+      socket.once('connect', () => resolve());
+      socket.once('error', reject);
+    });
+    await socks5Handshake(socket, proxy, targetHost, targetPort);
+  } catch (err) {
+    socket.destroy();
+    throw err;
+  }
+  socket.setTimeout(0);
+  socket.off('timeout', onTimeout);
+  if (socket.readableLength === 0) socket.resume();
+  return socket;
+}
 
+async function socks5Handshake(
+  socket: net.Socket,
+  proxy: ProxyConfig,
+  targetHost: string,
+  targetPort: number
+): Promise<void> {
   const hasAuth = Boolean(proxy.username);
   socket.write(hasAuth ? Buffer.from([0x05, 0x02, 0x00, 0x02]) : Buffer.from([0x05, 0x01, 0x00]));
   const greeting = await readExactBytes(socket, 2);
   if (greeting[0] !== 0x05) {
-    socket.destroy();
     throw new Error('Không phải máy chủ SOCKS5');
   }
   const method = greeting[1];
   if (method === 0xff) {
-    socket.destroy();
     throw new Error('Proxy SOCKS5 từ chối phương thức xác thực');
   }
   if (method === 0x02) {
     const u = Buffer.from(proxy.username || '', 'utf8');
     const p = Buffer.from(proxy.password || '', 'utf8');
+    if (u.length > 255 || p.length > 255) throw new Error('Tài khoản proxy quá dài');
     socket.write(Buffer.concat([Buffer.from([0x01, u.length]), u, Buffer.from([p.length]), p]));
     const authRes = await readExactBytes(socket, 2);
     if (authRes[1] !== 0x00) {
-      socket.destroy();
       throw new Error('Sai tài khoản/mật khẩu proxy SOCKS5');
     }
   }
@@ -115,23 +145,13 @@ async function openSocks5Target(
   );
   const resp = await readExactBytes(socket, 4);
   if (resp[1] !== 0x00) {
-    socket.destroy();
     throw new Error(`Proxy SOCKS5 không nối được đích (mã ${resp[1]})`);
   }
   // Đọc nốt địa chỉ bind còn lại của gói phản hồi SOCKS5 (tránh lẫn byte vào luồng TLS)
-  let needTail = 0;
-  if (resp[3] === 0x01) needTail = 4 + 2;
-  else if (resp[3] === 0x04) needTail = 16 + 2;
-  else if (resp[3] === 0x03) {
-    const lenBuf = resp.length >= 5 ? resp.subarray(4, 5) : await readExactBytes(socket, 1);
-    needTail = lenBuf[0]! + 2 + (resp.length >= 5 ? 1 : 0);
-  }
-  const alreadyHave = resp.length - 4;
-  if (needTail > alreadyHave) {
-    await readExactBytes(socket, needTail - alreadyHave);
-  }
-  socket.setTimeout(0);
-  return socket;
+  let tail = 4 + 2;
+  if (resp[3] === 0x04) tail = 16 + 2;
+  else if (resp[3] === 0x03) tail = (await readExactBytes(socket, 1))[0]! + 2;
+  await readExactBytes(socket, tail);
 }
 
 function openHttpConnectTarget(
@@ -222,6 +242,18 @@ function parseAuthority(raw: string): { host: string; port: number } | null {
   return host ? { host, port } : null;
 }
 
+function runInChain<T>(id: string, fn: () => Promise<T>): Promise<T> {
+  const next = (bridgeChains.get(id) || Promise.resolve()).then(fn, fn);
+  bridgeChains.set(
+    id,
+    next.catch(() => undefined)
+  );
+  return next;
+}
+
+const emulatorKey = (index: number): string => `emu:${index}`;
+const browserKey = (profileId: string): string => `web:${profileId}`;
+
 /**
  * Mở (hoặc dùng lại) cầu nối Proxy cục bộ cho máy ảo chỉ số `index`.
  * Trả về cổng cục bộ trên Windows mà giả lập Android có thể gọi qua `10.0.2.2:<port>`.
@@ -230,14 +262,31 @@ export async function ensureEmulatorProxyBridge(
   index: number,
   proxy: ProxyConfig
 ): Promise<{ port: number; androidHost: string }> {
+  const port = await ensureBridge(emulatorKey(index), proxy, '0.0.0.0');
+  return { port, androidHost: '10.0.2.2' };
+}
+
+/**
+ * Cầu nối cho trình duyệt ảo: Firefox không nhận SOCKS5 có mật khẩu,
+ * nên trình duyệt gọi vào cổng HTTP trên chính máy này rồi cầu nối lo phần mật khẩu.
+ */
+export function ensureBrowserProxyBridge(profileId: string, proxy: ProxyConfig): Promise<number> {
+  return ensureBridge(browserKey(profileId), proxy, '127.0.0.1');
+}
+
+export function stopBrowserProxyBridge(profileId: string): Promise<void> {
+  return stopBridge(browserKey(profileId));
+}
+
+function ensureBridge(id: string, proxy: ProxyConfig, bindHost: string): Promise<number> {
+  return runInChain(id, () => openBridge(id, proxy, bindHost));
+}
+
+async function openBridge(id: string, proxy: ProxyConfig, bindHost: string): Promise<number> {
   const key = proxySignature(proxy);
-  const existing = bridges.get(index);
-  if (existing && existing.proxyKey === key) {
-    return { port: existing.port, androidHost: '10.0.2.2' };
-  }
-  if (existing) {
-    await stopEmulatorProxyBridge(index);
-  }
+  const existing = bridges.get(id);
+  if (existing && existing.proxyKey === key) return existing.port;
+  if (existing) await closeBridge(id);
 
   const sockets = new Set<net.Socket>();
   const authHeader = proxy.username
@@ -350,8 +399,12 @@ export async function ensureEmulatorProxyBridge(
     sock.on('close', () => sockets.delete(sock));
   });
 
+  server.on('clientError', (_err, sock) => sock.destroy());
+
   server.on('connect', (req, clientSocket, head) => {
     const sock = clientSocket as net.Socket;
+    // App trong máy ảo có thể ngắt bất cứ lúc nào, kể cả khi đang chờ proxy trả lời
+    sock.on('error', () => sock.destroy());
     if (!isLocalOrPrivateAddress(sock.remoteAddress)) {
       sock.destroy();
       return;
@@ -365,14 +418,22 @@ export async function ensureEmulatorProxyBridge(
 
     void openUpstreamTunnel(proxy, target.host, target.port)
       .then((upstream) => {
+        upstream.on('error', () => upstream.destroy());
+        if (sock.destroyed) {
+          upstream.destroy();
+          return;
+        }
         sockets.add(upstream);
-        upstream.on('close', () => sockets.delete(upstream));
+        upstream.on('close', () => {
+          sockets.delete(upstream);
+          // Đóng bình thường thì pipe đã gọi end(), để nó gửi nốt phần còn lại
+          if (!sock.writableEnded) sock.destroy();
+        });
+        sock.on('close', () => upstream.destroy());
         sock.write('HTTP/1.1 200 Connection Established\r\n\r\n');
         if (head && head.length > 0) upstream.write(head);
         upstream.pipe(sock);
         sock.pipe(upstream);
-        upstream.on('error', () => sock.destroy());
-        sock.on('error', () => upstream.destroy());
       })
       .catch(() => {
         try {
@@ -386,7 +447,7 @@ export async function ensureEmulatorProxyBridge(
 
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
-    server.listen(0, '0.0.0.0', () => {
+    server.listen(0, bindHost, () => {
       server.off('error', reject);
       resolve();
     });
@@ -399,18 +460,27 @@ export async function ensureEmulatorProxyBridge(
     throw new Error('Không mở được cổng cầu nối proxy cục bộ');
   }
 
-  bridges.set(index, { index, server, port, proxyKey: key, sockets });
-  return { port, androidHost: '10.0.2.2' };
+  server.on('error', () => undefined);
+  bridges.set(id, { server, port, proxyKey: key, sockets });
+  return port;
 }
 
 export function getEmulatorProxyBridgePort(index: number): number {
-  return bridges.get(index)?.port || 0;
+  return bridges.get(emulatorKey(index))?.port || 0;
 }
 
-export async function stopEmulatorProxyBridge(index: number): Promise<void> {
-  const b = bridges.get(index);
+export function stopEmulatorProxyBridge(index: number): Promise<void> {
+  return stopBridge(emulatorKey(index));
+}
+
+function stopBridge(id: string): Promise<void> {
+  return runInChain(id, () => closeBridge(id));
+}
+
+async function closeBridge(id: string): Promise<void> {
+  const b = bridges.get(id);
   if (!b) return;
-  bridges.delete(index);
+  bridges.delete(id);
   for (const s of b.sockets) {
     try {
       s.destroy();
@@ -424,5 +494,6 @@ export async function stopEmulatorProxyBridge(index: number): Promise<void> {
 }
 
 export async function stopAllEmulatorProxyBridges(): Promise<void> {
-  await Promise.allSettled([...bridges.keys()].map((idx) => stopEmulatorProxyBridge(idx)));
+  const ids = [...bridges.keys()].filter((id) => id.startsWith('emu:'));
+  await Promise.allSettled(ids.map((id) => stopBridge(id)));
 }

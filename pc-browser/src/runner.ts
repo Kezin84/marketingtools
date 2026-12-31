@@ -1,5 +1,12 @@
 import os from 'node:os';
 import type { BrowserContext } from 'playwright-core';
+import {
+  isWorkflowTargetBusy,
+  notifySlotFreed,
+  onSlotFreed,
+  startedWorkflowCount,
+  stopWorkflowTarget,
+} from './automationRegistry.js';
 import { getCamoufoxStatus, launchProfileBrowser } from './browserLauncher.js';
 import { formatFacebookCookieHeader, parseFacebookCookies } from './cookies.js';
 import {
@@ -33,6 +40,9 @@ const activeSessions = new Map<string, ActiveSession>();
 const queue: string[] = [];
 /** Lệch ngẫu nhiên (±15%) cho từng nick trong lịch tự động để không chạy đều tăm tắp */
 const scheduleJitter = new Map<string, number>();
+/** Lịch tự động bỏ qua nick này tới mốc thời gian ghi ở đây (vừa bấm Dừng, hoặc vừa bị lỗi) */
+const scheduleHold = new Map<string, number>();
+const RETRY_AFTER_ERROR_MS = 30 * 60_000;
 
 let paused = false;
 let scheduleTimer: ReturnType<typeof setInterval> | null = null;
@@ -52,7 +62,13 @@ function getJitterFactor(profileId: string): number {
   return factor;
 }
 
-function activeSurfCount(): number {
+/** Bấm Dừng thì lịch tự động chờ hết một chu kỳ rồi mới chạy lại nick đó */
+function holdSchedule(profileId: string): void {
+  const cycleMs = getSettings().repeatEveryHours * 3600_000 * getJitterFactor(profileId);
+  scheduleHold.set(profileId, Date.now() + cycleMs);
+}
+
+export function activeSurfCount(): number {
   let n = 0;
   for (const s of activeSessions.values()) {
     if (s.mode === 'surf') n += 1;
@@ -69,7 +85,11 @@ function activeManualCount(): number {
 }
 
 export function isProfileBusy(profileId: string): boolean {
-  return activeSessions.has(profileId) || queue.includes(profileId);
+  return (
+    activeSessions.has(profileId) ||
+    queue.includes(profileId) ||
+    isWorkflowTargetBusy('browser', profileId)
+  );
 }
 
 /** Gọi khi có chỗ trống hoặc khi người dùng tăng số cửa sổ chạy đồng thời */
@@ -78,7 +98,7 @@ export function pumpQueue(): void {
   const settings = getSettings();
   const limit = Math.max(1, settings.concurrency);
 
-  while (activeSurfCount() < limit && queue.length > 0) {
+  while (activeSurfCount() + startedWorkflowCount('browser') < limit && queue.length > 0) {
     const nextId = queue.shift()!;
     if (activeSessions.has(nextId)) continue;
     const profile = getProfile(nextId);
@@ -86,6 +106,10 @@ export function pumpQueue(): void {
     void startSurfSession(nextId);
   }
 }
+
+onSlotFreed((kind) => {
+  if (kind === 'browser') pumpQueue();
+});
 
 async function startSurfSession(profileId: string): Promise<void> {
   const profile = getProfile(profileId);
@@ -165,12 +189,14 @@ async function startSurfSession(profileId: string): Promise<void> {
         { id: profile.id, name: profile.name }
       );
     } else if (outcome.status === 'error') {
+      scheduleHold.set(profileId, Date.now() + RETRY_AFTER_ERROR_MS);
       pushLog('error', `Lỗi khi lướt: ${outcome.error}`, { id: profile.id, name: profile.name });
     }
 
     updateProfile(profileId, patch);
   } catch (err) {
     const msg = (err as Error)?.message || String(err);
+    scheduleHold.set(profileId, Date.now() + RETRY_AFTER_ERROR_MS);
     updateProfile(profileId, { status: 'error', lastError: msg });
     pushLog('error', `Không mở được trình duyệt: ${msg}`, { id: profile.id, name: profile.name });
   } finally {
@@ -179,6 +205,7 @@ async function startSurfSession(profileId: string): Promise<void> {
     }
     activeSessions.delete(profileId);
     pumpQueue();
+    notifySlotFreed('browser');
   }
 }
 
@@ -194,7 +221,7 @@ export function enqueueSurf(profileIds?: string[]): { queued: number; skipped: s
   const skipped: string[] = [];
 
   for (const p of candidates) {
-    if (activeSessions.has(p.id) || queue.includes(p.id)) {
+    if (isProfileBusy(p.id)) {
       skipped.push(`${p.name} (đang chạy/đang mở)`);
       continue;
     }
@@ -203,6 +230,7 @@ export function enqueueSurf(profileIds?: string[]): { queued: number; skipped: s
       continue;
     }
     queue.push(p.id);
+    scheduleHold.delete(p.id);
     updateProfile(p.id, { status: 'queued', lastError: '' });
     queuedCount += 1;
   }
@@ -231,6 +259,7 @@ export async function stopRunner(): Promise<void> {
   // Gỡ toàn bộ nick đang chờ trong hàng đợi
   while (queue.length > 0) {
     const id = queue.shift()!;
+    holdSchedule(id);
     const p = getProfile(id);
     if (p && p.status === 'queued') {
       updateProfile(id, { status: p.fbUid ? 'ready' : 'new' });
@@ -239,6 +268,7 @@ export async function stopRunner(): Promise<void> {
   // Ra tín hiệu dừng cho các phiên đang lướt (không đụng cửa sổ anh đang Mở tay)
   for (const s of activeSessions.values()) {
     if (s.mode === 'surf') {
+      holdSchedule(s.profileId);
       s.stopRequested = true;
       s.live.currentAction = 'Đang đóng cửa sổ...';
     }
@@ -254,6 +284,9 @@ export async function openManualProfile(profileId: string): Promise<void> {
   if (!profile) throw new Error('Không tìm thấy hồ sơ nick');
   if (activeSessions.has(profileId)) {
     throw new Error('Hồ sơ này đang mở hoặc đang lướt rồi');
+  }
+  if (isWorkflowTargetBusy('browser', profileId)) {
+    throw new Error('Hồ sơ này đang chạy kịch bản. Hãy dừng kịch bản trước khi mở tay.');
   }
   const qIdx = queue.indexOf(profileId);
   if (qIdx >= 0) queue.splice(qIdx, 1);
@@ -276,26 +309,16 @@ export async function openManualProfile(profileId: string): Promise<void> {
       currentAction: 'Đang mở cửa sổ cho anh thao tác tay...',
     },
   };
+  const statusBefore =
+    profile.status === 'queued' ? (profile.fbUid ? 'ready' : 'new') : profile.status;
   activeSessions.set(profileId, session);
   updateProfile(profileId, { status: 'manual', lastError: '' });
 
   try {
     const context = await launchProfileBrowser(profile, { headless: false });
     session.context = context;
-    const page = context.pages()[0] || (await context.newPage());
-    const startUrl = profile.startUrl || DEFAULT_START_URL;
-    const isFacebookStart = startUrl.toLowerCase().includes('facebook.com');
-    await page.goto(startUrl, { waitUntil: 'domcontentloaded', timeout: 45_000 }).catch(() => undefined);
-
-    session.live.currentAction = 'Cửa sổ đang mở — thao tác xong cứ đóng cửa sổ lại để lưu phiên';
-    pushLog('info', `Đã mở cửa sổ trình duyệt (${startUrl}) để anh thao tác tay`, {
-      id: profile.id,
-      name: profile.name,
-    });
-
-    let lastSeenState: 'ready' | 'login_required' | 'checkpoint' = isFacebookStart
-      ? 'login_required'
-      : 'ready';
+    // Chưa kịp xem trang thì giữ nguyên trạng thái cũ của nick
+    let lastSeenState: 'ready' | 'login_required' | 'checkpoint' | null = null;
     let lastUid = profile.fbUid;
     let lastFbName = profile.fbName;
 
@@ -305,6 +328,8 @@ export async function openManualProfile(profileId: string): Promise<void> {
         const activePage = session.context.pages()[0];
         if (!activePage || activePage.isClosed()) return;
         session.live.elapsedSec = Math.round((Date.now() - session.live.startedAt) / 1000);
+        // Trang trắng hoặc trang báo lỗi mạng thì chưa kết luận được gì
+        if (!/^https?:/i.test(activePage.url())) return;
         if (!activePage.url().toLowerCase().includes('facebook.com')) {
           lastSeenState = 'ready';
           return;
@@ -323,16 +348,15 @@ export async function openManualProfile(profileId: string): Promise<void> {
       }
     };
 
-    session.pollTimer = setInterval(() => void checkSession(), 4_000);
-    void checkSession();
-
+    // Phải nghe sự kiện đóng TRƯỚC khi tải trang: người dùng có thể đóng cửa sổ khi trang còn đang tải
     context.on('close', () => {
       if (session.pollTimer) clearInterval(session.pollTimer);
-      activeSessions.delete(profileId);
+      session.stopRequested = true;
+      if (activeSessions.get(profileId) === session) activeSessions.delete(profileId);
       const current = getProfile(profileId);
       if (current) {
         updateProfile(profileId, {
-          status: lastSeenState,
+          status: lastSeenState || statusBefore,
           fbUid: lastUid,
           fbName: lastFbName,
           lastError:
@@ -352,7 +376,29 @@ export async function openManualProfile(profileId: string): Promise<void> {
       }
       pumpQueue();
     });
+
+    // Bấm Đóng khi trình duyệt còn đang khởi động
+    if (session.stopRequested) {
+      await context.close().catch(() => undefined);
+      return;
+    }
+
+    const page = context.pages()[0] || (await context.newPage());
+    const startUrl = profile.startUrl || DEFAULT_START_URL;
+    await page
+      .goto(startUrl, { waitUntil: 'domcontentloaded', timeout: 45_000 })
+      .catch(() => undefined);
+    if (session.stopRequested) return;
+
+    session.live.currentAction = 'Cửa sổ đang mở — thao tác xong cứ đóng cửa sổ lại để lưu phiên';
+    pushLog('info', `Đã mở cửa sổ trình duyệt (${startUrl}) để anh thao tác tay`, {
+      id: profile.id,
+      name: profile.name,
+    });
+    session.pollTimer = setInterval(() => void checkSession(), 4_000);
+    void checkSession();
   } catch (err) {
+    if (session.stopRequested && session.context) return;
     if (session.pollTimer) clearInterval(session.pollTimer);
     activeSessions.delete(profileId);
     const msg = (err as Error)?.message || String(err);
@@ -394,9 +440,11 @@ export async function closeAllManual(): Promise<number> {
 }
 
 export async function closeProfileBrowser(profileId: string): Promise<void> {
+  stopWorkflowTarget('browser', profileId);
   const qIdx = queue.indexOf(profileId);
   if (qIdx >= 0) {
     queue.splice(qIdx, 1);
+    holdSchedule(profileId);
     const p = getProfile(profileId);
     if (p && p.status === 'queued') {
       updateProfile(profileId, { status: p.fbUid ? 'ready' : 'new' });
@@ -404,6 +452,7 @@ export async function closeProfileBrowser(profileId: string): Promise<void> {
   }
   const session = activeSessions.get(profileId);
   if (!session) return;
+  if (session.mode === 'surf') holdSchedule(profileId);
   session.stopRequested = true;
   if (session.pollTimer) clearInterval(session.pollTimer);
   if (session.context) {
@@ -536,6 +585,9 @@ export async function exportCookiesFromProfile(profileId: string): Promise<{
     };
   }
 
+  if (isWorkflowTargetBusy('browser', profileId)) {
+    throw new Error('Hồ sơ đang chạy kịch bản. Hãy dừng kịch bản trước khi trích cookie.');
+  }
   if (queue.includes(profileId)) {
     throw new Error('Hồ sơ đang nằm trong hàng đợi lướt. Hãy gỡ khỏi hàng đợi trước khi trích cookie.');
   }
@@ -606,7 +658,9 @@ function tickAutoSchedule(): void {
 
   for (const p of listProfiles()) {
     if (!p.enabled) continue;
-    if (p.status !== 'ready') continue;
+    // Nick từng bị lỗi (rớt mạng...) vẫn được thử lại, nhưng phải nghỉ một lúc
+    if (p.status !== 'ready' && p.status !== 'error') continue;
+    if (now < (scheduleHold.get(p.id) || 0)) continue;
     if (isProfileBusy(p.id)) continue;
 
     const neededMs = Math.round(baseIntervalMs * getJitterFactor(p.id));

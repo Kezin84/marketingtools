@@ -31,6 +31,7 @@ import {
 } from '@/utils/facebookApi';
 import { crmConvId } from '@/utils/crmTarget';
 import { clampToScreen } from '@/utils/menuPosition';
+import { vSheetDrag } from '@/utils/sheetDrag';
 import { usePaneStore } from '@/utils/splitPane';
 
 const HOUR_MS = 60 * 60_000;
@@ -174,6 +175,7 @@ const normal = 'text-slate-100 hover:bg-white/8';
 
 <template>
   <Teleport to="body">
+    <Transition name="sheet">
     <div
       v-if="conv"
       class="fixed inset-0 z-50"
@@ -183,6 +185,7 @@ const normal = 'text-slate-100 hover:bg-white/8';
     >
       <div
         ref="panel"
+        v-sheet-drag="close"
         role="menu"
         :aria-label="`Tuỳ chọn cho ${conv.customerName}`"
         class="overflow-y-auto border-white/10 bg-[#1d2935] p-1.5 shadow-2xl"
@@ -344,5 +347,6 @@ const normal = 'text-slate-100 hover:bg-white/8';
         </button>
       </div>
     </div>
+    </Transition>
   </Teleport>
 </template>

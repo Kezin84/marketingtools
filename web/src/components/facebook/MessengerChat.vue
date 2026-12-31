@@ -16,6 +16,7 @@ import {
   Eye,
   EyeOff,
   FolderPlus,
+  Languages,
   ListTodo,
   Forward,
   Image as ImageIcon,
@@ -57,6 +58,8 @@ import KhoSuggest from '@/components/kho/KhoSuggest.vue';
 import FacebookAvatar from '@/components/facebook/FacebookAvatar.vue';
 import PackModal from '@/components/telegram/PackModal.vue';
 import StickerPanel from '@/components/telegram/StickerPanel.vue';
+import ChatTranslateButton from '@/components/voice/ChatTranslateButton.vue';
+import TranslateComposer from '@/components/voice/TranslateComposer.vue';
 import ZaloShareDialog from '@/components/zalo/ZaloShareDialog.vue';
 import { useConfirmStore } from '@/stores/confirm';
 import { useLayoutStore } from '@/stores/layout';
@@ -64,10 +67,13 @@ import { useTelegramStickersStore } from '@/stores/telegramStickers';
 import { useToastStore } from '@/stores/toast';
 import { useTodosStore } from '@/stores/todos';
 import { useMentions } from '@/utils/chatMentions';
+import { zaloHiddenKey } from '@/utils/zaloApi';
 import type { CallTarget } from '@/utils/calls/callApi';
 import { provideCallBack } from '@/utils/calls/callBack';
 import { isBigEmoji, placeInRuns, type BubbleView } from '@/utils/chatLook';
 import { jumpToMessage, useArrivals, useChatScroll } from '@/utils/chatMotion';
+import { leaveChat } from '@/utils/chatStage';
+import { vSheetDrag } from '@/utils/sheetDrag';
 import { useChatPlatform, type ChatPlatformId } from '@/utils/chatPlatform';
 import { crmConvId, type CrmTarget } from '@/utils/crmTarget';
 import type { CustomerLine } from '@/utils/customerText';
@@ -119,7 +125,18 @@ const stickerStore = useTelegramStickersStore();
 /** Bảng Biểu cảm, Nhãn dán, GIF */
 const panelOpen = ref(false);
 const voiceOpen = ref(false);
+const translateOpen = ref(false);
+const translatedIds = ref<Set<string>>(new Set());
 const VoicePanel = defineAsyncComponent(() => import('@/components/voice/VoicePanel.vue'));
+const convKey = computed(() =>
+  row.value ? `${props.platform}:${row.value.account}:${row.value.id}` : ''
+);
+const recentContext = computed(() =>
+  messenger.messages
+    .slice(-5)
+    .map((m) => (m.text && !m.deleted ? `${m.mine ? 'Shop' : 'Khách'}: ${m.text}` : ''))
+    .filter(Boolean)
+);
 const voiceFormat = props.platform === 'whatsapp' ? 'ogg' : 'm4a';
 const packView = ref<{ set: string; id?: string } | null>(null);
 
@@ -348,6 +365,36 @@ function sendVoice(clip: VoiceClip, usedText: boolean): void {
   messenger.sendVoice(clip, usedText);
   voiceOpen.value = false;
 }
+function insertDictatedText(text: string): void {
+  const clean = text.trim();
+  if (!clean) return;
+  const before = draft.value;
+  draft.value = before ? `${before}${/\s$/.test(before) ? '' : ' '}${clean}` : clean;
+  voiceOpen.value = false;
+  void nextTick(() => inputRef.value?.focus());
+}
+function triggerTranslateMsg(id: string): void {
+  const next = new Set(translatedIds.value);
+  next.add(id);
+  translatedIds.value = next;
+  menu.value = null;
+}
+function clearTranslateMsg(id: string): void {
+  if (!translatedIds.value.has(id)) return;
+  const next = new Set(translatedIds.value);
+  next.delete(id);
+  translatedIds.value = next;
+}
+function applyTranslatedDraft(text: string): void {
+  draft.value = text;
+  translateOpen.value = false;
+  void nextTick(() => inputRef.value?.focus());
+}
+function sendTranslatedDraft(text: string): void {
+  translateOpen.value = false;
+  draft.value = text;
+  submit();
+}
 const kho = useKhoComposer({
   chat: () => `${props.platform} ${messenger.activeKey}`,
   nick: () => khoKey(props.platform, row.value?.account || ''),
@@ -497,7 +544,15 @@ function menuKeep(): void {
     size: m.size,
     // Ảnh của Zalo nằm trên máy chủ Zalo, trình duyệt không tự lấy về được
     ...(isZalo && {
-      phone: ['zalo/chat/keep', { id: row.value.account, chat: row.value.id, message: m.id }],
+      phone: [
+        'zalo/chat/keep',
+        {
+          id: row.value.account,
+          chat: row.value.id,
+          message: m.id,
+          ...zaloHiddenKey(row.value.account),
+        },
+      ],
     }),
   };
   kho.saveMessage(escapeHtml(selected || m.text), selected || !url ? [] : [file]);
@@ -588,7 +643,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
         type="button"
         class="-ml-1 flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl text-slate-300 active:bg-slate-800 lg:hidden"
         aria-label="Quay lại danh sách"
-        @click="pane ? pane.back() : messenger.select(null)"
+        @click="pane ? pane.back() : leaveChat(() => messenger.select(null))"
       >
         <ArrowLeft class="h-5 w-5" />
       </button>
@@ -642,6 +697,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
       />
       <CustomerButtons v-if="crmTarget" :target="crmTarget" phone="profile" />
       <GroupMembersButton v-if="!row.dm" />
+      <ChatTranslateButton v-if="convKey" :conv-key="convKey" />
       <KhoButton />
       <!-- Zalo có mục này trong nút ba chấm rồi -->
       <button
@@ -710,11 +766,16 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
             :key="e.key"
             :view="e.view"
             :arrived="justArrived(e.key)"
+            :conv-key="convKey"
+            :plain-text="e.m.deleted ? '' : e.m.text"
+            :translate-manual="translatedIds.has(e.m.id)"
+            :translate-context="recentContext"
             @menu="openMenu($event, e.m)"
             @react="messenger.react(e.m, $event)"
             @zoom="lightboxUrl = $event"
             @sticker="onSticker(e.m, e.view)"
             @jump="jumpToMessage(scroller, $event)"
+            @close-translate="clearTranslateMsg(e.m.id)"
           >
             <template #avatar>
               <FacebookAvatar
@@ -784,10 +845,22 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
         :format="voiceFormat"
         :nick="stickerAccount"
         :nick-name="row.accountName"
+        :dictate-only="platform.accept === null"
+        :conv-key="convKey"
         class="chat-float z-20 mb-2 lg:absolute lg:right-3 lg:bottom-full lg:w-[440px]"
         @send="sendVoice"
         @keep="kho.saveVoice"
+        @text="insertDictatedText"
         @close="voiceOpen = false"
+      />
+      <TranslateComposer
+        v-if="translateOpen && convKey"
+        :text="draft"
+        :conv-key="convKey"
+        :context="recentContext"
+        @apply="applyTranslatedDraft"
+        @send="sendTranslatedDraft"
+        @close="translateOpen = false"
       />
       <KhoSuggest :items="kho.suggestions.value" @pick="kho.use" />
       <MentionPicker
@@ -883,7 +956,21 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
             <Smile class="h-4.5 w-4.5" />
           </button>
           <button
-            v-if="platform.accept !== null"
+            type="button"
+            class="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full transition active:scale-95"
+            :class="
+              translateOpen
+                ? 'bg-(--chat-accent)/25 text-(--chat-tick)'
+                : 'text-slate-400 hover:bg-slate-800/90 hover:text-(--chat-tick)'
+            "
+            title="Dịch câu trả lời sang ngôn ngữ khách"
+            aria-label="Dịch câu trả lời"
+            :aria-expanded="translateOpen"
+            @click="panelOpen = false; voiceOpen = false; translateOpen = !translateOpen"
+          >
+            <Languages class="h-4.5 w-4.5" />
+          </button>
+          <button
             type="button"
             class="voice-open flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full transition active:scale-95"
             :class="
@@ -891,10 +978,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
                 ? 'bg-(--chat-accent)/25 text-(--chat-tick)'
                 : 'text-slate-400 hover:bg-slate-800/90 hover:text-(--chat-tick)'
             "
-            title="Gửi ghi âm: giọng AI đọc hoặc tự nói"
-            aria-label="Gửi ghi âm"
+            :title="
+              platform.accept === null
+                ? 'Nói để nhập chữ'
+                : 'Gửi ghi âm: giọng AI đọc, tự nói hoặc nói ra chữ'
+            "
+            :aria-label="platform.accept === null ? 'Nói để nhập chữ' : 'Gửi ghi âm'"
             :aria-expanded="voiceOpen"
-            @click="panelOpen = false; voiceOpen = !voiceOpen"
+            @click="panelOpen = false; translateOpen = false; voiceOpen = !voiceOpen"
           >
             <Mic class="h-4.5 w-4.5" />
           </button>
@@ -927,6 +1018,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
     />
     <ZaloShareDialog v-if="sharing" v-bind="sharing" @close="sharing = null" />
     <Teleport to="body">
+      <Transition name="sheet">
       <div
         v-if="menu"
         class="fixed inset-0 z-50"
@@ -936,6 +1028,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
       >
         <div
           ref="menuPanel"
+          v-sheet-drag="() => (menu = null)"
           role="menu"
           class="border-slate-700/90 bg-slate-900 p-2 shadow-2xl"
           :class="menu.sheet ? 'w-full rounded-t-3xl border-t' : 'fixed rounded-2xl border'"
@@ -974,6 +1067,16 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
             @click="menuReply"
           >
             <Reply class="h-4 w-4 text-sky-400" /> Trả lời tin này
+          </button>
+          <button
+            v-if="menu.message.text && !menu.message.deleted"
+            type="button"
+            role="menuitem"
+            class="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-3 text-left font-medium text-slate-100 transition hover:bg-slate-800"
+            :class="menu.sheet ? 'py-3 text-sm' : 'py-2 text-xs'"
+            @click="triggerTranslateMsg(menu.message.id)"
+          >
+            <Languages class="h-4 w-4 text-(--chat-tick)" /> Dịch sang tiếng Việt
           </button>
           <button
             v-if="menu.message.text"
@@ -1081,6 +1184,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
           </button>
         </div>
       </div>
+      </Transition>
       <div
         v-if="lightboxUrl"
         role="dialog"

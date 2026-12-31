@@ -16,7 +16,7 @@ interface PageSignal {
  */
 class PagePeer implements CallPeer {
   private readonly pc = new RTCPeerConnection({ bundlePolicy: 'max-bundle' });
-  private readonly speaker = new Speaker();
+  private readonly speaker: Speaker;
   private readonly stream = new MediaStream();
   private view: PeerView = { link: 'connecting', theirMuted: false, theirVideo: null };
   private jobs: Promise<void> = Promise.resolve();
@@ -36,6 +36,7 @@ class PagePeer implements CallPeer {
     camera: MediaStreamTrack | null,
     private readonly hooks: PeerHooks
   ) {
+    this.speaker = new Speaker(hooks.onRemoteAudioTrack);
     this.camera = camera;
     const { pc } = this;
     pc.addTrack(mic, this.stream);

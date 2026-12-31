@@ -200,6 +200,8 @@ export interface InboxMessage {
   mine: boolean;
   kind: string;
   text: string;
+  /** Đường dẫn/mã tệp đính kèm (ảnh, video, tin thoại) khi nền tảng trả về trong lịch sử tin */
+  media?: string;
   /** failed = máy chủ không nhận */
   status?: string;
   error?: string;

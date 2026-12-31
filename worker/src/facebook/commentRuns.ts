@@ -178,6 +178,9 @@ const MAX_STRIKES = 3;
 const DAY_MS = 24 * 60 * 60_000;
 const MAX_AHEAD_MS = 60 * DAY_MS;
 const AUTHOR_KEEP_MS = 30 * DAY_MS;
+/** Bài đã bình luận quá nửa năm thì thôi nhớ */
+const HISTORY_KEEP_MS = 180 * DAY_MS;
+const PRUNE_EVERY_MS = 60 * 60_000;
 /** Điện thoại tắt lúc tới giờ, bật lại trễ hơn 1 giờ thì tạm dừng chờ người dùng */
 const LATE_MS = 60 * 60_000;
 
@@ -228,8 +231,26 @@ function load(): Saved {
   return saved;
 }
 
+/** Đổi mỗi khi lịch sử thay đổi, web gửi lại số này thì khỏi phải trả cả danh sách dài */
+let historyRev = Date.now();
+let prunedAt = 0;
+
+function pruneHistory(s: Saved): void {
+  const now = Date.now();
+  if (now - prunedAt < PRUNE_EVERY_MS) return;
+  prunedAt = now;
+  for (const book of [s.history, s.reactHistory || {}]) {
+    for (const [k, at] of Object.entries(book)) {
+      if (now - at < HISTORY_KEEP_MS) continue;
+      delete book[k];
+      historyRev++;
+    }
+  }
+}
+
 function save(): void {
   const s = load();
+  pruneHistory(s);
   const done = s.runs.filter((r) => r.state === 'done').sort((a, b) => b.finishedAt - a.finishedAt);
   const old = new Set(done.slice(MAX_KEPT));
   if (old.size) s.runs = s.runs.filter((r) => !old.has(r));
@@ -306,6 +327,7 @@ export function markCommented(
 ): void {
   const h = load().history;
   const now = Date.now();
+  historyRev++;
   for (const k of postKeys(p)) h[`${actor}::${k}`] = now;
 }
 
@@ -324,6 +346,7 @@ export function markReacted(
   const s = load();
   const h = (s.reactHistory ??= {});
   const now = Date.now();
+  historyRev++;
   for (const k of postKeys(p)) h[`${actor}::${k}`] = now;
 }
 
@@ -827,7 +850,7 @@ export function lineIndicesForActor(
   return own.length ? own : shared;
 }
 
-export function listCommentRuns() {
+export function listCommentRuns(knownRev = '') {
   const s = load();
   const today: Record<string, number> = {};
   const reactToday: Record<string, number> = {};
@@ -839,8 +862,13 @@ export function listCommentRuns() {
     runs: [...s.runs].sort((a, b) => b.createdAt - a.createdAt).map(toView),
     today,
     reactToday,
-    history: Object.keys(s.history),
-    reactHistory: Object.keys(s.reactHistory || {}),
+    historyRev: String(historyRev),
+    ...(knownRev === String(historyRev)
+      ? {}
+      : {
+          history: Object.keys(s.history),
+          reactHistory: Object.keys(s.reactHistory || {}),
+        }),
     lineActors: true,
   };
 }

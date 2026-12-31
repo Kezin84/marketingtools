@@ -25,6 +25,14 @@ import { createTelegramPeer } from '@/utils/calls/telegramPeer';
 import { WorkerOutdatedError, WorkerUnreachableError } from '@/utils/facebookApi';
 import { closeCallNotifications } from '@/utils/pwa';
 import { playCallWait, playingRingtoneId, playRingtone, stopRingtone } from '@/utils/sound';
+import { chatTranslatePref, noteCustomerLang, translateMessage } from '@/utils/translate';
+import { isVietnameseCode } from '@/utils/voice/languages';
+import {
+  openLiveSession,
+  tapAudioTrack,
+  tinyasrCanRun,
+  type LiveSession,
+} from '@/utils/voice/tinyasr';
 
 const RETRY_MS = 3_000;
 const OUTDATED_RETRY_MS = 60_000;
@@ -91,6 +99,215 @@ export const useCallsStore = defineStore('calls', () => {
   const silenced = ref<string[]>([]);
   const answering = ref('');
 
+  // ---- Phụ đề trực tiếp cuộc gọi đa ngôn ngữ + dịch tiếng Việt (TinyASR + TinyLID) ----
+  const captionsOn = ref(false);
+  const captionsLoading = ref(false);
+  const captionLang = ref('auto');
+  const captionDetectedLang = ref('');
+  const captionNote = ref('');
+  const captionTranslateVi = ref(true);
+  const captionText = ref('');
+  const captionPartial = ref('');
+  const captionVi = ref('');
+  let captionSession: LiveSession | null = null;
+  let captionUntap: (() => void) | null = null;
+  let remoteTrack: MediaStreamTrack | null = null;
+  let pcmBuf = new Float32Array(1600);
+  let pcmFilled = 0;
+  let viTimer = 0;
+  let lastTranslatedFrozen = '';
+
+  function callConvKey(call?: LiveCall): string {
+    if (!call) return '';
+    return call.platform === 'page'
+      ? `page:${call.chat.split(':')[0]}`
+      : `${call.platform}:${call.account}:${call.chat}`;
+  }
+
+  function flushPcm(force = false): void {
+    if (!captionSession || pcmFilled === 0) return;
+    if (!force && pcmFilled < pcmBuf.length) return;
+    captionSession.push(pcmBuf.slice(0, pcmFilled));
+    pcmFilled = 0;
+  }
+
+  function pushRemotePcm(pcm: Float32Array): void {
+    if (!captionsOn.value || !captionSession) return;
+    let off = 0;
+    while (off < pcm.length) {
+      const take = Math.min(pcm.length - off, pcmBuf.length - pcmFilled);
+      pcmBuf.set(pcm.subarray(off, off + take), pcmFilled);
+      pcmFilled += take;
+      off += take;
+      if (pcmFilled >= pcmBuf.length) flushPcm();
+    }
+  }
+
+  async function attachRemoteTrack(track: MediaStreamTrack): Promise<void> {
+    captionUntap?.();
+    captionUntap = null;
+    if (!captionsOn.value || !captionSession) return;
+    try {
+      captionUntap = await tapAudioTrack(track, (pcm) => captionSession?.push(pcm));
+    } catch {
+      // Không lấy được luồng tiếng từ track này
+    }
+  }
+
+  function scheduleTranslateCaption(frozen: string, lang: string, callRun: number): void {
+    window.clearTimeout(viTimer);
+    if (!captionTranslateVi.value || !frozen.trim() || !lang || lang === 'auto' || isVietnameseCode(lang)) {
+      return;
+    }
+    if (frozen === lastTranslatedFrozen) return;
+    viTimer = window.setTimeout(async () => {
+      if (callRun !== turn || !captionTranslateVi.value) return;
+      const target = frozen.trim();
+      lastTranslatedFrozen = target;
+      try {
+        const res = await translateMessage({
+          text: target,
+          targetLang: 'vi',
+          sourceLang: lang,
+          direction: 'in',
+          convKey: callConvKey(session.value?.call),
+        });
+        if (callRun === turn && res.provider !== 'same' && res.text) {
+          captionVi.value = res.text;
+        }
+      } catch {
+        // Không làm gián đoạn phụ đề gốc nếu dịch tạm lỗi
+      }
+    }, 650);
+  }
+
+  function resetCaptions(): void {
+    window.clearTimeout(viTimer);
+    captionsOn.value = false;
+    captionsLoading.value = false;
+    captionDetectedLang.value = '';
+    captionNote.value = '';
+    captionText.value = '';
+    captionPartial.value = '';
+    captionVi.value = '';
+    lastTranslatedFrozen = '';
+    captionUntap?.();
+    captionUntap = null;
+    captionSession?.cancel();
+    captionSession = null;
+    remoteTrack = null;
+    pcmFilled = 0;
+  }
+
+  async function stopCaptions(keepText: boolean): Promise<void> {
+    window.clearTimeout(viTimer);
+    captionsOn.value = false;
+    captionsLoading.value = false;
+    captionNote.value = '';
+    captionUntap?.();
+    captionUntap = null;
+    flushPcm(true);
+    const s = captionSession;
+    captionSession = null;
+    if (s) {
+      if (keepText) {
+        const final = await s.stop().catch(() => null);
+        if (final?.text) {
+          captionText.value = final.text;
+          if (final.lang && final.lang !== 'auto') captionDetectedLang.value = final.lang;
+          scheduleTranslateCaption(final.text, captionDetectedLang.value || captionLang.value, turn);
+        }
+      } else {
+        s.cancel();
+      }
+    }
+    captionPartial.value = '';
+    if (!keepText) {
+      captionText.value = '';
+      captionVi.value = '';
+      lastTranslatedFrozen = '';
+    }
+  }
+
+  async function startCaptions(): Promise<void> {
+    if (!live.value) return;
+    captionsLoading.value = true;
+    captionNote.value = '';
+    const callRun = turn;
+    const convKey = callConvKey(live.value.call);
+    const preferred = chatTranslatePref(convKey).lang || 'vi';
+    try {
+      const s = await openLiveSession({
+        lang: captionLang.value || 'auto',
+        preferredLang: preferred,
+        context: live.value.call.name,
+        onUpdate: (u) => {
+          if (callRun !== turn) return;
+          captionNote.value = u.note || '';
+          if (u.lang && u.lang !== 'auto') {
+            captionDetectedLang.value = u.lang;
+            if (!isVietnameseCode(u.lang) && convKey) noteCustomerLang(convKey, u.lang);
+          }
+          captionText.value = u.frozen || u.text;
+          captionPartial.value = u.partial;
+          if (u.frozen) {
+            scheduleTranslateCaption(u.frozen, captionDetectedLang.value || captionLang.value, callRun);
+          }
+        },
+      });
+      if (callRun !== turn || !live.value) {
+        s.cancel();
+        return;
+      }
+      captionSession = s;
+      captionsOn.value = true;
+      pcmFilled = 0;
+      if (remoteTrack) void attachRemoteTrack(remoteTrack);
+    } catch (err) {
+      toast.error((err as Error).message || 'Không bật được phụ đề');
+    } finally {
+      captionsLoading.value = false;
+      captionNote.value = '';
+    }
+  }
+
+  async function toggleCaptions(): Promise<void> {
+    if (!tinyasrCanRun) {
+      toast.error('Trình duyệt này không hỗ trợ phụ đề trực tiếp');
+      return;
+    }
+    if (captionsOn.value || captionsLoading.value) {
+      await stopCaptions(true);
+      return;
+    }
+    await startCaptions();
+  }
+
+  async function setCaptionLang(lang: string): Promise<void> {
+    captionLang.value = lang || 'auto';
+    captionDetectedLang.value = lang && lang !== 'auto' ? lang : '';
+    captionVi.value = '';
+    lastTranslatedFrozen = '';
+    if (captionsOn.value) {
+      await stopCaptions(false);
+      await startCaptions();
+    }
+  }
+
+  function toggleCaptionTranslate(): void {
+    captionTranslateVi.value = !captionTranslateVi.value;
+    if (!captionTranslateVi.value) {
+      captionVi.value = '';
+      lastTranslatedFrozen = '';
+    } else if (captionText.value) {
+      scheduleTranslateCaption(
+        captionText.value,
+        captionDetectedLang.value || captionLang.value,
+        turn
+      );
+    }
+  }
+
   const live = computed(() =>
     session.value && session.value.call.phase !== 'ended' ? session.value : null
   );
@@ -117,6 +334,9 @@ export const useCallsStore = defineStore('calls', () => {
 
   function openSession(call: LiveCall): number {
     window.clearTimeout(closing);
+    resetCaptions();
+    const savedLang = chatTranslatePref(callConvKey(call)).lang;
+    captionLang.value = savedLang || 'auto';
     session.value = {
       call,
       link: 'connecting',
@@ -136,6 +356,9 @@ export const useCallsStore = defineStore('calls', () => {
   /** Tắt micro, camera, đường truyền. Khung gọi còn hiện thêm chút để đọc lý do. */
   function closeSession(end: Partial<LiveCall>): void {
     const s = session.value;
+    const hadCaptions = captionsOn.value || Boolean(captionText.value);
+    void stopCaptions(true);
+    remoteTrack = null;
     turn++;
     peer?.close();
     peer = null;
@@ -154,14 +377,15 @@ export const useCallsStore = defineStore('calls', () => {
       seconds: s.talkAt ? Math.round((Date.now() - s.talkAt) / 1000) : 0,
     };
     window.clearTimeout(closing);
-    // Còn nút Gửi lời xin phép thì chờ người dùng bấm
-    if (end.needsConsent) return;
+    // Còn nút Gửi lời xin phép hoặc đang có phụ đề để chép thì không tự đóng vội
+    if (end.needsConsent || hadCaptions) return;
     closing = window.setTimeout(dismiss, end.note ? KEEP_NOTE_MS : KEEP_ENDED_MS);
   }
 
   function dismiss(): void {
     if (live.value) return;
     window.clearTimeout(closing);
+    resetCaptions();
     session.value = null;
   }
 
@@ -205,6 +429,15 @@ export const useCallsStore = defineStore('calls', () => {
         void Promise.resolve(cameraWork).then(() => {
           if (run === turn) return setCamera(null);
         });
+      },
+      onRemoteAudioTrack: (track) => {
+        if (run !== turn) return;
+        remoteTrack = track;
+        if (captionsOn.value && captionSession) void attachRemoteTrack(track);
+      },
+      onRemotePcm16k: (pcm) => {
+        if (run !== turn) return;
+        pushRemotePcm(pcm);
       },
     });
     const early = ahead.filter((s) => s.call === call.id);
@@ -517,5 +750,17 @@ export const useCallsStore = defineStore('calls', () => {
     toggleMute,
     toggleCamera,
     flipCamera,
+    captionsOn,
+    captionsLoading,
+    captionLang,
+    captionDetectedLang,
+    captionNote,
+    captionTranslateVi,
+    captionText,
+    captionPartial,
+    captionVi,
+    toggleCaptions,
+    setCaptionLang,
+    toggleCaptionTranslate,
   };
 });

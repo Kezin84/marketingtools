@@ -1,5 +1,14 @@
 import crypto from 'node:crypto';
 import type { BrowserContext, Page } from 'playwright-core';
+import {
+  markWorkflowTargetStarted,
+  notifySlotFreed,
+  onSlotFreed,
+  registerWorkflowTarget,
+  releaseWorkflowTarget,
+  startedWorkflowCount,
+  type AutomationKind,
+} from './automationRegistry.js';
 import { launchProfileBrowser } from './browserLauncher.js';
 import {
   applyProxyToInstance,
@@ -11,10 +20,10 @@ import {
   sendEmulatorInput,
   waitUntilAndroidBooted,
 } from './emulatorController.js';
-import { isEmulatorBusy } from './emulatorRunner.js';
+import { activeEmulatorRunCount, isEmulatorBusy } from './emulatorRunner.js';
 import { getEmulatorSettings } from './emulatorStore.js';
 import { scanFacebookVisiblePosts, splitKeywordList } from './fbKeywordScanner.js';
-import { isProfileBusy } from './runner.js';
+import { activeSurfCount, isProfileBusy } from './runner.js';
 import { getProfile, getSettings, pushLog, updateProfile } from './store.js';
 import { inspectFacebookSession } from './surfEngine.js';
 import {
@@ -44,11 +53,27 @@ interface ActiveWorkflowRun {
   hitsFound: number;
   currentStep: string;
   stopRequested: boolean;
+  /** Còn đang chờ tới lượt, chưa mở cửa sổ / máy ảo */
+  waiting: boolean;
+  wf: WorkflowDefinition;
+  /** Trạng thái nick trước khi chạy, để trả lại nếu bị dừng giữa chừng */
+  statusBefore?: ProfileStatus;
   context?: BrowserContext | null;
 }
 
+type ProfileStatus = NonNullable<Parameters<typeof updateProfile>[1]['status']>;
+
 const activeRuns = new Map<string, ActiveWorkflowRun>();
 
+/** Hồ sơ có thể đã bị xóa trong lúc chạy, ghi không được thì bỏ qua */
+function patchProfile(id: string, patch: Parameters<typeof updateProfile>[1]): void {
+  if (!getProfile(id)) return;
+  try {
+    updateProfile(id, patch);
+  } catch (err) {
+    console.warn('[PC-Workflow] Khong ghi duoc trang thai ho so:', (err as Error).message);
+  }
+}
 function randInt(min: number, max: number): number {
   const lo = Math.ceil(Math.min(min, max));
   const hi = Math.floor(Math.max(min, max));
@@ -359,7 +384,8 @@ async function executeBrowserSteps(
               text: post.text,
               matchedKeywords: post.matchedKeywords,
             },
-            p.notifyTelegram !== false
+            p.notifyTelegram !== false,
+            post.otherKeys
           );
           if (saved) {
             run.hitsFound += 1;
@@ -561,34 +587,92 @@ async function executeAndroidSteps(
 
 // ---- Khởi chạy kịch bản trên 1 hoặc nhiều đối tượng ----
 
-async function runOnBrowserProfile(wf: WorkflowDefinition, profileId: string): Promise<void> {
-  const profile = getProfile(profileId);
-  if (!profile) return;
-  const runId = `run_${crypto.randomBytes(4).toString('hex')}`;
+function queueRun(wf: WorkflowDefinition, targetId: string, targetName: string): void {
   const run: ActiveWorkflowRun = {
-    runId,
+    runId: `run_${crypto.randomBytes(4).toString('hex')}`,
     workflowId: wf.id,
     workflowName: wf.name,
-    target: 'browser',
-    targetId: profile.id,
-    targetName: profile.name,
+    target: wf.target,
+    targetId,
+    targetName,
     startedAt: Date.now(),
     stepsDone: 0,
     hitsFound: 0,
-    currentStep: 'Đang mở trình duyệt Camoufox...',
+    currentStep: 'Đang chờ tới lượt',
     stopRequested: false,
+    waiting: true,
+    wf,
     context: null,
   };
-  activeRuns.set(runId, run);
-  updateProfile(profile.id, { status: 'surfing', lastError: '' });
+  if (wf.target === 'browser') {
+    run.statusBefore = getProfile(targetId)?.status;
+    patchProfile(targetId, { status: 'queued', lastError: '' });
+  }
+  activeRuns.set(run.runId, run);
+  registerWorkflowTarget(wf.target, targetId, () => requestStop(run));
+}
 
+/** Dừng một lượt: đang chờ thì gỡ luôn, đang chạy thì ra hiệu để nó tự đóng gọn */
+function requestStop(run: ActiveWorkflowRun): void {
+  run.stopRequested = true;
+  run.currentStep = 'Đang dừng...';
+  if (!run.waiting) return;
+  activeRuns.delete(run.runId);
+  releaseWorkflowTarget(run.target, run.targetId);
+  if (run.target === 'browser' && run.statusBefore) {
+    patchProfile(run.targetId, { status: run.statusBefore });
+  }
+}
+
+/** Mở tiếp các lượt đang chờ, không vượt quá số chạy cùng lúc đã đặt trong cài đặt */
+function pumpWorkflowRuns(kind: AutomationKind): void {
+  const limit = Math.max(
+    1,
+    kind === 'browser' ? getSettings().concurrency : getEmulatorSettings().concurrency
+  );
+  for (const run of [...activeRuns.values()]) {
+    if (!run.waiting || run.target !== kind) continue;
+    const others = kind === 'browser' ? activeSurfCount() : activeEmulatorRunCount();
+    if (others + startedWorkflowCount(kind) >= limit) return;
+    run.waiting = false;
+    run.startedAt = Date.now();
+    markWorkflowTargetStarted(kind, run.targetId);
+    const job = kind === 'browser' ? runOnBrowserProfile(run) : runOnAndroidVm(run);
+    void job
+      .catch((err) => {
+        console.error('[PC-Workflow] Loi kich ban:', (err as Error)?.message || err);
+      })
+      .finally(() => {
+        activeRuns.delete(run.runId);
+        releaseWorkflowTarget(run.target, run.targetId);
+        notifySlotFreed(kind);
+      });
+  }
+}
+
+onSlotFreed(pumpWorkflowRuns);
+
+async function runOnBrowserProfile(run: ActiveWorkflowRun): Promise<void> {
+  const { wf } = run;
+  const profile = getProfile(run.targetId);
+  if (!profile) return;
+  run.currentStep = 'Đang mở trình duyệt Camoufox...';
+  patchProfile(profile.id, { status: 'surfing', lastError: '' });
+  const statusIfStopped = run.statusBefore || 'ready';
+
+  let windowClosed = false;
   try {
     const settings = getSettings();
     const context = await launchProfileBrowser(profile, { headless: settings.headless });
     run.context = context;
     context.on('close', () => {
       run.stopRequested = true;
+      windowClosed = true;
     });
+    if (run.stopRequested) {
+      patchProfile(profile.id, { status: statusIfStopped });
+      return;
+    }
 
     const page = context.pages()[0] || (await context.newPage());
     const vars: Record<string, string> = {
@@ -604,21 +688,22 @@ async function runOnBrowserProfile(wf: WorkflowDefinition, profileId: string): P
     await executeBrowserSteps(wf.steps, page, wf, vars, run, sessionSeen, urlCursor);
 
     // Kiểm tra lại tình trạng phiên Facebook nếu đang ở facebook.com
-    let finalStatus: 'ready' | 'login_required' | 'checkpoint' = 'ready';
+    let finalStatus: ProfileStatus = run.stopRequested ? statusIfStopped : 'ready';
     let finalErr = '';
-    if (page.url().includes('facebook.com')) {
+    // Cửa sổ đã bị đóng tay thì không còn gì để kiểm tra, giữ nguyên trạng thái cũ
+    if (!windowClosed && page.url().includes('facebook.com')) {
       const check = await inspectFacebookSession(context, page);
       finalStatus = check.state;
       finalErr = check.reason;
       if (check.uid || check.fbName) {
-        updateProfile(profile.id, {
+        patchProfile(profile.id, {
           ...(check.uid ? { fbUid: check.uid } : {}),
           ...(check.fbName ? { fbName: check.fbName } : {}),
         });
       }
     }
 
-    updateProfile(profile.id, {
+    patchProfile(profile.id, {
       status: finalStatus,
       lastError: finalErr,
       ...(finalStatus === 'ready' ? { lastSurfedAt: Date.now(), incrementSession: true } : {}),
@@ -634,32 +719,26 @@ async function runOnBrowserProfile(wf: WorkflowDefinition, profileId: string): P
     );
   } catch (err) {
     const msg = (err as Error)?.message || String(err);
-    updateProfile(profile.id, { status: 'error', lastError: msg });
-    pushLog('error', `Lỗi kịch bản "${wf.name}": ${msg}`, { id: profile.id, name: profile.name });
+    // Chờ một nhịp để biết lỗi này có phải do người dùng vừa đóng cửa sổ hay không
+    await new Promise((r) => setTimeout(r, 400));
+    if (run.stopRequested) {
+      patchProfile(profile.id, { status: statusIfStopped });
+      pushLog('info', `Đã dừng kịch bản "${wf.name}"`, { id: profile.id, name: profile.name });
+    } else {
+      patchProfile(profile.id, { status: 'error', lastError: msg });
+      pushLog('error', `Lỗi kịch bản "${wf.name}": ${msg}`, { id: profile.id, name: profile.name });
+    }
   } finally {
     if (run.context) {
       await run.context.close().catch(() => undefined);
     }
-    activeRuns.delete(runId);
   }
 }
 
-async function runOnAndroidVm(wf: WorkflowDefinition, index: number, name: string): Promise<void> {
-  const runId = `run_${crypto.randomBytes(4).toString('hex')}`;
-  const run: ActiveWorkflowRun = {
-    runId,
-    workflowId: wf.id,
-    workflowName: wf.name,
-    target: 'android',
-    targetId: String(index),
-    targetName: name,
-    startedAt: Date.now(),
-    stepsDone: 0,
-    hitsFound: 0,
-    currentStep: 'Đang kiểm tra máy ảo Android...',
-    stopRequested: false,
-  };
-  activeRuns.set(runId, run);
+async function runOnAndroidVm(run: ActiveWorkflowRun): Promise<void> {
+  const { wf, targetName: name } = run;
+  const index = Number(run.targetId);
+  run.currentStep = 'Đang kiểm tra máy ảo Android...';
 
   try {
     const emuSettings = getEmulatorSettings();
@@ -678,7 +757,11 @@ async function runOnAndroidVm(wf: WorkflowDefinition, index: number, name: strin
       await sleepStoppable(2_500, run);
     }
 
-    await applyProxyToInstance(index).catch(() => undefined);
+    await applyProxyToInstance(index).catch((err) => {
+      throw new Error(
+        `Chưa gắn được proxy nên không chạy, tránh lộ mạng nhà: ${(err as Error).message}`
+      );
+    });
     const size = await getEmulatorScreenSize(index);
     const vars: Record<string, string> = { ...wf.variables, profile: name };
 
@@ -686,16 +769,18 @@ async function runOnAndroidVm(wf: WorkflowDefinition, index: number, name: strin
     await executeAndroidSteps(wf.steps, index, size, vars, run);
 
     const mins = Math.max(1, Math.round((Date.now() - run.startedAt) / 60_000));
-    pushLog('ok', `Hoàn tất kịch bản "${wf.name}" trên ${name} (#${index}, ${mins}p, ${run.stepsDone} bước)`);
+    pushLog(
+      'ok',
+      `${run.stopRequested ? 'Đã dừng' : 'Hoàn tất'} kịch bản "${wf.name}" trên ${name} (#${index}, ${mins}p, ${run.stepsDone} bước)`
+    );
 
     if (emuSettings.autoQuitAfterRun && !run.stopRequested) {
       await quitEmulatorInstance(index).catch(() => undefined);
     }
   } catch (err) {
     const msg = (err as Error)?.message || String(err);
-    pushLog('error', `Lỗi kịch bản Android "${wf.name}" trên ${name}: ${msg}`);
-  } finally {
-    activeRuns.delete(runId);
+    if (run.stopRequested) pushLog('info', `Đã dừng kịch bản "${wf.name}" trên ${name}`);
+    else pushLog('error', `Lỗi kịch bản Android "${wf.name}" trên ${name}: ${msg}`);
   }
 }
 
@@ -736,7 +821,7 @@ export async function startWorkflowOnTargets(
         continue;
       }
       started += 1;
-      void runOnBrowserProfile(wf, id);
+      queueRun(wf, id, prof.name);
     }
   } else {
     const list = await listRawLdInstances();
@@ -749,19 +834,19 @@ export async function startWorkflowOnTargets(
         continue;
       }
       started += 1;
-      void runOnAndroidVm(wf, idx, inst.name);
+      queueRun(wf, String(idx), inst.name);
     }
   }
+  pumpWorkflowRuns(wf.target);
 
   return { started, skipped };
 }
 
 export function stopWorkflowRuns(runId?: string): number {
   let count = 0;
-  for (const r of activeRuns.values()) {
+  for (const r of [...activeRuns.values()]) {
     if (!runId || r.runId === runId) {
-      r.stopRequested = true;
-      r.currentStep = 'Đang dừng...';
+      requestStop(r);
       count += 1;
     }
   }
@@ -770,12 +855,11 @@ export function stopWorkflowRuns(runId?: string): number {
 
 export async function shutdownAllWorkflowRuns(): Promise<void> {
   const closes: Promise<void>[] = [];
-  for (const r of activeRuns.values()) {
-    r.stopRequested = true;
+  for (const r of [...activeRuns.values()]) {
+    requestStop(r);
     if (r.context) closes.push(r.context.close().catch(() => undefined));
   }
   await Promise.allSettled(closes);
-  activeRuns.clear();
 }
 
 export function getWorkflowFullState(): WorkflowStateResponse {

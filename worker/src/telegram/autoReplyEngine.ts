@@ -103,23 +103,39 @@ registerAiChannel('telegram', {
     const list = await client.getMessages(peer, { limit });
     return list
       .filter((m): m is Api.Message => m instanceof Api.Message)
-      .map((m) => ({
-        id: String(m.id),
-        mine: Boolean(m.out),
-        auto:
-          isOrderBotMessage(accountId, chatId, m.id) ||
-          engine.isAuto(accountId, chatId, (ids) => ids.includes(m.id)),
-        at: m.date * 1000,
-        // Có ảnh kèm chữ thì ghi cả hai để AI biết là có ảnh
-        text: [
-          m.message
-            ? m.media instanceof Api.MessageMediaPhoto && '[Ảnh]'
-            : buildSnippet('', detectMediaKind(m.media)),
-          m.message,
-        ]
-          .filter(Boolean)
-          .join(' '),
-      }))
+      .map((m) => {
+        const mediaKind = detectMediaKind(m.media);
+        const isVoice = mediaKind === 'voice' || mediaKind === 'audio';
+        return {
+          id: String(m.id),
+          mine: Boolean(m.out),
+          auto:
+            isOrderBotMessage(accountId, chatId, m.id) ||
+            engine.isAuto(accountId, chatId, (ids) => ids.includes(m.id)),
+          at: m.date * 1000,
+          // Có ảnh kèm chữ thì ghi cả hai để AI biết là có ảnh
+          text: [
+            m.message
+              ? m.media instanceof Api.MessageMediaPhoto && '[Ảnh]'
+              : buildSnippet('', mediaKind),
+            m.message,
+          ]
+            .filter(Boolean)
+            .join(' '),
+          ...(isVoice
+            ? {
+                voice: {
+                  key: `tg:${accountId}:${chatId}:${m.id}`,
+                  load: async () => {
+                    const c = accountManager.requireOnlineClient(accountId);
+                    const data = await c.downloadMedia(m, {});
+                    return Buffer.isBuffer(data) ? data : null;
+                  },
+                },
+              }
+            : {}),
+        };
+      })
       .reverse();
   },
   async send(accountId, chatId, text) {

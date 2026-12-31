@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { Loader2, Save } from 'lucide-vue-next';
 import AiTester from '@/components/ai/AiTester.vue';
+import SwitchToggle from '@/components/page/SwitchToggle.vue';
 import { useAiReplyStore } from '@/stores/aiReply';
 import { useToastStore } from '@/stores/toast';
 import { aiApi, type AiGroup, type AiSettings } from '@/utils/aiApi';
@@ -109,6 +110,22 @@ Ship 30k toàn quốc, đơn từ 500k miễn ship, giao 2-4 ngày
           maxlength="5000"
           :class="[inputCls, 'resize-y']"
         />
+        <div
+          class="mt-3.5 flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-black/20 px-3 py-2.5"
+        >
+          <div class="min-w-0">
+            <p class="text-sm font-semibold text-slate-100">Trả lời đúng ngôn ngữ khách nhắn</p>
+            <p class="mt-0.5 text-xs text-slate-400">
+              Bảng giá vẫn viết tiếng Việt. Khách nước ngoài nhắn chữ hoặc gửi tin thoại tiếng Anh,
+              Trung, Hàn, Nhật, Nga, Thái… thì AI tự hiểu và trả lời đúng ngôn ngữ đó.
+            </p>
+          </div>
+          <SwitchToggle
+            :model-value="form.autoLanguage !== false"
+            label="Trả lời đúng ngôn ngữ khách nhắn"
+            @update:model-value="form.autoLanguage = $event"
+          />
+        </div>
       </section>
 
       <section v-if="!ai.hasModels" :class="card">

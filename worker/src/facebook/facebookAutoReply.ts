@@ -1,3 +1,4 @@
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
   createAutoReplyEngine,
@@ -51,9 +52,11 @@ import {
   inboxReady,
   inboxMessages,
   inboxSend,
+  messengerInbox,
   setInboxListener,
   type InboxMessage,
 } from './personalInbox';
+import { fetchTrustedAudio } from '../voice/tinyasr';
 
 /**
  * Tự động trả lời cho Trang (có nút bấm) và nick cá nhân (gửi qua phiên Messenger của nick).
@@ -205,14 +208,31 @@ registerChatSwitch('page', engine, (id) => `page:${id}`);
 registerChatSwitch('messenger', engine, (id) => `nick:${id}`);
 
 // ---- Phản hồi bằng AI ----
+const PAGE_AUDIO_RE = /^audioclip-|\.(mp3|m4a|aac|ogg|opus|wav)$/i;
 const pageLines = (pageId: string, chatId: string, list: FacebookMessage[]): AiLine[] =>
-  list.map((m) => ({
-    id: m.id,
-    mine: !m.fromCustomer,
-    auto: engine.isAuto(`page:${pageId}`, chatId, matchAuto({ id: m.id, text: m.text, at: m.createdAt })),
-    at: m.createdAt,
-    text: withLabel(m.text, m.sticker ? ['sticker'] : m.attachments.map((a) => a.kind)),
-  }));
+  list.map((m) => {
+    const audio = m.attachments.find((a) => a.kind === 'file' && PAGE_AUDIO_RE.test(a.name));
+    return {
+      id: m.id,
+      mine: !m.fromCustomer,
+      auto: engine.isAuto(`page:${pageId}`, chatId, matchAuto({ id: m.id, text: m.text, at: m.createdAt })),
+      at: m.createdAt,
+      text: withLabel(
+        m.text,
+        m.sticker
+          ? ['sticker']
+          : m.attachments.map((a) => (a === audio ? 'audio' : a.kind))
+      ),
+      ...(audio?.url
+        ? {
+            voice: {
+              key: `fbp:${pageId}:${m.id}`,
+              load: () => fetchTrustedAudio(audio.url),
+            },
+          }
+        : {}),
+    };
+  });
 const nickLines = (id: string, chat: string, list: InboxMessage[]): AiLine[] =>
   list.map((m) => ({
     id: m.id,
@@ -220,6 +240,17 @@ const nickLines = (id: string, chat: string, list: InboxMessage[]): AiLine[] =>
     auto: engine.isAuto(`nick:${id}`, chat, matchAuto({ id: m.id, text: m.text, at: m.ts })),
     at: m.ts,
     text: withLabel(m.text, [m.kind]),
+    ...(m.kind === 'audio' && m.media
+      ? {
+          voice: {
+            key: `fbm:${id}:${m.id}`,
+            load: async () => {
+              const file = await messengerInbox.inboxMedia(id, m.media!);
+              return fs.readFile(file.path);
+            },
+          },
+        }
+      : {}),
   }));
 
 registerAiChannel('page', {

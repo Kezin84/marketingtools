@@ -1,3 +1,4 @@
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
   aiHasDraft,
@@ -158,6 +159,17 @@ export function createNickAutoReply(opt: NickAutoReplyOptions) {
         auto: engine.isAuto(id, chat, match(m)),
         at: m.ts,
         text: withFileLabel(m.text, [m.kind]),
+        ...(m.kind === 'audio' && m.media
+          ? {
+              voice: {
+                key: `${platform}:${id}:${m.id}`,
+                load: async () => {
+                  const file = await inbox.inboxMedia(id, m.media!);
+                  return fs.readFile(file.path);
+                },
+              },
+            }
+          : {}),
       })),
     async send(id, chat, text, approved) {
       // Chủ nick tự bấm gửi thì như nhắn tay, không tính vào giới hạn tự gửi

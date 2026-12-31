@@ -151,7 +151,7 @@ export function buildPresetWorkflows(): WorkflowDefinition[] {
       target: 'browser',
       builtIn: true,
       description:
-        'Đi lần lượt từng link Nhóm Facebook anh nhập trong biến group_urls, lướt đọc bài mới và báo ngay bài khớp từ khóa về bảng Bài khớp + Telegram.',
+        'Mỗi lượt chọn ngẫu nhiên một link Nhóm Facebook trong biến group_urls, lướt đọc bài mới và báo ngay bài khớp từ khóa về bảng Bài khớp + Telegram.',
       variables: {
         group_urls: 'https://www.facebook.com/groups/feed/',
         keywords: 'cần tìm, cần mua, ai biết, tư vấn, báo giá',
@@ -632,12 +632,15 @@ export function hasSeenKeywordHit(dedupeKey: string): boolean {
 
 export async function recordKeywordHit(
   input: Omit<KeywordHitRecord, 'id' | 'foundAt' | 'telegramSent' | 'telegramError'>,
-  shouldNotifyTelegram: boolean
+  shouldNotifyTelegram: boolean,
+  /** Các mã khác của cùng bài (lúc thấy link, lúc chưa thấy link) để không báo hai lần */
+  otherKeys: string[] = []
 ): Promise<KeywordHitRecord | null> {
   const st = loadHitsStore();
-  if (st.seenKeys.includes(input.dedupeKey)) return null;
+  const keys = [...new Set([input.dedupeKey, ...otherKeys])];
+  if (keys.some((k) => st.seenKeys.includes(k))) return null;
 
-  st.seenKeys.push(input.dedupeKey);
+  st.seenKeys.push(...keys);
   if (st.seenKeys.length > MAX_DEDUPE_KEYS) {
     st.seenKeys = st.seenKeys.slice(-MAX_DEDUPE_KEYS);
   }

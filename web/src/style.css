@@ -284,6 +284,60 @@ body {
   }
 }
 
+/* Trang tin nhắn trên điện thoại: khung chat là lớp trượt ngang đè lên danh sách */
+.chat-layer {
+  position: relative;
+}
+@media (max-width: 1023px) {
+  .chat-layer {
+    position: absolute;
+    inset: 0;
+    z-index: 10;
+  }
+  .chat-layer.is-sliding {
+    box-shadow: 0 0 28px rgb(0 0 0 / 0.45);
+  }
+  /* Vuốt ngang để quay lại, trình duyệt chỉ lo phần cuộn dọc */
+  .chat-layer,
+  .chat-layer .tg-chat-bg {
+    touch-action: pan-y;
+  }
+}
+
+/* Bảng trượt từ dưới lên và bảng tin mới, chỉ trên điện thoại */
+@media (max-width: 1023px) and (prefers-reduced-motion: no-preference) {
+  .sheet-enter-active,
+  .sheet-leave-active {
+    transition: background-color 280ms ease-out;
+  }
+  .sheet-enter-active > *,
+  .sheet-leave-active > *,
+  .board-enter-active,
+  .board-leave-active {
+    transition: transform 280ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  .sheet-leave-active {
+    pointer-events: none;
+  }
+  .sheet-enter-from,
+  .sheet-leave-to {
+    background-color: transparent;
+  }
+  .sheet-enter-from > *,
+  .sheet-leave-to > *,
+  .board-enter-from,
+  .board-leave-to {
+    transform: translateY(100%);
+  }
+}
+/* Chạm vào dòng nào thì dòng đó sáng lên ngay */
+@media (hover: none) {
+  .side-row:not(.is-on):active {
+    --row-bg: #22303d;
+    transition-duration: 0s;
+  }
+}
+
 /* Hồ sơ khách nổi trong khung này khi màn hình hẹp */
 .chat-pane {
   position: relative;

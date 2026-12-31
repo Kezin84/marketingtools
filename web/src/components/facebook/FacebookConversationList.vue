@@ -311,18 +311,27 @@ const LONG_PRESS_MS = 420;
 let pressTimer: number | null = null;
 let pressAt = { x: 0, y: 0 };
 let ignoreClickUntil = 0;
+let longPressed = false;
 
 function cancelPress(): void {
   if (pressTimer) window.clearTimeout(pressTimer);
   pressTimer = null;
 }
+/** Nhả tay sau khi nhấn giữ: chặn cú bấm đi kèm, không thì bảng vừa mở đã đóng */
+function onTouchEnd(e: TouchEvent): void {
+  cancelPress();
+  if (longPressed && e.cancelable) e.preventDefault();
+  longPressed = false;
+}
 function onTouchStart(e: TouchEvent, c: FacebookConversation): void {
   cancelPress();
+  longPressed = false;
   const t = e.touches[0];
   if (!t) return;
   pressAt = { x: t.clientX, y: t.clientY };
   pressTimer = window.setTimeout(() => {
     pressTimer = null;
+    longPressed = true;
     ignoreClickUntil = Date.now() + 450;
     navigator.vibrate?.(15);
     menu.value?.open(c, pressAt.x, pressAt.y);
@@ -515,7 +524,7 @@ const errorRows = computed(() =>
           @pointerleave="hover.leave"
           @touchstart.passive="onTouchStart($event, c)"
           @touchmove.passive="onTouchMove"
-          @touchend="cancelPress"
+          @touchend="onTouchEnd"
           @touchcancel="cancelPress"
         >
           <button

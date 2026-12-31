@@ -32,7 +32,10 @@ export function createCommentRunRouter(): Router {
       }
     };
 
-  router.get('/', handle(listCommentRuns));
+  router.get(
+    '/',
+    handle((_, req) => listCommentRuns(str(req.query.rev)))
+  );
   router.get(
     '/one',
     handle((_, req) => readCommentRun(str(req.query.id)))

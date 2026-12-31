@@ -39,6 +39,7 @@ import { foldText } from '@/utils/listChips';
 import { useNoPlatformBar } from '@/utils/noPlatformBar';
 import { usePwaState } from '@/utils/pwa';
 import { korva, korvaReady } from '@/utils/voice/korva';
+import { tinyasr, tinyasrReady } from '@/utils/voice/tinyasr';
 
 const SettingsVoice = defineAsyncComponent(() => import('@/components/settings/SettingsVoice.vue'));
 
@@ -118,11 +119,18 @@ const sections = computed<Section[]>(() => {
     },
     {
       id: 'voice',
-      title: 'Giọng nói',
-      sub: korvaReady.value ? `${korva.voices.length} giọng AI trên máy này` : 'Gửi ghi âm bằng giọng AI',
-      note: 'Bộ giọng AI Korva, chỉ cài trên máy này',
+      title: 'Giọng nói, Chuyển chữ & Dịch',
+      sub:
+        korvaReady.value && tinyasrReady.value
+          ? `${korva.voices.length} giọng AI & bộ nghe ${tinyasr.packs.length} gói ngôn ngữ`
+          : tinyasrReady.value
+            ? `Đã cài ${tinyasr.packs.length} gói nghe & dịch 2 chiều`
+            : korvaReady.value
+              ? `${korva.voices.length} giọng AI & dịch khách nước ngoài`
+              : 'Đọc chữ, chuyển tin thoại 75 ngôn ngữ & dịch 2 chiều',
+      note: 'KorvaTTS, TinyASR (75 ngôn ngữ) và chế độ dịch khách nước ngoài',
       icon: Mic,
-      find: 'ghi âm tin thoại korva tts đọc chữ micro voice',
+      find: 'ghi âm tin thoại korva tts tinyasr tinylid asr stt chuyển chữ gỡ băng phụ đề dịch ngoại ngữ nước ngoài translate đọc chữ micro voice',
     },
     {
       id: 'connect',

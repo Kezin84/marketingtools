@@ -6,6 +6,7 @@ import TelegramAvatar from '@/components/common/TelegramAvatar.vue';
 import AccountPicture from '@/components/facebook/FacebookAvatar.vue';
 import BottomSheet from '@/components/layout/BottomSheet.vue';
 import PlatformTabs from '@/components/layout/PlatformTabs.vue';
+import { useLayoutStore } from '@/stores/layout';
 import { useMobileAccountStore } from '@/stores/mobileAccount';
 import PlatformIcon from '@/components/common/PlatformIcon.vue';
 import { useNavMenu, type NavItem } from '@/utils/navMenu';
@@ -15,6 +16,7 @@ import { usePlatformTabs } from '@/utils/platformTabs';
 
 /** Thanh dưới điện thoại, giống nhau ở mọi nền tảng: Nick, Tin nhắn, Khách, Việc, Thêm. */
 const route = useRoute();
+const layout = useLayoutStore();
 const mobileAcc = useMobileAccountStore();
 const { main, groups, shared, system, isActive } = useNavMenu();
 const { active, totalUnread, trouble } = usePlatformTabs();
@@ -65,7 +67,9 @@ const TAB =
 <template>
   <nav
     aria-label="Điều hướng chính"
-    class="z-30 shrink-0 border-t border-black/30 bg-[#17212b] lg:hidden"
+    data-bottom-nav
+    class="shrink-0 border-t border-black/30 bg-[#17212b] lg:hidden"
+    :class="layout.chatSliding ? 'fixed inset-x-0 bottom-0 z-5' : 'z-30'"
     style="padding-bottom: env(safe-area-inset-bottom)"
   >
     <div class="grid h-15 grid-cols-5 [--row-bg:#17212b]">
@@ -141,7 +145,7 @@ const TAB =
   </nav>
 
   <BottomSheet
-    v-if="moreOpen"
+    :open="moreOpen"
     title="Thêm"
     :sub="trouble ? trouble.text : `${active.running.hint}`"
     @close="moreOpen = false"
@@ -169,7 +173,7 @@ const TAB =
   </BottomSheet>
 
   <BottomSheet
-    v-if="mobileAcc.sheetOpen"
+    :open="mobileAcc.sheetOpen"
     :title="picker.title"
     :sub="picker.sub"
     @close="mobileAcc.sheetOpen = false"

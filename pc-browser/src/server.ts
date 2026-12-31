@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
+import { notifySlotFreed } from './automationRegistry.js';
 import {
   ensureCamoufoxInstalled,
   getCamoufoxStatus,
@@ -10,7 +11,7 @@ import {
   updateDeviceProfile,
 } from './browserLauncher.js';
 import { handleEmulatorRoute } from './emulatorRoutes.js';
-import { shutdownAllEmulators } from './emulatorRunner.js';
+import { shutdownAllEmulators, startEmulatorScheduler } from './emulatorRunner.js';
 import { testProxyConnection } from './proxyTest.js';
 import { handleWorkflowRoute } from './workflowRoutes.js';
 import { shutdownAllWorkflowRuns } from './workflowRunner.js';
@@ -25,9 +26,9 @@ import {
   openManualBatch,
   openManualProfile,
   pauseRunner,
-  pumpQueue,
   resumeRunner,
   shutdownAll,
+  startScheduler,
   stopRunner,
 } from './runner.js';
 import {
@@ -191,7 +192,7 @@ export function createPcBrowserServer(): http.Server {
       if (method === 'PATCH' && pathname === '/api/settings') {
         const body = await readJsonBody(req);
         const next = updateSettings(body as Partial<SurfSettings>);
-        pumpQueue();
+        notifySlotFreed('browser');
         return sendJson(res, 200, { ok: true, settings: next });
       }
 
@@ -391,6 +392,12 @@ export function createPcBrowserServer(): http.Server {
             ],
             { detached: true, stdio: 'ignore', windowsHide: true }
           ).unref();
+          // Máy ngủ thì đồng hồ này cũng dừng, thức dậy mới đếm tiếp: khi đó bật lại lịch tự động
+          setTimeout(() => {
+            startScheduler();
+            startEmulatorScheduler();
+            pushLog('info', 'Máy đã thức dậy, lịch tự động chạy tiếp');
+          }, 60_000);
         })();
         return;
       }

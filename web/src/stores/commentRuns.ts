@@ -314,13 +314,18 @@ export const useCommentRunsStore = defineStore('commentRuns', () => {
   let viewing = false;
   let timer = 0;
   let version = 0;
+  let historyRev = '';
 
   function take(list: CommentRunList): void {
     runs.value = list.runs;
     today.value = list.today || {};
     reactToday.value = list.reactToday || {};
-    history.value = new Set(list.history || []);
-    reactHistory.value = new Set(list.reactHistory || []);
+    // Lịch sử không đổi thì điện thoại không gửi lại, giữ bản đang có
+    if (list.history || !list.historyRev) {
+      history.value = new Set(list.history || []);
+      reactHistory.value = new Set(list.reactHistory || []);
+    }
+    historyRev = list.historyRev || '';
     supportsLineActors.value = Boolean(list.lineActors);
     loadState.value = 'ready';
     loadError.value = '';
@@ -352,7 +357,7 @@ export const useCommentRunsStore = defineStore('commentRuns', () => {
   async function ask(): Promise<void> {
     const mine = version;
     try {
-      const list = await commentRunApi.list();
+      const list = await commentRunApi.list(historyRev);
       if (mine === version) take(list);
     } catch (err) {
       if (mine !== version) return;

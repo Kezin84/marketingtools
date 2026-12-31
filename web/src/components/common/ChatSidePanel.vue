@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useLayoutStore } from '@/stores/layout';
 import { crmPlatformOf } from '@/utils/crmTarget';
+import { vSheetDrag } from '@/utils/sheetDrag';
 import { usePane } from '@/utils/splitPane';
 
 /** Cột bên phải khung chat trên máy tính, bảng kéo từ dưới lên trên điện thoại. */
@@ -72,18 +73,25 @@ watch(
   >
     <slot />
   </aside>
-  <Teleport v-else-if="shown" to="body">
-    <div class="fixed inset-0 z-40 flex items-end bg-black/65" @click.self="emit('close')">
+  <Teleport v-else to="body">
+    <Transition name="sheet">
       <div
-        role="dialog"
-        aria-modal="true"
-        :aria-label="label"
-        :data-chat="platform"
-        class="max-h-[88dvh] w-full overflow-y-auto rounded-t-3xl border-t border-slate-700/90 bg-[#17212b]"
-        style="padding-bottom: max(0.5rem, env(safe-area-inset-bottom))"
+        v-if="shown && !layout.isDesktop"
+        class="fixed inset-0 z-40 flex items-end bg-black/65"
+        @click.self="emit('close')"
       >
-        <slot />
+        <div
+          v-sheet-drag="() => emit('close')"
+          role="dialog"
+          aria-modal="true"
+          :aria-label="label"
+          :data-chat="platform"
+          class="max-h-[88dvh] w-full overflow-y-auto rounded-t-3xl border-t border-slate-700/90 bg-[#17212b]"
+          style="padding-bottom: max(0.5rem, env(safe-area-inset-bottom))"
+        >
+          <slot />
+        </div>
       </div>
-    </div>
+    </Transition>
   </Teleport>
 </template>

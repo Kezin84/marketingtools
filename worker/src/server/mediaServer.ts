@@ -65,6 +65,12 @@ import type { MediaAttachment } from '../types';
 import { proveDirectRoute, sendDirectRoute, timeReplies } from './directRoute';
 import { sendAllEvents } from './eventLine';
 import { createPushRouter, type PushImage } from './pushMedia';
+import {
+  removeWorkerAsrModels,
+  setWorkerAsrEnabled,
+  startWorkerAsrInstall,
+  workerAsrStatus,
+} from '../voice/tinyasr';
 
 const storage = multer.diskStorage({
   destination: (_req, _file, cb) => cb(null, env.uploadsDir),
@@ -422,6 +428,59 @@ export function startMediaServer(): void {
 
   // Web hỏi trước khi gửi tin thoại, bản cũ không có thì web không gửi nhầm thành tệp
   app.get('/api/voice/ready', requireFirebaseAuth, (_req, res) => void res.json({ result: true }));
+
+  // Quản lý bộ nghe TinyASR trên worker (giúp AI Auto-Reply nghe hiểu tin thoại khách gửi)
+  app.get('/api/voice/asr', requireFirebaseAuth, (_req, res) =>
+    void res.json({ ok: true, result: workerAsrStatus() })
+  );
+  app.post(
+    '/api/voice/asr',
+    requireFirebaseAuth,
+    handleJson(async (req) => {
+      const action = str(req.body?.action);
+      if (action === 'toggle') setWorkerAsrEnabled(req.body?.enabled !== false);
+      else if (action === 'install') startWorkerAsrInstall();
+      else if (action === 'remove') removeWorkerAsrModels();
+      return workerAsrStatus();
+    })
+  );
+
+  // Chuyển tiếp tệp tin thoại từ CDN ngoài (Facebook Page / Zalo) khi trình duyệt bị chặn CORS để gỡ băng bằng TinyASR
+  const VOICE_CDN_HOST =
+    /(^|\.)(fbcdn\.net|fbsbx\.com|zdn\.vn|zadn\.vn|zalo\.me|zaloapp\.com|cdninstagram\.com|whatsapp\.net)$/i;
+  app.get('/api/voice/audio', requireFirebaseAuth, async (req, res) => {
+    const raw = str(req.query.url);
+    const parsed = URL.canParse(raw) ? new URL(raw) : null;
+    if (parsed?.protocol !== 'https:' || !VOICE_CDN_HOST.test(parsed.hostname)) {
+      res.status(400).json({ error: 'Đường dẫn tin thoại không hợp lệ' });
+      return;
+    }
+    try {
+      const upstream = await fetch(parsed, {
+        redirect: 'manual',
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (!upstream.ok) {
+        res.status(502).json({ error: `Không tải được tin thoại (${upstream.status})` });
+        return;
+      }
+      const len = Number(upstream.headers.get('content-length') || 0);
+      if (len > 25 * 1024 * 1024) {
+        res.status(413).json({ error: 'Tệp tin thoại quá lớn (tối đa 25 MB)' });
+        return;
+      }
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      if (buf.byteLength > 25 * 1024 * 1024) {
+        res.status(413).json({ error: 'Tệp tin thoại quá lớn (tối đa 25 MB)' });
+        return;
+      }
+      res.setHeader('Content-Type', upstream.headers.get('content-type') || 'audio/mp4');
+      res.setHeader('Cache-Control', 'private, max-age=3600');
+      res.send(buf);
+    } catch (err) {
+      res.status(502).json({ error: `Không tải được tin thoại: ${(err as Error).message}` });
+    }
+  });
 
   // Phản hồi khách bằng AI, dùng chung cho mọi nền tảng
   app.use('/api/ai', requireFirebaseAuth, createAiRouter());

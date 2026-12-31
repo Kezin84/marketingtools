@@ -1,6 +1,12 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import {
+  Captions,
+  Check,
+  ChevronDown,
+  Copy,
+  Languages,
+  Loader2,
   Maximize2,
   Mic,
   MicOff,
@@ -14,8 +20,11 @@ import {
 } from 'lucide-vue-next';
 import CallAvatar from '@/components/calls/CallAvatar.vue';
 import VideoTrack from '@/components/calls/VideoTrack.vue';
+import LangPicker from '@/components/voice/LangPicker.vue';
 import { useCallsStore, type CallSession } from '@/stores/calls';
 import { PLATFORM_NAMES } from '@/utils/calls/callApi';
+import { isVietnameseCode, langLabel, langShort } from '@/utils/voice/languages';
+import { tinyasr, tinyasrCanRun } from '@/utils/voice/tinyasr';
 
 /** Khung đang gọi: điện thoại kín màn hình, máy tính là khung nổi kéo được, thu nhỏ thành một thanh. */
 const props = defineProps<{ session: CallSession }>();
@@ -23,7 +32,54 @@ const store = useCallsStore();
 
 const now = ref(Date.now());
 const clock = window.setInterval(() => (now.value = Date.now()), 500);
-onBeforeUnmount(() => window.clearInterval(clock));
+const captionBox = ref<HTMLDivElement | null>(null);
+const captionCopied = ref(false);
+const pickingLang = ref(false);
+let copyTimer = 0;
+onBeforeUnmount(() => {
+  window.clearInterval(clock);
+  window.clearTimeout(copyTimer);
+});
+
+const activeCaptionLang = computed(() => store.captionDetectedLang || store.captionLang || 'auto');
+const captionIsForeign = computed(
+  () => activeCaptionLang.value === 'auto' || !isVietnameseCode(activeCaptionLang.value)
+);
+
+const fullCaption = computed(() => {
+  const a = store.captionText.trim();
+  const b = store.captionPartial.trim();
+  if (!a) return b;
+  if (!b || a.endsWith(b)) return a;
+  return `${a} ${b}`;
+});
+
+watch([fullCaption, () => store.captionVi], () => {
+  void nextTick(() => {
+    const el = captionBox.value;
+    if (el) el.scrollTop = el.scrollHeight;
+  });
+});
+
+function pickCaptionLang(code: string): void {
+  pickingLang.value = false;
+  void store.setCaptionLang(code);
+}
+
+async function copyCaption(): Promise<void> {
+  const out = store.captionVi
+    ? `${fullCaption.value}\n\n[Tiếng Việt]: ${store.captionVi}`
+    : fullCaption.value;
+  if (!out) return;
+  try {
+    await navigator.clipboard.writeText(out);
+    captionCopied.value = true;
+    window.clearTimeout(copyTimer);
+    copyTimer = window.setTimeout(() => (captionCopied.value = false), 1500);
+  } catch {
+    // Bỏ qua nếu trình duyệt chặn clipboard
+  }
+}
 
 const call = computed(() => props.session.call);
 const ended = computed(() => call.value.phase === 'ended');
@@ -246,6 +302,93 @@ const corner =
     </p>
 
     <div
+      v-if="store.captionsOn || store.captionsLoading || fullCaption"
+      class="relative mx-3 mb-2 rounded-2xl border border-white/10 bg-black/65 px-3 py-2 text-xs text-slate-100 backdrop-blur-sm"
+    >
+      <div class="mb-1 flex flex-wrap items-center justify-between gap-1.5 text-[11px] text-slate-300">
+        <span class="flex items-center gap-1.5 font-medium">
+          <Loader2 v-if="store.captionsLoading || store.captionNote" class="h-3 w-3 animate-spin" />
+          <Captions v-else class="h-3 w-3 text-(--chat-tick)" />
+          {{
+            store.captionNote
+              ? store.captionNote
+              : store.captionsLoading && tinyasr.installing !== null
+                ? `Đang tải ${Math.floor(tinyasr.installing * 100)}%...`
+                : store.captionsLoading
+                  ? 'Đang mở phụ đề...'
+                  : store.captionsOn
+                    ? 'Phụ đề'
+                    : 'Nội dung cuộc gọi'
+          }}
+        </span>
+        <div class="flex items-center gap-1">
+          <button
+            v-if="!ended"
+            type="button"
+            class="inline-flex cursor-pointer items-center gap-0.5 rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-white/20"
+            :title="`Ngôn ngữ bên kia: ${langLabel(activeCaptionLang)}`"
+            @click="pickingLang = !pickingLang"
+          >
+            <span>{{ langShort(activeCaptionLang) }}</span>
+            <ChevronDown class="h-3 w-3" />
+          </button>
+          <button
+            v-if="captionIsForeign"
+            type="button"
+            class="inline-flex cursor-pointer items-center gap-0.5 rounded-full px-2 py-0.5 text-[10px] font-semibold transition"
+            :class="
+              store.captionTranslateVi
+                ? 'bg-(--chat-accent)/40 text-white'
+                : 'bg-white/10 text-slate-300 hover:bg-white/20'
+            "
+            title="Dịch phụ đề sang tiếng Việt"
+            @click="store.toggleCaptionTranslate()"
+          >
+            <Languages class="h-3 w-3" /> Việt
+          </button>
+          <button
+            v-if="fullCaption"
+            type="button"
+            class="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-white/80 hover:bg-white/15 hover:text-white"
+            @click="copyCaption"
+          >
+            <Check v-if="captionCopied" class="h-3 w-3 text-emerald-400" />
+            <Copy v-else class="h-3 w-3" />
+            {{ captionCopied ? 'Đã chép' : 'Chép' }}
+          </button>
+        </div>
+      </div>
+
+      <div v-if="pickingLang && !ended" class="mb-2 rounded-xl bg-[#1c2835] p-2">
+        <LangPicker :model-value="store.captionLang" allow-auto @update:model-value="pickCaptionLang" />
+      </div>
+
+      <div
+        ref="captionBox"
+        class="max-h-28 overflow-y-auto leading-5 whitespace-pre-wrap break-words select-text"
+      >
+        <template v-if="fullCaption">
+          <p class="text-slate-200">
+            <span>{{ store.captionText }}</span>
+            <span
+              v-if="store.captionPartial && !store.captionText.endsWith(store.captionPartial)"
+              class="text-slate-400 italic"
+            >
+              {{ store.captionText ? ' ' : '' }}{{ store.captionPartial }}
+            </span>
+          </p>
+          <p
+            v-if="store.captionVi"
+            class="mt-1 border-t border-white/10 pt-1 font-medium text-(--chat-tick)"
+          >
+            {{ store.captionVi }}
+          </p>
+        </template>
+        <span v-else class="text-slate-400 italic">Đang lắng nghe bên kia nói...</span>
+      </div>
+    </div>
+
+    <div
       v-if="ended && call.needsConsent"
       class="relative flex shrink-0 flex-col items-center gap-2 px-6 pt-1 pb-[calc(env(safe-area-inset-bottom)+24px)] text-center sm:pb-6"
     >
@@ -295,6 +438,19 @@ const corner =
         @click="store.flipCamera()"
       >
         <SwitchCamera class="h-5.5 w-5.5" />
+      </button>
+      <button
+        v-if="tinyasrCanRun"
+        type="button"
+        :class="[round, store.captionsOn ? lit : plain]"
+        :disabled="store.captionsLoading"
+        :title="store.captionsOn ? 'Tắt phụ đề trực tiếp' : 'Bật phụ đề trực tiếp (TinyASR)'"
+        :aria-label="store.captionsOn ? 'Tắt phụ đề trực tiếp' : 'Bật phụ đề trực tiếp'"
+        :aria-pressed="store.captionsOn"
+        @click="store.toggleCaptions()"
+      >
+        <Loader2 v-if="store.captionsLoading" class="h-5.5 w-5.5 animate-spin" />
+        <Captions v-else class="h-5.5 w-5.5" />
       </button>
       <button
         type="button"

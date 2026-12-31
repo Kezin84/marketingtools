@@ -84,6 +84,8 @@ export const useLayoutStore = defineStore('layout', () => {
   const railCount = ref(0);
   /** Điện thoại đang mở phần chính của một trang thì thanh dưới nhường chỗ */
   const paneOpen = ref(false);
+  /** Khung chat trên điện thoại đang trượt vào hoặc ra, thanh dưới nằm lại cùng danh sách */
+  const chatSliding = ref(false);
   /** Trang tự đặt hàng tab (Theo mẫu, AI...) vào cột danh sách thì khung ngoài thôi hiện */
   const tabsInPage = ref(0);
   /** Bảng tin mới của mọi nền tảng, mở bằng cái chuông */
@@ -174,6 +176,7 @@ export const useLayoutStore = defineStore('layout', () => {
     outreachRightWidth,
     railCount,
     paneOpen,
+    chatSliding,
     tabsInPage,
     boardOpen,
     isResizing,

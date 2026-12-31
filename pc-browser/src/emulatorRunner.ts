@@ -1,4 +1,5 @@
 import os from 'node:os';
+import { isWorkflowTargetBusy, notifySlotFreed, onSlotFreed, startedWorkflowCount } from './automationRegistry.js';
 import {
   applyProxyToInstance,
   filterExternalAdbDevices,
@@ -14,6 +15,7 @@ import {
 } from './emulatorController.js';
 import { getEmulatorProxyBridgePort, stopAllEmulatorProxyBridges } from './emulatorProxyBridge.js';
 import {
+  currentDeviceSpec,
   detectEmulatorBinaries,
   EMULATOR_APP_PRESETS,
   EMULATOR_CPU_OPTIONS,
@@ -21,7 +23,6 @@ import {
   EMULATOR_MEMORY_OPTIONS,
   EMULATOR_PHONE_PRESETS,
   EMULATOR_RESOLUTIONS,
-  generateRandomDeviceSpec,
   getEmulatorMeta,
   getEmulatorSettings,
   resolveEmulatorProxy,
@@ -44,6 +45,9 @@ interface ActiveEmulatorRun {
 const activeRuns = new Map<number, ActiveEmulatorRun>();
 const runQueue: number[] = [];
 const scheduleJitter = new Map<number, number>();
+/** Lịch tự động bỏ qua máy này tới mốc thời gian ghi ở đây (vừa bấm Dừng, hoặc vừa bị lỗi) */
+const scheduleHold = new Map<number, number>();
+const RETRY_AFTER_ERROR_MS = 30 * 60_000;
 
 let paused = false;
 let scheduleTimer: ReturnType<typeof setInterval> | null = null;
@@ -85,19 +89,33 @@ async function smartSleep(ms: number, run: ActiveEmulatorRun): Promise<boolean> 
 }
 
 export function isEmulatorBusy(index: number): boolean {
-  return activeRuns.has(index) || runQueue.includes(index);
+  return activeRuns.has(index) || runQueue.includes(index) || isWorkflowTargetBusy('android', index);
+}
+
+export function activeEmulatorRunCount(): number {
+  return activeRuns.size;
+}
+
+/** Bấm Dừng thì lịch tự động chờ hết một chu kỳ rồi mới chạy lại máy đó */
+function holdSchedule(index: number): void {
+  const cycleMs = getEmulatorSettings().repeatEveryHours * 3600_000 * getJitterFactor(index);
+  scheduleHold.set(index, Date.now() + cycleMs);
 }
 
 export function pumpEmulatorQueue(): void {
   if (paused) return;
   const settings = getEmulatorSettings();
   const limit = Math.max(1, settings.concurrency);
-  while (activeRuns.size < limit && runQueue.length > 0) {
+  while (activeRuns.size + startedWorkflowCount('android') < limit && runQueue.length > 0) {
     const nextIdx = runQueue.shift()!;
     if (activeRuns.has(nextIdx)) continue;
     void startEmulatorSurfSession(nextIdx);
   }
 }
+
+onSlotFreed((kind) => {
+  if (kind === 'android') pumpEmulatorQueue();
+});
 
 async function startEmulatorSurfSession(index: number): Promise<void> {
   const settings = getEmulatorSettings();
@@ -157,7 +175,9 @@ async function startEmulatorSurfSession(index: number): Promise<void> {
     // 2. Gắn Proxy nếu có cấu hình
     updateElapsed('Đang áp dụng cấu hình mạng/Proxy...');
     await applyProxyToInstance(index).catch((err) => {
-      pushLog('warn', `Không áp được Proxy trên ${label}: ${(err as Error).message}`);
+      throw new Error(
+        `Chưa gắn được proxy nên không lướt, tránh lộ mạng nhà: ${(err as Error).message}`
+      );
     });
     if (!(await smartSleep(1_200, run))) return;
 
@@ -279,11 +299,17 @@ async function startEmulatorSurfSession(index: number): Promise<void> {
     }
   } catch (err) {
     const msg = (err as Error)?.message || String(err);
-    upsertEmulatorMeta(index, { lastError: msg });
-    pushLog('error', `Lỗi lướt ${label}: ${msg}`);
+    if (run.stopRequested) {
+      pushLog('info', `Đã dừng lướt ${label}`);
+    } else {
+      scheduleHold.set(index, Date.now() + RETRY_AFTER_ERROR_MS);
+      upsertEmulatorMeta(index, { lastError: msg });
+      pushLog('error', `Lỗi lướt ${label}: ${msg}`);
+    }
   } finally {
     activeRuns.delete(index);
     pumpEmulatorQueue();
+    notifySlotFreed('android');
   }
 }
 
@@ -307,6 +333,7 @@ export async function enqueueEmulatorSurf(
       continue;
     }
     runQueue.push(inst.index);
+    scheduleHold.delete(inst.index);
     upsertEmulatorMeta(inst.index, { lastError: '' });
     queued += 1;
   }
@@ -334,6 +361,7 @@ export function stopSingleEmulatorSurf(index: number): void {
   const qIdx = runQueue.indexOf(index);
   if (qIdx >= 0) runQueue.splice(qIdx, 1);
   const run = activeRuns.get(index);
+  if (qIdx >= 0 || run) holdSchedule(index);
   if (run) {
     run.stopRequested = true;
     run.live.currentAction = 'Đang dừng lướt...';
@@ -342,8 +370,10 @@ export function stopSingleEmulatorSurf(index: number): void {
 
 export function stopEmulatorRunner(): void {
   paused = false;
+  for (const index of runQueue) holdSchedule(index);
   runQueue.length = 0;
   for (const run of activeRuns.values()) {
+    holdSchedule(run.index);
     run.stopRequested = true;
     run.live.currentAction = 'Đang dừng lướt...';
   }
@@ -366,6 +396,7 @@ async function tickEmulatorAutoSchedule(): Promise<void> {
   for (const inst of list) {
     const meta = getEmulatorMeta(inst.index);
     if (!meta.enabled || isEmulatorBusy(inst.index)) continue;
+    if (now < (scheduleHold.get(inst.index) || 0)) continue;
     const needed = Math.round(baseMs * getJitterFactor(inst.index));
     if (meta.lastSurfedAt === 0 || now - meta.lastSurfedAt >= needed) {
       runQueue.push(inst.index);
@@ -375,8 +406,19 @@ async function tickEmulatorAutoSchedule(): Promise<void> {
   pumpEmulatorQueue();
 }
 
+/** Trạm PC khởi động lại thì cổng cầu nối đổi, máy ảo đang bật phải được gắn lại proxy */
+async function restoreRunningProxies(): Promise<void> {
+  for (const inst of await listRawLdInstances()) {
+    if (!inst.inAndroid || !resolveEmulatorProxy(getEmulatorMeta(inst.index)).config) continue;
+    await applyProxyToInstance(inst.index).catch((err) => {
+      pushLog('warn', `Chưa gắn lại được proxy cho "${inst.name}": ${(err as Error).message}`);
+    });
+  }
+}
+
 export function startEmulatorScheduler(): void {
   if (scheduleTimer) return;
+  void restoreRunningProxies().catch(() => undefined);
   scheduleTimer = setInterval(() => {
     void tickEmulatorAutoSchedule().catch((err) => {
       console.warn('[PC-Emulator] Lỗi lập lịch:', (err as Error).message);
@@ -417,12 +459,7 @@ export async function getEmulatorFullState(forceDetect = false): Promise<Emulato
     else if (inst.running) status = 'booting';
     else if (meta.lastError) status = 'error';
 
-    const device = meta.device || {
-      ...generateRandomDeviceSpec('samsung-s23u'),
-      resolutionWidth: inst.width || 720,
-      resolutionHeight: inst.height || 1280,
-      dpi: inst.dpi || 320,
-    };
+    const device = currentDeviceSpec(inst.index, inst);
 
     const live: EmulatorLiveSession | null = active
       ? {

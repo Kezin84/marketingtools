@@ -111,7 +111,7 @@ export function createTelegramPeer(
   camera: MediaStreamTrack | null,
   hooks: PeerHooks
 ): CallPeer {
-  const speaker = new Speaker();
+  const speaker = new Speaker(hooks.onRemoteAudioTrack);
   const view = {
     link: 'connecting' as PeerLink,
     theirMuted: false,

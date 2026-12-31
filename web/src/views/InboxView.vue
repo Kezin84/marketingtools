@@ -10,12 +10,18 @@ import { useInboxStore } from '@/stores/inbox';
 import { LAYOUT_DEFAULTS, useLayoutStore } from '@/stores/layout';
 import { useMobileAccountStore } from '@/stores/mobileAccount';
 import { useTelegramPresenceStore } from '@/stores/telegramPresence';
+import { useChatStage } from '@/utils/chatStage';
 
 const route = useRoute();
 const inboxStore = useInboxStore();
 const layoutStore = useLayoutStore();
 const mobileAcc = useMobileAccountStore();
 const presence = useTelegramPresenceStore();
+
+const { listEl, paneEl, listClass, paneClass } = useChatStage({
+  chat: () => inboxStore.activeConversationId || '',
+  close: () => inboxStore.selectConversation(null),
+});
 
 const selectedAccountId = computed(() => mobileAcc.inboxAccountId || 'all');
 
@@ -62,7 +68,7 @@ watch(
 </script>
 
 <template>
-  <div class="flex h-full w-full overflow-hidden">
+  <div class="relative flex h-full w-full overflow-hidden">
     <!-- Pane 1: Desktop Vertical Account Rail (Collapsible + Resizable) -->
     <AccountTopicRail
       v-if="!layoutStore.accountRailHidden"
@@ -75,10 +81,11 @@ watch(
     <!-- Pane 2: Conversation List (Collapsible + Resizable on PC, Fullscreen on Mobile) -->
     <div
       v-if="!layoutStore.isDesktop || layoutStore.inboxListOpen"
+      ref="listEl"
       :style="layoutStore.isDesktop ? { width: `${layoutStore.inboxListWidth}px` } : undefined"
-      class="min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden lg:flex lg:flex-none"
+      class="flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden lg:flex-none"
       :class="[
-        inboxStore.activeConversationId ? 'hidden lg:flex' : 'flex',
+        listClass,
         layoutStore.isResizing ? '' : 'lg:transition-[width] lg:duration-150',
       ]"
     >
@@ -99,10 +106,7 @@ watch(
     />
 
     <!-- Pane 3: Chat Window (Fills remaining width smoothly) -->
-    <div
-      class="chat-pane min-h-0 min-w-0 flex-1 overflow-hidden"
-      :class="inboxStore.activeConversationId ? 'flex' : 'hidden lg:flex'"
-    >
+    <div ref="paneEl" class="min-h-0 min-w-0 flex-1 overflow-hidden" :class="paneClass">
       <ChatWindow />
     </div>
   </div>

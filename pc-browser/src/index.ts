@@ -11,6 +11,15 @@ registerExternalProxyHooks({
   onDelete: clearProxyFromEmulators,
 });
 
+// Một lỗi lẻ không được làm tắt cả Trạm PC: ghi lại rồi chạy tiếp
+process.on('unhandledRejection', (reason) => {
+  const msg = reason instanceof Error ? reason.stack || reason.message : String(reason);
+  console.error('[PC-Browser] Loi chua xu ly:', msg);
+});
+process.on('uncaughtException', (err) => {
+  console.error('[PC-Browser] Loi chua xu ly:', err.stack || err.message);
+});
+
 const cfg = getConfig();
 const host = process.env.PC_BROWSER_BIND || '127.0.0.1';
 const port = Number(process.env.PC_BROWSER_PORT) || cfg.port;

@@ -27,6 +27,7 @@ import { LAYOUT_DEFAULTS, useLayoutStore } from '@/stores/layout';
 import { useToastStore } from '@/stores/toast';
 import { useZaloChatStore } from '@/stores/zaloChat';
 import { useChatNicks } from '@/utils/chatNicks';
+import { useChatStage } from '@/utils/chatStage';
 import { useCrmFilter } from '@/utils/crmFilter';
 import { crmConvId } from '@/utils/crmTarget';
 import { foldText, type ListChip } from '@/utils/listChips';
@@ -42,6 +43,11 @@ const confirm = useConfirmStore();
 const toast = useToastStore();
 const route = useRoute();
 const router = useRouter();
+
+const { listEl, paneEl, listClass, paneClass } = useChatStage({
+  chat: () => chat.activeKey,
+  close: () => chat.select(null),
+});
 
 const TABS = [
   { id: 'all', label: 'Tất cả' },
@@ -251,7 +257,7 @@ const primaryBtn =
     </template>
   </div>
 
-  <div v-else class="flex h-full w-full overflow-hidden">
+  <div v-else class="relative flex h-full w-full overflow-hidden">
     <NickRail
       v-if="nicks.length"
       v-model="chat.selectedAccount"
@@ -260,9 +266,10 @@ const primaryBtn =
       add-to="/zalo"
     />
     <div
+      ref="listEl"
       :style="layoutStore.isDesktop ? { width: `${layoutStore.inboxListWidth}px` } : undefined"
-      class="min-h-0 w-full shrink-0 lg:flex"
-      :class="chat.active ? 'hidden' : 'flex'"
+      class="flex min-h-0 w-full shrink-0"
+      :class="listClass"
     >
       <section
         class="flex h-full min-h-0 w-full min-w-0 flex-col border-r border-black/30 bg-[#17212b]"
@@ -369,7 +376,7 @@ const primaryBtn =
       :default-width="LAYOUT_DEFAULTS.inboxListWidth"
       tooltip="Kéo đổi rộng danh sách tin nhắn · Nhấn đúp để mặc định"
     />
-    <div class="chat-pane min-h-0 min-w-0 flex-1 lg:flex" :class="chat.active ? 'flex' : 'hidden'">
+    <div ref="paneEl" class="min-h-0 min-w-0 flex-1" :class="paneClass">
       <ChatPane
         platform="zalo"
         :activity="chat.activity.text"

@@ -13,6 +13,7 @@ import {
 } from 'zca-js';
 import { sentByField, trackSent } from '../autoReply/sentBy';
 import { aiIncoming, aiOutgoing, forgetAiChat, registerAiChannel } from '../ai/aiReply';
+import { fetchTrustedAudio } from '../voice/tinyasr';
 import { getNotificationSettings } from '../db/firebase';
 import { resolveUpload, type UploadedFile } from '../facebook/facebookService';
 import type { InboxMember, InboxMention } from '../inbox/nickInbox';
@@ -1226,6 +1227,14 @@ registerAiChannel('zalo', {
           m.kind === 'text' || !m.text
             ? previewOf(m)
             : `${previewOf({ ...m, text: '' })} ${m.text}`,
+        ...(m.kind === 'audio' && m.media
+          ? {
+              voice: {
+                key: `zalo:${id}:${m.id}`,
+                load: () => fetchTrustedAudio(m.media!),
+              },
+            }
+          : {}),
       }));
   },
   send: async (id, chat, text) => [(await sendZalo(id, { chat, text, replyTo: '' })).id],

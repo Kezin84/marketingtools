@@ -251,7 +251,8 @@ export const pcEmulatorApi = {
       targetApp?: PcEmulatorTargetApp;
       randomizeDevice?: boolean;
       presetId?: string;
-      proxyId?: string;
+      /** null = chọn không dùng proxy, bỏ trống = theo máy gốc */
+      proxyId?: string | null;
       proxy?: PcProxyInput | null;
     }
   ) =>

@@ -116,6 +116,19 @@ const LIST_FORMAT: JsonFormat = {
   },
 };
 
+const TRANSLATE_FORMAT: JsonFormat = {
+  name: 'dich_tin_nhan',
+  schema: {
+    type: 'object',
+    properties: {
+      lang: { type: 'string' },
+      text: { type: 'string' },
+    },
+    required: ['lang', 'text'],
+    additionalProperties: false,
+  },
+};
+
 interface ApiResponse {
   output?: Array<{ type?: string; content?: Array<{ type?: string; text?: string }> }>;
   choices?: Array<{ message?: { content?: string | Array<{ text?: string }> | null } }>;
@@ -372,6 +385,46 @@ export async function askAiList(
     items: Array.isArray(items) ? items.filter((x): x is string => typeof x === 'string') : [],
     ...tokens,
   };
+}
+
+/** Dịch một tin nhắn có ngữ cảnh, trả về mã ngôn ngữ gốc và bản dịch */
+export async function askAiTranslate(
+  ai: AiConnection,
+  instructions: string,
+  text: string,
+  maxTokens: number
+): Promise<{ lang: string; text: string; tokensIn: number; tokensOut: number }> {
+  const { text: raw, ...tokens } = await postEither(
+    ai,
+    {
+      instructions,
+      turns: [{ role: 'user', text }],
+      format: TRANSLATE_FORMAT,
+      maxTokens,
+      plainTokens: maxTokens * 3,
+    },
+    { tries: 0, plain: false, raw: '' }
+  );
+  let lang = '';
+  let translated = '';
+  try {
+    const start = raw.indexOf('{');
+    const end = raw.lastIndexOf('}');
+    if (start >= 0 && end > start) {
+      const parsed = JSON.parse(raw.slice(start, end + 1)) as { lang?: unknown; text?: unknown };
+      if (typeof parsed.lang === 'string') lang = parsed.lang.trim();
+      if (typeof parsed.text === 'string') translated = parsed.text.trim();
+    }
+  } catch {
+    // Dự phòng nếu model trả thẳng văn bản không bọc JSON
+  }
+  if (!translated) {
+    translated = raw
+      .replace(/^```[\w-]*\s*|\s*```$/g, '')
+      .trim()
+      .slice(0, MAX_REPLY);
+  }
+  return { lang, text: translated, ...tokens };
 }
 
 export async function askAi(

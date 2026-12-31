@@ -159,7 +159,8 @@ export const EMULATOR_RESOLUTIONS = [
 ];
 
 export const EMULATOR_CPU_OPTIONS = [1, 2, 3, 4];
-export const EMULATOR_MEMORY_OPTIONS = [1024, 2048, 3072, 4096];
+/** Chỉ gồm các mức RAM mà lệnh `ldconsole modify --memory` nhận */
+export const EMULATOR_MEMORY_OPTIONS = [1024, 1536, 2048, 4096];
 export const EMULATOR_DEFAULT_GROUPS = ['Facebook', 'TikTok', 'Zalo', 'Shopee', 'Instagram', 'Nuôi nick', 'Khác'];
 
 export const DEFAULT_EMULATOR_SETTINGS: EmulatorSettings = {
@@ -242,7 +243,7 @@ export function generateRandomDeviceSpec(
     resolutionWidth: clampInt(overrides?.resolutionWidth, preset.width, 360, 1440),
     resolutionHeight: clampInt(overrides?.resolutionHeight, preset.height, 640, 2560),
     dpi: clampInt(overrides?.dpi, preset.dpi, 160, 480),
-    cpu: clampInt(overrides?.cpu, 2, 1, 8),
+    cpu: clampInt(overrides?.cpu, 2, 1, 4),
     memoryMb: clampInt(overrides?.memoryMb, 2048, 1024, 8192),
   };
 }
@@ -475,6 +476,64 @@ export function clearProxyFromEmulators(proxyId: string): void {
     }
   }
   if (changed) saveStore();
+}
+
+/**
+ * Đọc kiểu máy, IMEI và cấu hình thật mà LDPlayer đang lưu cho máy ảo.
+ * Chỉ trả những mục có trong tệp, không tự bịa phần thiếu.
+ */
+export function readLdDeviceSpec(index: number): Partial<EmulatorDeviceSpec> {
+  const { ldplayerDir } = detectEmulatorBinaries();
+  if (!ldplayerDir) return {};
+  try {
+    const file = path.join(ldplayerDir, 'vms', 'config', `leidian${index}.config`);
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
+    const out: Partial<EmulatorDeviceSpec> = {};
+    const str = (k: string): string => (typeof raw[k] === 'string' ? (raw[k] as string).trim() : '');
+    const num = (v: unknown): number => (Number.isFinite(Number(v)) ? Math.round(Number(v)) : 0);
+    if (str('propertySettings.phoneManufacturer')) {
+      out.manufacturer = str('propertySettings.phoneManufacturer');
+    }
+    if (str('propertySettings.phoneModel')) out.model = str('propertySettings.phoneModel');
+    if (str('propertySettings.phoneIMEI')) out.imei = str('propertySettings.phoneIMEI');
+    if (str('propertySettings.phoneNumber')) out.phoneNumber = str('propertySettings.phoneNumber');
+    const cpu = num(raw['advancedSettings.cpuCount']);
+    if (cpu > 0) out.cpu = cpu;
+    const memory = num(raw['advancedSettings.memorySize']);
+    if (memory > 0) out.memoryMb = memory;
+    const res = raw['advancedSettings.resolution'] as { width?: unknown; height?: unknown } | undefined;
+    if (res && num(res.width) > 0 && num(res.height) > 0) {
+      out.resolutionWidth = num(res.width);
+      out.resolutionHeight = num(res.height);
+    }
+    const dpi = num(raw['advancedSettings.resolutionDpi']);
+    if (dpi > 0) out.dpi = dpi;
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/** Thông số đang dùng của máy ảo: ưu tiên số thật trong LDPlayer, rồi tới bản app đã ghi nhớ */
+export function currentDeviceSpec(
+  index: number,
+  screen?: { width: number; height: number; dpi: number }
+): EmulatorDeviceSpec {
+  const saved = getEmulatorMeta(index).device;
+  const real = readLdDeviceSpec(index);
+  return {
+    manufacturer: real.manufacturer || saved?.manufacturer || '',
+    model: real.model || saved?.model || '',
+    imei: real.imei || saved?.imei || '',
+    phoneNumber: real.phoneNumber || saved?.phoneNumber || '',
+    resolutionWidth:
+      real.resolutionWidth || saved?.resolutionWidth || screen?.width || 720,
+    resolutionHeight:
+      real.resolutionHeight || saved?.resolutionHeight || screen?.height || 1280,
+    dpi: real.dpi || saved?.dpi || screen?.dpi || 320,
+    cpu: real.cpu || saved?.cpu || 2,
+    memoryMb: real.memoryMb || saved?.memoryMb || 2048,
+  };
 }
 
 function queryRegInstallDir(regKey: string): string {

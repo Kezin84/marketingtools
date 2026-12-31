@@ -63,6 +63,52 @@ const cpu = ref(props.instance?.device.cpu || 2);
 const memoryMb = ref(props.instance?.device.memoryMb || 2048);
 const randomizeIdsOnSave = ref(false);
 
+// Giữ mức đang dùng trong danh sách chọn dù nó không nằm trong các mức gợi ý
+const resolutionOptions = computed(() => {
+  const list = props.emuState.presets.resolutions;
+  if (list.some((r) => r.width === resWidth.value && r.height === resHeight.value)) return list;
+  return [
+    {
+      label: `${resWidth.value} × ${resHeight.value} (đang dùng)`,
+      width: resWidth.value,
+      height: resHeight.value,
+      dpi: resDpi.value,
+    },
+    ...list,
+  ];
+});
+const cpuChoices = computed(() => withCurrent(props.emuState.presets.cpuOptions, cpu.value));
+const memoryChoices = computed(() =>
+  withCurrent(props.emuState.presets.memoryOptions, memoryMb.value)
+);
+
+function withCurrent(list: number[], current: number): number[] {
+  return list.includes(current) ? list : [...list, current].sort((a, b) => a - b);
+}
+
+function deviceForm() {
+  return {
+    manufacturer: manufacturer.value.trim(),
+    model: model.value.trim(),
+    imei: imei.value.trim(),
+    phoneNumber: phoneNumber.value.trim(),
+    resolutionWidth: resWidth.value,
+    resolutionHeight: resHeight.value,
+    dpi: resDpi.value,
+    cpu: cpu.value,
+    memoryMb: memoryMb.value,
+  };
+}
+const deviceAtOpen = JSON.stringify(deviceForm());
+
+/** Chỉ sửa tên/nhóm/proxy thì không gửi phần thiết bị, để máy ảo giữ nguyên kiểu máy và IMEI */
+function changedDevice() {
+  if (lockedHardware.value) return {};
+  const now = deviceForm();
+  if (JSON.stringify(now) === deviceAtOpen && !randomizeIdsOnSave.value) return {};
+  return { device: now, randomizeIds: randomizeIdsOnSave.value };
+}
+
 // Proxy
 const proxyMode = ref<'none' | 'pool' | 'custom'>(
   props.instance?.proxyId ? 'pool' : props.instance?.proxyEnabled ? 'custom' : 'none'
@@ -103,7 +149,7 @@ function applyResolution(w: number, h: number, d: number): void {
 
 function onResolutionChange(e: Event): void {
   const val = (e.target as HTMLSelectElement).value;
-  const sel = props.emuState.presets.resolutions.find((r) => `${r.width}x${r.height}` === val);
+  const sel = resolutionOptions.value.find((r) => `${r.width}x${r.height}` === val);
   if (sel) applyResolution(sel.width, sel.height, sel.dpi);
 }
 
@@ -183,8 +229,8 @@ async function submit(): Promise<void> {
         targetApp: targetApp.value,
         randomizeDevice: randomizeCloneDevice.value,
         presetId: phonePresetId.value,
-        ...(proxyPayload.proxyId ? { proxyId: proxyPayload.proxyId } : {}),
-        ...(proxyPayload.proxy ? { proxy: proxyPayload.proxy } : {}),
+        proxyId: proxyPayload.proxyId,
+        proxy: proxyPayload.proxy,
       });
       toast.success(`Đã nhân bản máy ảo "${name.value.trim()}"`);
     } else if (props.mode === 'edit' && props.instance) {
@@ -195,22 +241,7 @@ async function submit(): Promise<void> {
         targetApp: targetApp.value,
         proxyId: proxyPayload.proxyId,
         proxy: proxyPayload.proxy,
-        ...(!lockedHardware.value
-          ? {
-              device: {
-                manufacturer: manufacturer.value.trim(),
-                model: model.value.trim(),
-                imei: imei.value.trim(),
-                phoneNumber: phoneNumber.value.trim(),
-                resolutionWidth: resWidth.value,
-                resolutionHeight: resHeight.value,
-                dpi: resDpi.value,
-                cpu: cpu.value,
-                memoryMb: memoryMb.value,
-              },
-              randomizeIds: randomizeIdsOnSave.value,
-            }
-          : {}),
+        ...changedDevice(),
       });
       toast.success(`Đã lưu thay đổi cho "${name.value.trim()}"`);
     }
@@ -386,7 +417,7 @@ async function submit(): Promise<void> {
                 @change="onResolutionChange"
               >
                 <option
-                  v-for="r in emuState.presets.resolutions"
+                  v-for="r in resolutionOptions"
                   :key="r.label"
                   :value="`${r.width}x${r.height}`"
                 >
@@ -410,7 +441,7 @@ async function submit(): Promise<void> {
               <div>
                 <label class="block text-[11.5px] text-[#93a3b4]">CPU (nhân)</label>
                 <select v-model.number="cpu" class="field mt-1 text-xs">
-                  <option v-for="c in emuState.presets.cpuOptions" :key="c" :value="c">
+                  <option v-for="c in cpuChoices" :key="c" :value="c">
                     {{ c }} nhân
                   </option>
                 </select>
@@ -418,7 +449,7 @@ async function submit(): Promise<void> {
               <div>
                 <label class="block text-[11.5px] text-[#93a3b4]">RAM</label>
                 <select v-model.number="memoryMb" class="field mt-1 text-xs">
-                  <option v-for="m in emuState.presets.memoryOptions" :key="m" :value="m">
+                  <option v-for="m in memoryChoices" :key="m" :value="m">
                     {{ m / 1024 }} GB
                   </option>
                 </select>

@@ -224,9 +224,9 @@ onMounted(() => {
       <PlatformBar v-if="!layoutStore.railCount && route.path !== '/split'" />
       <PageTabs />
       <div class="min-h-0 flex-1"><RouterView /></div>
-      <NewsBoard v-if="layoutStore.boardOpen" />
+      <Transition name="board"><NewsBoard v-if="layoutStore.boardOpen" /></Transition>
     </main>
-    <MobileBottomNav v-if="!hideMobileNav" />
+    <MobileBottomNav v-if="!hideMobileNav || layoutStore.chatSliding" />
     <ConfirmModal />
     <KhoEditor v-if="khoStore.draft" />
     <TodoPanel v-if="todosStore.draft || todosStore.opened" />

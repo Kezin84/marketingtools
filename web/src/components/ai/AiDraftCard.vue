@@ -4,6 +4,7 @@ import {
   ArrowLeftRight,
   BellOff,
   ExternalLink,
+  Languages,
   Loader2,
   Pencil,
   RefreshCw,
@@ -19,6 +20,8 @@ import { useToastStore } from '@/stores/toast';
 import type { MoreItem } from '@/utils/moreMenu';
 import { aiApi, type AiDraft } from '@/utils/aiApi';
 import { formatRelativeTime } from '@/utils/time';
+import { needsVietnameseTranslation, translateMessage } from '@/utils/translate';
+import { isVietnameseCode } from '@/utils/voice/languages';
 
 /** Một câu AI soạn sẵn, sửa được trước khi gửi. */
 const props = defineProps<{ draft: AiDraft; nick: string }>();
@@ -41,8 +44,45 @@ const base = ref(props.draft.text);
 const edited = computed(() => text.value !== base.value);
 /** Đang mở ô sửa. AI chưa có câu nào thì mở sẵn */
 const editing = ref(!props.draft.text);
-watch(text, (t) => emit('text', t));
+const translating = ref(false);
+const questionVi = ref('');
+const replyVi = ref('');
+const maybeForeign = computed(
+  () =>
+    needsVietnameseTranslation(props.draft.question || '') ||
+    needsVietnameseTranslation(text.value || '')
+);
+watch(text, (t) => {
+  replyVi.value = '';
+  emit('text', t);
+});
 const newer = computed(() => edited.value && props.draft.text !== base.value);
+
+async function translateForReview(): Promise<void> {
+  if (translating.value) return;
+  translating.value = true;
+  try {
+    const q = props.draft.question.trim();
+    const a = text.value.trim();
+    const [rq, ra] = await Promise.all([
+      q && needsVietnameseTranslation(q)
+        ? translateMessage({ text: q, targetLang: 'vi', direction: 'in' }).catch(() => null)
+        : Promise.resolve(null),
+      a && needsVietnameseTranslation(a)
+        ? translateMessage({ text: a, targetLang: 'vi', direction: 'in' }).catch(() => null)
+        : Promise.resolve(null),
+    ]);
+    questionVi.value =
+      rq && rq.provider !== 'same' && !isVietnameseCode(rq.detectedLang) ? rq.text : '';
+    replyVi.value =
+      ra && ra.provider !== 'same' && !isVietnameseCode(ra.detectedLang) ? ra.text : '';
+    if (!questionVi.value && !replyVi.value) toast.info('Nội dung này đã là tiếng Việt rồi');
+  } catch (err) {
+    toast.error((err as Error).message || 'Không dịch được');
+  } finally {
+    translating.value = false;
+  }
+}
 
 // Khách nhắn thêm thì AI soạn câu mới, nhưng không đè lên chữ đang sửa dở
 watch(
@@ -142,12 +182,24 @@ const menu = computed<MoreItem[]>(() => [
         <p class="max-h-40 overflow-y-auto break-words whitespace-pre-line">
           {{ draft.question || '[Không đọc được tin của khách]' }}
         </p>
+        <p
+          v-if="questionVi"
+          class="mt-1.5 border-t border-white/10 pt-1 text-xs text-(--chat-tick) whitespace-pre-line"
+        >
+          Tiếng Việt: {{ questionVi }}
+        </p>
       </StageBubble>
       <StageBubble v-if="!editing" press title="Bấm để sửa" @click="editing = true">
         <p class="text-[13px] font-bold text-(--chat-tick)">
           {{ edited ? 'Bạn đã sửa' : 'AI soạn' }}{{ draft.script ? ` · ${draft.script}` : '' }}
         </p>
         <p class="max-h-72 overflow-y-auto break-words whitespace-pre-line">{{ text }}</p>
+        <p
+          v-if="replyVi"
+          class="mt-1.5 border-t border-white/10 pt-1 text-xs text-emerald-300 whitespace-pre-line"
+        >
+          Dịch nghĩa: {{ replyVi }}
+        </p>
       </StageBubble>
       <textarea
         v-else
@@ -207,6 +259,17 @@ const menu = computed<MoreItem[]>(() => [
         @click="editing = !editing"
       >
         <Pencil class="h-4 w-4" /> {{ editing ? 'Xem lại' : 'Sửa' }}
+      </button>
+      <button
+        v-if="maybeForeign"
+        type="button"
+        class="pbtn"
+        :disabled="translating"
+        title="Dịch câu khách và câu AI soạn sang tiếng Việt để kiểm tra"
+        @click="translateForReview"
+      >
+        <Loader2 v-if="translating" class="h-4 w-4 animate-spin" />
+        <Languages v-else class="h-4 w-4" /> Dịch Việt
       </button>
       <button
         type="button"

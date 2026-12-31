@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   ArrowDown,
   ArrowLeft,
@@ -38,6 +38,18 @@ const error = ref('');
 const autoRefresh = ref(true);
 const textInput = ref('');
 const tapDot = ref<{ left: string; top: string } | null>(null);
+
+/** Cỡ ảnh chụp thật, đổi theo khi máy ảo xoay ngang/dọc */
+const shotSize = ref<{ width: number; height: number } | null>(null);
+const screenWidth = computed(() => shotSize.value?.width || props.instance.width || 720);
+const screenHeight = computed(() => shotSize.value?.height || props.instance.height || 1280);
+
+function onImageLoad(e: Event): void {
+  const img = e.currentTarget as HTMLImageElement;
+  if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+    shotSize.value = { width: img.naturalWidth, height: img.naturalHeight };
+  }
+}
 
 let timer = 0;
 
@@ -95,8 +107,8 @@ async function onImageClick(e: MouseEvent): Promise<void> {
 
   const rx = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
   const ry = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
-  const x = Math.round(rx * (props.instance.width || 720));
-  const y = Math.round(ry * (props.instance.height || 1280));
+  const x = Math.round(rx * screenWidth.value);
+  const y = Math.round(ry * screenHeight.value);
 
   tapDot.value = { left: `${(rx * 100).toFixed(1)}%`, top: `${(ry * 100).toFixed(1)}%` };
   window.setTimeout(() => {
@@ -130,8 +142,8 @@ async function sendKey(key: string): Promise<void> {
 async function swipeVertical(dir: 'up' | 'down'): Promise<void> {
   if (busy.value) return;
   busy.value = true;
-  const w = props.instance.width || 720;
-  const h = props.instance.height || 1280;
+  const w = screenWidth.value;
+  const h = screenHeight.value;
   try {
     await pcEmulatorApi.sendInput(browserStore.conn, props.instance.index, {
       kind: 'swipe',
@@ -184,7 +196,7 @@ async function openApp(appId: string): Promise<void> {
 <template>
   <PageDialog
     :title="`Màn hình · ${instance.name}`"
-    :sub="`#${instance.index} · ${instance.width}×${instance.height} · Bấm thẳng lên ảnh để chạm vào màn hình`"
+    :sub="`#${instance.index} · ${screenWidth}×${screenHeight} · Bấm thẳng lên ảnh để chạm vào màn hình`"
     wide
     @close="emit('close')"
   >
@@ -193,13 +205,14 @@ async function openApp(appId: string): Promise<void> {
       <div class="flex flex-col items-center">
         <div
           class="relative w-full max-w-[270px] overflow-hidden rounded-2xl border border-white/15 bg-black shadow-xl"
-          :style="{ aspectRatio: `${instance.width || 720} / ${instance.height || 1280}` }"
+          :style="{ aspectRatio: `${screenWidth} / ${screenHeight}` }"
         >
           <img
             v-if="imgUrl"
             :src="imgUrl"
             alt="Màn hình máy ảo Android"
             class="h-full w-full cursor-pointer object-contain select-none"
+            @load="onImageLoad"
             @click="onImageClick"
           />
           <div

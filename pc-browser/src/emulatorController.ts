@@ -6,10 +6,13 @@ import {
   stopEmulatorProxyBridge,
 } from './emulatorProxyBridge.js';
 import {
+  currentDeviceSpec,
   detectEmulatorBinaries,
   EMULATOR_APP_PRESETS,
+  EMULATOR_PHONE_PRESETS,
   deleteEmulatorMeta,
   generateRandomDeviceSpec,
+  generateValidImei,
   getEmulatorMeta,
   normalizeTargetApp,
   resolveEmulatorProxy,
@@ -20,7 +23,7 @@ import type {
   EmulatorTargetApp,
   ExternalAdbDevice,
 } from './emulatorTypes.js';
-import { pushLog } from './store.js';
+import { normalizeProxyInput, pushLog } from './store.js';
 import type { ProxyConfig } from './types.js';
 
 export interface RawLdInstance {
@@ -114,40 +117,68 @@ function requireAdb(): string {
   return adbPath;
 }
 
-/** Đọc danh sách máy ảo từ `ldconsole list2` (hỗ trợ cả LDPlayer 4 và LDPlayer 9) */
+/**
+ * Tách một dòng `list2`. Tên máy có thể chứa dấu phẩy nên phải dò phần số ở cuối dòng:
+ * LDPlayer 9 có 8 cột số sau tên, LDPlayer 4 có 5 cột.
+ */
+function splitList2Line(line: string): string[] | null {
+  const m =
+    /^(\d+),(.*),(-?\d+),(-?\d+),([01]),(-?\d+),(-?\d+),(\d+),(\d+),(\d+)$/.exec(line) ||
+    /^(\d+),(.*),(-?\d+),(-?\d+),([01]),(-?\d+),(-?\d+)$/.exec(line);
+  if (m) return m.slice(1);
+  const parts = line.split(',');
+  return parts.length >= 6 ? parts : null;
+}
+
+/** Danh sách máy ảo để hiển thị: đọc lỗi thì coi như trống */
 export async function listRawLdInstances(): Promise<RawLdInstance[]> {
+  return listRawLdInstancesStrict().catch(() => []);
+}
+
+/**
+ * Đọc danh sách máy ảo từ `ldconsole list2` (hỗ trợ cả LDPlayer 4 và LDPlayer 9).
+ * Báo lỗi khi không đọc được, dùng cho lúc tạo/nhân bản để không nhầm máy.
+ */
+export async function listRawLdInstancesStrict(): Promise<RawLdInstance[]> {
   const { ldconsolePath } = detectEmulatorBinaries();
   if (!ldconsolePath) return [];
-  try {
-    const { stdout } = await runExecText(ldconsolePath, ['list2'], 8_000);
-    const out: RawLdInstance[] = [];
-    for (const rawLine of stdout.split(/\r?\n/)) {
-      const line = rawLine.trim();
-      if (!line) continue;
-      const parts = line.split(',');
-      if (parts.length < 6) continue;
-      const index = Number(parts[0]);
-      if (!Number.isInteger(index) || index < 0) continue;
-      const pid = Number(parts[5]) || -1;
-      const inAndroid = parts[4] === '1';
-      out.push({
-        index,
-        name: parts[1] || `LDPlayer-${index}`,
-        topHwnd: Number(parts[2]) || 0,
-        bindHwnd: Number(parts[3]) || 0,
-        inAndroid,
-        pid,
-        vboxPid: Number(parts[6]) || -1,
-        width: Number(parts[7]) || 720,
-        height: Number(parts[8]) || 1280,
-        dpi: Number(parts[9]) || 320,
-        running: inAndroid || pid > 0,
-      });
-    }
-    return out.sort((a, b) => a.index - b.index);
-  } catch {
-    return [];
+  const { stdout } = await runExecText(ldconsolePath, ['list2'], 8_000);
+  const out: RawLdInstance[] = [];
+  for (const rawLine of stdout.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const parts = splitList2Line(line);
+    if (!parts) continue;
+    const index = Number(parts[0]);
+    if (!Number.isInteger(index) || index < 0) continue;
+    const pid = Number(parts[5]) || -1;
+    const inAndroid = parts[4] === '1';
+    out.push({
+      index,
+      name: parts[1] || `LDPlayer-${index}`,
+      topHwnd: Number(parts[2]) || 0,
+      bindHwnd: Number(parts[3]) || 0,
+      inAndroid,
+      pid,
+      vboxPid: Number(parts[6]) || -1,
+      width: Number(parts[7]) || 720,
+      height: Number(parts[8]) || 1280,
+      dpi: Number(parts[9]) || 320,
+      running: inAndroid || pid > 0,
+    });
   }
+  return out.sort((a, b) => a.index - b.index);
+}
+
+/** Tìm đúng máy vừa được tạo thêm. Không thấy thì báo lỗi, tuyệt đối không đoán. */
+async function findNewInstance(before: Set<number>): Promise<RawLdInstance | undefined> {
+  for (let i = 0; i < 5; i++) {
+    const list = await listRawLdInstances();
+    const fresh = list.filter((x) => !before.has(x.index));
+    if (fresh.length > 0) return fresh[fresh.length - 1];
+    await new Promise((r) => setTimeout(r, 1_000));
+  }
+  return undefined;
 }
 
 export async function listAdbDevices(): Promise<RawAdbDevice[]> {
@@ -208,6 +239,11 @@ export function filterExternalAdbDevices(
     }));
 }
 
+/** Bọc tham số cho sh trong Android để ký tự như $ & ; ' không bị hiểu thành lệnh */
+function quoteForAndroid(arg: string): string {
+  return /^[a-zA-Z0-9_./:=+%@,-]+$/.test(arg) ? arg : `'${arg.replace(/'/g, "'\\''")}'`;
+}
+
 /** Chạy lệnh `adb shell` trên máy ảo theo chỉ số (ưu tiên adb trực tiếp, dự phòng ldconsole adb) */
 export async function runEmulatorShell(
   index: number,
@@ -215,19 +251,17 @@ export async function runEmulatorShell(
   timeoutMs = 15_000
 ): Promise<string> {
   const { adbPath, ldconsolePath } = detectEmulatorBinaries();
+  const quoted = shellArgs.map(quoteForAndroid);
   if (adbPath) {
     const devices = await listAdbDevices();
     const serial = resolveAdbSerialForIndex(index, devices);
     if (serial) {
-      const { stdout } = await runExecText(adbPath, ['-s', serial, 'shell', ...shellArgs], timeoutMs);
+      const { stdout } = await runExecText(adbPath, ['-s', serial, 'shell', ...quoted], timeoutMs);
       return stdout.trim();
     }
   }
   if (ldconsolePath) {
-    // Escaping từng tham số an toàn trước khi truyền cho --command của ldconsole
-    const safeCmd = ['shell', ...shellArgs]
-      .map((a) => (/^[a-zA-Z0-9_./:=+-]+$/.test(a) ? a : `"${a.replace(/"/g, '\\"')}"`))
-      .join(' ');
+    const safeCmd = ['shell', ...quoted].join(' ');
     const { stdout } = await runExecText(
       ldconsolePath,
       ['adb', '--index', String(index), '--command', safeCmd],
@@ -241,32 +275,34 @@ export async function runEmulatorShell(
 async function applyDeviceSpecToLd(
   ldconsolePath: string,
   index: number,
-  spec: EmulatorDeviceSpec,
+  spec: Partial<EmulatorDeviceSpec>,
   randomizeIds = true
 ): Promise<void> {
-  const args = [
-    'modify',
-    '--index',
-    String(index),
-    '--resolution',
-    `${spec.resolutionWidth},${spec.resolutionHeight},${spec.dpi}`,
-    '--cpu',
-    String(spec.cpu),
-    '--memory',
-    String(spec.memoryMb),
-    '--manufacturer',
-    spec.manufacturer,
-    '--model',
-    spec.model,
-    '--imei',
-    spec.imei || 'auto',
-    '--pnumber',
-    spec.phoneNumber || '',
-  ];
+  // Chỉ gửi đúng những mục cần đổi, mục không nhắc tới thì LDPlayer giữ nguyên
+  const args = ['modify', '--index', String(index)];
+  if (spec.resolutionWidth && spec.resolutionHeight && spec.dpi) {
+    args.push('--resolution', `${spec.resolutionWidth},${spec.resolutionHeight},${spec.dpi}`);
+  }
+  if (spec.cpu) args.push('--cpu', String(spec.cpu));
+  if (spec.memoryMb) args.push('--memory', String(spec.memoryMb));
+  if (spec.manufacturer) args.push('--manufacturer', spec.manufacturer);
+  if (spec.model) args.push('--model', spec.model);
+  if (spec.imei) args.push('--imei', spec.imei);
+  if (spec.phoneNumber) args.push('--pnumber', spec.phoneNumber);
   if (randomizeIds) {
     args.push('--imsi', 'auto', '--simserial', 'auto', '--androidid', 'auto', '--mac', 'auto');
   }
   await runExecText(ldconsolePath, args, 25_000);
+}
+
+/** Phần nhận dạng máy, không gồm màn hình / CPU / RAM */
+function identityOf(spec: EmulatorDeviceSpec): Partial<EmulatorDeviceSpec> {
+  return {
+    manufacturer: spec.manufacturer,
+    model: spec.model,
+    imei: spec.imei,
+    phoneNumber: spec.phoneNumber,
+  };
 }
 
 export async function createEmulatorInstance(input: {
@@ -284,13 +320,10 @@ export async function createEmulatorInstance(input: {
   const name = String(input.name || '').trim();
   if (!name) throw new Error('Cần nhập tên cho máy ảo Android');
 
-  const before = new Set((await listRawLdInstances()).map((i) => i.index));
+  const before = new Set((await listRawLdInstancesStrict()).map((i) => i.index));
   await runExecText(ld, ['add', '--name', name], 45_000);
 
-  const after = await listRawLdInstances();
-  const created =
-    after.find((i) => !before.has(i.index)) ||
-    [...after].reverse().find((i) => i.name === name);
+  const created = await findNewInstance(before);
   if (!created) {
     throw new Error('Đã gửi lệnh tạo nhưng không đọc lại được máy ảo mới từ LDPlayer');
   }
@@ -298,6 +331,8 @@ export async function createEmulatorInstance(input: {
   const device = generateRandomDeviceSpec(input.presetId, input.device);
   await applyDeviceSpecToLd(ld, created.index, device, true);
 
+  // LDPlayer dùng lại số thứ tự của máy đã xóa, nên bỏ ghi nhớ cũ (proxy, nhóm...) trước
+  deleteEmulatorMeta(created.index);
   upsertEmulatorMeta(created.index, {
     group: input.group || 'Facebook',
     note: input.note || '',
@@ -325,12 +360,12 @@ export async function cloneEmulatorInstance(
     targetApp?: EmulatorTargetApp;
     randomizeDevice?: boolean;
     presetId?: string;
-    proxyId?: string;
+    proxyId?: string | null;
     proxy?: Partial<ProxyConfig> | null;
   }
 ): Promise<{ index: number; name: string }> {
   const ld = requireLdConsole();
-  const list = await listRawLdInstances();
+  const list = await listRawLdInstancesStrict();
   const source = list.find((i) => i.index === sourceIndex);
   if (!source) throw new Error(`Không tìm thấy máy ảo gốc #${sourceIndex}`);
   if (source.running) {
@@ -341,16 +376,13 @@ export async function cloneEmulatorInstance(
   const before = new Set(list.map((i) => i.index));
   await runExecText(ld, ['copy', '--name', name, '--from', String(sourceIndex)], 120_000);
 
-  const after = await listRawLdInstances();
-  const created =
-    after.find((i) => !before.has(i.index)) ||
-    [...after].reverse().find((i) => i.name === name);
+  const created = await findNewInstance(before);
   if (!created) {
     throw new Error('Không tìm thấy máy ảo vừa nhân bản trong danh sách LDPlayer');
   }
 
   const sourceMeta = getEmulatorMeta(sourceIndex);
-  let device = sourceMeta.device || generateRandomDeviceSpec();
+  let device = currentDeviceSpec(sourceIndex, source);
   if (input.randomizeDevice !== false) {
     device = generateRandomDeviceSpec(input.presetId, {
       resolutionWidth: device.resolutionWidth,
@@ -359,23 +391,25 @@ export async function cloneEmulatorInstance(
       cpu: device.cpu,
       memoryMb: device.memoryMb,
     });
-    await applyDeviceSpecToLd(ld, created.index, device, true);
+    await applyDeviceSpecToLd(ld, created.index, identityOf(device), true);
   }
 
+  // Có chọn proxy (kể cả chọn "không dùng") thì theo lựa chọn đó, không nói gì mới lấy theo máy gốc
+  const choseProxy = input.proxyId !== undefined || input.proxy !== undefined;
+  const proxyId = choseProxy ? input.proxyId || null : sourceMeta.proxyId || null;
+  const proxy = proxyId
+    ? undefined
+    : choseProxy
+      ? normalizeProxyInput(input.proxy, sourceMeta.proxy)
+      : sourceMeta.proxy;
+
+  deleteEmulatorMeta(created.index);
   upsertEmulatorMeta(created.index, {
     group: input.group || sourceMeta.group || 'Facebook',
     note: input.note ?? sourceMeta.note ?? '',
     enabled: true,
     targetApp: normalizeTargetApp(input.targetApp || sourceMeta.targetApp),
-    ...(input.proxyId !== undefined
-      ? { proxyId: input.proxyId || null }
-      : input.proxy !== undefined
-        ? { proxy: input.proxy }
-        : sourceMeta.proxyId
-          ? { proxyId: sourceMeta.proxyId }
-          : sourceMeta.proxy
-            ? { proxy: sourceMeta.proxy }
-            : {}),
+    ...(proxyId ? { proxyId } : proxy ? { proxy } : {}),
     device,
     lastError: '',
   });
@@ -415,19 +449,46 @@ export async function updateEmulatorInstance(
     if (inst.running) {
       throw new Error('Hãy tắt máy ảo trước khi đổi cấu hình thiết bị (Model, IMEI, CPU, RAM).');
     }
-    const cur = getEmulatorMeta(index).device || generateRandomDeviceSpec();
+    const cur = currentDeviceSpec(index, inst);
+    const want = patch.device;
     nextDevice = {
-      manufacturer: patch.device.manufacturer?.trim() || cur.manufacturer,
-      model: patch.device.model?.trim() || cur.model,
-      imei: patch.device.imei?.trim() || cur.imei,
-      phoneNumber: patch.device.phoneNumber?.trim() || cur.phoneNumber,
-      resolutionWidth: patch.device.resolutionWidth || cur.resolutionWidth,
-      resolutionHeight: patch.device.resolutionHeight || cur.resolutionHeight,
-      dpi: patch.device.dpi || cur.dpi,
-      cpu: patch.device.cpu || cur.cpu,
-      memoryMb: patch.device.memoryMb || cur.memoryMb,
+      manufacturer: want.manufacturer?.trim() || cur.manufacturer,
+      model: want.model?.trim() || cur.model,
+      // Ô IMEI để trống nghĩa là tự sinh số mới
+      imei:
+        want.imei === undefined
+          ? cur.imei
+          : want.imei.trim() ||
+            generateValidImei(
+              EMULATOR_PHONE_PRESETS.find((p) => p.model === (want.model?.trim() || cur.model))?.tac
+            ),
+      phoneNumber: want.phoneNumber?.trim() || cur.phoneNumber,
+      resolutionWidth: want.resolutionWidth || cur.resolutionWidth,
+      resolutionHeight: want.resolutionHeight || cur.resolutionHeight,
+      dpi: want.dpi || cur.dpi,
+      cpu: want.cpu || cur.cpu,
+      memoryMb: want.memoryMb || cur.memoryMb,
     };
-    await applyDeviceSpecToLd(ld, index, nextDevice, Boolean(patch.randomizeIds));
+    const next = nextDevice;
+    const diff: Partial<EmulatorDeviceSpec> = {};
+    if (next.manufacturer !== cur.manufacturer) diff.manufacturer = next.manufacturer;
+    if (next.model !== cur.model) diff.model = next.model;
+    if (next.imei !== cur.imei) diff.imei = next.imei;
+    if (next.phoneNumber !== cur.phoneNumber) diff.phoneNumber = next.phoneNumber;
+    if (next.cpu !== cur.cpu) diff.cpu = next.cpu;
+    if (next.memoryMb !== cur.memoryMb) diff.memoryMb = next.memoryMb;
+    if (
+      next.resolutionWidth !== cur.resolutionWidth ||
+      next.resolutionHeight !== cur.resolutionHeight ||
+      next.dpi !== cur.dpi
+    ) {
+      diff.resolutionWidth = next.resolutionWidth;
+      diff.resolutionHeight = next.resolutionHeight;
+      diff.dpi = next.dpi;
+    }
+    if (Object.keys(diff).length > 0 || patch.randomizeIds) {
+      await applyDeviceSpecToLd(ld, index, diff, Boolean(patch.randomizeIds));
+    }
   }
 
   upsertEmulatorMeta(index, {
@@ -442,7 +503,9 @@ export async function updateEmulatorInstance(
 
   // Nếu đổi proxy khi máy ảo đang chạy thì áp dụng nóng luôn qua ADB
   if ((patch.proxyId !== undefined || patch.proxy !== undefined) && inst.inAndroid) {
-    await applyProxyToInstance(index).catch(() => undefined);
+    await applyProxyToInstance(index).catch((err) => {
+      throw new Error(`Đã lưu, nhưng chưa gắn được proxy vào máy ảo: ${(err as Error).message}`);
+    });
   }
 }
 
@@ -457,15 +520,16 @@ export async function randomizeEmulatorDevice(
   if (inst.running) {
     throw new Error('Hãy tắt máy ảo trước khi đổi dấu vân tay thiết bị Android.');
   }
-  const cur = getEmulatorMeta(index).device;
+  const cur = currentDeviceSpec(index, inst);
   const spec = generateRandomDeviceSpec(presetId, {
-    resolutionWidth: cur?.resolutionWidth || inst.width || 720,
-    resolutionHeight: cur?.resolutionHeight || inst.height || 1280,
-    dpi: cur?.dpi || inst.dpi || 320,
-    cpu: cur?.cpu || 2,
-    memoryMb: cur?.memoryMb || 2048,
+    resolutionWidth: cur.resolutionWidth,
+    resolutionHeight: cur.resolutionHeight,
+    dpi: cur.dpi,
+    cpu: cur.cpu,
+    memoryMb: cur.memoryMb,
   });
-  await applyDeviceSpecToLd(ld, index, spec, true);
+  // Chỉ đổi danh tính máy, giữ nguyên màn hình / CPU / RAM anh đang đặt
+  await applyDeviceSpecToLd(ld, index, identityOf(spec), true);
   upsertEmulatorMeta(index, { device: spec });
   pushLog(
     'info',
@@ -503,13 +567,11 @@ export async function applyProxyToInstance(index: number): Promise<{ enabled: bo
   }
 
   const bridge = await ensureEmulatorProxyBridge(index, resolved.config);
-  await runEmulatorShell(index, [
-    'settings',
-    'put',
-    'global',
-    'http_proxy',
-    `${bridge.androidHost}:${bridge.port}`,
-  ]);
+  const address = `${bridge.androidHost}:${bridge.port}`;
+  await runEmulatorShell(index, ['settings', 'put', 'global', 'http_proxy', address]);
+  // Đọc lại cho chắc, vì lệnh đi qua ldconsole có thể hỏng mà không báo lỗi
+  const applied = await runEmulatorShell(index, ['settings', 'get', 'global', 'http_proxy']);
+  if (!applied.includes(address)) throw new Error('Máy ảo chưa nhận proxy');
   const summary = `${resolved.config.type.toUpperCase()} ${resolved.config.host}:${resolved.config.port}`;
   pushLog('info', `Đã gắn Proxy (${summary}) cho máy ảo Android #${index} qua cầu nối cục bộ`);
   return { enabled: true, summary };
@@ -667,11 +729,16 @@ export async function launchAppOnInstance(
 }
 
 export async function getEmulatorScreenSize(index: number): Promise<{ width: number; height: number }> {
+  // cur= là cỡ màn hình theo chiều đang xoay, đúng hệ tọa độ mà lệnh chạm/vuốt dùng
+  const display = await runEmulatorShell(index, ['dumpsys', 'window', 'displays'], 6_000).catch(
+    () => ''
+  );
+  const cur = /\bcur=(\d+)x(\d+)/.exec(display);
+  if (cur) return { width: Number(cur[1]), height: Number(cur[2]) };
   const out = await runEmulatorShell(index, ['wm', 'size'], 5_000).catch(() => '');
-  const m = /(\d+)x(\d+)/.exec(out);
-  if (m) {
-    return { width: Number(m[1]), height: Number(m[2]) };
-  }
+  const sizes = [...out.matchAll(/(\d+)x(\d+)/g)];
+  const m = sizes[sizes.length - 1];
+  if (m) return { width: Number(m[1]), height: Number(m[2]) };
   const inst = (await listRawLdInstances()).find((i) => i.index === index);
   return { width: inst?.width || 720, height: inst?.height || 1280 };
 }
@@ -736,8 +803,12 @@ export async function sendEmulatorInput(
     return;
   }
   if (action.kind === 'text') {
-    // Chỉ cho phép ký tự ASCII in được để tránh lỗi shell của Android `input text`
+    // Lệnh `input text` của Android chỉ gõ được chữ không dấu: bỏ dấu chứ không bỏ mất chữ
     const cleaned = action.text
+      .normalize('NFD')
+      .replace(/\p{M}/gu, '')
+      .replace(/đ/g, 'd')
+      .replace(/Đ/g, 'D')
       .replace(/[^\x20-\x7E]/g, '')
       .slice(0, 200)
       .replace(/ /g, '%s');

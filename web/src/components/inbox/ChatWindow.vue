@@ -30,6 +30,7 @@ import {
   Eye,
   EyeOff,
   FolderPlus,
+  Languages,
   ListTodo,
   Forward,
   ImagePlus,
@@ -90,6 +91,9 @@ import StickerPanel from '@/components/telegram/StickerPanel.vue';
 import TgSticker from '@/components/telegram/TgSticker.vue';
 import VideoBubble from '@/components/telegram/VideoBubble.vue';
 import VoiceBubble from '@/components/telegram/VoiceBubble.vue';
+import ChatTranslateButton from '@/components/voice/ChatTranslateButton.vue';
+import MessageTranslation from '@/components/voice/MessageTranslation.vue';
+import TranslateComposer from '@/components/voice/TranslateComposer.vue';
 import TelegramProfileModal from '@/components/inbox/TelegramProfileModal.vue';
 import {
   buildTelegramMediaUrl,
@@ -118,6 +122,8 @@ import type {
   OutboxReadStatusItem,
 } from '@/types';
 import { fadeIn, glideUp, useArrivals } from '@/utils/chatMotion';
+import { leaveChat } from '@/utils/chatStage';
+import { vSheetDrag } from '@/utils/sheetDrag';
 import { dayKey, dayLabel, isBigEmoji, mediaWidth, nameColor, sameRun } from '@/utils/chatLook';
 import { dispatchWorkerCommand } from '@/utils/commands';
 import type { CallTarget } from '@/utils/calls/callApi';
@@ -200,7 +206,53 @@ let readPollTimer: number | null = null;
 const reactingMsgId = ref<number | null>(null);
 const emojiPickerOpen = ref(false);
 const voiceOpen = ref(false);
+const translateOpen = ref(false);
+const translatedIds = ref<Set<string>>(new Set());
 const VoicePanel = defineAsyncComponent(() => import('@/components/voice/VoicePanel.vue'));
+const tgConvKey = computed(() =>
+  conv.value ? `telegram:${conv.value.accountId}:${conv.value.chatId}` : ''
+);
+const recentTranslateContext = computed(() =>
+  inboxStore.messages
+    .slice(-5)
+    .map((m) => {
+      const txt = getMessagePlainText(m).trim();
+      return txt ? `${m.isOutgoing ? 'Shop' : 'Khách'}: ${txt}` : '';
+    })
+    .filter(Boolean)
+);
+
+function triggerTranslateMsg(id: string): void {
+  const next = new Set(translatedIds.value);
+  next.add(id);
+  translatedIds.value = next;
+}
+function clearTranslateMsg(id: string): void {
+  if (!translatedIds.value.has(id)) return;
+  const next = new Set(translatedIds.value);
+  next.delete(id);
+  translatedIds.value = next;
+}
+function applyTranslatedDraft(text: string): void {
+  const escaped = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  draft.value = escaped;
+  translateOpen.value = false;
+  void nextTick(() => richInputRef.value?.focus());
+}
+function sendTranslatedDraft(text: string): void {
+  applyTranslatedDraft(text);
+  void nextTick(() => void sendReply());
+}
+
+function insertDictatedText(text: string): void {
+  const clean = text.trim();
+  if (!clean) return;
+  const escaped = clean.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const before = draft.value;
+  draft.value = before ? `${before}${/\s$/.test(before) ? '' : ' '}${escaped}` : escaped;
+  voiceOpen.value = false;
+  void nextTick(() => richInputRef.value?.focus());
+}
 
 function insertComposerEmoji(emoji: string) {
   richInputRef.value?.insertEmoji(emoji);
@@ -747,6 +799,12 @@ function handleBubbleTouchMove(ev: TouchEvent) {
   }
 }
 
+/** Nhả tay sau khi nhấn giữ: chặn cú bấm đi kèm, không thì bảng vừa mở đã đóng */
+function handleBubbleTouchEnd(ev: TouchEvent) {
+  cancelLongPress();
+  if (activeMenuMsg.value && ev.cancelable) ev.preventDefault();
+}
+
 function cancelLongPress() {
   if (longPressTimer) {
     window.clearTimeout(longPressTimer);
@@ -1009,6 +1067,7 @@ function handleMenuAction(
     | 'gif'
     | 'keep'
     | 'todo'
+    | 'translate'
 ) {
   const msg = activeMenuMsg.value;
   const groupMsgs = activeMenuGroup.value.length > 0 ? [...activeMenuGroup.value] : msg ? [msg] : [];
@@ -1016,7 +1075,9 @@ function handleMenuAction(
   closeMessageMenu();
   if (!msg) return;
 
-  if (action === 'reply') {
+  if (action === 'translate') {
+    triggerTranslateMsg(msg.id);
+  } else if (action === 'reply') {
     editingMessage.value = null;
     replyingTo.value = msg;
     void nextTick(() => richInputRef.value?.focus());
@@ -2977,7 +3038,7 @@ async function deleteOrLeaveActiveChat() {
             type="button"
             class="-ml-1 flex h-9 min-w-9 shrink-0 items-center justify-center gap-1 rounded-xl px-1.5 text-slate-300 transition active:bg-slate-800 lg:hidden"
             title="Quay lại danh sách chat"
-            @click="pane ? pane.back() : inboxStore.selectConversation(null)"
+            @click="pane ? pane.back() : leaveChat(() => inboxStore.selectConversation(null))"
           >
             <ArrowLeft class="h-5 w-5 shrink-0" />
             <span
@@ -3053,6 +3114,7 @@ async function deleteOrLeaveActiveChat() {
           <CallButtons v-if="callTarget" :target="callTarget" />
           <CustomerButtons v-if="crmTarget" :target="crmTarget" phone="reminder" />
           <GroupMembersButton v-if="hasMembers" />
+          <ChatTranslateButton v-if="tgConvKey" :conv-key="tgConvKey" />
           <KhoButton />
           <button
             type="button"
@@ -3426,7 +3488,7 @@ async function deleteOrLeaveActiveChat() {
                 @auxclick="handleBubbleAuxClick($event, entry)"
                 @touchstart.passive="handleBubbleTouchStart($event, entry)"
                 @touchmove.passive="handleBubbleTouchMove"
-                @touchend="cancelLongPress"
+                @touchend="handleBubbleTouchEnd"
                 @touchcancel="cancelLongPress"
               >
                 <!-- Tên người gửi, nguồn chuyển tiếp, tin được trả lời -->
@@ -3550,6 +3612,7 @@ async function deleteOrLeaveActiveChat() {
                     :duration="entry.primaryMsg.media?.duration"
                     :wave="entry.primaryMsg.media?.wave"
                     :name="entry.primaryMsg.media?.kind === 'audio' ? entry.primaryMsg.media.name || 'Bài nhạc' : undefined"
+                    :conv-key="tgConvKey"
                     class="py-0.5"
                     :class="selectionMode ? 'pointer-events-none' : ''"
                   />
@@ -3580,6 +3643,15 @@ async function deleteOrLeaveActiveChat() {
                     class="tg-html"
                     :class="entry.reactions.length === 0 ? 'tg-meta-space' : ''"
                     v-html="entry.renderedHtml"
+                  />
+                  <MessageTranslation
+                    v-if="tgConvKey && getMessagePlainText(entry.primaryMsg)"
+                    :text="getMessagePlainText(entry.primaryMsg)"
+                    :conv-key="tgConvKey"
+                    :mine="entry.primaryMsg.isOutgoing"
+                    :manual="translatedIds.has(entry.primaryMsg.id)"
+                    :context="recentTranslateContext"
+                    @close="clearTranslateMsg(entry.primaryMsg.id)"
                   />
                   <div
                     v-if="entry.reactions.length > 0"
@@ -3853,11 +3925,22 @@ async function deleteOrLeaveActiveChat() {
           format="ogg"
           :nick="conv.accountId"
           :nick-name="activeAccountNick || conv.accountNick"
+          :conv-key="tgConvKey"
           class="chat-float z-20 mb-2 lg:absolute lg:right-3 lg:bottom-full lg:w-[440px]"
           @click.stop
           @send="sendVoice"
           @keep="kho.saveVoice"
+          @text="insertDictatedText"
           @close="voiceOpen = false"
+        />
+        <TranslateComposer
+          v-if="translateOpen && !editingMessage && tgConvKey"
+          :text="draftPlainText"
+          :conv-key="tgConvKey"
+          :context="recentTranslateContext"
+          @apply="applyTranslatedDraft"
+          @send="sendTranslatedDraft"
+          @close="translateOpen = false"
         />
 
         <!-- Editing Message Banner (supports editing caption + editing/replacing photo/media!) -->
@@ -4048,6 +4131,22 @@ async function deleteOrLeaveActiveChat() {
               <button
                 v-if="!editingMessage"
                 type="button"
+                class="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full transition active:scale-95"
+                :class="
+                  translateOpen
+                    ? 'bg-(--chat-accent)/25 text-(--chat-tick)'
+                    : 'text-slate-400 hover:bg-slate-800/90 hover:text-(--chat-tick)'
+                "
+                title="Dịch câu trả lời sang ngôn ngữ khách"
+                aria-label="Dịch câu trả lời"
+                :aria-expanded="translateOpen"
+                @click="formatBarOpen = false; emojiPickerOpen = false; voiceOpen = false; translateOpen = !translateOpen"
+              >
+                <Languages class="h-4.5 w-4.5" />
+              </button>
+              <button
+                v-if="!editingMessage"
+                type="button"
                 class="voice-open flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full transition active:scale-95"
                 :class="
                   voiceOpen
@@ -4057,7 +4156,7 @@ async function deleteOrLeaveActiveChat() {
                 title="Gửi ghi âm: giọng AI đọc hoặc tự nói"
                 aria-label="Gửi ghi âm"
                 :aria-expanded="voiceOpen"
-                @click="formatBarOpen = false; emojiPickerOpen = false; voiceOpen = !voiceOpen"
+                @click="formatBarOpen = false; emojiPickerOpen = false; translateOpen = false; voiceOpen = !voiceOpen"
               >
                 <Mic class="h-4.5 w-4.5" />
               </button>
@@ -4095,6 +4194,7 @@ async function deleteOrLeaveActiveChat() {
 
     <!-- Unified Telegram Message Tool Menu: PC Floating Context Menu + Mobile Bottom Sheet -->
     <Teleport to="body">
+      <Transition name="sheet">
       <!-- PC Floating Context Menu (Right-click, Middle-click, or ⋯ button) -->
       <div
         v-if="activeMenuMsg && conv && menuMode === 'context'"
@@ -4187,6 +4287,16 @@ async function deleteOrLeaveActiveChat() {
             >
               <Eye class="h-4 w-4 text-sky-300" />
               <span>Xem ai đã xem</span>
+            </button>
+
+            <button
+              v-if="getMessagePlainText(activeMenuMsg)"
+              type="button"
+              class="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-slate-100 transition hover:bg-slate-800"
+              @click="handleMenuAction('translate')"
+            >
+              <Languages class="h-4 w-4 text-(--chat-tick)" />
+              <span>Dịch sang tiếng Việt</span>
             </button>
 
             <button
@@ -4284,10 +4394,11 @@ async function deleteOrLeaveActiveChat() {
       <!-- Mobile Bottom Action Sheet (Tap, Long-Press, or ⋯ button on < lg) -->
       <div
         v-else-if="activeMenuMsg && conv && menuMode === 'sheet'"
-        class="fixed inset-0 z-50 flex items-end bg-black/65 backdrop-blur-xs"
+        class="fixed inset-0 z-50 flex items-end bg-black/65"
         @click.self="closeMessageMenu"
       >
         <div
+          v-sheet-drag="closeMessageMenu"
           class="w-full rounded-t-3xl border-t border-slate-700/80 bg-slate-900 px-4 pt-2.5 shadow-2xl"
           style="padding-bottom: max(1rem, env(safe-area-inset-bottom))"
         >
@@ -4388,6 +4499,16 @@ async function deleteOrLeaveActiveChat() {
               v-if="getMessagePlainText(activeMenuMsg)"
               type="button"
               class="flex w-full items-center gap-3 px-4 py-3 text-left text-slate-100 active:bg-slate-800"
+              @click="handleMenuAction('translate')"
+            >
+              <Languages class="h-4 w-4 text-(--chat-tick)" />
+              <span>Dịch sang tiếng Việt</span>
+            </button>
+
+            <button
+              v-if="getMessagePlainText(activeMenuMsg)"
+              type="button"
+              class="flex w-full items-center gap-3 px-4 py-3 text-left text-slate-100 active:bg-slate-800"
               @click="handleMenuAction('copy')"
             >
               <Copy class="h-4 w-4 text-slate-300" />
@@ -4473,6 +4594,7 @@ async function deleteOrLeaveActiveChat() {
           </div>
         </div>
       </div>
+      </Transition>
     </Teleport>
 
     <PackModal

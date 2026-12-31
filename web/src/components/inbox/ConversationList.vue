@@ -67,6 +67,7 @@ import type { MoreItem } from '@/utils/moreMenu';
 import { telegramNickState } from '@/utils/nickState';
 import { plainName } from '@/utils/plainName';
 import { useRevealChat } from '@/utils/revealChat';
+import { vSheetDrag } from '@/utils/sheetDrag';
 import { formatDateTimeVN } from '@/utils/time';
 
 const props = withDefaults(
@@ -354,6 +355,12 @@ function cancelRowLongPress() {
     rowLongPressTimer = null;
   }
   rowLongPressOrigin = null;
+}
+
+/** Nhả tay sau khi nhấn giữ: chặn cú bấm đi kèm, không thì bảng vừa mở đã đóng */
+function handleConvTouchEnd(ev: TouchEvent) {
+  cancelRowLongPress();
+  if (activeMenuConv.value && ev.cancelable) ev.preventDefault();
 }
 
 function handleConvTouchStart(ev: TouchEvent, conv: ConversationDoc) {
@@ -1234,7 +1241,7 @@ async function openDirectTargetInInbox() {
         @auxclick="handleConvAuxClick($event, conv)"
         @touchstart.passive="handleConvTouchStart($event, conv)"
         @touchmove.passive="handleConvTouchMove"
-        @touchend="cancelRowLongPress"
+        @touchend="handleConvTouchEnd"
         @touchcancel="cancelRowLongPress"
       >
         <!-- Real Telegram Group Photo / User Avatar -->
@@ -1400,6 +1407,7 @@ async function openDirectTargetInInbox() {
 
     <!-- Native Telegram Conversation Options Menu: PC Floating Context Menu + Mobile Bottom Sheet -->
     <Teleport to="body">
+      <Transition name="sheet">
       <!-- PC Floating Context Menu -->
       <div
         v-if="activeMenuConv && convMenuMode === 'context'"
@@ -1624,10 +1632,11 @@ async function openDirectTargetInInbox() {
       <!-- Mobile Bottom Action Sheet (Long-Press or ⋯ button on < lg) -->
       <div
         v-else-if="activeMenuConv && convMenuMode === 'sheet'"
-        class="fixed inset-0 z-50 flex items-end bg-black/65 backdrop-blur-xs"
+        class="fixed inset-0 z-50 flex items-end bg-black/65"
         @click.self="closeConvMenu"
       >
         <div
+          v-sheet-drag="closeConvMenu"
           class="w-full rounded-t-3xl border-t border-slate-700/80 bg-slate-900 px-4 pt-2.5 shadow-2xl"
           style="padding-bottom: max(1rem, env(safe-area-inset-bottom))"
         >
@@ -1825,6 +1834,7 @@ async function openDirectTargetInInbox() {
           </div>
         </div>
       </div>
+      </Transition>
     </Teleport>
 
     <!-- Profile Viewer launched directly from Conversation List options -->

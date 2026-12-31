@@ -122,7 +122,9 @@ export interface CommentRunList {
   /** Số cảm xúc đã thả trong 24 giờ qua của từng nick cá nhân */
   reactToday?: Record<string, number>;
   /** Khoá "actor::postKey" đã bình luận trước đó */
-  history: string[];
+  history?: string[];
+  /** Gửi lại số này ở lần hỏi sau, lịch sử không đổi thì điện thoại bỏ qua phần history */
+  historyRev?: string;
   /** Khoá "actor::postKey" đã thả cảm xúc trước đó */
   reactHistory?: string[];
   /** Điện thoại đã hỗ trợ chọn câu riêng cho từng tài khoản */
@@ -162,7 +164,7 @@ export const ROAM_LIMITS = {
 
 const ROOT = 'facebook/comment-runs';
 export const commentRunApi = {
-  list: () => callWorker<CommentRunList>(ROOT),
+  list: (rev = '') => callWorker<CommentRunList>(rev ? `${ROOT}?${qs({ rev })}` : ROOT),
   one: (id: string) => callWorker<CommentRunDetail>(`${ROOT}/one?${qs({ id })}`),
   startReadLinks: (nickId: string, urls: string[]) =>
     callWorker<ReadLinksJob>(`${ROOT}/read-links`, { nickId, urls }),

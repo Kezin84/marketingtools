@@ -5,6 +5,7 @@ import { generateFingerprint } from 'camoufox-js/dist/fingerprints.js';
 import { CamoufoxFetcher, camoufoxPath, installedVerStr } from 'camoufox-js/dist/pkgman.js';
 import { getPossiblePairs } from 'camoufox-js/dist/webgl/sample.js';
 import { firefox, type BrowserContext } from 'playwright-core';
+import { ensureBrowserProxyBridge, stopBrowserProxyBridge } from './emulatorProxyBridge.js';
 import { getProfileDir, resolveProfileProxy } from './store.js';
 import type {
   BrowserProfileRecord,
@@ -455,7 +456,14 @@ export async function launchProfileBrowser(
   const webrtcMode = normalizeWebRtcMode(device.webrtcMode);
 
   const { config: effectiveProxy } = resolveProfileProxy(profile);
-  const pwProxy = buildPlaywrightProxy(effectiveProxy);
+  // Firefox không nhận SOCKS5 có mật khẩu: đi qua cầu nối trên chính máy này
+  const needsBridge = Boolean(
+    effectiveProxy?.enabled && effectiveProxy.type === 'socks5' && effectiveProxy.username
+  );
+  const pwProxy =
+    needsBridge && effectiveProxy
+      ? { server: `http://127.0.0.1:${await ensureBrowserProxyBridge(profile.id, effectiveProxy)}` }
+      : buildPlaywrightProxy(effectiveProxy);
   const blockWebrtc =
     webrtcMode === 'block' ? true : webrtcMode === 'allow' ? false : Boolean(pwProxy);
 
@@ -505,15 +513,20 @@ export async function launchProfileBrowser(
   });
 
   // Tránh lỗi `new URL('socks5://...').origin === "null"` trong camoufox-js
-  const context = await firefox.launchPersistentContext(profileDir, {
-    ...rawOptions,
-    ...(pwProxy ? { proxy: pwProxy } : { proxy: undefined }),
-    viewport: null,
-    locale,
-    timezoneId: timezone,
-  });
-
-  return context;
+  try {
+    const context = await firefox.launchPersistentContext(profileDir, {
+      ...rawOptions,
+      ...(pwProxy ? { proxy: pwProxy } : { proxy: undefined }),
+      viewport: null,
+      locale,
+      timezoneId: timezone,
+    });
+    if (needsBridge) context.on('close', () => void stopBrowserProxyBridge(profile.id));
+    return context;
+  } catch (err) {
+    if (needsBridge) await stopBrowserProxyBridge(profile.id);
+    throw err;
+  }
 }
 
 export { OS_TO_WEBGL_KEY };

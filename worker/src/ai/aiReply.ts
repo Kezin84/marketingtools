@@ -29,6 +29,7 @@ import {
 } from './aiModels';
 import { scriptsFor, scriptsPrompt } from './aiScripts';
 import { readEncrypted, writeEncrypted } from './aiStorage';
+import { isWorkerAsrEnabled, transcribeVoiceForAi } from '../voice/tinyasr';
 
 /**
  * Phản hồi khách bằng AI, dùng chung cho Telegram, Trang và nick Facebook, Zalo.
@@ -56,6 +57,8 @@ export interface AiLine {
   at: number;
   /** Ảnh, tệp thì ghi nhãn thay chữ */
   text: string;
+  /** Tin thoại: chỉ tải và gỡ băng khi AI thật sự cần đọc câu hỏi gần đây của khách */
+  voice?: { key: string; load: () => Promise<Buffer | null> };
 }
 
 export interface AiChannel {
@@ -112,6 +115,8 @@ interface AiSettings {
   pauseMinutes: number;
   /** Số tin tự gửi tối đa của một nick trong 24 giờ */
   dailyMax: number;
+  /** Tự trả lời đúng ngôn ngữ khách đang nhắn (khách nước ngoài trả lời bằng ngoại ngữ đó) */
+  autoLanguage?: boolean;
   accounts: Record<string, AiAccountSettings>;
 }
 
@@ -438,9 +443,13 @@ function instructionsFor(
     dateStyle: 'full',
     timeStyle: 'short',
   }).format(new Date());
+  const langRule =
+    s.autoLanguage !== false
+      ? 'Trả lời bằng ĐÚNG ngôn ngữ khách đang dùng (khách nhắn tiếng Việt thì viết tiếng Việt; khách nhắn tiếng Anh, Trung, Hàn, Nhật, Nga, Thái, Khmer hoặc bất kỳ ngôn ngữ nào khác thì chuyển nội dung từ THÔNG TIN SHOP/KỊCH BẢN sang ngôn ngữ đó thật tự nhiên, lịch sự như người bản xứ đang bán hàng; giữ nguyên giá tiền/đơn vị VNĐ trừ khi THÔNG TIN SHOP có ghi giá ngoại tệ). Viết 1 đến 3 câu, không dùng markdown, không gạch đầu dòng.'
+      : 'Viết tiếng Việt như người bán đang nhắn tin, 1 đến 3 câu, không dùng markdown, không gạch đầu dòng.';
   return [
     `Bạn trả lời tin nhắn của khách thay cho nick "${nameOf(platform, account)}" trên ${channels.get(platform)?.label || 'mạng xã hội'}. Bây giờ là ${now}.`,
-    `CÁCH NÓI:\n${s.style || DEFAULTS.style}\nViết tiếng Việt như người bán đang nhắn tin, 1 đến 3 câu, không dùng markdown, không gạch đầu dòng.`,
+    `CÁCH NÓI:\n${s.style || DEFAULTS.style}\n${langRule}`,
     `THÔNG TIN SHOP:\n${s.knowledge || '(chưa có)'}`,
     scripts,
     note ? `DẶN RIÊNG CHO NICK NÀY:\n${note}` : '',
@@ -536,9 +545,25 @@ async function ask(
   });
 }
 
+const VOICE_TAG_RE = /^(?:🎤\s*)?\[(?:Tin nhắn thoại|Tin thoại|Tệp|Âm thanh)\]\s*/i;
+
 async function readChat(platform: AiPlatform, account: string, chat: string): Promise<AiLine[]> {
   const list = await channelOf(platform).history(account, chat, HISTORY);
-  return list.filter((l) => Date.now() - l.at < HISTORY_AGE_MS).slice(-HISTORY);
+  const recent = list.filter((l) => Date.now() - l.at < HISTORY_AGE_MS).slice(-HISTORY);
+  if (isWorkerAsrEnabled()) {
+    const context = getSettings().knowledge.slice(0, 1500);
+    // Chỉ gỡ băng tối đa 6 tin gần nhất có tin thoại để nhanh và tiết kiệm bộ nhớ
+    const tail = recent.slice(-6);
+    for (const line of tail) {
+      if (!line.voice) continue;
+      const said = await transcribeVoiceForAi(line.voice.key, line.voice.load, context);
+      if (!said) continue;
+      const tag = said.lang === 'vi' ? '[Tin thoại]' : `[Tin thoại - ${said.label}]`;
+      const rest = line.text.replace(VOICE_TAG_RE, '').trim();
+      line.text = rest ? `${tag}: "${said.text}"\n${rest}` : `${tag}: "${said.text}"`;
+    }
+  }
+  return recent;
 }
 /** Các tin khách nhắn mà chưa ai trả lời */
 function openQuestion(lines: AiLine[]): AiLine[] {
@@ -998,6 +1023,7 @@ export function saveAiSettings(raw: Record<string, unknown>): ReturnType<typeof 
     waitSec: clamp(raw.waitSec, 3, 55, s.waitSec),
     pauseMinutes: clamp(raw.pauseMinutes, 0, 1440, s.pauseMinutes),
     dailyMax: clamp(raw.dailyMax, 1, 1000, s.dailyMax),
+    autoLanguage: typeof raw.autoLanguage === 'boolean' ? raw.autoLanguage : s.autoLanguage !== false,
   };
   writeEncrypted(settingsFile, settings);
   lastErrors.clear();
@@ -1012,8 +1038,17 @@ function firstModel(): { model: string; baseUrl: string; keyTail: string } {
 }
 
 export function aiSettingsView() {
-  const { knowledge, style, waitSec, pauseMinutes, dailyMax } = getSettings();
-  return { knowledge, style, waitSec, pauseMinutes, dailyMax, ...firstModel(), maxKnowledge: MAX_KNOWLEDGE };
+  const { knowledge, style, waitSec, pauseMinutes, dailyMax, autoLanguage } = getSettings();
+  return {
+    knowledge,
+    style,
+    waitSec,
+    pauseMinutes,
+    dailyMax,
+    autoLanguage: autoLanguage !== false,
+    ...firstModel(),
+    maxKnowledge: MAX_KNOWLEDGE,
+  };
 }
 
 export function aiStateView() {

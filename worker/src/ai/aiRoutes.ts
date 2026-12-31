@@ -23,6 +23,13 @@ import {
 import { listAiExchanges, readAiExchange } from './aiExchanges';
 import { spinText } from './aiSpin';
 import { deleteAiScript, listAiScripts, saveAiScript } from './aiScripts';
+import {
+  saveTranslateSettings,
+  translateSettingsView,
+  translateText,
+  type TranslateDirection,
+  type TranslateMode,
+} from './aiTranslate';
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 const MODES: AiMode[] = ['off', 'draft', 'auto'];
@@ -154,6 +161,28 @@ export function createAiRouter(): Router {
   router.post(
     '/exchange',
     handle((b) => readAiExchange(str(b.id)))
+  );
+  router.get(
+    '/translate/settings',
+    handle(() => translateSettingsView())
+  );
+  router.post(
+    '/translate/settings',
+    handle((b) => saveTranslateSettings(b))
+  );
+  router.post(
+    '/translate',
+    handle((b) =>
+      translateText({
+        text: str(b.text),
+        targetLang: str(b.targetLang) || 'vi',
+        targetName: str(b.targetName) || undefined,
+        sourceLang: str(b.sourceLang) || undefined,
+        direction: (str(b.direction) === 'out' ? 'out' : 'in') as TranslateDirection,
+        context: Array.isArray(b.context) ? b.context.map(str) : undefined,
+        mode: (str(b.mode) || undefined) as TranslateMode | undefined,
+      })
+    )
   );
   return router;
 }

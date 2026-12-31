@@ -15,6 +15,10 @@ export interface PeerHooks {
   onView: (view: PeerView) => void;
   /** Không gửi được hình: bên kia không nhận gọi video, hoặc nền tảng báo lỗi */
   onCameraRefused: (note: string) => void;
+  /** Đường tiếng của bên kia (Telegram, Trang Facebook) để bật phụ đề trực tiếp */
+  onRemoteAudioTrack?: (track: MediaStreamTrack) => void;
+  /** Tiếng bên kia dạng PCM 16 kHz một kênh (Zalo, WhatsApp) để bật phụ đề trực tiếp */
+  onRemotePcm16k?: (pcm: Float32Array) => void;
 }
 
 export interface CallPeer {
@@ -31,8 +35,11 @@ export class Speaker {
   private readonly el = new Audio();
   private readonly retry = (): void => void this.el.play().catch(() => undefined);
 
+  constructor(private readonly onTrack?: (track: MediaStreamTrack) => void) {}
+
   play(track: MediaStreamTrack): void {
     this.el.srcObject = new MediaStream([track]);
+    this.onTrack?.(track);
     // Trình duyệt chặn phát tiếng khi chưa bấm gì vào trang: chờ lần bấm tới
     this.el.play().catch(() => window.addEventListener('pointerdown', this.retry, { once: true }));
   }

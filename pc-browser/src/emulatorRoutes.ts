@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { notifySlotFreed, stopAllWorkflowTargets, stopWorkflowTarget } from './automationRegistry.js';
 import {
   applyProxyToInstance,
   captureEmulatorScreenshot,
@@ -25,7 +26,6 @@ import {
   getEmulatorFullState,
   isEmulatorBusy,
   pauseEmulatorRunner,
-  pumpEmulatorQueue,
   resumeEmulatorRunner,
   stopEmulatorRunner,
   stopSingleEmulatorSurf,
@@ -111,7 +111,7 @@ export async function handleEmulatorRoute(
   if (method === 'PATCH' && pathname === '/api/emulator/settings') {
     const body = await readJsonBody(req);
     const next = updateEmulatorSettings(body as Partial<EmulatorSettings>);
-    pumpEmulatorQueue();
+    notifySlotFreed('android');
     const state = await getEmulatorFullState(true);
     sendJson(res, 200, { ok: true, settings: next, state });
     return true;
@@ -125,6 +125,7 @@ export async function handleEmulatorRoute(
 
   if (method === 'POST' && pathname === '/api/emulator/quit-all') {
     stopEmulatorRunner();
+    stopAllWorkflowTargets('android');
     await quitAllEmulatorInstances();
     sendJson(res, 200, { ok: true });
     return true;
@@ -221,8 +222,8 @@ export async function handleEmulatorRoute(
       targetApp: body.targetApp as EmulatorTargetApp | undefined,
       randomizeDevice: body.randomizeDevice !== false,
       presetId: typeof body.presetId === 'string' ? body.presetId : undefined,
-      proxyId: typeof body.proxyId === 'string' ? body.proxyId : undefined,
-      proxy: (body.proxy as Partial<ProxyConfig> | null | undefined) ?? undefined,
+      proxyId: typeof body.proxyId === 'string' || body.proxyId === null ? body.proxyId : undefined,
+      proxy: body.proxy as Partial<ProxyConfig> | null | undefined,
     });
     sendJson(res, 201, { ok: true, ...created });
     return true;
@@ -246,6 +247,7 @@ export async function handleEmulatorRoute(
 
   if (action === 'quit' && method === 'POST') {
     stopSingleEmulatorSurf(index);
+    stopWorkflowTarget('android', index);
     await quitEmulatorInstance(index);
     sendJson(res, 200, { ok: true });
     return true;
@@ -253,6 +255,7 @@ export async function handleEmulatorRoute(
 
   if (action === 'reboot' && method === 'POST') {
     stopSingleEmulatorSurf(index);
+    stopWorkflowTarget('android', index);
     await rebootEmulatorInstance(index);
     sendJson(res, 200, { ok: true });
     return true;
