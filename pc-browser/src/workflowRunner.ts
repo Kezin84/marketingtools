@@ -1,27 +1,36 @@
 import crypto from 'node:crypto';
 import type { BrowserContext, Page } from 'playwright-core';
 import {
-  markWorkflowTargetStarted,
+  isPaused,
+  isWorkflowTargetBusy,
+  markScriptStarted,
   notifySlotFreed,
   onSlotFreed,
-  registerWorkflowTarget,
-  releaseWorkflowTarget,
+  registerScript,
+  releaseScript,
+  startedScriptOf,
   startedWorkflowCount,
 } from './automationRegistry.js';
-import { launchProfileBrowser } from './browserLauncher.js';
+import { getCamoufoxStatus, launchProfileBrowser } from './browserLauncher.js';
 import { scanFacebookVisiblePosts, splitKeywordList } from './fbKeywordScanner.js';
-import { activeSurfCount, isProfileBusy } from './runner.js';
+import { dueScripts, isHeld, markScriptRun, realStatus } from './profileScripts.js';
+import { isHandBusy } from './runner.js';
 import { getProfile, getSettings, pushLog, updateProfile } from './store.js';
-import { inspectFacebookSession } from './surfEngine.js';
+import { inspectFacebookSession, runNewsFeedSurf } from './surfEngine.js';
+import type { LiveSessionInfo, SurfSettings } from './types.js';
 import {
+  addRunRecord,
   getWorkflow,
   listKeywordHits,
+  listRunRecords,
   listWorkflows,
   getTelegramAlertConfigView,
   recordKeywordHit,
   sendTelegramHtmlMessage,
 } from './workflowStore.js';
 import type {
+  RunResult,
+  StepCount,
   WorkflowDefinition,
   WorkflowRunView,
   WorkflowStateResponse,
@@ -38,12 +47,19 @@ interface ActiveWorkflowRun {
   stepsDone: number;
   hitsFound: number;
   currentStep: string;
+  currentStepId: string;
+  counts: Record<string, StepCount>;
+  /** Số liệu riêng của bước lướt bảng tin */
+  surf: Partial<LiveSessionInfo>;
   stopRequested: boolean;
   /** Còn đang chờ tới lượt, chưa mở cửa sổ */
   waiting: boolean;
   wf: WorkflowDefinition;
+  /** Bước vừa rồi cho biết nick cần đăng nhập hoặc bị xác minh thì ngưng cả lượt */
+  blocked?: { status: ProfileStatus; reason: string };
   /** Trạng thái nick trước khi chạy, để trả lại nếu bị dừng giữa chừng */
   statusBefore?: ProfileStatus;
+  errorBefore?: string;
   context?: BrowserContext | null;
 }
 
@@ -83,21 +99,49 @@ async function sleepStoppable(ms: number, run: ActiveWorkflowRun): Promise<boole
     if (run.stopRequested) return false;
     await new Promise((r) => setTimeout(r, Math.min(250, Math.max(20, end - Date.now()))));
   }
+  return waitWhilePaused(run);
+}
+
+/** Bấm Tạm dừng thì đứng yên tại chỗ tới khi bấm chạy tiếp hoặc dừng hẳn */
+async function waitWhilePaused(run: ActiveWorkflowRun): Promise<boolean> {
+  while (isPaused() && !run.stopRequested) await new Promise((r) => setTimeout(r, 300));
   return !run.stopRequested;
+}
+
+/** Gộp tham số của bước lướt bảng tin với mặc định, để bộ lướt dùng được ngay */
+function surfSettingsOf(p: Record<string, unknown>): SurfSettings {
+  const num = (key: string, fallback: number, min: number, max: number): number => {
+    const n = Number(p[key]);
+    return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
+  };
+  const minMinutes = num('minMinutes', 3, 1, 120);
+  const minPause = num('minPauseSec', 4, 1, 120);
+  return {
+    ...getSettings(),
+    minMinutes,
+    maxMinutes: Math.max(minMinutes, num('maxMinutes', 6, 1, 180)),
+    scrollPauseMinSec: minPause,
+    scrollPauseMaxSec: Math.max(minPause, num('maxPauseSec', 16, 1, 300)),
+    expandSeeMore: p.expandSeeMore !== false,
+    viewPhotos: p.viewPhotos !== false,
+    likeEnabled: p.likeEnabled === true,
+    maxLikesPerSession: num('maxLikes', 2, 0, 30),
+  };
 }
 
 function defaultStepLabel(step: WorkflowStep): string {
   const names: Record<WorkflowStep['type'], string> = {
-    open_url: 'Mở đường dẫn URL',
-    wait: 'Chờ ngẫu nhiên',
-    scroll: 'Cuộn trang tự nhiên',
-    click_text: 'Bấm nút theo chữ',
-    click_selector: 'Bấm phần tử CSS',
-    type_text: 'Gõ chữ vào ô nhập',
-    view_photo: 'Xem ảnh trên bảng tin',
-    scan_keywords: 'Quét bài khớp từ khóa',
-    loop: 'Vòng lặp',
-    notify: 'Gửi thông báo Telegram',
+    open_url: 'Mở trang web',
+    wait: 'Nghỉ',
+    scroll: 'Cuộn xuống',
+    click_text: 'Bấm nút',
+    click_selector: 'Bấm vào một chỗ',
+    type_text: 'Gõ chữ',
+    view_photo: 'Mở ảnh xem',
+    scan_keywords: 'Tìm bài có từ khóa',
+    loop: 'Lặp lại',
+    notify: 'Báo qua Telegram',
+    surf_feed: 'Lướt bảng tin Facebook',
   };
   return step.label || names[step.type] || step.type;
 }
@@ -236,15 +280,19 @@ async function executeBrowserSteps(
   vars: Record<string, string>,
   run: ActiveWorkflowRun,
   sessionSeen: Set<string>,
+  readPosts: Set<string>,
   urlCursor: { idx: number }
 ): Promise<boolean> {
   for (const step of steps) {
-    if (run.stopRequested) return false;
+    if (!(await waitWhilePaused(run))) return false;
     if (!step.enabled) continue;
     const chance = step.chance ?? 100;
     if (chance < 100 && Math.random() * 100 > chance) continue;
 
     run.currentStep = defaultStepLabel(step);
+    run.currentStepId = step.id;
+    const count = (run.counts[step.id] ||= { n: 0 });
+    count.n += 1;
     const p = step.params || {};
 
     switch (step.type) {
@@ -274,7 +322,7 @@ async function executeBrowserSteps(
         const minSec = Math.max(1, Number(p.minSec ?? 3));
         const maxSec = Math.max(minSec, Number(p.maxSec ?? minSec + 2));
         const ms = randInt(minSec * 1000, maxSec * 1000);
-        run.currentStep = `${defaultStepLabel(step)} (${Math.round(ms / 1000)}s)...`;
+        run.currentStep = `${defaultStepLabel(step)}, ${Math.round(ms / 1000)} giây`;
         if (!(await sleepStoppable(ms, run))) return false;
         run.stepsDone += 1;
         break;
@@ -338,6 +386,7 @@ async function executeBrowserSteps(
         const excludeKeywords = splitKeywordList(resolveVars(p.excludeKeywords, vars));
         if (!includeKeywords.length) break;
 
+        const seenBefore = readPosts.size;
         const scanned = await scanFacebookVisiblePosts(
           page,
           {
@@ -347,8 +396,10 @@ async function executeBrowserSteps(
             autoExpandSeeMore: p.autoExpandSeeMore !== false,
             minTextLength: Math.max(5, Number(p.minTextLength ?? 12)),
           },
-          sessionSeen
+          sessionSeen,
+          readPosts
         );
+        count.seen = (count.seen || 0) + readPosts.size - seenBefore;
 
         for (const post of scanned) {
           const saved = await recordKeywordHit(
@@ -370,13 +421,39 @@ async function executeBrowserSteps(
           );
           if (saved) {
             run.hitsFound += 1;
+            count.hits = (count.hits || 0) + 1;
             vars.hits = String(run.hitsFound);
             pushLog(
               'ok',
-              `🎯 Bắt được bài khớp [${post.matchedKeywords.join(', ')}] của ${post.author}${saved.telegramSent ? ' (đã báo Telegram)' : ''}`,
+              `Bắt được bài có từ “${post.matchedKeywords.join(', ')}” của ${post.author}${saved.telegramSent ? ', đã báo Telegram' : ''}`,
               { id: run.targetId, name: run.targetName }
             );
           }
+        }
+        run.stepsDone += 1;
+        break;
+      }
+
+      case 'surf_feed': {
+        const outcome = await runNewsFeedSurf(page.context(), surfSettingsOf(p), {
+          isStopped: () => run.stopRequested,
+          isPaused,
+          onUpdate: (patch) => {
+            Object.assign(run.surf, patch);
+            if (patch.currentAction) run.currentStep = patch.currentAction;
+          },
+          onLog: (level, msg) => pushLog(level, msg, { id: run.targetId, name: run.targetName }),
+        });
+        if (outcome.uid || outcome.fbName) {
+          patchProfile(run.targetId, {
+            ...(outcome.uid ? { fbUid: outcome.uid } : {}),
+            ...(outcome.fbName ? { fbName: outcome.fbName } : {}),
+          });
+        }
+        if (outcome.status === 'error') throw new Error(outcome.error);
+        if (outcome.status !== 'ready') {
+          run.blocked = { status: outcome.status, reason: outcome.error };
+          return false;
         }
         run.stepsDone += 1;
         break;
@@ -399,7 +476,7 @@ async function executeBrowserSteps(
             Math.max(1, Number(p.maxTimes ?? p.minTimes ?? 5))
           );
           for (let i = 0; i < times && !run.stopRequested; i++) {
-            const ok = await executeBrowserSteps(inner, page, wf, vars, run, sessionSeen, urlCursor);
+            const ok = await executeBrowserSteps(inner, page, wf, vars, run, sessionSeen, readPosts, urlCursor);
             if (!ok) return false;
           }
         } else {
@@ -407,7 +484,7 @@ async function executeBrowserSteps(
           const minsMax = Math.max(minsMin, Number(p.maxMinutes ?? minsMin));
           const deadline = Date.now() + randInt(minsMin * 60, minsMax * 60) * 1000;
           while (Date.now() < deadline && !run.stopRequested) {
-            const ok = await executeBrowserSteps(inner, page, wf, vars, run, sessionSeen, urlCursor);
+            const ok = await executeBrowserSteps(inner, page, wf, vars, run, sessionSeen, readPosts, urlCursor);
             if (!ok) return false;
           }
         }
@@ -434,43 +511,93 @@ function queueRun(wf: WorkflowDefinition, targetId: string, targetName: string):
     stepsDone: 0,
     hitsFound: 0,
     currentStep: 'Đang chờ tới lượt',
+    currentStepId: '',
+    counts: {},
+    surf: {},
     stopRequested: false,
     waiting: true,
     wf,
     context: null,
   };
-  run.statusBefore = getProfile(targetId)?.status;
-  patchProfile(targetId, { status: 'queued', lastError: '' });
+  // Hồ sơ đang rảnh thì ghi là đang chờ. Đang chạy kịch bản khác thì để nguyên trạng thái của nó.
+  if (!isWorkflowTargetBusy(targetId)) markWaiting(run);
   activeRuns.set(run.runId, run);
-  registerWorkflowTarget(targetId, () => requestStop(run));
+  registerScript({
+    runId: run.runId,
+    targetId,
+    started: false,
+    stop: () => requestStop(run),
+    context: () => run.context || null,
+    statusBefore: () => run.statusBefore,
+    live: () => ({
+      profileId: targetId,
+      mode: 'script',
+      workflowId: run.workflowId,
+      workflowName: run.workflowName,
+      startedAt: run.startedAt,
+      elapsedSec: 0,
+      targetSec: 0,
+      scrollCount: 0,
+      expandedCount: 0,
+      photosViewed: 0,
+      likesDone: 0,
+      ...run.surf,
+      currentAction: run.currentStep,
+    }),
+  });
+}
+
+function markWaiting(run: ActiveWorkflowRun): void {
+  const profile = getProfile(run.targetId);
+  run.statusBefore = profile?.status;
+  run.errorBefore = profile?.lastError;
+  patchProfile(run.targetId, { status: 'queued', lastError: '' });
+}
+
+function dropRun(run: ActiveWorkflowRun): void {
+  activeRuns.delete(run.runId);
+  releaseScript(run.runId);
+  // Hồ sơ còn kịch bản khác đang chờ thì chuyển sang chờ lượt cho cái đó
+  if (startedScriptOf(run.targetId)) return;
+  const next = [...activeRuns.values()].find((r) => r.targetId === run.targetId && r.waiting);
+  if (next && next.statusBefore === undefined) markWaiting(next);
 }
 
 /** Dừng một lượt: đang chờ thì gỡ luôn, đang chạy thì ra hiệu để nó tự đóng gọn */
 function requestStop(run: ActiveWorkflowRun): void {
   run.stopRequested = true;
-  run.currentStep = 'Đang dừng...';
+  run.currentStep = 'Đang dừng';
   if (!run.waiting) return;
-  activeRuns.delete(run.runId);
-  releaseWorkflowTarget(run.targetId);
-  if (run.statusBefore) patchProfile(run.targetId, { status: run.statusBefore });
+  if (run.statusBefore) {
+    patchProfile(run.targetId, { status: run.statusBefore, lastError: run.errorBefore || '' });
+  }
+  dropRun(run);
 }
 
 /** Mở tiếp các lượt đang chờ, không vượt quá số chạy cùng lúc đã đặt trong cài đặt */
 function pumpWorkflowRuns(): void {
+  if (isPaused()) return;
   const limit = Math.max(1, getSettings().concurrency);
   for (const run of [...activeRuns.values()]) {
     if (!run.waiting) continue;
-    if (activeSurfCount() + startedWorkflowCount() >= limit) return;
+    if (startedWorkflowCount() >= limit) return;
+    // Một hồ sơ mỗi lúc chỉ chạy một kịch bản
+    if (startedScriptOf(run.targetId) || isHandBusy(run.targetId)) continue;
+    if (isHeld(run.targetId, run.wf)) {
+      requestStop(run);
+      continue;
+    }
+    if (run.statusBefore === undefined) markWaiting(run);
     run.waiting = false;
     run.startedAt = Date.now();
-    markWorkflowTargetStarted(run.targetId);
+    markScriptStarted(run.runId);
+    markScriptRun(run.targetId, run.workflowId, run.startedAt);
     void runOnBrowserProfile(run)
       .catch((err) => {
         console.error('[PC-Workflow] Loi kich ban:', (err as Error)?.message || err);
       })
       .finally(() => {
-        activeRuns.delete(run.runId);
-        releaseWorkflowTarget(run.targetId);
+        dropRun(run);
         notifySlotFreed();
       });
   }
@@ -478,11 +605,68 @@ function pumpWorkflowRuns(): void {
 
 onSlotFreed(pumpWorkflowRuns);
 
+let scheduleTimer: ReturnType<typeof setInterval> | null = null;
+
+/** Đưa các kịch bản tới giờ vào hàng chờ */
+function tickSchedule(): void {
+  if (isPaused() || !getCamoufoxStatus().installed) return;
+  for (const { profileId, workflowId } of dueScripts()) {
+    const waiting = [...activeRuns.values()].some(
+      (r) => r.targetId === profileId && r.workflowId === workflowId
+    );
+    const wf = getWorkflow(workflowId);
+    const profile = getProfile(profileId);
+    // Đang mở tay thì khoan, đóng cửa sổ xong lượt sau sẽ xếp vào
+    if (waiting || !wf || !profile || isHandBusy(profileId)) continue;
+    if (!wf.steps.some((s) => s.enabled)) continue;
+    queueRun(wf, profileId, profile.name);
+  }
+  pumpWorkflowRuns();
+}
+
+export function startScheduler(): void {
+  scheduleTimer ??= setInterval(() => {
+    try {
+      tickSchedule();
+    } catch (err) {
+      console.warn('[PC-Workflow] Loi bo lap lich:', (err as Error).message);
+    }
+  }, 20_000);
+}
+
+function stopScheduler(): void {
+  if (scheduleTimer) clearInterval(scheduleTimer);
+  scheduleTimer = null;
+}
+
+const RESULT_BY_STATUS: Partial<Record<ProfileStatus, RunResult>> = {
+  login_required: 'login',
+  checkpoint: 'checkpoint',
+  error: 'error',
+};
+
+function saveRunRecord(run: ActiveWorkflowRun, status: ProfileStatus, error: string): void {
+  addRunRecord({
+    runId: run.runId,
+    workflowId: run.workflowId,
+    workflowName: run.workflowName,
+    profileId: run.targetId,
+    profileName: run.targetName,
+    startedAt: run.startedAt,
+    endedAt: Date.now(),
+    result: run.stopRequested ? 'stopped' : RESULT_BY_STATUS[status] || 'ok',
+    error,
+    stepsDone: run.stepsDone,
+    hitsFound: run.hitsFound,
+    counts: run.counts,
+  });
+}
+
 async function runOnBrowserProfile(run: ActiveWorkflowRun): Promise<void> {
   const { wf } = run;
   const profile = getProfile(run.targetId);
   if (!profile) return;
-  run.currentStep = 'Đang mở trình duyệt Camoufox...';
+  run.currentStep = 'Đang mở trình duyệt';
   patchProfile(profile.id, { status: 'surfing', lastError: '' });
   const statusIfStopped = run.statusBefore || 'ready';
 
@@ -508,16 +692,19 @@ async function runOnBrowserProfile(run: ActiveWorkflowRun): Promise<void> {
       url: '',
     };
     const sessionSeen = new Set<string>();
+    const readPosts = new Set<string>();
     const urlCursor = { idx: 0 };
 
-    pushLog('info', `Bắt đầu kịch bản "${wf.name}"`, { id: profile.id, name: profile.name });
-    await executeBrowserSteps(wf.steps, page, wf, vars, run, sessionSeen, urlCursor);
+    pushLog('info', `Bắt đầu “${wf.name}”`, { id: profile.id, name: profile.name });
+    await executeBrowserSteps(wf.steps, page, wf, vars, run, sessionSeen, readPosts, urlCursor);
 
-    // Kiểm tra lại tình trạng phiên Facebook nếu đang ở facebook.com
-    let finalStatus: ProfileStatus = run.stopRequested ? statusIfStopped : 'ready';
-    let finalErr = '';
+    // Trang ngoài Facebook không cho biết gì về nick, nên nick đang cần xử lý thì vẫn giữ nguyên
+    const stillBlocked = statusIfStopped === 'login_required' || statusIfStopped === 'checkpoint';
+    let finalStatus: ProfileStatus =
+      run.blocked?.status || (run.stopRequested || stillBlocked ? statusIfStopped : 'ready');
+    let finalErr = run.blocked?.reason || '';
     // Cửa sổ đã bị đóng tay thì không còn gì để kiểm tra, giữ nguyên trạng thái cũ
-    if (!windowClosed && page.url().includes('facebook.com')) {
+    if (!run.blocked && !windowClosed && page.url().includes('facebook.com')) {
       const check = await inspectFacebookSession(context, page);
       finalStatus = check.state;
       finalErr = check.reason;
@@ -531,38 +718,42 @@ async function runOnBrowserProfile(run: ActiveWorkflowRun): Promise<void> {
 
     patchProfile(profile.id, {
       status: finalStatus,
-      lastError: finalErr,
+      lastError: finalErr || (stillBlocked && finalStatus !== 'ready' ? run.errorBefore || '' : ''),
       ...(finalStatus === 'ready' ? { lastSurfedAt: Date.now(), incrementSession: true } : {}),
     });
 
+    saveRunRecord(run, finalErr ? finalStatus : 'ready', finalErr);
     const mins = Math.max(1, Math.round((Date.now() - run.startedAt) / 60_000));
-    pushLog(
-      finalStatus === 'ready' ? 'ok' : 'warn',
-      run.stopRequested
-        ? `Đã dừng kịch bản "${wf.name}" (${mins}p, bắt ${run.hitsFound} bài)`
-        : `Hoàn tất kịch bản "${wf.name}" (${mins}p, ${run.stepsDone} bước, bắt ${run.hitsFound} bài)`,
-      { id: profile.id, name: profile.name }
-    );
+    const found = run.hitsFound ? `, bắt được ${run.hitsFound} bài` : '';
+    // Bước lướt bảng tin đã tự ghi lý do ngưng rồi, không ghi lần nữa
+    if (!run.blocked) {
+      pushLog(
+        run.stopRequested ? 'info' : finalErr ? 'warn' : 'ok',
+        run.stopRequested
+          ? `Đã dừng “${wf.name}” sau ${mins} phút${found}`
+          : finalErr
+            ? `“${wf.name}” ngưng giữa chừng: ${finalErr}`
+            : `Chạy xong “${wf.name}”, ${mins} phút${found}`,
+        { id: profile.id, name: profile.name }
+      );
+    }
   } catch (err) {
     const msg = (err as Error)?.message || String(err);
     // Chờ một nhịp để biết lỗi này có phải do người dùng vừa đóng cửa sổ hay không
     await new Promise((r) => setTimeout(r, 400));
+    saveRunRecord(run, 'error', run.stopRequested ? '' : msg);
     if (run.stopRequested) {
       patchProfile(profile.id, { status: statusIfStopped });
-      pushLog('info', `Đã dừng kịch bản "${wf.name}"`, { id: profile.id, name: profile.name });
+      pushLog('info', `Đã dừng “${wf.name}”`, { id: profile.id, name: profile.name });
     } else {
       patchProfile(profile.id, { status: 'error', lastError: msg });
-      pushLog('error', `Lỗi kịch bản "${wf.name}": ${msg}`, { id: profile.id, name: profile.name });
+      pushLog('error', `“${wf.name}” bị lỗi: ${msg}`, { id: profile.id, name: profile.name });
     }
   } finally {
     if (run.context) {
       await run.context.close().catch(() => undefined);
     }
   }
-}
-
-function isRunningWorkflow(profileId: string): boolean {
-  return [...activeRuns.values()].some((r) => r.targetId === profileId);
 }
 
 export async function startWorkflowOnTargets(
@@ -585,12 +776,18 @@ export async function startWorkflowOnTargets(
     const id = String(rawId);
     const prof = getProfile(id);
     if (!prof) continue;
-    if (isProfileBusy(id) || isRunningWorkflow(id)) {
-      skipped.push(`${prof.name} (đang bận)`);
+    if (isHandBusy(id)) {
+      skipped.push(`${prof.name} (đang mở, đóng lại rồi chạy)`);
       continue;
     }
-    if (prof.status === 'checkpoint') {
-      skipped.push(`${prof.name} (đang bị checkpoint)`);
+    if ([...activeRuns.values()].some((r) => r.targetId === id && r.workflowId === wf.id)) {
+      skipped.push(`${prof.name} (kịch bản này đang chạy rồi)`);
+      continue;
+    }
+    if (isHeld(id, wf)) {
+      skipped.push(
+        `${prof.name} (${realStatus(id) === 'checkpoint' ? 'Facebook đang bắt xác minh' : 'cần đăng nhập lại'})`
+      );
       continue;
     }
     started += 1;
@@ -613,6 +810,7 @@ export function stopWorkflowRuns(runId?: string): number {
 }
 
 export async function shutdownAllWorkflowRuns(): Promise<void> {
+  stopScheduler();
   const closes: Promise<void>[] = [];
   for (const r of [...activeRuns.values()]) {
     requestStop(r);
@@ -634,7 +832,8 @@ export function getWorkflowFullState(): WorkflowStateResponse {
     stepsDone: r.stepsDone,
     hitsFound: r.hitsFound,
     currentStep: r.currentStep,
-    status: r.stopRequested ? 'stopping' : 'running',
+    currentStepId: r.currentStepId,
+    status: r.stopRequested ? 'stopping' : r.waiting ? 'waiting' : 'running',
   }));
 
   return {
@@ -642,5 +841,6 @@ export function getWorkflowFullState(): WorkflowStateResponse {
     alertConfig: getTelegramAlertConfigView(),
     hits: listKeywordHits(),
     activeRuns: runs,
+    history: listRunRecords().slice(0, 150),
   };
 }

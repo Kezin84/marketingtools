@@ -1,18 +1,22 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { DATA_DIR } from './store.js';
+import { DATA_DIR, DEFAULT_SETTINGS } from './store.js';
+import type { SurfSettings } from './types.js';
 import type {
   KeywordHitRecord,
   TelegramAlertConfig,
   TelegramAlertConfigView,
   WorkflowDefinition,
+  WorkflowRunRecord,
   WorkflowStep,
   WorkflowStepType,
 } from './workflowTypes.js';
 
 const WORKFLOWS_PATH = path.join(DATA_DIR, 'workflows.json');
 const HITS_PATH = path.join(DATA_DIR, 'keyword-hits.json');
+const RUNS_PATH = path.join(DATA_DIR, 'runs.json');
+const MAX_RUNS = 400;
 const MAX_HITS = 500;
 const MAX_DEDUPE_KEYS = 5_000;
 
@@ -41,6 +45,7 @@ const VALID_STEP_TYPES = new Set<WorkflowStepType>([
   'type_text',
   'view_photo',
   'scan_keywords',
+  'surf_feed',
 ]);
 
 function uid(prefix: string): string {
@@ -54,16 +59,51 @@ function writeAtomic(filePath: string, data: unknown): void {
   fs.renameSync(tmp, filePath);
 }
 
-/** 4 kịch bản mẫu sẵn dùng ngay (có thể sửa, nhân bản hoặc khôi phục lại bất cứ lúc nào) */
+export const SURF_SCRIPT_ID = 'preset_fb_surf';
+const OLD_WARMUP_ID = 'preset_fb_warmup';
+
+/** Kịch bản nuôi nick: lướt bảng tin theo đúng cách đã đặt trong cài đặt cũ */
+function buildSurfPreset(s: SurfSettings, now: number): WorkflowDefinition {
+  return {
+    id: SURF_SCRIPT_ID,
+    name: 'Nuôi nick đọc bài, xem ảnh',
+    builtIn: true,
+    description: 'Lướt bảng tin Facebook nhẹ nhàng, không đăng bài, không bình luận.',
+    variables: {},
+    steps: [
+      {
+        id: 'st_surf',
+        type: 'surf_feed',
+        label: 'Lướt bảng tin Facebook',
+        enabled: true,
+        chance: 100,
+        params: {
+          minMinutes: s.minMinutes,
+          maxMinutes: s.maxMinutes,
+          minPauseSec: s.scrollPauseMinSec,
+          maxPauseSec: s.scrollPauseMaxSec,
+          expandSeeMore: s.expandSeeMore,
+          viewPhotos: s.viewPhotos,
+          likeEnabled: s.likeEnabled,
+          maxLikes: s.maxLikesPerSession,
+        },
+      },
+    ],
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+/** Các kịch bản mẫu dùng được ngay (sửa, nhân bản hoặc khôi phục lại lúc nào cũng được) */
 export function buildPresetWorkflows(): WorkflowDefinition[] {
   const now = Date.now();
   return [
     {
       id: 'preset_fb_keyword_feed',
-      name: 'Bắt từ khóa bài viết (Bảng tin Facebook)',
+      name: 'Bắt từ khóa bảng tin',
       builtIn: true,
       description:
-        'Lướt bảng tin Facebook tự nhiên, đọc các bài viết đi qua màn hình, tự lọc bỏ bài quảng cáo/loại trừ, lưu bài khớp và bắn báo ngay về Telegram.',
+        'Lướt bảng tin Facebook, thấy bài có từ khóa thì lưu lại và báo qua Telegram.',
       variables: {
         keywords: 'cần tìm, cần mua, ai biết chỗ, xin review, tư vấn giúp, báo giá',
         exclude_keywords: 'tuyển dụng, tuyển sỉ, bán sỉ, tuyển ctv, cho vay',
@@ -140,10 +180,10 @@ export function buildPresetWorkflows(): WorkflowDefinition[] {
     },
     {
       id: 'preset_fb_keyword_groups',
-      name: 'Săn bài theo từ khóa trong Nhóm Facebook',
+      name: 'Săn bài trong nhóm',
       builtIn: true,
       description:
-        'Mỗi lượt chọn ngẫu nhiên một link Nhóm Facebook trong biến group_urls, lướt đọc bài mới và báo ngay bài khớp từ khóa về bảng Bài khớp + Telegram.',
+        'Mỗi lượt vào một nhóm Facebook, tìm bài có từ khóa rồi báo qua Telegram.',
       variables: {
         group_urls: 'https://www.facebook.com/groups/feed/',
         keywords: 'cần tìm, cần mua, ai biết, tư vấn, báo giá',
@@ -211,71 +251,37 @@ export function buildPresetWorkflows(): WorkflowDefinition[] {
       createdAt: now,
       updatedAt: now,
     },
+    buildSurfPreset(DEFAULT_SETTINGS, now),
     {
-      id: 'preset_fb_warmup',
-      name: 'Nuôi nick Facebook đọc bài & xem ảnh (Web)',
+      id: 'preset_open_test',
+      name: 'Mở trang thử',
       builtIn: true,
-      description:
-        'Lướt bảng tin nhẹ nhàng, thỉnh thoảng bấm Xem thêm và mở ảnh xem vài giây rồi đóng gọn — không thả Like hay bình luận.',
-      variables: {},
+      description: 'Mở một trang, cuộn xem rồi đóng. Dùng để thử hồ sơ và proxy.',
+      variables: { trang: 'https://example.com/' },
       steps: [
         {
-          id: 'st_wu_open',
+          id: 'st_t_open',
           type: 'open_url',
-          label: 'Mở Facebook',
+          label: 'Mở trang',
           enabled: true,
           chance: 100,
-          params: { urls: 'https://www.facebook.com/', pickMode: 'first' },
+          params: { urls: '{{trang}}', pickMode: 'first' },
         },
         {
-          id: 'st_wu_wait',
+          id: 'st_t_wait',
           type: 'wait',
-          label: 'Nghỉ đầu phiên',
+          label: 'Nghỉ',
           enabled: true,
           chance: 100,
-          params: { minSec: 3, maxSec: 5 },
+          params: { minSec: 2, maxSec: 4 },
         },
         {
-          id: 'st_wu_loop',
-          type: 'loop',
-          label: 'Lướt nuôi nick 4–6 phút',
+          id: 'st_t_scroll',
+          type: 'scroll',
+          label: 'Cuộn xuống',
           enabled: true,
           chance: 100,
-          params: { mode: 'duration', minMinutes: 4, maxMinutes: 6 },
-          steps: [
-            {
-              id: 'st_wu_scroll',
-              type: 'scroll',
-              label: 'Cuộn bảng tin',
-              enabled: true,
-              chance: 100,
-              params: { minFlicks: 2, maxFlicks: 4, allowScrollBack: true },
-            },
-            {
-              id: 'st_wu_dwell',
-              type: 'wait',
-              label: 'Đọc bài',
-              enabled: true,
-              chance: 100,
-              params: { minSec: 4, maxSec: 14 },
-            },
-            {
-              id: 'st_wu_more',
-              type: 'click_text',
-              label: 'Bấm Xem thêm (25%)',
-              enabled: true,
-              chance: 25,
-              params: { texts: 'Xem thêm, See more', scope: 'article' },
-            },
-            {
-              id: 'st_wu_photo',
-              type: 'view_photo',
-              label: 'Xem ảnh rồi đóng (15%)',
-              enabled: true,
-              chance: 15,
-              params: { minSec: 3, maxSec: 6 },
-            },
-          ],
+          params: { minFlicks: 2, maxFlicks: 3, allowScrollBack: false },
         },
       ],
       createdAt: now,
@@ -357,6 +363,46 @@ function loadWorkflowsStore(): StoredWorkflows {
 
 function saveWorkflowsStore(): void {
   writeAtomic(WORKFLOWS_PATH, loadWorkflowsStore());
+}
+
+/**
+ * Chuyển phần "tự lướt" cũ thành kịch bản. Các mẫu chưa ai sửa được thay bằng bản mới,
+ * mẫu đã sửa thì để yên. Trả về mã kịch bản nuôi nick.
+ */
+export function adoptSurfScript(s: SurfSettings): string {
+  const st = loadWorkflowsStore();
+  const untouched = (w: WorkflowDefinition): boolean => w.updatedAt === w.createdAt;
+  st.workflows = st.workflows.filter((w) => !(w.id === OLD_WARMUP_ID && untouched(w)));
+  for (const preset of buildPresetWorkflows()) {
+    const next = preset.id === SURF_SCRIPT_ID ? buildSurfPreset(s, Date.now()) : preset;
+    const idx = st.workflows.findIndex((w) => w.id === next.id);
+    if (idx < 0) st.workflows.push(next);
+    else if (untouched(st.workflows[idx]!)) st.workflows[idx] = next;
+  }
+  saveWorkflowsStore();
+  return SURF_SCRIPT_ID;
+}
+
+// ---- Các lượt đã chạy ----
+
+let runsCache: WorkflowRunRecord[] | null = null;
+
+export function listRunRecords(): WorkflowRunRecord[] {
+  if (runsCache) return runsCache;
+  try {
+    const raw = JSON.parse(fs.readFileSync(RUNS_PATH, 'utf8')) as unknown;
+    runsCache = Array.isArray(raw) ? (raw as WorkflowRunRecord[]) : [];
+  } catch {
+    runsCache = [];
+  }
+  return runsCache;
+}
+
+export function addRunRecord(rec: WorkflowRunRecord): void {
+  const list = listRunRecords();
+  list.unshift(rec);
+  if (list.length > MAX_RUNS) list.length = MAX_RUNS;
+  writeAtomic(RUNS_PATH, list);
 }
 
 function loadHitsStore(): StoredHits {

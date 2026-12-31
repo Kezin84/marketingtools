@@ -40,6 +40,10 @@ import { formatUserStatusLabel, getTelegramPresence } from '../telegram/presence
 import { startBump } from '../facebook/bumpPosts';
 import { createCommentRunRouter } from '../facebook/commentRunRoutes';
 import { startCommentRuns } from '../facebook/commentRuns';
+import { startInvites } from '../facebook/peopleInvites';
+import { createPeoplePcRouter, startPeoplePc } from '../facebook/peoplePc';
+import { createPeopleRouter } from '../facebook/peopleRoutes';
+import { startScans } from '../facebook/peopleScans';
 import { createGroupRoamRouter } from '../facebook/groupRoamRoutes';
 import { startGroupRoams } from '../facebook/groupRoams';
 import { createGroupRunRouter } from '../facebook/groupRunRoutes';
@@ -372,6 +376,9 @@ export function startMediaServer(): void {
   app.use('/api/facebook/group-runs', requireFirebaseAuth, createGroupRunRouter());
   app.use('/api/facebook/comment-runs', requireFirebaseAuth, createCommentRunRouter());
   app.use('/api/facebook/group-roams', requireFirebaseAuth, createGroupRoamRouter());
+  app.use('/api/facebook/people', requireFirebaseAuth, createPeopleRouter());
+  // Máy tính tới lấy việc bằng mã riêng, không qua đăng nhập Firebase
+  app.use('/api/facebook-pc', createPeoplePcRouter());
   app.use(express.json({ limit: '256kb' }));
 
   app.get('/api/health', (_req, res) => {
@@ -1020,6 +1027,9 @@ export function startMediaServer(): void {
   startGroupRuns();
   startCommentRuns();
   startGroupRoams();
+  startPeoplePc();
+  startScans();
+  startInvites();
   startStories();
   startBump();
   const server = app.listen(env.mediaServerPort, () => {

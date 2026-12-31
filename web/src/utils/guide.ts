@@ -351,7 +351,7 @@ export const DAILY_STEPS: GuideStep[] = [
           [
             '**Tìm khách**',
             '[Tìm khách trong nhóm](/monitor)',
-            '',
+            '[Tìm người, kết bạn](/facebook/people) (quét người từ bài viết hoặc nhóm rồi mời kết bạn)',
             '[Quét nhóm](/zalo/groups), [Kết bạn](/zalo/friends)',
           ],
           [

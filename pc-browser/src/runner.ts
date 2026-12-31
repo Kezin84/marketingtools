@@ -1,14 +1,17 @@
 import os from 'node:os';
-import type { BrowserContext } from 'playwright-core';
+import type { BrowserContext, Page } from 'playwright-core';
 import {
+  isPaused,
   isWorkflowTargetBusy,
   notifySlotFreed,
-  onSlotFreed,
+  queuedTargetIds,
+  startedScriptOf,
   startedWorkflowCount,
   stopWorkflowTarget,
 } from './automationRegistry.js';
 import { getCamoufoxStatus, launchProfileBrowser } from './browserLauncher.js';
 import { formatFacebookCookieHeader, parseFacebookCookies } from './cookies.js';
+import { listScriptsOf } from './profileScripts.js';
 import {
   DEFAULT_START_URL,
   getProfile,
@@ -22,14 +25,13 @@ import {
   toProfileView,
   toProxyPoolView,
   updateProfile,
-  vnHour,
 } from './store.js';
-import { inspectFacebookSession, runNewsFeedSurf } from './surfEngine.js';
+import { inspectFacebookSession } from './surfEngine.js';
 import type { LiveSessionInfo, PcBrowserStateResponse, ProxyConfig } from './types.js';
 
 interface ActiveSession {
   profileId: string;
-  mode: 'surf' | 'manual' | 'import';
+  mode: 'manual' | 'import';
   context: BrowserContext | null;
   stopRequested: boolean;
   live: LiveSessionInfo;
@@ -37,45 +39,6 @@ interface ActiveSession {
 }
 
 const activeSessions = new Map<string, ActiveSession>();
-const queue: string[] = [];
-/** Lệch ngẫu nhiên (±15%) cho từng nick trong lịch tự động để không chạy đều tăm tắp */
-const scheduleJitter = new Map<string, number>();
-/** Lịch tự động bỏ qua nick này tới mốc thời gian ghi ở đây (vừa bấm Dừng, hoặc vừa bị lỗi) */
-const scheduleHold = new Map<string, number>();
-const RETRY_AFTER_ERROR_MS = 30 * 60_000;
-
-let paused = false;
-let scheduleTimer: ReturnType<typeof setInterval> | null = null;
-
-function isWithinHours(hour: number, start: number, end: number): boolean {
-  if (start === end) return true;
-  if (start < end) return hour >= start && hour < end;
-  return hour >= start || hour < end;
-}
-
-function getJitterFactor(profileId: string): number {
-  let factor = scheduleJitter.get(profileId);
-  if (factor === undefined) {
-    factor = 0.85 + Math.random() * 0.3;
-    scheduleJitter.set(profileId, factor);
-  }
-  return factor;
-}
-
-/** Bấm Dừng thì lịch tự động chờ hết một chu kỳ rồi mới chạy lại nick đó */
-function holdSchedule(profileId: string): void {
-  const cycleMs = getSettings().repeatEveryHours * 3600_000 * getJitterFactor(profileId);
-  scheduleHold.set(profileId, Date.now() + cycleMs);
-}
-
-export function activeSurfCount(): number {
-  let n = 0;
-  for (const s of activeSessions.values()) {
-    if (s.mode === 'surf') n += 1;
-  }
-  return n;
-}
-
 function activeManualCount(): number {
   let n = 0;
   for (const s of activeSessions.values()) {
@@ -84,194 +47,13 @@ function activeManualCount(): number {
   return n;
 }
 
+/** Đang mở tay hoặc đang đọc, nạp cookie. Kịch bản phải chờ những việc này xong. */
+export function isHandBusy(profileId: string): boolean {
+  return activeSessions.has(profileId);
+}
+
 export function isProfileBusy(profileId: string): boolean {
-  return (
-    activeSessions.has(profileId) ||
-    queue.includes(profileId) ||
-    isWorkflowTargetBusy(profileId)
-  );
-}
-
-/** Gọi khi có chỗ trống hoặc khi người dùng tăng số cửa sổ chạy đồng thời */
-export function pumpQueue(): void {
-  if (paused) return;
-  const settings = getSettings();
-  const limit = Math.max(1, settings.concurrency);
-
-  while (activeSurfCount() + startedWorkflowCount() < limit && queue.length > 0) {
-    const nextId = queue.shift()!;
-    if (activeSessions.has(nextId)) continue;
-    const profile = getProfile(nextId);
-    if (!profile) continue;
-    void startSurfSession(nextId);
-  }
-}
-
-onSlotFreed(pumpQueue);
-
-async function startSurfSession(profileId: string): Promise<void> {
-  const profile = getProfile(profileId);
-  if (!profile) return;
-  const settings = getSettings();
-  const startedAt = Date.now();
-
-  const session: ActiveSession = {
-    profileId,
-    mode: 'surf',
-    context: null,
-    stopRequested: false,
-    live: {
-      profileId,
-      mode: 'surf',
-      startedAt,
-      targetSec: settings.minMinutes * 60,
-      elapsedSec: 0,
-      scrollCount: 0,
-      expandedCount: 0,
-      photosViewed: 0,
-      likesDone: 0,
-      currentAction: settings.headless ? 'Đang mở trình duyệt ẩn...' : 'Đang mở cửa sổ Camoufox...',
-    },
-  };
-
-  activeSessions.set(profileId, session);
-  updateProfile(profileId, { status: 'surfing', lastError: '' });
-
-  try {
-    const context = await launchProfileBrowser(profile, { headless: settings.headless });
-    session.context = context;
-
-    // Nếu người dùng tự tay đóng cửa sổ trình duyệt trong lúc đang lướt thì coi như dừng gọn
-    context.on('close', () => {
-      session.stopRequested = true;
-    });
-
-    const outcome = await runNewsFeedSurf(context, settings, {
-      isStopped: () => session.stopRequested,
-      isPaused: () => paused,
-      onUpdate: (patch) => {
-        Object.assign(session.live, patch);
-      },
-      onLog: (level, msg) => {
-        pushLog(level, msg, { id: profile.id, name: profile.name });
-      },
-    });
-
-    // Cập nhật thông tin đọc được và trạng thái sau khi lướt
-    const patch: Parameters<typeof updateProfile>[1] = {
-      status: outcome.status,
-      lastError: outcome.error,
-      ...(outcome.uid ? { fbUid: outcome.uid } : {}),
-      ...(outcome.fbName ? { fbName: outcome.fbName } : {}),
-    };
-
-    if (outcome.status === 'ready') {
-      patch.lastSurfedAt = Date.now();
-      if (!outcome.stoppedByUser || outcome.scrollCount >= 2) {
-        patch.incrementSession = true;
-      }
-      scheduleJitter.delete(profileId);
-      const mins = Math.max(1, Math.round(outcome.elapsedSec / 60));
-      const parts = [
-        `${mins} phút`,
-        `cuộn ${outcome.scrollCount} nhịp`,
-        ...(outcome.expandedCount ? [`mở ${outcome.expandedCount} bài dài`] : []),
-        ...(outcome.photosViewed ? [`xem ${outcome.photosViewed} ảnh`] : []),
-        ...(outcome.likesDone ? [`thả ${outcome.likesDone} Like`] : []),
-      ];
-      pushLog(
-        'ok',
-        outcome.stoppedByUser
-          ? `Đã dừng sớm (${parts.join(', ')})`
-          : `Lướt xong bảng tin (${parts.join(', ')})`,
-        { id: profile.id, name: profile.name }
-      );
-    } else if (outcome.status === 'error') {
-      scheduleHold.set(profileId, Date.now() + RETRY_AFTER_ERROR_MS);
-      pushLog('error', `Lỗi khi lướt: ${outcome.error}`, { id: profile.id, name: profile.name });
-    }
-
-    updateProfile(profileId, patch);
-  } catch (err) {
-    const msg = (err as Error)?.message || String(err);
-    scheduleHold.set(profileId, Date.now() + RETRY_AFTER_ERROR_MS);
-    updateProfile(profileId, { status: 'error', lastError: msg });
-    pushLog('error', `Không mở được trình duyệt: ${msg}`, { id: profile.id, name: profile.name });
-  } finally {
-    if (session.context) {
-      await session.context.close().catch(() => undefined);
-    }
-    activeSessions.delete(profileId);
-    pumpQueue();
-    notifySlotFreed();
-  }
-}
-
-export function enqueueSurf(profileIds?: string[]): { queued: number; skipped: string[] } {
-  const candidates =
-    profileIds && profileIds.length > 0
-      ? profileIds
-          .map((id) => getProfile(id))
-          .filter((p): p is NonNullable<typeof p> => Boolean(p))
-      : listProfiles().filter((p) => p.enabled);
-
-  let queuedCount = 0;
-  const skipped: string[] = [];
-
-  for (const p of candidates) {
-    if (isProfileBusy(p.id)) {
-      skipped.push(`${p.name} (đang chạy/đang mở)`);
-      continue;
-    }
-    if (p.status === 'checkpoint') {
-      skipped.push(`${p.name} (đang bị xác minh CP)`);
-      continue;
-    }
-    queue.push(p.id);
-    scheduleHold.delete(p.id);
-    updateProfile(p.id, { status: 'queued', lastError: '' });
-    queuedCount += 1;
-  }
-
-  if (queuedCount > 0) {
-    paused = false;
-    pushLog('info', `Đã xếp ${queuedCount} nick vào hàng đợi lướt bảng tin`);
-    pumpQueue();
-  }
-  return { queued: queuedCount, skipped };
-}
-
-export function pauseRunner(): void {
-  paused = true;
-  pushLog('info', 'Đã tạm dừng lướt bảng tin');
-}
-
-export function resumeRunner(): void {
-  paused = false;
-  pushLog('info', 'Đã tiếp tục lướt bảng tin');
-  pumpQueue();
-}
-
-export async function stopRunner(): Promise<void> {
-  paused = false;
-  // Gỡ toàn bộ nick đang chờ trong hàng đợi
-  while (queue.length > 0) {
-    const id = queue.shift()!;
-    holdSchedule(id);
-    const p = getProfile(id);
-    if (p && p.status === 'queued') {
-      updateProfile(id, { status: p.fbUid ? 'ready' : 'new' });
-    }
-  }
-  // Ra tín hiệu dừng cho các phiên đang lướt (không đụng cửa sổ anh đang Mở tay)
-  for (const s of activeSessions.values()) {
-    if (s.mode === 'surf') {
-      holdSchedule(s.profileId);
-      s.stopRequested = true;
-      s.live.currentAction = 'Đang đóng cửa sổ...';
-    }
-  }
-  pushLog('warn', 'Đã gửi lệnh dừng tất cả lượt lướt tự động');
+  return isHandBusy(profileId) || isWorkflowTargetBusy(profileId);
 }
 
 /**
@@ -281,13 +63,11 @@ export async function openManualProfile(profileId: string): Promise<void> {
   const profile = getProfile(profileId);
   if (!profile) throw new Error('Không tìm thấy hồ sơ nick');
   if (activeSessions.has(profileId)) {
-    throw new Error('Hồ sơ này đang mở hoặc đang lướt rồi');
+    throw new Error('Hồ sơ này đang mở rồi');
   }
   if (isWorkflowTargetBusy(profileId)) {
     throw new Error('Hồ sơ này đang chạy kịch bản. Hãy dừng kịch bản trước khi mở tay.');
   }
-  const qIdx = queue.indexOf(profileId);
-  if (qIdx >= 0) queue.splice(qIdx, 1);
 
   const session: ActiveSession = {
     profileId,
@@ -372,7 +152,7 @@ export async function openManualProfile(profileId: string): Promise<void> {
           { id: current.id, name: current.name }
         );
       }
-      pumpQueue();
+      notifySlotFreed();
     });
 
     // Bấm Đóng khi trình duyệt còn đang khởi động
@@ -439,18 +219,8 @@ export async function closeAllManual(): Promise<number> {
 
 export async function closeProfileBrowser(profileId: string): Promise<void> {
   stopWorkflowTarget(profileId);
-  const qIdx = queue.indexOf(profileId);
-  if (qIdx >= 0) {
-    queue.splice(qIdx, 1);
-    holdSchedule(profileId);
-    const p = getProfile(profileId);
-    if (p && p.status === 'queued') {
-      updateProfile(profileId, { status: p.fbUid ? 'ready' : 'new' });
-    }
-  }
   const session = activeSessions.get(profileId);
   if (!session) return;
-  if (session.mode === 'surf') holdSchedule(profileId);
   session.stopRequested = true;
   if (session.pollTimer) clearInterval(session.pollTimer);
   if (session.context) {
@@ -468,7 +238,7 @@ export async function importCookiesToProfile(
   const profile = getProfile(profileId);
   if (!profile) throw new Error('Không tìm thấy hồ sơ nick');
   if (isProfileBusy(profileId)) {
-    throw new Error('Hồ sơ đang mở hoặc đang lướt. Hãy đóng lại trước khi nạp cookie.');
+    throw new Error('Hồ sơ đang mở hoặc đang chạy. Hãy đóng lại trước khi nạp cookie.');
   }
 
   const parsed = parseFacebookCookies(rawCookie);
@@ -535,7 +305,7 @@ export async function importCookiesToProfile(
       await context.close().catch(() => undefined);
     }
     activeSessions.delete(profileId);
-    pumpQueue();
+    notifySlotFreed();
   }
 }
 
@@ -585,9 +355,6 @@ export async function exportCookiesFromProfile(profileId: string): Promise<{
 
   if (isWorkflowTargetBusy(profileId)) {
     throw new Error('Hồ sơ đang chạy kịch bản. Hãy dừng kịch bản trước khi trích cookie.');
-  }
-  if (queue.includes(profileId)) {
-    throw new Error('Hồ sơ đang nằm trong hàng đợi lướt. Hãy gỡ khỏi hàng đợi trước khi trích cookie.');
   }
 
   // Mở ẩn rất nhanh để đọc cookie lưu sẵn trong thư mục hồ sơ (không cần tải trang Facebook)
@@ -639,55 +406,48 @@ export async function exportCookiesFromProfile(profileId: string): Promise<{
       await context.close().catch(() => undefined);
     }
     activeSessions.delete(profileId);
-    pumpQueue();
+    notifySlotFreed();
   }
 }
 
-function tickAutoSchedule(): void {
-  const settings = getSettings();
-  if (!settings.autoScheduleEnabled || paused) return;
-  if (!getCamoufoxStatus().installed) return;
+const shots = new Map<string, { at: number; job: Promise<ScreenShot> }>();
+const SHOT_REUSE_MS = 2_500;
 
-  const hour = vnHour();
-  if (!isWithinHours(hour, settings.scheduleStartHour, settings.scheduleEndHour)) return;
-
-  const now = Date.now();
-  const baseIntervalMs = settings.repeatEveryHours * 3600_000;
-
-  for (const p of listProfiles()) {
-    if (!p.enabled) continue;
-    // Nick từng bị lỗi (rớt mạng...) vẫn được thử lại, nhưng phải nghỉ một lúc
-    if (p.status !== 'ready' && p.status !== 'error') continue;
-    if (now < (scheduleHold.get(p.id) || 0)) continue;
-    if (isProfileBusy(p.id)) continue;
-
-    const neededMs = Math.round(baseIntervalMs * getJitterFactor(p.id));
-    if (p.lastSurfedAt === 0 || now - p.lastSurfedAt >= neededMs) {
-      queue.push(p.id);
-      updateProfile(p.id, { status: 'queued', lastError: '' });
-      pushLog('info', 'Tự động xếp lịch lướt bảng tin theo khung giờ', { id: p.id, name: p.name });
-    }
-  }
-  pumpQueue();
+export interface ScreenShot {
+  image: string;
+  url: string;
+  at: number;
 }
 
-export function startScheduler(): void {
-  if (scheduleTimer) return;
-  scheduleTimer = setInterval(() => {
-    try {
-      tickAutoSchedule();
-    } catch (err) {
-      console.warn('[PC-Browser] Lỗi bộ lập lịch:', (err as Error).message);
-    }
-  }, 30_000);
+/** Trang đang mở của hồ sơ: ưu tiên cửa sổ mở tay, không có thì cửa sổ của kịch bản */
+function livePageOf(profileId: string): Page | null {
+  const context = activeSessions.get(profileId)?.context || startedScriptOf(profileId)?.context();
+  const pages = (context?.pages() || []).filter((p) => !p.isClosed());
+  return pages[pages.length - 1] || null;
+}
+
+/** Chụp trang đang mở. Nhiều nơi cùng xem thì dùng chung một tấm, không chụp dồn. */
+export async function captureProfileScreen(profileId: string): Promise<ScreenShot | null> {
+  const page = livePageOf(profileId);
+  if (!page) {
+    shots.delete(profileId);
+    return null;
+  }
+  const last = shots.get(profileId);
+  if (last && Date.now() - last.at < SHOT_REUSE_MS) return last.job;
+  const job = page
+    .screenshot({ type: 'jpeg', quality: 45, scale: 'css', timeout: 8_000 })
+    .then((buf) => ({
+      image: `data:image/jpeg;base64,${buf.toString('base64')}`,
+      url: page.url(),
+      at: Date.now(),
+    }));
+  shots.set(profileId, { at: Date.now(), job });
+  job.catch(() => shots.delete(profileId));
+  return job;
 }
 
 export async function shutdownAll(): Promise<void> {
-  if (scheduleTimer) {
-    clearInterval(scheduleTimer);
-    scheduleTimer = null;
-  }
-  queue.length = 0;
   const closes: Promise<void>[] = [];
   for (const s of activeSessions.values()) {
     s.stopRequested = true;
@@ -735,18 +495,19 @@ export function getFullState(): PcBrowserStateResponse {
 
   const camoufox = getCamoufoxStatus();
   const profiles = listProfiles().map((p) => {
-    const s = activeSessions.get(p.id);
-    const live = s
-      ? {
-          ...s.live,
-          elapsedSec: Math.max(0, Math.round((Date.now() - s.live.startedAt) / 1000)),
-        }
-      : null;
-    return toProfileView(p, live);
+    const live = activeSessions.get(p.id)?.live || startedScriptOf(p.id)?.live() || null;
+    return toProfileView(
+      p,
+      live && {
+        ...live,
+        elapsedSec: Math.max(0, Math.round((Date.now() - live.startedAt) / 1000)),
+      },
+      listScriptsOf(p.id)
+    );
   });
 
   return {
-    version: 1,
+    version: 3,
     camoufoxInstalled: camoufox.installed,
     camoufoxVersion: camoufox.version,
     camoufoxInstalling: camoufox.installing,
@@ -761,10 +522,10 @@ export function getFullState(): PcBrowserStateResponse {
       lanIp: lan.lanIp,
     },
     runner: {
-      activeCount: activeSurfCount(),
+      activeCount: startedWorkflowCount(),
       manualCount: activeManualCount(),
-      queuedIds: [...queue],
-      paused,
+      queuedIds: queuedTargetIds(),
+      paused: isPaused(),
     },
     settings: getSettings(),
     groups: listGroups(),

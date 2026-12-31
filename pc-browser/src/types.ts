@@ -85,7 +85,10 @@ export interface BrowserProfileRecord {
 
 export interface LiveSessionInfo {
   profileId: string;
-  mode: 'surf' | 'manual' | 'import';
+  mode: 'script' | 'manual' | 'import';
+  /** Kịch bản đang chạy, chỉ có khi mode là 'script' */
+  workflowId?: string;
+  workflowName?: string;
   startedAt: number;
   targetSec: number;
   elapsedSec: number;
@@ -94,6 +97,39 @@ export interface LiveSessionInfo {
   photosViewed: number;
   likesDone: number;
   currentAction: string;
+}
+
+/** Khi nào một kịch bản tự chạy trên hồ sơ */
+export type ScriptSchedule =
+  | { kind: 'manual' }
+  /** Lặp lại, chỉ trong khung giờ Việt Nam đã chọn */
+  | { kind: 'every'; hours: number; fromHour: number; toHour: number }
+  /** Đúng giờ mỗi ngày, dạng "09:00" */
+  | { kind: 'times'; times: string[] };
+
+/** Một kịch bản được gắn vào một hồ sơ */
+export interface ProfileScript {
+  workflowId: string;
+  enabled: boolean;
+  schedule: ScriptSchedule;
+  /** Lúc bắt đầu lần chạy gần nhất, 0 là chưa chạy lần nào */
+  lastRunAt: number;
+  addedAt: number;
+}
+
+export interface ProfileScriptView extends ProfileScript {
+  name: string;
+  /** Lượt tự chạy kế tiếp, 0 là chỉ chạy khi bấm */
+  nextAt: number;
+  /** Lịch đang tạm ngưng vì nick cần đăng nhập hoặc bị xác minh */
+  held: boolean;
+}
+
+export interface DeviceSpecs {
+  os: string;
+  screen: string;
+  gpu: string;
+  cpu: number;
 }
 
 export type DeviceOs = 'windows' | 'macos' | 'linux';
@@ -174,6 +210,7 @@ export interface BrowserProfileView {
   proxyUsername: string;
   proxyHasAuth: boolean;
   deviceSummary: string;
+  device: DeviceSpecs | null;
   status: ProfileStatus;
   fbName: string;
   fbUid: string;
@@ -184,6 +221,7 @@ export interface BrowserProfileView {
   createdAt: number;
   updatedAt: number;
   live: LiveSessionInfo | null;
+  scripts: ProfileScriptView[];
 }
 
 export interface SurfSettings {

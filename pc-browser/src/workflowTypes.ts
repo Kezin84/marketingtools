@@ -10,7 +10,9 @@ export type WorkflowStepType =
   | 'click_selector'
   | 'type_text'
   | 'view_photo'
-  | 'scan_keywords';
+  | 'scan_keywords'
+  /** Lướt bảng tin Facebook cả một lượt: cuộn, đọc, xem ảnh, thả Like */
+  | 'surf_feed';
 
 export interface WorkflowStep {
   id: string;
@@ -79,7 +81,34 @@ export interface WorkflowRunView {
   stepsDone: number;
   hitsFound: number;
   currentStep: string;
-  status: 'running' | 'stopping';
+  currentStepId: string;
+  status: 'waiting' | 'running' | 'stopping';
+}
+
+/** Số lần mỗi bước đã làm trong một lượt chạy */
+export interface StepCount {
+  n: number;
+  /** Riêng bước tìm bài: đã xem bao nhiêu bài, khớp bao nhiêu bài */
+  seen?: number;
+  hits?: number;
+}
+
+export type RunResult = 'ok' | 'stopped' | 'login' | 'checkpoint' | 'error';
+
+/** Một lượt chạy đã xong, để xem lại */
+export interface WorkflowRunRecord {
+  runId: string;
+  workflowId: string;
+  workflowName: string;
+  profileId: string;
+  profileName: string;
+  startedAt: number;
+  endedAt: number;
+  result: RunResult;
+  error: string;
+  stepsDone: number;
+  hitsFound: number;
+  counts: Record<string, StepCount>;
 }
 
 export interface WorkflowStateResponse {
@@ -87,4 +116,5 @@ export interface WorkflowStateResponse {
   alertConfig: TelegramAlertConfigView;
   hits: KeywordHitRecord[];
   activeRuns: WorkflowRunView[];
+  history: WorkflowRunRecord[];
 }

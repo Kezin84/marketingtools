@@ -11,8 +11,12 @@ import {
   type PcBrowserState,
   type PcProxyInput,
   type PcProxyType,
+  type PcSchedule,
   type PcSurfSettings,
 } from '@/utils/pcBrowserApi';
+
+/** Bản của chương trình trên PC có gắn kịch bản vào hồ sơ */
+const SCRIPTS_VERSION = 3;
 
 export type PcConnectionStatus = 'idle' | 'online' | 'needs_token' | 'offline';
 
@@ -45,6 +49,8 @@ export const usePcBrowserStore = defineStore('pcBrowser', () => {
   const queuedCount = computed(() => state.value?.runner.queuedIds.length || 0);
   const paused = computed(() => Boolean(state.value?.runner.paused));
   const isBusy = computed(() => activeCount.value > 0 || queuedCount.value > 0);
+  /** Chương trình trên PC còn bản cũ, cần khởi động lại */
+  const outdated = computed(() => Boolean(state.value && state.value.version < SCRIPTS_VERSION));
   const readyCount = computed(() => profiles.value.filter((p) => p.status === 'ready').length);
   const checkpointCount = computed(
     () => profiles.value.filter((p) => p.status === 'checkpoint').length
@@ -56,6 +62,11 @@ export const usePcBrowserStore = defineStore('pcBrowser', () => {
     if (!silent) loading.value = true;
     try {
       const data = await pcBrowserApi.getState(conn.value);
+      // Bản cũ trên PC chưa có hai phần này
+      for (const p of data.profiles) {
+        p.scripts ||= [];
+        p.device ||= null;
+      }
       state.value = data;
       status.value = 'online';
       error.value = '';
@@ -73,7 +84,7 @@ export const usePcBrowserStore = defineStore('pcBrowser', () => {
         error.value = err.message;
         return false;
       }
-      error.value = (err as Error)?.message || 'Không đọc được trạng thái Trạm PC';
+      error.value = (err as Error)?.message || 'Không đọc được thông tin từ máy tính';
       return false;
     } finally {
       inFlight = false;
@@ -227,10 +238,18 @@ export const usePcBrowserStore = defineStore('pcBrowser', () => {
     await refresh(true);
   }
 
-  async function startRun(profileIds?: string[]) {
-    const res = await pcBrowserApi.startRun(conn.value, profileIds);
+  async function assignScript(
+    profileIds: string[],
+    workflowId: string,
+    patch: { enabled?: boolean; schedule?: PcSchedule } = {}
+  ): Promise<void> {
+    await pcBrowserApi.assignScript(conn.value, profileIds, workflowId, patch);
     await refresh(true);
-    return res;
+  }
+
+  async function removeScript(profileIds: string[], workflowId: string): Promise<void> {
+    await pcBrowserApi.removeScript(conn.value, profileIds, workflowId);
+    await refresh(true);
   }
 
   async function pauseRun(): Promise<void> {
@@ -274,6 +293,7 @@ export const usePcBrowserStore = defineStore('pcBrowser', () => {
     queuedCount,
     paused,
     isBusy,
+    outdated,
     readyCount,
     checkpointCount,
     refresh,
@@ -294,7 +314,8 @@ export const usePcBrowserStore = defineStore('pcBrowser', () => {
     deleteProxy,
     testPoolProxy,
     saveSettings,
-    startRun,
+    assignScript,
+    removeScript,
     pauseRun,
     resumeRun,
     stopRun,

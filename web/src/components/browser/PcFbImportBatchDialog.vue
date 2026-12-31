@@ -187,8 +187,8 @@ async function runImport(): Promise<void> {
             [acc.id]: {
               state: 'ok',
               message: existing
-                ? `Đã cập nhật hồ sơ "${existing.name}"${copyProxy.value && session.proxy ? ' + Proxy' : ''}`
-                : `Đã tạo hồ sơ & nạp thành công${copyProxy.value && session.proxy ? ' + Proxy' : ''}`,
+                ? `Đã cập nhật hồ sơ "${existing.name}"${copyProxy.value && session.proxy ? ' và proxy' : ''}`
+                : `Đã tạo hồ sơ${copyProxy.value && session.proxy ? ' và proxy' : ''}`,
             },
           };
         } else {
@@ -202,7 +202,7 @@ async function runImport(): Promise<void> {
         errCount += 1;
         const msg =
           err instanceof WorkerOutdatedError
-            ? 'Điện thoại chưa cập nhật bản v97 để trích cookie sang Trình duyệt ảo.'
+            ? 'Điện thoại đang dùng bản cũ, hãy cập nhật rồi thử lại.'
             : (err as Error).message || 'Không nạp được nick này';
         outcomes.value = {
           ...outcomes.value,
@@ -219,7 +219,7 @@ async function runImport(): Promise<void> {
 
     const parts = [
       okCount && `${okCount} thành công`,
-      warnCount && `${warnCount} cần kiểm tra/CP`,
+      warnCount && `${warnCount} cần kiểm tra`,
       errCount && `${errCount} lỗi`,
     ].filter(Boolean);
     if (parts.length) {
@@ -235,8 +235,8 @@ async function runImport(): Promise<void> {
 
 <template>
   <PageDialog
-    title="Lấy nick Facebook đã lưu nạp vào Trình duyệt ảo"
-    sub="Tự tạo hồ sơ mới hoặc cập nhật cookie cho hồ sơ trùng UID, có thể chép kèm Proxy để khớp IP"
+    title="Lấy từ nick Facebook"
+    sub="Tạo hồ sơ mới, hồ sơ trùng nick thì chỉ cập nhật đăng nhập"
     wide
     @close="handleClose"
   >
@@ -248,7 +248,7 @@ async function runImport(): Promise<void> {
           <input
             v-model="search"
             type="search"
-            placeholder="Tìm tên nick, UID, ghi chú..."
+            placeholder="Tìm tên nick, UID, ghi chú"
             class="field !pl-9 !py-1.5 text-sm"
             :disabled="running"
           />
@@ -283,12 +283,12 @@ async function runImport(): Promise<void> {
       <!-- Tùy chọn Proxy & Nhóm -->
       <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#0e1621] p-3">
         <div class="min-w-0 flex-1">
-          <p class="text-[13px] font-semibold text-white">Chép kèm Proxy của nick FB (khuyên bật)</p>
+          <p class="text-[13px] font-semibold text-white">Chép kèm proxy của nick (nên bật)</p>
           <p class="text-xs text-[#93a3b4]">
-            Nếu nick trên điện thoại đang gắn Proxy, chép sang hồ sơ PC giúp 2 bên đi ra cùng 1 IP, giảm rủi ro checkpoint.
+            Điện thoại và máy tính dùng chung một IP thì ít bị bắt xác minh hơn.
           </p>
         </div>
-        <SwitchToggle v-model="copyProxy" label="Chép kèm Proxy của nick FB" :disabled="running" />
+        <SwitchToggle v-model="copyProxy" label="Chép kèm proxy của nick" :disabled="running" />
       </div>
 
       <div class="flex flex-wrap items-center gap-2 text-xs text-[#93a3b4]">
@@ -308,14 +308,14 @@ async function runImport(): Promise<void> {
           <span class="tabular-nums">{{ doneCount }}/{{ totalCount }}</span>
         </div>
         <p v-if="stopRequested" class="text-amber-200">
-          Sẽ dừng lại sau khi xong nick hiện tại...
+          Sẽ dừng sau khi xong nick này.
         </p>
       </div>
 
       <!-- Danh sách nick FB -->
       <div v-if="fbPersonal.loadState === 'loading' && !cookieAccounts.length" class="py-10 text-center text-xs text-[#93a3b4]">
         <Loader2 class="mx-auto mb-2 h-5 w-5 animate-spin text-(--chat-accent)" />
-        Đang tải danh sách nick Facebook từ điện thoại...
+        Đang tải nick Facebook từ điện thoại
       </div>
 
       <p
@@ -416,7 +416,7 @@ async function runImport(): Promise<void> {
     <template #foot>
       <div class="flex flex-wrap items-center gap-2">
         <span class="min-w-0 flex-1 truncate text-xs text-[#93a3b4]">
-          Đã chọn {{ selectedIds.length }} / {{ cookieAccounts.length }} nick có cookie
+          Đã chọn {{ selectedIds.length }} trong {{ cookieAccounts.length }} nick
         </span>
         <template v-if="running">
           <button
@@ -426,7 +426,7 @@ async function runImport(): Promise<void> {
             @click="stopRequested = true"
           >
             <Square class="h-3.5 w-3.5" />
-            {{ stopRequested ? 'Đang dừng...' : 'Dừng sau nick này' }}
+            {{ stopRequested ? 'Đang dừng' : 'Dừng sau nick này' }}
           </button>
         </template>
         <template v-else>
@@ -438,7 +438,7 @@ async function runImport(): Promise<void> {
             @click="runImport"
           >
             <Cookie class="h-4 w-4" />
-            Nạp {{ selectedIds.length || '' }} nick vào Trình duyệt ảo
+            Lấy {{ selectedIds.length || '' }} nick
           </button>
         </template>
       </div>

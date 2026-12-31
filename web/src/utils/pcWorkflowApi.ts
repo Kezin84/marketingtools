@@ -15,7 +15,8 @@ export type PcWorkflowStepType =
   | 'click_selector'
   | 'type_text'
   | 'view_photo'
-  | 'scan_keywords';
+  | 'scan_keywords'
+  | 'surf_feed';
 
 export interface PcWorkflowStep {
   id: string;
@@ -74,7 +75,31 @@ export interface PcWorkflowRun {
   stepsDone: number;
   hitsFound: number;
   currentStep: string;
-  status: 'running' | 'stopping';
+  currentStepId?: string;
+  status: 'waiting' | 'running' | 'stopping';
+}
+
+/** Số lần một bước đã làm trong một lượt chạy */
+export interface PcStepCount {
+  n: number;
+  seen?: number;
+  hits?: number;
+}
+
+/** Một lượt chạy đã xong */
+export interface PcRunRecord {
+  runId: string;
+  workflowId: string;
+  workflowName: string;
+  profileId: string;
+  profileName: string;
+  startedAt: number;
+  endedAt: number;
+  result: 'ok' | 'stopped' | 'login' | 'checkpoint' | 'error';
+  error: string;
+  stepsDone: number;
+  hitsFound: number;
+  counts: Record<string, PcStepCount>;
 }
 
 export interface PcWorkflowState {
@@ -82,106 +107,13 @@ export interface PcWorkflowState {
   alertConfig: PcTelegramAlertConfig;
   hits: PcKeywordHit[];
   activeRuns: PcWorkflowRun[];
-}
-
-export interface StepCatalogItem {
-  type: PcWorkflowStepType;
-  label: string;
-  hint: string;
-  defaultParams: () => Record<string, unknown>;
-}
-
-export const STEP_CATALOG: StepCatalogItem[] = [
-  {
-    type: 'scan_keywords',
-    label: 'Quét & Bắt từ khóa bài viết',
-    hint: 'Đọc bài viết trên Facebook, lọc từ khóa cần có & loại trừ, lưu bảng Bài khớp và báo Telegram.',
-    defaultParams: () => ({
-      includeKeywords: '{{keywords}}',
-      excludeKeywords: '{{exclude_keywords}}',
-      ignoreSponsored: true,
-      autoExpandSeeMore: true,
-      notifyTelegram: true,
-      minTextLength: 15,
-    }),
-  },
-  {
-    type: 'open_url',
-    label: 'Mở trang URL',
-    hint: 'Mở 1 hoặc nhiều link (mỗi link 1 dòng hoặc dùng biến {{group_urls}}).',
-    defaultParams: () => ({ urls: 'https://www.facebook.com/', pickMode: 'first' }),
-  },
-  {
-    type: 'scroll',
-    label: 'Cuộn trang tự nhiên',
-    hint: 'Lăn chuột mượt như người thật đọc bảng tin.',
-    defaultParams: () => ({ minFlicks: 2, maxFlicks: 4, allowScrollBack: true }),
-  },
-  {
-    type: 'click_text',
-    label: 'Bấm nút theo chữ',
-    hint: 'Tìm nút đang hiển thị khớp chữ (VD: Xem thêm, See more, Thích).',
-    defaultParams: () => ({ texts: 'Xem thêm, See more', scope: 'article' }),
-  },
-  {
-    type: 'view_photo',
-    label: 'Mở ảnh xem rồi đóng',
-    hint: 'Bấm xem 1 ảnh bài viết vài giây rồi đóng gọn không F5.',
-    defaultParams: () => ({ minSec: 3, maxSec: 6 }),
-  },
-  {
-    type: 'click_selector',
-    label: 'Bấm theo CSS Selector',
-    hint: 'Dành cho thao tác nâng cao trên trang web cụ thể.',
-    defaultParams: () => ({ selector: '' }),
-  },
-  {
-    type: 'type_text',
-    label: 'Gõ chữ vào ô nhập',
-    hint: 'Gõ từng ký tự có độ trễ tự nhiên vào ô CSS selector.',
-    defaultParams: () => ({ selector: '', text: '', pressEnter: false }),
-  },
-  {
-    type: 'wait',
-    label: 'Nghỉ ngẫu nhiên (giây)',
-    hint: 'Dừng đọc bài hoặc xem video một khoảng ngẫu nhiên.',
-    defaultParams: () => ({ minSec: 4, maxSec: 10 }),
-  },
-  {
-    type: 'loop',
-    label: 'Vòng lặp (chứa bước con)',
-    hint: 'Lặp các bước bên trong trong X–Y phút hoặc N lần.',
-    defaultParams: () => ({ mode: 'duration', minMinutes: 3, maxMinutes: 5, minTimes: 5, maxTimes: 8 }),
-  },
-  {
-    type: 'notify',
-    label: 'Gửi thông báo Telegram',
-    hint: 'Gửi tin nhắn tùy chỉnh về Telegram (dùng được {{profile}}, {{url}}, {{hits}}).',
-    defaultParams: () => ({ message: 'Hoàn tất kịch bản trên {{profile}} (bắt được {{hits}} bài).' }),
-  },
-];
-
-export function stepMetaOf(type: PcWorkflowStepType): StepCatalogItem {
-  return STEP_CATALOG.find((x) => x.type === type) || STEP_CATALOG[0]!;
-}
-
-export function createBlankStep(type: PcWorkflowStepType): PcWorkflowStep {
-  const meta = stepMetaOf(type);
-  return {
-    id: `st_${Math.random().toString(36).slice(2, 9)}`,
-    type,
-    label: meta.label,
-    enabled: true,
-    chance: 100,
-    params: meta.defaultParams(),
-    ...(type === 'loop' ? { steps: [] } : {}),
-  };
+  history?: PcRunRecord[];
 }
 
 export class PcWorkflowOutdatedError extends Error {
   constructor() {
     super(
-      'Trạm PC trên máy tính đang chạy bản cũ chưa có Bộ tạo kịch bản & Bắt từ khóa. Hãy khởi động lại Trạm PC (bat-trinh-duyet-ao.bat) để bật.'
+      'Phần trình duyệt ảo trên máy tính đang chạy bản cũ. Hãy khởi động lại nó để dùng kịch bản.'
     );
     this.name = 'PcWorkflowOutdatedError';
   }
@@ -208,7 +140,7 @@ async function req<T>(
   } catch (err) {
     const name = (err as Error)?.name;
     if (name === 'TimeoutError' || name === 'AbortError') {
-      throw new PcBrowserOfflineError('Trạm PC phản hồi quá lâu.');
+      throw new PcBrowserOfflineError('Máy tính trả lời quá lâu.');
     }
     throw new PcBrowserOfflineError();
   }
@@ -220,11 +152,11 @@ async function req<T>(
     // ignore
   }
   if (res.status === 401) {
-    throw new PcBrowserAuthError(typeof data.error === 'string' ? data.error : 'Sai mã kết nối Trạm PC.');
+    throw new PcBrowserAuthError(typeof data.error === 'string' ? data.error : 'Sai mã kết nối máy tính.');
   }
   if (res.status === 404) throw new PcWorkflowOutdatedError();
   if (!res.ok) {
-    throw new Error(typeof data.error === 'string' ? data.error : `Lỗi Trạm PC (mã ${res.status})`);
+    throw new Error(typeof data.error === 'string' ? data.error : `Máy tính báo lỗi (mã ${res.status})`);
   }
   return data as T;
 }

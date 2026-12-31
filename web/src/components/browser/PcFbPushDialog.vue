@@ -52,7 +52,7 @@ async function pushToPhone(): Promise<void> {
       const msg = (err as Error).message || '';
       if (/Không tìm thấy đường dẫn API|404/i.test(msg)) {
         throw new Error(
-          'Trạm PC trên máy tính đang chạy phiên bản cũ. Hãy khởi động lại Trạm trình duyệt ảo (bat-trinh-duyet-ao.bat) rồi thử lại.'
+          'Trình duyệt ảo trên máy tính đang là bản cũ. Hãy khởi động lại rồi thử lại.'
         );
       }
       throw err;
@@ -74,12 +74,12 @@ async function pushToPhone(): Promise<void> {
     const label = res.account.name || res.account.uid;
     toast.success(
       res.updated
-        ? `Đã cập nhật cookie mới cho nick "${label}" trên điện thoại`
+        ? `Đã cập nhật đăng nhập cho nick "${label}" trên điện thoại`
         : `Đã thêm nick Facebook "${label}" lên điện thoại`
     );
     emit('close');
   } catch (err) {
-    error.value = (err as Error).message || 'Không đồng bộ được cookie lên điện thoại.';
+    error.value = (err as Error).message || 'Không đưa được đăng nhập về điện thoại.';
   } finally {
     busy.value = false;
   }
@@ -88,27 +88,25 @@ async function pushToPhone(): Promise<void> {
 
 <template>
   <PageDialog
-    title="Đẩy cookie về Nick Facebook (điện thoại)"
-    :sub="`Từ hồ sơ ${profile.name}${profile.fbUid ? ` · UID ${profile.fbUid}` : ''}`"
+    title="Đưa đăng nhập về điện thoại"
+    :sub="`Từ hồ sơ ${profile.name}${profile.fbUid ? `, UID ${profile.fbUid}` : ''}`"
     @close="!busy && emit('close')"
   >
     <div class="space-y-3.5 text-sm">
       <div class="rounded-xl bg-[#0e1621] p-3 text-xs text-slate-300 space-y-1.5">
         <p v-if="matchedNick" class="flex items-center gap-1.5 text-emerald-300 font-semibold">
           <CheckCircle2 class="h-4 w-4 shrink-0" />
-          Đã khớp nick "{{ matchedNick.name }}" (UID {{ matchedNick.uid }}) — sẽ cập nhật cookie mới
+          Trùng nick "{{ matchedNick.name }}" trên điện thoại, sẽ cập nhật đăng nhập mới
         </p>
         <p v-else-if="profile.fbUid" class="font-semibold text-sky-200">
-          Chưa có UID {{ profile.fbUid }} trên điện thoại — sẽ tự thêm thành Nick Facebook mới
+          Điện thoại chưa có nick này, sẽ thêm thành nick Facebook mới
         </p>
         <p v-else class="text-[#93a3b4]">
-          Hệ thống sẽ đọc trực tiếp UID & cookie Facebook trong hồ sơ này; nếu UID đã có trên điện
-          thoại sẽ tự cập nhật lại phiên.
+          Lấy đăng nhập Facebook trong hồ sơ này. Nếu điện thoại đã có nick đó thì chỉ cập nhật lại.
         </p>
 
         <p v-if="profile.status === 'manual'" class="text-sky-200/90">
-          Cửa sổ trình duyệt đang mở — có thể đẩy ngay sau khi anh đăng nhập hoặc giải checkpoint
-          xong mà không cần đóng cửa sổ.
+          Trình duyệt đang mở. Đăng nhập hoặc xác minh xong là đưa về được ngay, không cần đóng cửa sổ.
         </p>
       </div>
 
@@ -119,16 +117,16 @@ async function pushToPhone(): Promise<void> {
         <div class="min-w-0 flex-1">
           <p class="flex items-center gap-1.5 text-[13px] font-semibold text-white">
             <Globe class="h-4 w-4 text-sky-300" />
-            Chép kèm Proxy của hồ sơ PC sang nick FB
+            Chép kèm proxy của hồ sơ
           </p>
           <p class="mt-0.5 text-xs text-[#93a3b4]">
             {{ profile.proxyName ? `${profile.proxyName} (${profile.proxySummary})` : profile.proxySummary }}
             <span v-if="matchedNick?.proxyEnabled" class="text-amber-300">
-              · Nick trên điện thoại đang dùng proxy {{ matchedNick.proxySummary }}
+              Nick trên điện thoại đang dùng proxy {{ matchedNick.proxySummary }}
             </span>
           </p>
         </div>
-        <SwitchToggle v-model="copyProxy" label="Chép kèm Proxy sang nick FB" :disabled="busy" />
+        <SwitchToggle v-model="copyProxy" label="Chép kèm proxy" :disabled="busy" />
       </div>
 
       <p
@@ -136,7 +134,7 @@ async function pushToPhone(): Promise<void> {
         class="flex items-start gap-2 rounded-xl bg-amber-500/10 p-3 text-xs text-amber-200"
       >
         <AlertTriangle class="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
-        <span>Hồ sơ đang ở trạng thái Checkpoint. Hãy bấm <strong>Mở trình duyệt</strong> xử lý xác minh xong rồi hãy đẩy cookie về điện thoại.</span>
+        <span>Facebook đang bắt xác minh. Hãy bấm <strong>Mở trình duyệt</strong>, xác minh xong rồi mới đưa về điện thoại.</span>
       </p>
 
       <p v-if="error" role="alert" class="rounded-xl bg-rose-500/12 p-3 text-xs text-rose-200">
@@ -146,11 +144,11 @@ async function pushToPhone(): Promise<void> {
 
     <template #foot>
       <div class="flex justify-end gap-2">
-        <button type="button" class="pbtn" :disabled="busy" @click="emit('close')">Hủy</button>
+        <button type="button" class="pbtn" :disabled="busy" @click="emit('close')">Huỷ</button>
         <button type="button" class="pbtn is-main" :disabled="busy" @click="pushToPhone">
           <Loader2 v-if="busy" class="h-4 w-4 animate-spin" />
           <Upload v-else class="h-4 w-4" />
-          {{ busy ? 'Đang trích & xác thực...' : 'Đẩy cookie về điện thoại' }}
+          {{ busy ? 'Đang đưa về' : 'Đưa về điện thoại' }}
         </button>
       </div>
     </template>

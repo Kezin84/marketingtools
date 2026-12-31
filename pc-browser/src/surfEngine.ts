@@ -63,7 +63,7 @@ export async function inspectFacebookSession(
       state: 'checkpoint',
       uid,
       fbName: '',
-      reason: 'Facebook đang yêu cầu xác minh (checkpoint). Hãy bấm "Mở tay" để xử lý.',
+      reason: 'Facebook đang yêu cầu xác minh (checkpoint). Mở trình duyệt để xử lý.',
     };
   }
 
@@ -72,7 +72,7 @@ export async function inspectFacebookSession(
       state: 'login_required',
       uid,
       fbName: '',
-      reason: 'Nick chưa đăng nhập hoặc phiên đã hết hạn. Hãy bấm "Mở tay" hoặc "Nạp cookie".',
+      reason: 'Nick chưa đăng nhập hoặc phiên đã hết hạn. Mở trình duyệt để đăng nhập lại.',
     };
   }
 
@@ -111,7 +111,7 @@ export async function inspectFacebookSession(
       state: 'login_required',
       uid: '',
       fbName: '',
-      reason: 'Trang đang hiện khung đăng nhập. Hãy bấm "Mở tay" để đăng nhập.',
+      reason: 'Trang đang hiện khung đăng nhập. Mở trình duyệt để đăng nhập lại.',
     };
   }
 

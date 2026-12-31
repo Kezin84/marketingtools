@@ -41,7 +41,10 @@ export type PcProfileStatus =
 
 export interface PcLiveSessionInfo {
   profileId: string;
-  mode: 'surf' | 'manual' | 'import';
+  /** 'surf' chỉ có ở bản cũ của chương trình trên PC */
+  mode: 'script' | 'manual' | 'import' | 'surf';
+  workflowId?: string;
+  workflowName?: string;
   startedAt: number;
   targetSec: number;
   elapsedSec: number;
@@ -50,6 +53,38 @@ export interface PcLiveSessionInfo {
   photosViewed: number;
   likesDone: number;
   currentAction: string;
+}
+
+export type PcSchedule =
+  | { kind: 'manual' }
+  | { kind: 'every'; hours: number; fromHour: number; toHour: number }
+  | { kind: 'times'; times: string[] };
+
+/** Một kịch bản được gắn vào hồ sơ */
+export interface PcProfileScript {
+  workflowId: string;
+  name: string;
+  enabled: boolean;
+  schedule: PcSchedule;
+  lastRunAt: number;
+  addedAt: number;
+  /** Lượt tự chạy kế tiếp, 0 là chỉ chạy khi bấm */
+  nextAt: number;
+  /** Lịch đang ngưng vì nick cần đăng nhập hoặc bị xác minh */
+  held: boolean;
+}
+
+export interface PcDeviceSpecs {
+  os: string;
+  screen: string;
+  gpu: string;
+  cpu: number;
+}
+
+export interface PcScreenShot {
+  image: string;
+  url: string;
+  at: number;
 }
 
 export interface PcBrowserProfile {
@@ -79,6 +114,8 @@ export interface PcBrowserProfile {
   createdAt: number;
   updatedAt: number;
   live: PcLiveSessionInfo | null;
+  device: PcDeviceSpecs | null;
+  scripts: PcProfileScript[];
 }
 
 export interface PcSurfSettings {
@@ -212,7 +249,7 @@ export const DEFAULT_PC_BROWSER_URL = 'http://127.0.0.1:3849';
 
 export class PcBrowserOfflineError extends Error {
   constructor(
-    message = 'Không kết nối được Trạm PC. Hãy kiểm tra máy tính đã bật file bat-trinh-duyet-ao.bat chưa.'
+    message = 'Chưa nối được với máy tính. Hãy kiểm tra máy tính đã bật chưa.'
   ) {
     super(message);
     this.name = 'PcBrowserOfflineError';
@@ -284,7 +321,7 @@ async function request<T>(
     const name = (err as Error)?.name;
     if (name === 'TimeoutError' || name === 'AbortError') {
       throw new PcBrowserOfflineError(
-        'Trạm PC phản hồi quá lâu. Kiểm tra xem máy tính có đang mở Trạm trình duyệt ảo không.'
+        'Máy tính trả lời quá lâu. Hãy kiểm tra máy tính có đang mở phần trình duyệt ảo không.'
       );
     }
     throw new PcBrowserOfflineError();
@@ -299,12 +336,12 @@ async function request<T>(
 
   if (res.status === 401) {
     throw new PcBrowserAuthError(
-      typeof data.error === 'string' ? data.error : 'Sai mã kết nối Trạm PC.'
+      typeof data.error === 'string' ? data.error : 'Sai mã kết nối máy tính.'
     );
   }
   if (!res.ok) {
     throw new Error(
-      typeof data.error === 'string' ? data.error : `Lỗi từ Trạm PC (mã ${res.status})`
+      typeof data.error === 'string' ? data.error : `Máy tính báo lỗi (mã ${res.status})`
     );
   }
   return data as T;
@@ -513,13 +550,41 @@ export const pcBrowserApi = {
       timeoutMs: 18_000,
     }),
 
-  // ---- Kịch bản chạy ----
-  startRun: (conn: PcBrowserConnectionConfig, profileIds?: string[]) =>
-    request<{ ok: boolean; queued: number; skipped: string[] }>(conn, '/api/run/start', {
+  // ---- Kịch bản gắn vào hồ sơ ----
+  assignScript: (
+    conn: PcBrowserConnectionConfig,
+    profileIds: string[],
+    workflowId: string,
+    patch: { enabled?: boolean; schedule?: PcSchedule } = {}
+  ) =>
+    request<{ ok: boolean; count: number }>(conn, '/api/scripts/assign', {
       method: 'POST',
-      body: profileIds ? { profileIds } : {},
+      body: { profileIds, workflowId, ...patch },
     }),
 
+  removeScript: (conn: PcBrowserConnectionConfig, profileIds: string[], workflowId: string) =>
+    request<{ ok: boolean }>(conn, '/api/scripts/remove', {
+      method: 'POST',
+      body: { profileIds, workflowId },
+    }),
+
+  /** Ảnh chụp cửa sổ đang mở, không có cửa sổ thì trả null */
+  screen: (conn: PcBrowserConnectionConfig, id: string) =>
+    request<{ ok: boolean; shot: PcScreenShot | null }>(
+      conn,
+      `/api/profiles/${encodeURIComponent(id)}/screen`,
+      { timeoutMs: 12_000 }
+    ),
+
+  /** Cho máy tính biết điện thoại ở đâu để tới lấy việc của phần Tìm người, kết bạn */
+  linkPhone: (conn: PcBrowserConnectionConfig, url: string, key: string) =>
+    request<{ linked: boolean; url: string; at: number; error: string }>(conn, '/api/phone-link', {
+      method: 'POST',
+      body: { url, key },
+      timeoutMs: 30_000,
+    }),
+
+  // ---- Đang chạy ----
   pauseRun: (conn: PcBrowserConnectionConfig) =>
     request<{ ok: boolean }>(conn, '/api/run/pause', { method: 'POST' }),
 

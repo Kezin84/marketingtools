@@ -174,11 +174,32 @@ function createBaseFingerprintForOs(
   try {
     return generateFingerprint(win, {
       operatingSystems: [osKey],
-      screen: { minWidth: 1280, maxWidth: 1920, minHeight: 720, maxHeight: 1080 },
+      // Màn hình phải chứa vừa cửa sổ, máy thật không có cửa sổ rộng hơn màn hình
+      screen: {
+        minWidth: Math.max(1280, win[0]),
+        maxWidth: Math.max(1920, win[0]),
+        minHeight: Math.max(720, win[1]),
+        maxHeight: Math.max(1080, win[1]),
+      },
     });
   } catch {
     return generateFingerprint(win, { operatingSystems: [osKey] });
   }
+}
+
+/** Hồ sơ tạo trước đây có khi cửa sổ to hơn màn hình: thu cửa sổ lại, giữ nguyên mọi thông số khác. */
+function fitWindow(device: LockedDeviceProfile): boolean {
+  const s = device.fingerprint.screen;
+  const [w, h] = device.window;
+  if (!s?.width || !s.height || (w <= s.width && h <= s.height)) return false;
+  const nw = Math.min(w, s.width);
+  const nh = Math.min(h, s.availHeight || s.height);
+  device.window = [nw, nh];
+  s.innerWidth = Math.max(400, nw - Math.max(0, s.outerWidth - s.innerWidth));
+  s.innerHeight = Math.max(300, nh - Math.max(0, s.outerHeight - s.innerHeight));
+  s.outerWidth = nw;
+  s.outerHeight = nh;
+  return true;
 }
 
 async function pickRandomWebgl(osKey: DeviceOs): Promise<[string, string] | undefined> {
@@ -202,6 +223,7 @@ async function loadOrCreateDeviceProfile(
     try {
       const parsed = JSON.parse(fs.readFileSync(devicePath, 'utf8')) as LockedDeviceProfile;
       if (parsed && parsed.fingerprint && Array.isArray(parsed.window) && parsed.window.length === 2) {
+        if (fitWindow(parsed)) saveDeviceProfile(profileDir, parsed);
         return parsed;
       }
     } catch {

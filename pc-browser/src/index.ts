@@ -1,8 +1,9 @@
 import { getCamoufoxStatus } from './browserLauncher.js';
-import { shutdownAll, startScheduler } from './runner.js';
+import { startPhoneTasks, stopPhoneTasks } from './phoneTasks.js';
+import { shutdownAll } from './runner.js';
 import { createPcBrowserServer } from './server.js';
 import { getConfig, pushLog } from './store.js';
-import { shutdownAllWorkflowRuns } from './workflowRunner.js';
+import { shutdownAllWorkflowRuns, startScheduler } from './workflowRunner.js';
 
 // Một lỗi lẻ không được làm tắt cả Trạm PC: ghi lại rồi chạy tiếp
 process.on('unhandledRejection', (reason) => {
@@ -47,6 +48,7 @@ server.listen(port, host, () => {
   console.log('');
   pushLog('info', `Trạm trình duyệt ảo PC đã khởi động trên cổng ${port}`);
   startScheduler();
+  startPhoneTasks();
 });
 
 let closing = false;
@@ -55,6 +57,7 @@ async function handleExit(signal: string): Promise<void> {
   closing = true;
   console.log(`\n[PC-Browser] Dang dong gon cac cua so trinh duyet (${signal})...`);
   server.close();
+  stopPhoneTasks();
   await Promise.allSettled([shutdownAll(), shutdownAllWorkflowRuns()]);
   process.exit(0);
 }

@@ -114,6 +114,11 @@ const router = createRouter({
       component: () => import('@/views/FacebookBumpView.vue'),
     },
     {
+      path: '/facebook/people',
+      name: 'facebook-people',
+      component: () => import('@/views/FacebookPeopleView.vue'),
+    },
+    {
       path: '/facebook/roam',
       name: 'facebook-roam',
       component: () => import('@/views/FacebookRoamView.vue'),

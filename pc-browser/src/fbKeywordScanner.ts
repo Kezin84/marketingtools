@@ -290,7 +290,9 @@ async function extractVisibleArticles(page: Page): Promise<RawExtractedArticle[]
 export async function scanFacebookVisiblePosts(
   page: Page,
   options: KeywordScanOptions,
-  sessionSeen: Set<string>
+  sessionSeen: Set<string>,
+  /** Mọi bài đã đi qua màn hình, kể cả bài không khớp, để đếm đã xem bao nhiêu bài */
+  readPosts?: Set<string>
 ): Promise<ScannedFbPost[]> {
   if (!options.includeKeywords.length) return [];
 
@@ -321,6 +323,7 @@ export async function scanFacebookVisiblePosts(
   const hits: ScannedFbPost[] = [];
 
   for (const item of items) {
+    readPosts?.add(`${item.author}|${item.text.slice(0, 80)}`);
     if (options.ignoreSponsored && item.sponsored) continue;
     if (!item.text || item.text.length < options.minTextLength) continue;
 

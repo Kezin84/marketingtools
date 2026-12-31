@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { forgetWorkflow } from './profileScripts.js';
 import {
   getWorkflowFullState,
   startWorkflowOnTargets,
@@ -121,6 +122,7 @@ export async function handleWorkflowRoute(
 
   if (!action && method === 'DELETE') {
     deleteWorkflow(id);
+    forgetWorkflow(id);
     sendJson(res, 200, { ok: true });
     return true;
   }

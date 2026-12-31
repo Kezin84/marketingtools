@@ -6,7 +6,9 @@ import type {
   ActivityLogEntry,
   BrowserProfileRecord,
   BrowserProfileView,
+  DeviceSpecs,
   LiveSessionInfo,
+  ProfileScriptView,
   ProxyConfig,
   ProxyPoolRecord,
   ProxyPoolView,
@@ -69,7 +71,7 @@ function ensureDirs(): void {
   fs.mkdirSync(PROFILES_DIR, { recursive: true });
 }
 
-function writeJsonAtomic(filePath: string, data: unknown): void {
+export function writeJsonAtomic(filePath: string, data: unknown): void {
   ensureDirs();
   const tmp = `${filePath}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { encoding: 'utf8', mode: 0o600 });
@@ -586,10 +588,24 @@ export function resolveProfileProxy(
   return { config: undefined, poolName: '' };
 }
 
-export function readProfileDeviceSummary(profileId: string): string {
+/** Tên card gọn cho người đọc: "NVIDIA GeForce RTX 3060" thay vì cả chuỗi ANGLE */
+function shortGpu(raw: string): string {
+  const full = raw.replace(/,?\s*or similar\s*$/i, '');
+  const inner = full.match(/ANGLE \((.+)\)$/)?.[1] || full;
+  const parts = inner.split(',').map((x) => x.trim());
+  const name = parts.length > 1 ? parts[1]! : parts[0]!;
+  return name
+    .replace(/\(R\)|\(TM\)/gi, '')
+    .replace(/ANGLE Metal Renderer:\s*/i, '')
+    .replace(/\s*(Direct3D|vs_|OpenGL).*$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function readProfileDevice(profileId: string): DeviceSpecs | null {
   try {
     const devicePath = path.join(getProfileDir(profileId), 'device.json');
-    if (!fs.existsSync(devicePath)) return 'Windows · Bấm Thông số để xem/chỉnh';
+    if (!fs.existsSync(devicePath)) return null;
     const parsed = JSON.parse(fs.readFileSync(devicePath, 'utf8')) as {
       osKey?: string;
       window?: [number, number];
@@ -599,28 +615,16 @@ export function readProfileDeviceSummary(profileId: string): string {
       };
       webglConfig?: [string, string];
     };
-    const osLabel =
-      parsed.osKey === 'macos' ? 'macOS' : parsed.osKey === 'linux' ? 'Linux' : 'Windows';
     const w = parsed.fingerprint?.screen?.width || parsed.window?.[0] || 0;
     const h = parsed.fingerprint?.screen?.height || parsed.window?.[1] || 0;
-    const cpu = parsed.fingerprint?.navigator?.hardwareConcurrency || 0;
-    const gpuRaw = parsed.webglConfig?.[0] || parsed.webglConfig?.[1] || '';
-    const gpu = /apple/i.test(gpuRaw)
-      ? 'Apple'
-      : /nvidia/i.test(gpuRaw)
-        ? 'NVIDIA'
-        : /intel/i.test(gpuRaw)
-          ? 'Intel'
-          : /amd|ati|radeon/i.test(gpuRaw)
-            ? 'AMD'
-            : '';
-    const parts = [osLabel];
-    if (w && h) parts.push(`${w}×${h}`);
-    if (cpu) parts.push(`${cpu} CPU`);
-    if (gpu) parts.push(gpu);
-    return parts.join(' · ');
+    return {
+      os: parsed.osKey === 'macos' ? 'macOS' : parsed.osKey === 'linux' ? 'Linux' : 'Windows',
+      screen: w && h ? `${w} × ${h}` : '',
+      gpu: shortGpu(parsed.webglConfig?.[1] || parsed.webglConfig?.[0] || ''),
+      cpu: parsed.fingerprint?.navigator?.hardwareConcurrency || 0,
+    };
   } catch {
-    return 'Windows · vi-VN';
+    return null;
   }
 }
 
@@ -788,8 +792,10 @@ export function deleteProfile(id: string): void {
 
 export function toProfileView(
   rec: BrowserProfileRecord,
-  live: LiveSessionInfo | null
+  live: LiveSessionInfo | null,
+  scripts: ProfileScriptView[] = []
 ): BrowserProfileView {
+  const device = readProfileDevice(rec.id);
   const { config: resolvedProxy, poolName } = resolveProfileProxy(rec);
   return {
     id: rec.id,
@@ -809,7 +815,10 @@ export function toProfileView(
     proxyHasAuth: Boolean(
       resolvedProxy?.enabled && (resolvedProxy.username || resolvedProxy.password)
     ),
-    deviceSummary: readProfileDeviceSummary(rec.id),
+    deviceSummary: device
+      ? [device.os, device.screen, device.cpu && `${device.cpu} CPU`].filter(Boolean).join(', ')
+      : '',
+    device,
     status: rec.status,
     fbName: rec.fbName,
     fbUid: rec.fbUid,
@@ -820,6 +829,7 @@ export function toProfileView(
     createdAt: rec.createdAt,
     updatedAt: rec.updatedAt,
     live,
+    scripts,
   };
 }
 

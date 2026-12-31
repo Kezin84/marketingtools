@@ -24,6 +24,7 @@ import {
   TrendingUp,
   UserPlus,
   UserRound,
+  UserSearch,
   Workflow,
 } from 'lucide-vue-next';
 import { useAccountsStore } from '@/stores/accounts';
@@ -166,6 +167,16 @@ export function useNavMenu() {
             ),
           ]
         : []),
+      ...(id === 'facebook'
+        ? [
+            item(
+              '/facebook/people',
+              'Tìm người, kết bạn',
+              UserSearch,
+              'Quét người từ bài viết, nhóm rồi mời kết bạn'
+            ),
+          ]
+        : []),
       ...(id === 'zalo'
         ? [
             item('/zalo/friends', 'Kết bạn', UserPlus, 'Kết bạn theo số điện thoại'),
@@ -300,7 +311,7 @@ export function useNavMenu() {
     ),
     item(
       '/browser',
-      'Trình duyệt ảo (PC)',
+      'Trình duyệt ảo',
       Monitor,
       'Quản lý hồ sơ trình duyệt ảo, kho proxy và kịch bản trên máy tính',
       pcBrowser.activeCount + pcBrowser.manualCount,

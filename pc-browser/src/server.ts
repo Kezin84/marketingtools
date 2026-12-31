@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
-import { notifySlotFreed } from './automationRegistry.js';
+import { notifySlotFreed, setPaused } from './automationRegistry.js';
 import {
   ensureCamoufoxInstalled,
   getCamoufoxStatus,
@@ -10,24 +10,22 @@ import {
   regenerateDeviceProfile,
   updateDeviceProfile,
 } from './browserLauncher.js';
+import { phoneLinkView, setPhoneLink, stopPhoneJobs } from './phoneTasks.js';
 import { testProxyConnection } from './proxyTest.js';
+import { assignScript, forgetProfile, removeScript } from './profileScripts.js';
 import { handleWorkflowRoute } from './workflowRoutes.js';
-import { shutdownAllWorkflowRuns } from './workflowRunner.js';
+import { shutdownAllWorkflowRuns, startScheduler, stopWorkflowRuns } from './workflowRunner.js';
 import {
+  captureProfileScreen,
   closeAllManual,
   closeProfileBrowser,
-  enqueueSurf,
   exportCookiesFromProfile,
   getFullState,
   importCookiesToProfile,
   isProfileBusy,
   openManualBatch,
   openManualProfile,
-  pauseRunner,
-  resumeRunner,
   shutdownAll,
-  startScheduler,
-  stopRunner,
 } from './runner.js';
 import {
   bulkCreateProxies,
@@ -107,6 +105,10 @@ function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
   });
 }
 
+function stringList(raw: unknown): string[] {
+  return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string') : [];
+}
+
 function checkToken(req: IncomingMessage): boolean {
   const expected = getConfig().token;
   const raw = req.headers['x-pc-token'];
@@ -140,7 +142,7 @@ export function createPcBrowserServer(): http.Server {
         return sendJson(res, 200, {
           ok: true,
           app: 'supersonai-pc-browser',
-          version: 2,
+          version: 3,
           camoufoxInstalled: cam.installed,
         });
       }
@@ -153,6 +155,15 @@ export function createPcBrowserServer(): http.Server {
 
       if (method === 'GET' && pathname === '/api/state') {
         return sendJson(res, 200, getFullState());
+      }
+
+      // ---- Nối với điện thoại để làm việc Tìm người, kết bạn ----
+      if (pathname === '/api/phone-link') {
+        if (method === 'POST') {
+          const body = await readJsonBody(req);
+          await setPhoneLink(String(body.url || ''), String(body.key || ''));
+        }
+        return sendJson(res, 200, phoneLinkView());
       }
 
       // ---- BỘ TẠO KỊCH BẢN (WORKFLOW AUTOMATION + BẮT TỪ KHÓA) ----
@@ -300,21 +311,24 @@ export function createPcBrowserServer(): http.Server {
       }
 
       // ---- ĐIỀU KHIỂN CHẠY ----
-      if (method === 'POST' && pathname === '/api/run/start') {
+      if (method === 'POST' && pathname === '/api/scripts/assign') {
         const body = await readJsonBody(req);
-        const ids = Array.isArray(body.profileIds)
-          ? body.profileIds.filter((x): x is string => typeof x === 'string')
-          : undefined;
-        const result = enqueueSurf(ids);
-        return sendJson(res, 200, { ok: true, ...result });
+        const count = assignScript(stringList(body.profileIds), String(body.workflowId || ''), {
+          ...(body.enabled !== undefined ? { enabled: Boolean(body.enabled) } : {}),
+          ...(body.schedule !== undefined ? { schedule: body.schedule } : {}),
+        });
+        return sendJson(res, 200, { ok: true, count });
+      }
+
+      if (method === 'POST' && pathname === '/api/scripts/remove') {
+        const body = await readJsonBody(req);
+        removeScript(stringList(body.profileIds), String(body.workflowId || ''));
+        return sendJson(res, 200, { ok: true });
       }
 
       if (method === 'POST' && pathname === '/api/run/open-manual-batch') {
         const body = await readJsonBody(req);
-        const ids = Array.isArray(body.profileIds)
-          ? body.profileIds.filter((x): x is string => typeof x === 'string')
-          : [];
-        const result = await openManualBatch(ids);
+        const result = await openManualBatch(stringList(body.profileIds));
         return sendJson(res, 200, { ok: true, ...result });
       }
 
@@ -324,17 +338,22 @@ export function createPcBrowserServer(): http.Server {
       }
 
       if (method === 'POST' && pathname === '/api/run/pause') {
-        pauseRunner();
+        setPaused(true);
+        pushLog('info', 'Đã tạm dừng các kịch bản');
         return sendJson(res, 200, { ok: true });
       }
 
       if (method === 'POST' && pathname === '/api/run/resume') {
-        resumeRunner();
+        setPaused(false);
+        pushLog('info', 'Các kịch bản chạy tiếp');
         return sendJson(res, 200, { ok: true });
       }
 
       if (method === 'POST' && pathname === '/api/run/stop') {
-        await stopRunner();
+        setPaused(false);
+        stopWorkflowRuns();
+        stopPhoneJobs();
+        pushLog('warn', 'Đã dừng mọi kịch bản đang chạy');
         return sendJson(res, 200, { ok: true });
       }
 
@@ -421,11 +440,12 @@ export function createPcBrowserServer(): http.Server {
         if (!action && method === 'DELETE') {
           if (isProfileBusy(id)) {
             return sendJson(res, 409, {
-              error: 'Hồ sơ đang mở hoặc đang lướt. Hãy đóng lại trước khi xóa.',
+              error: 'Hồ sơ đang mở hoặc đang chạy. Hãy đóng lại trước khi xóa.',
             });
           }
           const existing = getProfile(id);
           deleteProfile(id);
+          forgetProfile(id);
           if (existing) {
             pushLog('warn', `Đã xóa hồ sơ trình duyệt`, { id: existing.id, name: existing.name });
           }
@@ -435,6 +455,11 @@ export function createPcBrowserServer(): http.Server {
         if (action === 'open-manual' && method === 'POST') {
           await openManualProfile(id);
           return sendJson(res, 200, { ok: true });
+        }
+
+        if (action === 'screen' && method === 'GET') {
+          const shot = await captureProfileScreen(id);
+          return sendJson(res, 200, { ok: true, shot });
         }
 
         if (action === 'close' && method === 'POST') {
@@ -473,7 +498,7 @@ export function createPcBrowserServer(): http.Server {
           const fingerprint = await updateDeviceProfile(rec, body as UpdateFingerprintInput);
           pushLog(
             'info',
-            `Đã tùy chỉnh thông số máy ảo (${fingerprint.osKey}, ${fingerprint.screenWidth}×${fingerprint.screenHeight}, ${fingerprint.cpuCores} CPU, ${fingerprint.locale})`,
+            `Đã sửa thông số máy, màn hình ${fingerprint.screenWidth}×${fingerprint.screenHeight}, ${fingerprint.cpuCores} nhân`,
             { id: rec.id, name: rec.name }
           );
           return sendJson(res, 200, { ok: true, fingerprint });
@@ -484,7 +509,7 @@ export function createPcBrowserServer(): http.Server {
           if (!rec) return sendJson(res, 404, { error: 'Không tìm thấy hồ sơ' });
           if (isProfileBusy(id)) {
             return sendJson(res, 409, {
-              error: 'Hãy đóng trình duyệt của hồ sơ này trước khi đổi dấu vân tay.',
+              error: 'Hãy đóng trình duyệt của hồ sơ này trước khi đổi thông số.',
             });
           }
           const body = await readJsonBody(req);
@@ -495,8 +520,8 @@ export function createPcBrowserServer(): http.Server {
           await regenerateDeviceProfile(id, osKey);
           const fingerprint = await getProfileFingerprintDetails(rec);
           pushLog(
-            'warn',
-            `Đã tạo mới dấu vân tay máy ảo (${fingerprint.osKey}, ${fingerprint.screenWidth}×${fingerprint.screenHeight}, ${fingerprint.cpuCores} CPU)`,
+            'info',
+            `Đã đổi sang thông số máy mới, màn hình ${fingerprint.screenWidth}×${fingerprint.screenHeight}, ${fingerprint.cpuCores} nhân`,
             { id: rec.id, name: rec.name }
           );
           return sendJson(res, 200, { ok: true, fingerprint });
