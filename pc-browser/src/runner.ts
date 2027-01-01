@@ -13,7 +13,8 @@ import { getCamoufoxStatus, launchProfileBrowser } from './browserLauncher.js';
 import { formatFacebookCookieHeader, parseFacebookCookies } from './cookies.js';
 import { listScriptsOf } from './profileScripts.js';
 import {
-  DEFAULT_START_URL,
+  NO_START_URL,
+  normalizeStartUrl,
   getProfile,
   getSettings,
   listGroups,
@@ -162,14 +163,16 @@ export async function openManualProfile(profileId: string): Promise<void> {
     }
 
     const page = context.pages()[0] || (await context.newPage());
-    const startUrl = profile.startUrl || DEFAULT_START_URL;
-    await page
-      .goto(startUrl, { waitUntil: 'domcontentloaded', timeout: 45_000 })
-      .catch(() => undefined);
+    const startUrl = normalizeStartUrl(profile.startUrl);
+    if (startUrl !== NO_START_URL) {
+      await page
+        .goto(startUrl, { waitUntil: 'domcontentloaded', timeout: 45_000 })
+        .catch(() => undefined);
+    }
     if (session.stopRequested) return;
 
     session.live.currentAction = 'Cửa sổ đang mở — thao tác xong cứ đóng cửa sổ lại để lưu phiên';
-    pushLog('info', `Đã mở cửa sổ trình duyệt (${startUrl}) để anh thao tác tay`, {
+    pushLog('info', `Đã mở cửa sổ trình duyệt (${startUrl === NO_START_URL ? 'trang trống' : startUrl}) để anh thao tác tay`, {
       id: profile.id,
       name: profile.name,
     });

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { Check, Globe, Loader2 } from 'lucide-vue-next';
 import PageDialog from '@/components/page/PageDialog.vue';
 import { usePcBrowserStore } from '@/stores/pcBrowser';
@@ -11,6 +11,7 @@ import {
   type PcProxyTestResult,
   type PcProxyType,
 } from '@/utils/pcBrowserApi';
+import { isNoStart, NO_START_URL } from '@/utils/pcProfile';
 import { parseQuickProxy } from '@/utils/proxyForm';
 
 /** Thêm hoặc sửa một hồ sơ: tên, nhóm, trang mở sẵn, proxy. */
@@ -21,6 +22,7 @@ const toast = useToastStore();
 
 const GROUP_PRESETS = ['Facebook', 'TikTok', 'Instagram', 'Threads', 'Gmail', 'Chạy Ads', 'Khác'];
 const URL_PRESETS = [
+  { label: 'Không', url: NO_START_URL },
   { label: 'Facebook', url: 'https://www.facebook.com/' },
   { label: 'TikTok', url: 'https://www.tiktok.com/' },
   { label: 'Instagram', url: 'https://www.instagram.com/' },
@@ -53,7 +55,9 @@ const p = props.profile;
 if (p) {
   formName.value = p.name;
   formGroup.value = p.group || 'Facebook';
-  formStartUrl.value = p.startUrl || 'https://www.facebook.com/';
+  formStartUrl.value = isNoStart(p.startUrl)
+    ? NO_START_URL
+    : p.startUrl || 'https://www.facebook.com/';
   formNote.value = p.note;
   formProxyMode.value = p.proxyId ? 'pool' : p.proxyEnabled ? 'custom' : 'none';
   formProxyId.value = p.proxyId;
@@ -66,6 +70,8 @@ if (p) {
   if (props.group) formGroup.value = props.group;
   if (store.proxies.length) formProxyMode.value = 'pool';
 }
+
+const noStart = computed(() => formStartUrl.value === NO_START_URL);
 
 function applyQuickProxy(): void {
   const parsed = parseQuickProxy(formProxyQuick.value, formProxyType.value);
@@ -215,7 +221,11 @@ async function saveProfileForm(): Promise<void> {
         <label class="block text-[13px] text-[#93a3b4]" for="prof-url"
           >Trang mở sẵn khi bấm Mở</label
         >
+        <p v-if="noStart" class="field mt-1.5 text-[#93a3b4]">
+          Không mở sẵn trang nào, kịch bản sẽ tự mở
+        </p>
         <input
+          v-else
           id="prof-url"
           v-model="formStartUrl"
           type="text"

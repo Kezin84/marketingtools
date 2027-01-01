@@ -134,7 +134,7 @@ const sections = computed<Section[]>(() => {
     },
     {
       id: 'connect',
-      title: 'Kết nối điện thoại chạy app',
+      title: 'Kết nối điện thoại, máy tính',
       sub: accounts.firestoreQuotaExceeded
         ? 'Firebase hết lượt hôm nay'
         : accounts.isWorkerOnline

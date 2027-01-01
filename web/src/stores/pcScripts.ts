@@ -88,6 +88,24 @@ export const usePcScriptsStore = defineStore('pcScripts', () => {
     await refresh(false);
   }
 
+  /** Đổi tên là lưu luôn, các sửa đổi khác đang dở vẫn để nguyên */
+  async function rename(name: string): Promise<void> {
+    const d = draft.value;
+    if (!d || !name || name === d.name) return;
+    const old = d.name;
+    d.name = name;
+    if (!d.id) return;
+    try {
+      await pcWorkflowApi.update(browser.conn, d.id, { name });
+    } catch (err) {
+      d.name = old;
+      throw err;
+    }
+    if (draft.value?.id === d.id)
+      saved.value = JSON.stringify({ ...(JSON.parse(saved.value) as ScriptDraft), name });
+    await refresh(false);
+  }
+
   let timer = 0;
   let inFlight = false;
 
@@ -173,5 +191,6 @@ export const usePcScriptsStore = defineStore('pcScripts', () => {
     openDraft,
     openScript,
     saveDraft,
+    rename,
   };
 });

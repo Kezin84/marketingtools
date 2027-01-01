@@ -23,7 +23,7 @@ export interface GuideStep {
 }
 
 /** Bản gói điện thoại mới nhất lúc viết */
-export const GUIDE_PACKAGE = '98';
+export const GUIDE_PACKAGE = '100';
 
 const text = (t: string): GuideBlock => ({ kind: 'text', text: t });
 const title = (t: string): GuideBlock => ({ kind: 'title', text: t });
@@ -230,7 +230,7 @@ export const SETUP_STEPS: GuideStep[] = [
       steps(
         'Mở địa chỉ web, bấm **Lần đầu cài đặt? Tạo tài khoản**. Dùng đúng email đã ghi ở Rules và ở `ALLOWED_ADMIN_EMAIL`.',
         'Vào Firebase, **Authentication**, tab **Settings**, mục **User actions**, bỏ tick **Enable create (sign-up)** để người khác không tự tạo tài khoản được.',
-        'Vào [Cài đặt](/settings), mở mục **Kết nối điện thoại chạy app**, thấy đang chạy là web đã nối được điện thoại.',
+        'Vào [Cài đặt](/settings), mở mục **Kết nối điện thoại, máy tính**, thấy đang chạy là web đã nối được điện thoại.',
         'Vẫn ở Cài đặt, mở mục **Thông báo trên máy này**, dán khoá thông báo đã chép ở bước 2 rồi bấm **Lưu**. Sau đó bấm **Bật** và **Gửi thử**.'
       ),
       text(
@@ -504,6 +504,21 @@ export const DAILY_STEPS: GuideStep[] = [
     ],
   },
   {
+    id: 'thiet-bi-khac',
+    title: 'Dùng trên thiết bị khác',
+    goal: 'Đăng nhập ở điện thoại hay máy khác là dùng được ngay, kể cả Trình duyệt ảo.',
+    blocks: [
+      steps(
+        'Mở **{web}** trên thiết bị kia, đăng nhập bằng {email}. Nhắn tin, đăng bài và các trang khác dùng được luôn.',
+        'Muốn dùng [Trình duyệt ảo](/browser) thì cài thêm Tailscale trên thiết bị kia, đăng nhập đúng tài khoản Tailscale của máy tính rồi bật lên.',
+        'Vào [Trình duyệt ảo](/browser) là tự nối với máy tính.'
+      ),
+      text(
+        'Tài khoản Tailscale, địa chỉ và mã kết nối ghi sẵn trong [Cài đặt](/settings), mục **Kết nối điện thoại, máy tính**. Chưa thấy thì mở trang Trình duyệt ảo trên máy tính một lần để app tự ghi.'
+      ),
+    ],
+  },
+  {
     id: 'goi-dien',
     title: 'Gọi điện cho khách',
     goal: 'Gọi và nghe máy ngay trên web, không phải mở app.',
@@ -616,7 +631,7 @@ export const DAILY_STEPS: GuideStep[] = [
           ],
           [
             '**Gửi tin, gửi ảnh chậm**',
-            'Vào [Cài đặt](/settings), mục **Kết nối điện thoại chạy app**, bật **Đi thẳng tới điện thoại** (máy phải mở Tailscale). Tin nào chậm thì dưới tin có ghi chậm ở đâu.',
+            'Vào [Cài đặt](/settings), mục **Kết nối điện thoại, máy tính**, bật **Đi thẳng tới điện thoại** (máy phải mở Tailscale). Tin nào chậm thì dưới tin có ghi chậm ở đâu.',
           ],
           [
             '**Connection timed out** khi chạy lệnh',

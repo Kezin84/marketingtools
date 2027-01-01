@@ -40,7 +40,7 @@ function save(): void {
 
 <template>
   <PageDialog
-    title="Tên và dữ liệu"
+    title="Đổi tên, sửa dữ liệu"
     sub="Dữ liệu ghi một lần, dùng ở nhiều bước"
     @close="emit('close')"
   >

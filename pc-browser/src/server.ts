@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
+import { remoteAccess } from './access.js';
 import { notifySlotFreed, setPaused } from './automationRegistry.js';
 import {
   ensureCamoufoxInstalled,
@@ -155,6 +156,11 @@ export function createPcBrowserServer(): http.Server {
 
       if (method === 'GET' && pathname === '/api/state') {
         return sendJson(res, 200, getFullState());
+      }
+
+      // Địa chỉ để điện thoại và máy khác vào được máy này
+      if (method === 'GET' && pathname === '/api/access') {
+        return sendJson(res, 200, await remoteAccess(req.socket.localPort || getConfig().port));
       }
 
       // ---- Nối với điện thoại để làm việc Tìm người, kết bạn ----

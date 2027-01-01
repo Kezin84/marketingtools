@@ -16,6 +16,7 @@ import {
 } from 'lucide-vue-next';
 import BrowserSettingsDialog from '@/components/browser/BrowserSettingsDialog.vue';
 import ConnDialog from '@/components/browser/ConnDialog.vue';
+import OtherDevices from '@/components/browser/OtherDevices.vue';
 import LogTab from '@/components/browser/LogTab.vue';
 import ProfilesPage from '@/components/browser/ProfilesPage.vue';
 import ProxyTab from '@/components/browser/ProxyTab.vue';
@@ -195,14 +196,14 @@ async function install(): Promise<void> {
         <p v-if="store.status === 'needs_token'" class="mt-3 text-[#b7c4d1]">
           Mở tệp <code class="text-white">xem-ma-ket-noi.bat</code> trên máy tính để lấy mã.
         </p>
-        <ol v-else class="mt-3 list-decimal space-y-1.5 pl-5 text-[#b7c4d1]">
+        <ol v-else-if="!store.fromAfar" class="mt-3 list-decimal space-y-1.5 pl-5 text-[#b7c4d1]">
           <li>Bật máy tính.</li>
           <li>
             Vào thư mục <code class="text-white">C:\marketingtool\pc-browser</code>, chạy
             <code class="text-white">cai-tu-chay-ngam.bat</code>. Chỉ làm một lần, lần sau mở máy là
             tự chạy.
           </li>
-          <li>Đang mở app trên điện thoại thì bật Tailscale ở cả hai máy.</li>
+          <li>Đang dùng thiết bị khác thì làm theo phần bên dưới.</li>
         </ol>
         <div class="mt-4 flex flex-wrap gap-2">
           <button type="button" class="pbtn is-main" @click="dialog = 'conn'">
@@ -219,6 +220,10 @@ async function install(): Promise<void> {
             Thử lại
           </button>
         </div>
+        <OtherDevices
+          class="mt-5 border-t border-white/8 pt-4"
+          :title="store.fromAfar ? 'Kiểm tra lần lượt' : undefined"
+        />
       </div>
     </div>
 

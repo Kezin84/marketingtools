@@ -62,6 +62,10 @@ const SITES: Array<[RegExp, PlatformTab]> = [
   [/telegram\.org|t\.me/i, 'telegram'],
   [/whatsapp\.com/i, 'whatsapp'],
 ];
+/** Hồ sơ không mở sẵn trang nào */
+export const NO_START_URL = 'about:blank';
+export const isNoStart = (url: string): boolean => /^(https?:\/\/)?about:blank/i.test(url);
+
 export const siteOf = (url: string): PlatformTab | null =>
   SITES.find(([re]) => re.test(url))?.[1] || null;
 

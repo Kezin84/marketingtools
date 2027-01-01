@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   ArrowLeft,
   Bookmark,
@@ -236,19 +236,50 @@ function selectOnMap(id: string): void {
   if (step?.type === 'loop' && !step.steps?.length) addTo((step.steps ||= []));
 }
 
+// ---- Đổi tên ngay trên đầu trang ----
+const naming = ref(false);
+const newName = ref('');
+const nameBox = ref<HTMLInputElement | null>(null);
+async function startNaming(): Promise<void> {
+  newName.value = draft.value!.name;
+  naming.value = true;
+  await nextTick();
+  nameBox.value?.focus();
+  nameBox.value?.select();
+}
+async function endNaming(keep: boolean): Promise<void> {
+  if (!naming.value) return;
+  naming.value = false;
+  const name = newName.value.trim();
+  if (!keep || !name || name === draft.value?.name) return;
+  try {
+    await scripts.rename(name);
+    if (draft.value?.id) toast.success('Đã đổi tên kịch bản');
+  } catch (err) {
+    toast.error((err as Error).message);
+  }
+}
+
 // ---- Việc với cả kịch bản ----
 const infoOpen = ref(false);
 const hitsOpen = ref(false);
 const runOpen = ref(false);
 const picker = ref<HTMLInputElement | null>(null);
 
-function saveInfo(info: { name: string; description: string; vars: Record<string, string> }): void {
+async function saveInfo(info: {
+  name: string;
+  description: string;
+  vars: Record<string, string>;
+}): Promise<void> {
+  const clean = Boolean(draft.value!.id) && !scripts.dirty;
   Object.assign(draft.value!, {
     name: info.name,
     description: info.description,
     variables: info.vars,
   });
   infoOpen.value = false;
+  // Chỉ sửa ở đây thì lưu luôn, khỏi bấm Lưu lần nữa
+  if (clean) await save();
 }
 async function safe(job: () => Promise<unknown>, done: string): Promise<void> {
   try {
@@ -329,7 +360,7 @@ const listMenu = computed<MoreItem[]>(() => [
   { label: 'Lấy lại kịch bản mẫu', icon: RotateCcw, run: () => void restore() },
 ]);
 const scriptMenu = computed<MoreItem[]>(() => [
-  { label: 'Tên và dữ liệu', icon: PencilLine, run: () => (infoOpen.value = true) },
+  { label: 'Đổi tên, sửa dữ liệu', icon: PencilLine, run: () => (infoOpen.value = true) },
   { label: 'Chép thành kịch bản mới', icon: Copy, run: () => void clone() },
   { label: 'Tải về tệp', icon: Download, run: exportFile },
   { label: 'Xoá kịch bản', icon: Trash2, run: () => void removeScript() },
@@ -506,8 +537,28 @@ const whenText = computed(() =>
               </template>
             </ChipPop>
             <template v-else>
-              <h2 class="truncate text-[15.5px] leading-snug font-bold text-white">
-                {{ draft.name }}
+              <input
+                v-if="naming"
+                ref="nameBox"
+                v-model="newName"
+                type="text"
+                maxlength="120"
+                aria-label="Tên kịch bản"
+                class="field !min-h-0 !py-1 font-bold"
+                @keydown.enter.prevent="endNaming(true)"
+                @keydown.esc.stop.prevent="endNaming(false)"
+                @blur="endNaming(true)"
+              />
+              <h2 v-else class="text-[15.5px] leading-snug font-bold text-white">
+                <button
+                  type="button"
+                  class="group flex max-w-full cursor-pointer items-center gap-2 text-left"
+                  title="Bấm để đổi tên"
+                  @click="startNaming"
+                >
+                  <span class="truncate">{{ draft.name }}</span>
+                  <PencilLine class="h-3.5 w-3.5 shrink-0 text-[#93a3b4] group-hover:text-white" />
+                </button>
               </h2>
               <p class="truncate text-[13px] text-[#93a3b4]">
                 {{

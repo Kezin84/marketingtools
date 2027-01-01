@@ -14,12 +14,12 @@ import {
   Wifi,
   Zap,
 } from 'lucide-vue-next';
-import PageDialog from '@/components/page/PageDialog.vue';
+import ConnDialog from '@/components/browser/ConnDialog.vue';
 import PageWide from '@/components/page/PageWide.vue';
 import { useConfirmStore } from '@/stores/confirm';
 import { usePcBrowserStore } from '@/stores/pcBrowser';
 import { useToastStore } from '@/stores/toast';
-import { DEFAULT_PC_BROWSER_URL, pcBrowserApi } from '@/utils/pcBrowserApi';
+import { pcBrowserApi } from '@/utils/pcBrowserApi';
 import {
   pcPowerApi,
   PcPowerOutdatedError,
@@ -203,38 +203,7 @@ async function shutdownPc(): Promise<void> {
   }
 }
 
-// ---- Hộp thoại kết nối Trạm PC (dùng chung với trang Trình duyệt ảo) ----
 const connOpen = ref(false);
-const connUrl = ref(store.conn.url || DEFAULT_PC_BROWSER_URL);
-const connToken = ref(store.conn.token || '');
-const connBusy = ref(false);
-const connErr = ref('');
-
-function openConn(): void {
-  connUrl.value = store.conn.url || DEFAULT_PC_BROWSER_URL;
-  connToken.value = store.conn.token || '';
-  connErr.value = '';
-  connOpen.value = true;
-}
-
-async function saveConn(): Promise<void> {
-  connBusy.value = true;
-  connErr.value = '';
-  try {
-    const ok = await store.updateConnection({
-      url: connUrl.value.trim() || DEFAULT_PC_BROWSER_URL,
-      token: connToken.value.trim(),
-    });
-    if (ok) {
-      connOpen.value = false;
-      toast.success('Đã kết nối với máy tính');
-    } else {
-      connErr.value = store.error || 'Chưa kết nối được máy tính';
-    }
-  } finally {
-    connBusy.value = false;
-  }
-}
 
 const isOnline = computed(() => store.status === 'online' && Boolean(store.state));
 const pcName = computed(
@@ -252,7 +221,7 @@ const pageSub = computed(() => {
 <template>
   <PageWide title="Tắt mở PC" :sub="pageSub">
     <template #actions>
-      <button type="button" class="pbtn max-sm:px-2.5" title="Địa chỉ & Mã kết nối PC" @click="openConn">
+      <button type="button" class="pbtn max-sm:px-2.5" title="Nối với máy tính" @click="connOpen = true">
         <Settings2 class="h-4 w-4" />
         <span class="hidden sm:inline">Kết nối PC</span>
       </button>
@@ -353,7 +322,7 @@ const pageSub = computed(() => {
             class="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-500/12 px-3.5 py-2.5 text-xs text-[#ffc857]"
           >
             <span>Máy tính đang bật nhưng thiết bị này chưa nhập Mã kết nối để điều khiển Ngủ / Tắt máy.</span>
-            <button type="button" class="pbtn" @click="openConn">
+            <button type="button" class="pbtn" @click="connOpen = true">
               <KeyRound class="h-4 w-4" />
               Nhập mã kết nối
             </button>
@@ -504,55 +473,5 @@ const pageSub = computed(() => {
   </PageWide>
 
   <!-- Hộp thoại địa chỉ & mã kết nối Trạm PC (dùng chung với Trình duyệt ảo) -->
-  <PageDialog
-    v-if="connOpen"
-    title="Kết nối với máy tính Windows"
-    sub="Dùng chung cấu hình với trang Trình duyệt ảo (PC)"
-    @close="connOpen = false"
-  >
-    <form class="space-y-3.5" @submit.prevent="saveConn">
-      <div>
-        <div class="flex items-center justify-between gap-2">
-          <label class="block text-[13px] text-[#93a3b4]" for="pwr-url">Địa chỉ Trạm PC</label>
-          <button type="button" class="chip h-6 px-2 text-[11px]" @click="connUrl = DEFAULT_PC_BROWSER_URL">
-            Mặc định máy tính
-          </button>
-        </div>
-        <input
-          id="pwr-url"
-          v-model="connUrl"
-          type="text"
-          spellcheck="false"
-          autocomplete="off"
-          placeholder="http://127.0.0.1:3849 hoặc https://ten-may.ts.net:8443"
-          class="field mt-1.5"
-        />
-        <p class="mt-1.5 text-xs leading-relaxed text-[#7f8fa0]">
-          • <strong>Trên máy tính:</strong> <code>http://127.0.0.1:3849</code>.<br />
-          • <strong>Trên điện thoại (qua Tailscale):</strong> <code>https://&lt;tên-máy&gt;.ts.net:8443</code>.
-        </p>
-      </div>
-      <div>
-        <label class="block text-[13px] text-[#93a3b4]" for="pwr-token">Mã kết nối (Token)</label>
-        <input
-          id="pwr-token"
-          v-model="connToken"
-          type="text"
-          spellcheck="false"
-          autocomplete="off"
-          placeholder="Dán mã từ xem-ma-ket-noi.bat..."
-          class="field mt-1.5 font-mono text-[13px]"
-        />
-      </div>
-      <p v-if="connErr" class="text-xs text-[#ffb4a8]">{{ connErr }}</p>
-      <div class="flex justify-end gap-2 pt-1">
-        <button type="button" class="pbtn" @click="connOpen = false">Đóng</button>
-        <button type="submit" class="pbtn is-main" :disabled="connBusy">
-          <Loader2 v-if="connBusy" class="h-4 w-4 animate-spin" />
-          <Check v-else class="h-4 w-4" />
-          Kiểm tra & Lưu
-        </button>
-      </div>
-    </form>
-  </PageDialog>
+  <ConnDialog v-if="connOpen" @close="connOpen = false" />
 </template>

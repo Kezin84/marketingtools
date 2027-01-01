@@ -29,6 +29,8 @@ const MAX_LOGS = 250;
 
 export const DEFAULT_GROUP = 'Facebook';
 export const DEFAULT_START_URL = 'https://www.facebook.com/';
+/** Hồ sơ không mở sẵn trang nào, để kịch bản hoặc người dùng tự mở */
+export const NO_START_URL = 'about:blank';
 
 interface StoredConfig {
   port: number;
@@ -100,6 +102,8 @@ function clampInt(val: unknown, fallback: number, min: number, max: number): num
 export function normalizeStartUrl(raw: unknown): string {
   const s = String(raw ?? '').trim();
   if (!s) return DEFAULT_START_URL;
+  // Bản cũ từng thêm https:// vào trước
+  if (/^(https?:\/\/)?about:blank\/?$/i.test(s)) return NO_START_URL;
   if (/^https?:\/\//i.test(s)) return s;
   return `https://${s}`;
 }

@@ -244,6 +244,14 @@ export interface PcBrowserConnectionConfig {
   token: string;
 }
 
+/** Máy tính tự báo địa chỉ cho thiết bị khác, xem pc-browser/src/access.ts */
+export interface PcRemoteAccess {
+  name: string;
+  url: string;
+  account: string;
+  state: 'ready' | 'missing' | 'off' | 'closed';
+}
+
 const STORAGE_KEY = 'supersonai_pc_browser_conn';
 export const DEFAULT_PC_BROWSER_URL = 'http://127.0.0.1:3849';
 
@@ -354,6 +362,9 @@ export const pcBrowserApi = {
       '/api/ping',
       { timeoutMs: 3_500, skipAuth: true }
     ),
+
+  access: (conn: PcBrowserConnectionConfig) =>
+    request<PcRemoteAccess>(conn, '/api/access', { timeoutMs: 20_000 }),
 
   getState: (conn: PcBrowserConnectionConfig) =>
     request<PcBrowserState>(conn, '/api/state', { timeoutMs: 6_000 }),

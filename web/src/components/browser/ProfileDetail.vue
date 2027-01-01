@@ -30,7 +30,15 @@ import {
   type PcDeviceFingerprint,
   type PcProfileScript,
 } from '@/utils/pcBrowserApi';
-import { doingText, isActive, isToday, siteOf, statusOf, TONE_TEXT } from '@/utils/pcProfile';
+import {
+  doingText,
+  isActive,
+  isNoStart,
+  isToday,
+  siteOf,
+  statusOf,
+  TONE_TEXT,
+} from '@/utils/pcProfile';
 import { scheduleText, scriptNote } from '@/utils/pcSchedule';
 import { scriptLook } from '@/utils/pcSteps';
 import { formatRelativeTime, formatShortTime } from '@/utils/time';
@@ -168,8 +176,13 @@ const specs = computed(() => {
       : []),
   ] as Array<[string, string]>;
 });
-/** Chỉ Facebook mới lấy được đăng nhập từ nick đã lưu, trang khác thì tự đăng nhập trong cửa sổ. */
-const isFacebook = computed(() => siteOf(props.profile.startUrl) === 'facebook');
+/**
+ * Chỉ Facebook mới lấy được đăng nhập từ nick đã lưu, trang khác thì tự đăng nhập trong cửa sổ.
+ * Hồ sơ không mở sẵn trang nào thì vẫn có thể chạy kịch bản Facebook.
+ */
+const isFacebook = computed(
+  () => siteOf(props.profile.startUrl) === 'facebook' || isNoStart(props.profile.startUrl)
+);
 const login = computed(() => {
   const p = props.profile;
   if (p.status === 'login_required') return { text: 'Hết đăng nhập', cls: 'text-[#ffc857]' };

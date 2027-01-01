@@ -1,5 +1,6 @@
 import { computed, ref } from 'vue';
 import { defineStore } from 'pinia';
+import { useSharedPcStore } from '@/stores/sharedPc';
 import {
   loadPcBrowserConn,
   pcBrowserApi,
@@ -15,12 +16,16 @@ import {
   type PcSurfSettings,
 } from '@/utils/pcBrowserApi';
 
+/** Đang ngồi ngay ở máy tính */
+const isHere = (url: string): boolean => /^https?:\/\/(127\.0\.0\.1|localhost)\b/i.test(url);
+
 /** Bản của chương trình trên PC có gắn kịch bản vào hồ sơ */
 const SCRIPTS_VERSION = 3;
 
 export type PcConnectionStatus = 'idle' | 'online' | 'needs_token' | 'offline';
 
 export const usePcBrowserStore = defineStore('pcBrowser', () => {
+  const shared = useSharedPcStore();
   const conn = ref<PcBrowserConnectionConfig>(loadPcBrowserConn());
   const status = ref<PcConnectionStatus>('idle');
   const state = ref<PcBrowserState | null>(null);
@@ -44,6 +49,8 @@ export const usePcBrowserStore = defineStore('pcBrowser', () => {
   });
   const settings = computed(() => state.value?.settings || null);
   const logs = computed(() => state.value?.logs || []);
+  /** Đang ở thiết bị khác, nối vào máy tính qua Tailscale */
+  const fromAfar = computed(() => !isHere(conn.value.url));
   const activeCount = computed(() => state.value?.runner.activeCount || 0);
   const manualCount = computed(() => state.value?.runner.manualCount || 0);
   const queuedCount = computed(() => state.value?.runner.queuedIds.length || 0);
@@ -56,12 +63,36 @@ export const usePcBrowserStore = defineStore('pcBrowser', () => {
     () => profiles.value.filter((p) => p.status === 'checkpoint').length
   );
 
-  async function refresh(silent = false): Promise<boolean> {
+  /** Máy mới đăng nhập thì lấy địa chỉ và mã đã cất trên điện thoại, khỏi phải nhập */
+  async function read(own: boolean): Promise<PcBrowserState> {
+    if (!own && !conn.value.token) {
+      const pc = await shared.load();
+      if (pc && !conn.value.token) conn.value = savePcBrowserConn(pc);
+    }
+    const now = conn.value;
+    try {
+      return await pcBrowserApi.getState(now);
+    } catch (err) {
+      const stale =
+        err instanceof PcBrowserAuthError ||
+        (err instanceof PcBrowserOfflineError && !isHere(now.url));
+      if (own || !stale) throw err;
+      const pc = await shared.load();
+      if (!pc || (pc.url === now.url && pc.token === now.token)) throw err;
+      const data = await pcBrowserApi.getState(pc).catch(() => null);
+      if (!data || conn.value !== now) throw err;
+      conn.value = savePcBrowserConn(pc);
+      return data;
+    }
+  }
+
+  /** own = vừa tự nhập, sai thì báo sai chứ không lặng lẽ nối sang máy đã cất */
+  async function refresh(silent = false, own = false): Promise<boolean> {
     if (inFlight && silent) return status.value === 'online';
     inFlight = true;
     if (!silent) loading.value = true;
     try {
-      const data = await pcBrowserApi.getState(conn.value);
+      const data = await read(own);
       // Bản cũ trên PC chưa có hai phần này
       for (const p of data.profiles) {
         p.scripts ||= [];
@@ -70,6 +101,7 @@ export const usePcBrowserStore = defineStore('pcBrowser', () => {
       state.value = data;
       status.value = 'online';
       error.value = '';
+      void shared.learn(conn.value);
       return true;
     } catch (err) {
       if (err instanceof PcBrowserAuthError) {
@@ -94,7 +126,7 @@ export const usePcBrowserStore = defineStore('pcBrowser', () => {
 
   async function updateConnection(next: PcBrowserConnectionConfig): Promise<boolean> {
     conn.value = savePcBrowserConn(next);
-    return refresh(false);
+    return refresh(false, true);
   }
 
   function startPolling(): void {
@@ -298,6 +330,7 @@ export const usePcBrowserStore = defineStore('pcBrowser', () => {
     checkpointCount,
     refresh,
     updateConnection,
+    fromAfar,
     setViewing,
     createProfile,
     updateProfile,

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { Loader2, Plug } from 'lucide-vue-next';
+import OtherDevices from '@/components/browser/OtherDevices.vue';
 import InfoRow from '@/components/nick/InfoRow.vue';
 import DirectRouteCard from '@/components/settings/DirectRouteCard.vue';
 import { getWorkerBaseUrl, setWorkerBaseUrl } from '@/config/firebase';
@@ -79,4 +80,8 @@ const state = computed<{ text: string; tone: 'good' | 'wait' | 'bad' }>(() => {
     </InfoRow>
   </section>
   <DirectRouteCard />
+  <section class="pcard">
+    <h3 class="mb-3 text-[15px] font-bold text-white">Máy tính chạy Trình duyệt ảo</h3>
+    <OtherDevices />
+  </section>
 </template>
