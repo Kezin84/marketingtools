@@ -294,8 +294,16 @@ export interface InboxEvents {
   changes: Array<{ account: string; chat: string }>;
   recent: RecentEvent[];
   /** Ai vừa gõ (on) hoặc vừa dừng */
-  typing: Array<{ account: string; chat: string; on: boolean }>;
+  typing: Array<{ account: string; chat: string; on: boolean } & Typer>;
 }
+
+/** Người đang gõ. Nền tảng không cho biết là ai thì để trống */
+export interface Typer {
+  user: string;
+  name: string;
+  avatar: string;
+}
+const NOBODY: Typer = { user: '', name: '', avatar: '' };
 
 const isChat = (v: string): boolean => /^![^\s]{1,200}$/.test(v);
 
@@ -416,7 +424,7 @@ export function createNickInbox(opt: NickInboxOptions) {
   const recent: RecentEvent[] = [];
   const typing = new Map<
     string,
-    { account: string; chat: string; on: boolean; seq: number; at: number }
+    { account: string; chat: string; on: boolean; seq: number; at: number } & Typer
   >();
   const waiters = new Set<() => void>();
   let seq = 1;
@@ -503,8 +511,8 @@ export function createNickInbox(opt: NickInboxOptions) {
     const name = m.senderName || `Người dùng ${service}`;
     const chatName = ev.dm ? name : ev.chatName || `Nhóm ${opt.name}`;
     const text = m.text || KIND_LABEL[m.kind] || '[Tin nhắn]';
+    stopTyping(id, ev.chat, ev.dm ? '' : m.sender);
     if (ev.dm) {
-      onTyping(id, ev.chat, false);
       listener?.onMessage(id, ev.chat, m);
     }
     recent.push({
@@ -532,12 +540,19 @@ export function createNickInbox(opt: NickInboxOptions) {
   }
 
   /** Đang gõ thì máy chủ báo đi báo lại, chỉ chuyển cho web mỗi vài giây một lần */
-  function onTyping(account: string, chat: string, on: boolean): void {
-    const key = `${account}|${chat}`;
+  function onTyping(account: string, chat: string, on: boolean, who: Typer): void {
+    const key = `${account}|${chat}|${who.user}`;
     const last = typing.get(key);
     if (on ? last?.on && Date.now() - last.at < inboxTiming.typingGap : !last?.on) return;
-    typing.set(key, { account, chat, on, seq: ++seq, at: Date.now() });
+    typing.set(key, { account, chat, on, seq: ++seq, at: Date.now(), ...who });
     wake();
+  }
+  /** Tin đã tới thì người đó hết gõ. user trống = mọi người trong cuộc này */
+  function stopTyping(account: string, chat: string, user: string): void {
+    for (const { on, account: a, chat: c, user: u, name, avatar } of [...typing.values()]) {
+      if (on && a === account && c === chat && (!user || u === user))
+        onTyping(account, chat, false, { user: u, name, avatar });
+    }
   }
 
   /** Khách vừa được nhắn hàng loạt mà có tin mới: đọc vài tin cuối để ghi vào đợt gửi */
@@ -580,7 +595,16 @@ export function createNickInbox(opt: NickInboxOptions) {
         noteBulk(id, String(ev.chat));
         break;
       case 'typing':
-        onTyping(id, String(ev.chat), Number(ev.ms) > 0);
+        onTyping(id, String(ev.chat), Number(ev.ms) > 0, {
+          ...NOBODY,
+          ...(ev.user
+            ? {
+                user: String(ev.user),
+                name: String(ev.name || ''),
+                avatar: String(ev.avatar || ''),
+              }
+            : {}),
+        });
         break;
       case 'error':
         recent.push({
@@ -1340,7 +1364,14 @@ export function createNickInbox(opt: NickInboxOptions) {
       typing: sameBoot
         ? [...typing.values()]
             .filter((t) => t.seq > since)
-            .map(({ account, chat, on }) => ({ account, chat, on }))
+            .map(({ account, chat, on, user, name, avatar }) => ({
+              account,
+              chat,
+              on,
+              user,
+              name,
+              avatar,
+            }))
         : [],
     };
   }

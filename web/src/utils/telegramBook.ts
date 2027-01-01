@@ -32,6 +32,15 @@ interface BookEvents {
   messages: BookMessages[];
   dialogs: string[];
   accounts: AccountDoc[] | null;
+  /** Điện thoại bản cũ không có */
+  typing?: BookTyping[];
+}
+/** id là người đang gõ, name trống = chưa biết tên */
+export interface BookTyping {
+  conv: string;
+  id: string;
+  name: string;
+  on: boolean;
 }
 
 /** asking = chưa biết, direct = lấy thẳng từ điện thoại, reserve = đọc bản dự phòng */
@@ -45,6 +54,8 @@ export interface BookListener {
   onReload?: () => void;
   onDialogs?: (accountIds: string[]) => void;
   onAccounts?: (list: AccountDoc[]) => void;
+  /** Chỉ các cuộc đang hiện. undefined = điện thoại bản cũ, không báo ngay được */
+  onTyping?: (list: BookTyping[] | undefined) => void;
 }
 
 const LIST_MS = 20_000;
@@ -144,6 +155,7 @@ async function listen(): Promise<void> {
       for (const id of res.goneChats) chats.delete(id);
       const { accounts } = res;
       tell((l) => {
+        l.onTyping?.(res.typing);
         if (accounts) l.onAccounts?.(accounts);
         if (back || res.chats.length || res.goneChats.length) l.onChats?.();
         if (back) l.onReload?.();

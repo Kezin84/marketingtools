@@ -41,6 +41,7 @@ import WebCallButton from '@/components/calls/WebCallButton.vue';
 import AppleEmoji from '@/components/common/AppleEmoji.vue';
 import ChatAutoButton from '@/components/common/ChatAutoButton.vue';
 import ChatBubble from '@/components/common/ChatBubble.vue';
+import TypingBubble from '@/components/common/TypingBubble.vue';
 import ChatSkeleton from '@/components/common/ChatSkeleton.vue';
 import SendProgress from '@/components/common/SendProgress.vue';
 import StagedFiles from '@/components/common/StagedFiles.vue';
@@ -809,6 +810,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
               </button>
             </p>
           </ChatBubble>
+          <TypingBubble :typers="messenger.typersOf(row.account, row.id)" :dm="row.dm">
+            <template #avatar="{ who }">
+              <FacebookAvatar
+                :src="platform.mediaUrl(row.account, row.dm ? row.avatar : who.avatar)"
+                :name="row.dm ? row.name : who.name || platform.stranger"
+                size="sm"
+              />
+            </template>
+          </TypingBubble>
         </div>
       </div>
       <button

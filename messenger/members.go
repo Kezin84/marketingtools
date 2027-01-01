@@ -37,6 +37,12 @@ func (s *store) faces(room string) ([]string, error) {
 	return list, rows.Err()
 }
 
+// Tên và ảnh đã biết của một người, chưa biết thì để trống
+func (s *store) profile(user string) (name, avatar string) {
+	_ = s.db.QueryRow(`SELECT name, avatar FROM profiles WHERE user=?`, user).Scan(&name, &avatar)
+	return name, avatar
+}
+
 type member struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`

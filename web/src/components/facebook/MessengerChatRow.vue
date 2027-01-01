@@ -14,6 +14,7 @@ import { timeAgo } from '@/utils/clock';
 import { useHoverIntent } from '@/utils/hoverIntent';
 import { plainName } from '@/utils/plainName';
 import { formatDateTimeVN } from '@/utils/time';
+import { typingText, type Typer } from '@/utils/typing';
 import { seenOf } from '@/utils/viewers';
 
 const props = withDefaults(
@@ -22,7 +23,7 @@ const props = withDefaults(
     platform?: ChatPlatformId;
     hideNick?: boolean;
     online?: boolean;
-    typing?: boolean;
+    typers?: Typer[];
   }>(),
   { platform: 'messenger' }
 );
@@ -134,7 +135,9 @@ onBeforeUnmount(cancelPress);
           </span>
         </span>
         <span class="mt-0.5 flex min-h-[22px] items-center justify-between gap-2">
-          <span v-if="typing" class="min-w-0 truncate text-[13.5px] text-emerald-400">Đang nhập...</span>
+          <span v-if="typers?.length" class="min-w-0 truncate text-[13.5px] text-emerald-400">{{
+            typingText(typers, row.dm)
+          }}</span>
           <span
             v-else
             class="min-w-0 flex-1 truncate text-[13.5px]"

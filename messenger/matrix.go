@@ -470,7 +470,10 @@ func (i *intent) MarkRead(_ context.Context, room id.RoomID, evtID id.EventID, t
 func (i *intent) MarkUnread(context.Context, id.RoomID, bool) error { return nil }
 func (i *intent) MarkTyping(_ context.Context, room id.RoomID, _ bridgev2.TypingType, timeout time.Duration) error {
 	if !isMe(string(i.user)) {
-		i.emit(map[string]any{"event": "typing", "chat": string(room), "ms": timeout.Milliseconds()})
+		// Kèm tên và ảnh để nhóm biết ai đang gõ
+		name, avatar := i.db.profile(string(i.user))
+		i.emit(map[string]any{"event": "typing", "chat": string(room), "ms": timeout.Milliseconds(),
+			"user": string(i.user), "name": name, "avatar": avatar})
 	}
 	return nil
 }

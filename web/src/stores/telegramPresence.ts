@@ -1,8 +1,10 @@
 import { defineStore } from 'pinia';
-import { computed, ref, watch } from 'vue';
+import { computed, onScopeDispose, ref, shallowReactive, watch } from 'vue';
 import { useInboxStore } from '@/stores/inbox';
 import type { ConversationDoc } from '@/types';
 import { callWorker, WorkerOutdatedError } from '@/utils/facebookApi';
+import { bookMode, openTelegramBook } from '@/utils/telegramBook';
+import { createTypingBook, typingText, type Typer } from '@/utils/typing';
 
 interface ChatPresence {
   on: boolean;
@@ -30,6 +32,8 @@ const POLL_MS = 5_000;
 const RETRY_MS = 30_000;
 const OUTDATED_RETRY_MS = 5 * 60_000;
 const MAX_CHATS = 150;
+/** Điện thoại bản cũ chỉ cho biết người kia đang gõ */
+const SOMEONE: Typer[] = [{ id: '', name: '', avatar: '' }];
 
 /** Trạng thái hoạt động của người đang chat trên Telegram, chỉ hỏi khi đang mở trang Inbox. */
 export const useTelegramPresenceStore = defineStore('telegramPresence', () => {
@@ -38,14 +42,22 @@ export const useTelegramPresenceStore = defineStore('telegramPresence', () => {
   const listed = ref<ConversationDoc[]>([]);
   const viewing = ref(false);
   const map = ref<Record<string, ChatPresence>>({});
+  /** Các cuộc đang mở trong khung chat, trang chia màn hình có nhiều khung */
+  const open = shallowReactive(new Map<symbol, ConversationDoc>());
+  const typing = createTypingBook();
+  /** Điện thoại báo ngay ai đang gõ, không phải chờ lượt hỏi 5 giây một lần */
+  const typingLive = ref(false);
+  let closeBook: (() => void) | null = null;
   let timer: number | null = null;
   let run = 0;
 
   const targets = computed(() => {
-    const open = inbox.activeConversation;
-    const all = open ? [open, ...listed.value] : listed.value;
+    const active = inbox.activeConversation;
+    const opened = [...(active ? [active] : []), ...open.values()];
+    // Nhóm thì chỉ hỏi khi đang mở, để biết ai đang gõ
+    const all = [...opened, ...listed.value.filter((c) => c.chatType === 'private')];
     return [...new Map(all.map((c) => [c.id, c])).values()]
-      .filter((c) => c.chatType === 'private')
+      .filter((c) => c.chatType !== 'channel')
       .slice(0, MAX_CHATS)
       .map(({ accountId, chatId }) => ({ accountId, chatId }));
   });
@@ -56,10 +68,32 @@ export const useTelegramPresenceStore = defineStore('telegramPresence', () => {
   const of = (convId: string): ChatPresence | undefined => map.value[convId];
   /** Lần cuối hoạt động của người kia, 0 = không rõ */
   const lastActive = (convId: string): number => activeAt(of(convId)?.text || '');
+  /** Nhóm và kênh có mã số âm */
+  const isDm = (convId: string): boolean => !/_-\d+$/.test(convId);
+  const typersOf = (convId = ''): Typer[] => {
+    const now = typing.of(convId);
+    if (now.length || (typingLive.value && bookMode.value === 'direct')) return now;
+    return of(convId)?.typing ? SOMEONE : now;
+  };
+  const typingLine = (convId: string): string => typingText(typersOf(convId), isDm(convId));
+  /** Khung chat báo cuộc đang mở, rời khung thì tự thôi */
+  function useOpen(conv: () => ConversationDoc | null | undefined): void {
+    const key = Symbol();
+    watch(
+      conv,
+      (c) => {
+        if (c) open.set(key, c);
+        else open.delete(key);
+      },
+      { immediate: true }
+    );
+    onScopeDispose(() => open.delete(key));
+  }
   /** Dòng trạng thái ở đầu khung chat, text rỗng = không rõ */
   const activityOf = (convId = ''): { text: string; on: boolean } => {
     const p = of(convId);
-    if (p?.typing) return { text: 'Đang nhập...', on: true };
+    const typers = typersOf(convId);
+    if (typers.length) return { text: typingText(typers, isDm(convId)), on: true };
     return { text: p?.text || '', on: p?.on || false };
   };
 
@@ -98,7 +132,21 @@ export const useTelegramPresenceStore = defineStore('telegramPresence', () => {
 
   function setViewing(on: boolean): void {
     viewing.value = on;
-    if (on) return void load();
+    closeBook?.();
+    closeBook = null;
+    typing.clear();
+    if (on) {
+      closeBook = openTelegramBook({
+        onTyping: (list) => {
+          typingLive.value = Boolean(list);
+          for (const { conv, id, name, on } of list || []) {
+            if (on) typing.start(conv, { id, name, avatar: '' });
+            else typing.stop(conv, id);
+          }
+        },
+      });
+      return void load();
+    }
     run++;
     if (timer) window.clearTimeout(timer);
     timer = null;
@@ -106,5 +154,5 @@ export const useTelegramPresenceStore = defineStore('telegramPresence', () => {
     listed.value = [];
   }
 
-  return { listed, of, lastActive, activityOf, setViewing };
+  return { listed, of, lastActive, activityOf, typersOf, typingLine, useOpen, setViewing };
 });

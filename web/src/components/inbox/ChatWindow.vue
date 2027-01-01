@@ -78,6 +78,7 @@ import SeenMark from '@/components/common/SeenMark.vue';
 import SendProgress from '@/components/common/SendProgress.vue';
 import StagedFiles from '@/components/common/StagedFiles.vue';
 import TelegramAvatar from '@/components/common/TelegramAvatar.vue';
+import TypingBubble from '@/components/common/TypingBubble.vue';
 import TelegramMediaGrid, { type MediaGridItem } from '@/components/common/TelegramMediaGrid.vue';
 import ChatRichInput from '@/components/inbox/ChatRichInput.vue';
 import ForwardMessageModal from '@/components/inbox/ForwardMessageModal.vue';
@@ -138,6 +139,7 @@ import { stickerApi, type StickerItem } from '@/utils/telegramStickers';
 import { extractPlainText, renderTelegramHtmlSafe } from '@/utils/telegramFormat';
 import { MORE_REACTIONS, QUICK_REACTIONS } from '@/utils/composerEmojis';
 import { formatDateTimeVN } from '@/utils/time';
+import { typingText } from '@/utils/typing';
 // Thẻ icon động <tg-cemoji> trong nội dung tin nhắn
 import '@/utils/stickerPlayer';
 import PaneMark from '@/components/split/PaneMark.vue';
@@ -1236,7 +1238,31 @@ const callTarget = computed<CallTarget | null>(() => {
   };
 });
 provideCallBack(callTarget);
-const activity = computed(() => presence.activityOf(conv.value?.id));
+presence.useOpen(() => conv.value);
+/** Chưa biết tên người đang gõ trong nhóm thì tìm trong các tin đã tải */
+const typers = computed(() =>
+  presence.typersOf(conv.value?.id).map((who) => {
+    if (who.name || !who.id || conv.value?.chatType === 'private') return who;
+    const wrote = inboxStore.messages.find((m) => m.senderId === who.id && m.senderName);
+    return wrote ? { ...who, name: wrote.senderName } : who;
+  })
+);
+/** Bong bóng đang nhập hiện ra ở cuối, đang đọc tin mới nhất thì giữ ở cuối */
+watch(
+  () => typers.value.length,
+  async () => {
+    const el = scrollContainerRef.value;
+    if (!el || el.scrollHeight - el.scrollTop - el.clientHeight >= 80) return;
+    await nextTick();
+    scrollToBottom(false);
+  }
+);
+const activity = computed(() => {
+  const now = presence.activityOf(conv.value?.id);
+  return typers.value.length
+    ? { ...now, text: typingText(typers.value, conv.value?.chatType === 'private') }
+    : now;
+});
 /** Điện thoại có thêm nút gọi nên chật, chưa biết khách hoạt động lúc nào thì chỉ ghi tên nick */
 const nickFirst = computed(() => Boolean(callTarget.value && !activity.value.text));
 const customerLines = computed<CustomerLine[]>(() =>
@@ -3763,6 +3789,18 @@ async function deleteOrLeaveActiveChat() {
           />
         </div>
         </template>
+        <TypingBubble v-if="conv" :typers="typers" :dm="conv.chatType === 'private'">
+          <template #avatar="{ who }">
+            <TelegramAvatar
+              :account-id="conv.accountId"
+              :entity-id="conv.chatType === 'private' ? conv.chatId : who.id"
+              :has-photo="conv.chatType !== 'private' || conv.hasPhoto !== false"
+              :name="conv.chatType === 'private' ? conv.chatTitle : who.name || 'Thành viên'"
+              :fallback-color="conv.chatType === 'private' ? conv.accountColor : nameColor(who.id)"
+              size="sm"
+            />
+          </template>
+        </TypingBubble>
         </div>
       </div>
 

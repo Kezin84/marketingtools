@@ -478,6 +478,29 @@ export function listChats(accountId = ''): BookList {
   };
 }
 
+// ---- Ai đang nhập ----
+
+/** Không lưu lại, chỉ báo web. id là người đang gõ */
+export interface BookTyping {
+  conv: string;
+  id: string;
+  name: string;
+  on: boolean;
+}
+const typing = new Map<string, BookTyping & { seq: number; at: number }>();
+const TYPING_GAP = 3_000;
+const TYPING_KEEP = 20_000;
+
+export function noteTyping(conv: string, id: string, on: boolean, name = ''): void {
+  const now = Date.now();
+  for (const [key, t] of typing) if (now - t.at > TYPING_KEEP) typing.delete(key);
+  const key = `${conv}/${id}`;
+  const last = typing.get(key);
+  if (on ? last?.on && last.name === name && now - last.at < TYPING_GAP : !last?.on) return;
+  typing.set(key, { conv, id, name: name || last?.name || '', on, seq: ++seq, at: now });
+  ring(bookTiming.gather);
+}
+
 export interface BookEvents {
   boot: string;
   seq: number;
@@ -489,6 +512,7 @@ export interface BookEvents {
   /** Các nick có danh sách nhóm vừa đổi */
   dialogs: string[];
   accounts: Row[] | null;
+  typing: BookTyping[];
 }
 
 function eventsSince(since: number): BookEvents {
@@ -534,6 +558,9 @@ function eventsSince(since: number): BookEvents {
     dialogs: changed(dialogRev),
     accounts:
       changed(accountRev).length > 0 || accountsGoneAt > since ? [...accounts.values()] : null,
+    typing: [...typing.values()]
+      .filter((t) => t.seq > since)
+      .map(({ conv, id, name, on }) => ({ conv, id, name, on })),
   };
 }
 

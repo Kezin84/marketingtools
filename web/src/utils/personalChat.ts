@@ -38,6 +38,7 @@ import {
   type StickerPlatform,
   type StickerRef,
 } from '@/utils/telegramStickers';
+import { createTypingBook, typingText, type Typer } from '@/utils/typing';
 
 const RETRY_MS = 5_000;
 const OUTDATED_RETRY_MS = 60_000;
@@ -62,8 +63,6 @@ const PRESENCE_MS = 30_000;
 /** Vừa mở trang, worker còn đang hỏi dần từng người nên mấy lần đầu hỏi lại sớm */
 const PRESENCE_SOON_MS = 8_000;
 const PRESENCE_SOON_TIMES = 3;
-/** Không thấy báo gõ tiếp sau chừng này thì coi như đã dừng */
-const TYPING_MS = 7_000;
 
 export interface PersonalChatRow extends MessengerChat {
   account: string;
@@ -83,7 +82,15 @@ export type PersonalChatState = Pick<MessengerState, 'phase' | 'error'>;
 export type PersonalChatEvents<S> = Omit<MessengerEvents, 'states'> & {
   states: Record<string, S>;
   /** Ai đang gõ, on = false là vừa dừng. Worker cũ không có */
-  typing?: Array<{ account: string; chat: string; on?: boolean }>;
+  typing?: Array<{
+    account: string;
+    chat: string;
+    on?: boolean;
+    /** Trống = không rõ ai, chat riêng thì là người kia */
+    user?: string;
+    name?: string;
+    avatar?: string;
+  }>;
 };
 
 export interface PersonalChatOptions<S extends PersonalChatState> {
@@ -248,8 +255,7 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
 
   // ---- Trạng thái hoạt động ----
 
-  const typing = ref<Record<string, boolean>>({});
-  const typingTimers = new Map<string, number>();
+  const typing = createTypingBook();
   const online = ref<Record<string, string[]>>({});
   const seen = ref<Record<string, Record<string, number>>>({});
   /** Theo từng cuộc trò chuyện đã mở */
@@ -258,19 +264,23 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
   let presenceTimer: number | null = null;
   let presenceRun = 0;
 
-  function setTyping(key: string, on: boolean): void {
-    window.clearTimeout(typingTimers.get(key));
-    typingTimers.delete(key);
-    if (on)
-      typingTimers.set(
-        key,
-        window.setTimeout(() => setTyping(key, false), TYPING_MS)
-      );
-    if (Boolean(typing.value[key]) !== on) typing.value = { ...typing.value, [key]: on };
+  function noteTyping(res: PersonalChatEvents<S>): void {
+    // Có tin mới của người đó thì hết đang gõ. Trong nhóm thì điện thoại báo riêng từng người
+    for (const { account, chat } of res.changes) {
+      const key = keyOf(account, chat);
+      const group = chats.value[account]?.some((c) => c.id === chat && !c.dm);
+      if (group) typing.stop(key, '');
+      else typing.clear(key);
+    }
+    for (const t of res.typing || []) {
+      const key = keyOf(t.account, t.chat);
+      const id = t.user || '';
+      if (t.on === false) typing.stop(key, id);
+      else typing.start(key, { id, name: t.name || '', avatar: t.avatar || '' });
+    }
   }
 
-  const isTyping = (account: string, id: string): boolean =>
-    typing.value[keyOf(account, id)] === true;
+  const typersOf = (account: string, id: string): Typer[] => typing.of(keyOf(account, id));
   const isOnline = (account: string, id: string): boolean =>
     online.value[account]?.includes(id) || false;
   /** Lần cuối người kia hoạt động, 0 = không biết. Họ nhắn sau mốc đó thì tính theo tin nhắn */
@@ -627,8 +637,10 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
     const activity = computed((): { text: string; on: boolean } => {
       const target = active.value;
       const row = activeRow.value;
-      if (!target || !row?.dm) return { text: '', on: false };
-      if (isTyping(target.account, target.chat)) return { text: 'Đang nhập...', on: true };
+      if (!target || !row) return { text: '', on: false };
+      const typers = typersOf(target.account, target.chat);
+      if (typers.length) return { text: typingText(typers, row.dm), on: true };
+      if (!row.dm) return { text: '', on: false };
       if (isOnline(target.account, target.chat)) return { text: 'Đang hoạt động', on: true };
       const at = lastActive(row);
       if (at) return { text: `Hoạt động ${timeAgoAt(at)}`, on: false };
@@ -1110,9 +1122,7 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
         const res = await api.events(seq, boot, abort, waiting);
         if (run !== listenRun) return;
         states.value = res.states;
-        // Có tin mới của người đó thì hết đang gõ
-        for (const c of res.changes) setTyping(keyOf(c.account, c.chat), false);
-        for (const t of res.typing || []) setTyping(keyOf(t.account, t.chat), t.on !== false);
+        noteTyping(res);
         options.onEvents?.(res);
         loadState.value = 'ready';
         loadError.value = '';
@@ -1195,7 +1205,7 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
     nudge();
     presenceRun++;
     if (presenceTimer) window.clearTimeout(presenceTimer);
-    for (const key of [...typingTimers.keys()]) setTyping(key, false);
+    typing.clear();
     online.value = {};
     seen.value = {};
     lastSeen.value = {};
@@ -1241,7 +1251,7 @@ export function createPersonalChat<S extends PersonalChatState>(options: Persona
     stickerAccount,
     drafts,
     isOnline,
-    isTyping,
+    typersOf,
     lastActive,
     nickName: options.nickName,
     loadChats,

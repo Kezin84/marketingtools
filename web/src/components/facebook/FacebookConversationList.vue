@@ -511,7 +511,7 @@ const errorRows = computed(() =>
           :row="r"
           :hide-nick="messenger.selectedAccount !== 'all'"
           :online="messenger.isOnline(r.account, r.id)"
-          :typing="messenger.isTyping(r.account, r.id)"
+          :typers="messenger.typersOf(r.account, r.id)"
         />
         <div
           v-else-if="c"

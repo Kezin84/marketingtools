@@ -2,6 +2,7 @@ import bigInt from 'big-integer';
 import { Api, TelegramClient } from 'teleproto';
 import { Raw } from 'teleproto/events';
 import { accountManager } from './accountManager';
+import { convIdOf, noteTyping } from './chatBook';
 
 /** Trạng thái hoạt động của người đang chat. Chỉ giữ trong bộ nhớ, không ghi Firestore. */
 export const presenceTiming = {
@@ -10,12 +11,16 @@ export const presenceTiming = {
   /** Telegram nhắc lại "đang nhập" sau mỗi 5 giây */
   typing: 7_000,
   invoke: 8_000,
+  /** Web hỏi 5 giây một lần về các cuộc đang hiện, quá chừng này là đã rời đi */
+  shown: 20_000,
 };
 const BATCH = 100;
 
 interface AccountPresence {
   users: Map<string, { status?: Api.TypeUserStatus; bot: boolean; at: number }>;
   typing: Map<string, number>;
+  /** Cuộc đang hiện trên web. Chỉ báo ai đang gõ ở những cuộc này, nhóm đông không làm web bận */
+  shown: Map<string, number>;
   loading: Promise<void> | null;
 }
 const accounts = new Map<string, AccountPresence>();
@@ -23,7 +28,7 @@ const accounts = new Map<string, AccountPresence>();
 function presenceOf(accountId: string): AccountPresence {
   let p = accounts.get(accountId);
   if (!p) {
-    p = { users: new Map(), typing: new Map(), loading: null };
+    p = { users: new Map(), typing: new Map(), shown: new Map(), loading: null };
     accounts.set(accountId, p);
   }
   return p;
@@ -68,6 +73,45 @@ export function formatUserStatusLabel(status?: Api.TypeUserStatus): {
   return { label: 'Lâu không hoạt động', isOnline: false };
 }
 
+const names = new Map<string, string>();
+const MAX_NAMES = 2_000;
+/** Tên người đang gõ trong nhóm, mỗi người chỉ hỏi một lần */
+async function nameOf(client: TelegramClient, userId: string): Promise<string> {
+  const known = names.get(userId);
+  if (known !== undefined) return known;
+  if (names.size > MAX_NAMES) names.clear();
+  names.set(userId, '');
+  try {
+    const user = await client.getEntity(bigInt(userId));
+    if (user instanceof Api.User)
+      names.set(userId, [user.firstName, user.lastName].filter(Boolean).join(' '));
+  } catch {
+    // Người lạ chưa gặp trong phiên, web tự tìm tên trong các tin đã tải
+  }
+  return names.get(userId) || '';
+}
+
+/** Mã nhóm theo cách ghi chung của app: nhóm thường là -id, nhóm lớn và kênh là -100id */
+function onGroupTyping(
+  accountId: string,
+  client: TelegramClient,
+  update: Api.UpdateChatUserTyping | Api.UpdateChannelUserTyping
+): void {
+  if (!(update.fromId instanceof Api.PeerUser)) return;
+  const chatId =
+    update instanceof Api.UpdateChatUserTyping
+      ? `-${update.chatId.toString()}`
+      : `-100${update.channelId.toString()}`;
+  const shownAt = presenceOf(accountId).shown.get(chatId) || 0;
+  if (Date.now() - shownAt > presenceTiming.shown) return;
+  const user = update.fromId.userId.toString();
+  const conv = convIdOf(accountId, chatId);
+  const on = update.action instanceof Api.SendMessageTypingAction;
+  noteTyping(conv, user, on, names.get(user));
+  if (on && !names.has(user))
+    void nameOf(client, user).then((name) => name && noteTyping(conv, user, true, name));
+}
+
 export function attachPresenceListener(accountId: string, client: TelegramClient): void {
   client.addEventHandler(
     (update: Api.TypeUpdate) => {
@@ -79,17 +123,33 @@ export function attachPresenceListener(accountId: string, client: TelegramClient
         if (known) p.users.set(id, { ...known, status: update.status });
       } else if (update instanceof Api.UpdateUserTyping) {
         const id = update.userId.toString();
-        if (update.action instanceof Api.SendMessageTypingAction) p.typing.set(id, Date.now());
+        const on = update.action instanceof Api.SendMessageTypingAction;
+        if (on) p.typing.set(id, Date.now());
         else p.typing.delete(id);
+        if (Date.now() - (p.shown.get(id) || 0) < presenceTiming.shown)
+          noteTyping(convIdOf(accountId, id), id, on);
+      } else if (
+        update instanceof Api.UpdateChatUserTyping ||
+        update instanceof Api.UpdateChannelUserTyping
+      ) {
+        onGroupTyping(accountId, client, update);
       }
     },
-    new Raw({ types: [Api.UpdateUserStatus, Api.UpdateUserTyping] })
+    new Raw({
+      types: [
+        Api.UpdateUserStatus,
+        Api.UpdateUserTyping,
+        Api.UpdateChatUserTyping,
+        Api.UpdateChannelUserTyping,
+      ],
+    })
   );
 }
 
 /** Tin đã tới thì hết đang nhập */
-export function clearTyping(accountId: string, chatId: string): void {
+export function clearTyping(accountId: string, chatId: string, userId = chatId): void {
   accounts.get(accountId)?.typing.delete(chatId);
+  noteTyping(convIdOf(accountId, chatId), userId, false);
 }
 
 async function refresh(accountId: string, p: AccountPresence, chatIds: string[]): Promise<void> {
@@ -133,7 +193,10 @@ export async function getTelegramPresence(
   items: Array<{ accountId: string; chatId: string }>
 ): Promise<Record<string, ChatPresence>> {
   const byAccount = new Map<string, Set<string>>();
+  const seenAt = Date.now();
   for (const { accountId, chatId } of items) {
+    if (accountId && /^-?\d{1,19}$/.test(chatId) && accountManager.getClient(accountId))
+      presenceOf(accountId).shown.set(chatId, seenAt);
     // Mã số dương là người, nhóm và kênh là số âm
     if (!accountId || !/^\d{1,19}$/.test(chatId)) continue;
     byAccount.set(accountId, (byAccount.get(accountId) || new Set()).add(chatId));

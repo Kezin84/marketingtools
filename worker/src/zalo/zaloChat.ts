@@ -214,7 +214,14 @@ interface RecentEvent {
 const boot = crypto.randomBytes(6).toString('hex');
 const changedAt = new Map<string, { account: string; chat: string; seq: number }>();
 const recent: RecentEvent[] = [];
-const typing = new Map<string, { account: string; chat: string; seq: number; at: number }>();
+/** user trống = chat riêng, người kia đang gõ */
+const typing = new Map<
+  string,
+  { account: string; chat: string; user: string; on: boolean; seq: number; at: number }
+>();
+/** Nhóm vừa được mở trên web. Nhóm khác có người gõ thì không báo, kẻo nhóm đông làm web hỏi liên tục */
+const lookedAt = new Map<string, number>();
+const LOOKED_MS = 30 * 60_000;
 const waiters = new Set<() => void>();
 let seq = 1;
 let settleTimer: NodeJS.Timeout | null = null;
@@ -280,7 +287,17 @@ function collect(since: number, sameBoot: boolean) {
     typing: sameBoot
       ? [...typing.values()]
           .filter((t) => t.seq > since)
-          .map(({ account, chat }) => ({ account, chat }))
+          .map(({ account, chat, user, on }) => {
+            const thread = user ? threadsOf(account).get(chat) : undefined;
+            return {
+              account,
+              chat,
+              on,
+              user,
+              name: thread ? nameInGroup(account, thread, user) : '',
+              avatar: user ? faceOf(account, user) : '',
+            };
+          })
       : [],
   };
 }
@@ -655,7 +672,11 @@ function onMessage(live: Live, msg: Message): void {
   if (!saved) return;
   const { thread, message } = saved;
   const dm = msg.type === ThreadType.User;
-  if (!message.mine) typing.delete(`${live.id}|${thread.id}`);
+  const wrote = typing.get(`${live.id}|${thread.id}|${dm ? '' : message.sender}`);
+  if (!message.mine && wrote?.on) {
+    wrote.on = false;
+    wrote.seq = ++seq;
+  }
   if (message.mine) {
     if (dm) {
       aiOutgoing('zalo', live.id, thread.id, message);
@@ -803,12 +824,29 @@ function listen(live: Live): void {
     }
   });
   listener.on('typing', (t) => {
-    if (!current() || t.type !== ThreadType.User) return;
+    if (!current()) return;
     const chat = chatIdOf(String(t.threadId), t.type);
-    const key = `${live.id}|${chat}`;
-    if (!threadsOf(live.id).has(chat) || Date.now() - (typing.get(key)?.at || 0) < TYPING_GAP_MS)
-      return;
-    typing.set(key, { account: live.id, chat, seq: ++seq, at: Date.now() });
+    const thread = threadsOf(live.id).get(chat);
+    if (!thread) return;
+    const user = t.type === ThreadType.User ? '' : String(t.data.uid || '');
+    const key = `${live.id}|${chat}|${user}`;
+    if (t.type !== ThreadType.User) {
+      if (!user || Date.now() - (lookedAt.get(`${live.id}|${chat}`) || 0) > LOOKED_MS) return;
+      if (!faceOf(live.id, user) && !live.people.has(user)) {
+        // Có tên và ảnh rồi thì báo web lần nữa
+        void lookUpPeople(live, new Map([[user, thread]]))
+          .then(() => {
+            const shown = typing.get(key);
+            if (!shown?.on) return;
+            shown.seq = ++seq;
+            wake();
+          })
+          .catch(quiet('Chưa lấy được ảnh người đang gõ'));
+      }
+    }
+    const last = typing.get(key);
+    if (last?.on && Date.now() - last.at < TYPING_GAP_MS) return;
+    typing.set(key, { account: live.id, chat, user, on: true, seq: ++seq, at: Date.now() });
     wake();
   });
   listener.on('friend_event', (e) => {
@@ -1460,6 +1498,7 @@ export async function zaloMessages(id: string, chat: string, before: number, bef
   parseChatId(chat);
   const thread = threadsOf(id).get(chat);
   if (!thread) return [];
+  if (chat.startsWith('g')) lookedAt.set(`${id}|${chat}`, Date.now());
   const page = () => {
     const at = before
       ? thread.messages.findIndex((m) => m.id === beforeId)

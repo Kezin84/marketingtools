@@ -344,7 +344,7 @@ const primaryBtn =
             platform="zalo"
             :hide-nick="nicks.length === 1 || chat.selectedAccount !== 'all'"
             :online="chat.isOnline(r.account, r.id)"
-            :typing="chat.isTyping(r.account, r.id)"
+            :typers="chat.typersOf(r.account, r.id)"
             @menu="openMenu"
           />
           <p

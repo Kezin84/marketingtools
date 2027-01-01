@@ -289,6 +289,9 @@ async function handleIncomingMessage(
   const call = callOf(msg);
   const heard = isHeard(call, isOutgoing);
   if (call && isPrivate && !isOutgoing) clearTyping(accountId, chatId);
+  if (!isPrivate && !isOutgoing && msg.senderId) {
+    clearTyping(accountId, chatId, msg.senderId.toString());
+  }
   if (isPrivate && !isSaved) {
     const [text, at] = [textOf(msg), (msg.date || 0) * 1000];
     const { sentBy } = telegramSentBy(accountId, chatId, msg.id, { mine: isOutgoing, text, at });

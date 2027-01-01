@@ -1298,8 +1298,8 @@ async function openDirectTargetInInbox() {
           </div>
 
           <div class="mt-0.5 flex min-h-[22px] items-center justify-between gap-2">
-            <p v-if="presence.of(conv.id)?.typing" class="min-w-0 flex-1 truncate text-[13.5px] text-emerald-400">
-              Đang nhập...
+            <p v-if="presence.typersOf(conv.id).length" class="min-w-0 flex-1 truncate text-[13.5px] text-emerald-400">
+              {{ presence.typingLine(conv.id) }}
             </p>
             <p
               v-else

@@ -294,7 +294,7 @@ const primaryBtn =
             :platform="props.platform"
             :hide-nick="nicks.length === 1 || chat.selectedAccount !== 'all'"
             :online="chat.isOnline(r.account, r.id)"
-            :typing="chat.isTyping(r.account, r.id)"
+            :typers="chat.typersOf(r.account, r.id)"
           />
           <p
             v-if="visible.length === 0 && !connecting"
