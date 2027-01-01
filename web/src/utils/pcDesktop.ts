@@ -1,0 +1,240 @@
+import { onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
+import { usePcBrowserStore } from '@/stores/pcBrowser';
+import { pcDesktopApi } from '@/utils/pcDesktopApi';
+
+/** Một phần hình vừa đổi trên màn hình máy tính */
+export interface DeskTile {
+  x: number;
+  y: number;
+  pic: Blob;
+}
+export interface DeskFrame {
+  w: number;
+  h: number;
+  tiles: DeskTile[];
+}
+export interface DeskCursor {
+  x: number;
+  y: number;
+  /** Hình con trỏ theo tên của CSS */
+  look: string;
+}
+export type DeskEnd = 'token' | 'off' | 'taken' | 'kicked' | 'locked' | 'failed' | 'left';
+
+const LOOKS = [
+  'default',
+  'text',
+  'pointer',
+  'wait',
+  'crosshair',
+  'ns-resize',
+  'ew-resize',
+  'nwse-resize',
+  'nesw-resize',
+  'move',
+  'not-allowed',
+  'progress',
+];
+
+function deviceName(): string {
+  const ua = navigator.userAgent;
+  if (/iPhone/.test(ua)) return 'iPhone';
+  if (/iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return 'iPad';
+  return /Android/.test(ua) ? 'Điện thoại Android' : 'Máy tính khác';
+}
+
+/** Nối tới máy tính, nhận hình và gửi chuột, phím. */
+export function useDesktop(paint: (f: DeskFrame) => Promise<void>) {
+  const store = usePcBrowserStore();
+  const state = ref<'joining' | 'on' | 'end'>('joining');
+  const end = ref<{ why: DeskEnd; text: string } | null>(null);
+  const lost = ref(false);
+  const name = ref('');
+  const screens = shallowRef<number[][]>([]);
+  const screen = ref(0);
+  /** Kích thước thật của màn hình đang xem */
+  const size = ref({ w: 0, h: 0 });
+  const cursor = ref<DeskCursor>({ x: 0, y: 0, look: 'default' });
+  /** Cửa sổ đang mở chạy quyền quản trị, Windows không cho bấm vào từ xa */
+  const admin = ref(false);
+  /** Windows đang hỏi quyền hoặc đang khoá màn hình */
+  const blocked = ref(false);
+  const low = ref(false);
+
+  let link: WebSocket | null = null;
+  let gone = false;
+  let retry = 0;
+  let openedAt = 0;
+  let heardAt = 0;
+  let painting: Promise<void> = Promise.resolve();
+  let onCopied: ((text: string | null) => void) | null = null;
+
+  const look = (): { quality: number; scale: number } =>
+    low.value ? { quality: 45, scale: 60 } : { quality: 72, scale: 100 };
+  function say(...line: unknown[]): boolean {
+    if (link?.readyState !== WebSocket.OPEN || state.value !== 'on') return false;
+    link.send(JSON.stringify(line));
+    return true;
+  }
+
+  function onFrame(data: ArrayBuffer): void {
+    const v = new DataView(data);
+    const flags = v.getUint8(0);
+    // Hình của màn hình trước khi đổi thì bỏ
+    const same = v.getUint8(14) === screen.value;
+    const tiles: DeskTile[] = [];
+    let at = 17;
+    for (let n = v.getUint16(15, true); n > 0; n--) {
+      const bytes = v.getUint32(at + 8, true);
+      const pic = new Blob([new Uint8Array(data, at + 12, bytes)], { type: 'image/jpeg' });
+      tiles.push({ x: v.getUint16(at, true), y: v.getUint16(at + 2, true), pic });
+      at += 12 + bytes;
+    }
+    const mine = link;
+    painting = painting.then(async () => {
+      if (mine !== link || gone) return;
+      if (same) {
+        const [w, h] = [v.getUint16(5, true), v.getUint16(7, true)];
+        if (w !== size.value.w || h !== size.value.h) size.value = { w, h };
+        admin.value = Boolean(flags & 2);
+        cursor.value = {
+          x: v.getInt16(9, true),
+          y: v.getInt16(11, true),
+          look: LOOKS[v.getUint8(13)] || 'default',
+        };
+        if (tiles.length)
+          await paint({ w: v.getUint16(1, true), h: v.getUint16(3, true), tiles }).catch(
+            () => undefined
+          );
+      }
+      say('ack');
+    });
+  }
+  function onText(msg: Record<string, unknown>): void {
+    if (msg.t === 'ready') {
+      name.value = String(msg.name || '');
+      state.value = 'on';
+      lost.value = false;
+    } else if (msg.t === 'screens') {
+      screens.value = msg.list as number[][];
+      if (screen.value >= screens.value.length) show(0);
+    } else if (msg.t === 'blocked') blocked.value = Boolean(msg.on);
+    else if (msg.t === 'copied') {
+      onCopied?.(msg.text as string | null);
+      onCopied = null;
+    } else if (msg.t === 'end') {
+      end.value = { why: msg.why as DeskEnd, text: String(msg.text || '') };
+      state.value = 'end';
+    }
+  }
+
+  function open(): void {
+    window.clearTimeout(retry);
+    drop();
+    state.value = 'joining';
+    end.value = null;
+    blocked.value = false;
+    let mine: WebSocket;
+    try {
+      mine = new WebSocket(pcDesktopApi.liveUrl(store.conn));
+    } catch {
+      lost.value = true;
+      return;
+    }
+    link = mine;
+    openedAt = heardAt = Date.now();
+    mine.binaryType = 'arraybuffer';
+    mine.onopen = () =>
+      mine.send(
+        JSON.stringify({
+          token: store.conn.token.trim(),
+          who: deviceName(),
+          screen: screen.value,
+          ...look(),
+        })
+      );
+    mine.onmessage = (e: MessageEvent<string | ArrayBuffer>) => {
+      if (mine !== link) return;
+      heardAt = Date.now();
+      if (typeof e.data === 'string') onText(JSON.parse(e.data) as Record<string, unknown>);
+      else onFrame(e.data);
+    };
+    mine.onclose = () => mine === link && rejoin();
+  }
+  function rejoin(): void {
+    drop();
+    if (gone || state.value === 'end' || document.hidden) return;
+    lost.value = true;
+    state.value = 'joining';
+    // Nối được một lúc rồi mới rớt thì thử lại ngay, rớt liên tục thì thưa ra
+    retry = window.setTimeout(open, Date.now() - openedAt > 5_000 ? 300 : 2_000);
+  }
+  function drop(): void {
+    const old = link;
+    link = null;
+    old?.close();
+  }
+  function show(n: number): void {
+    screen.value = n;
+    say('view', n, look().quality, look().scale);
+  }
+  function setLow(on: boolean): void {
+    low.value = on;
+    show(screen.value);
+  }
+  /** Chép phần đang chọn trên máy tính. null: không có gì được chép, '' : chép thứ không phải chữ */
+  function copy(key: number): Promise<string | null> {
+    onCopied?.(null);
+    return new Promise((resolve) => {
+      onCopied = resolve;
+      if (!say('copy', key)) resolve(null);
+      window.setTimeout(() => resolve(null), 4_000);
+    });
+  }
+
+  // Cất web đi thì nhả phím ngay, nửa phút không quay lại thì thôi điều khiển
+  let away = 0;
+  function onHide(): void {
+    window.clearTimeout(away);
+    if (document.hidden) {
+      say('up');
+      away = window.setTimeout(drop, 30_000);
+    } else if (!link && state.value !== 'end') open();
+  }
+  const letGo = (): void => void say('up');
+  // Mạng chết lặng thì trình duyệt không báo, máy tính vốn nhắn 4 giây một lần
+  const watchdog = window.setInterval(() => {
+    if (link && !document.hidden && Date.now() - heardAt > 13_000) rejoin();
+  }, 2_000);
+  onMounted(() => {
+    document.addEventListener('visibilitychange', onHide);
+    window.addEventListener('blur', letGo);
+  });
+  onBeforeUnmount(() => {
+    gone = true;
+    window.clearInterval(watchdog);
+    window.clearTimeout(retry);
+    window.clearTimeout(away);
+    document.removeEventListener('visibilitychange', onHide);
+    window.removeEventListener('blur', letGo);
+    drop();
+  });
+  return {
+    state,
+    end,
+    lost,
+    name,
+    screens,
+    screen,
+    size,
+    cursor,
+    admin,
+    blocked,
+    low,
+    open,
+    say,
+    show,
+    setLow,
+    copy,
+  };
+}

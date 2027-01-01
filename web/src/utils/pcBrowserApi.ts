@@ -266,6 +266,8 @@ export interface PcPowerCheck {
   fastStartup: boolean | null;
   /** Số giây thì máy tự ngủ lại sau khi bật từ xa, 0 = không ngủ lại */
   sleepsAgain: number | null;
+  /** Thức dậy thì dừng ở màn hình khoá. Bản cũ trên máy tính chưa có mục này */
+  locksOnWake?: boolean | null;
   autoStart: boolean | null;
   password: boolean | null;
 }

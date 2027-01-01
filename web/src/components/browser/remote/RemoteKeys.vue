@@ -11,6 +11,7 @@ const props = defineProps<{
   /** Chỗ hẹp, bỏ hàng nút phụ */
   tight?: boolean;
   send: (body: Record<string, unknown>) => Promise<unknown>;
+  hint?: string;
 }>();
 const emit = defineEmits<{ open: []; close: []; paste: [] }>();
 
@@ -112,7 +113,7 @@ function follow(k: string): void {
   if (!DATES.includes(k)) dress(k);
 }
 const focus = (): void => box.value?.focus({ preventScroll: true });
-defineExpose({ start, focus, follow, close, reset, flush });
+defineExpose({ start, focus, follow, close, reset, flush, press });
 </script>
 
 <template>
@@ -136,7 +137,7 @@ defineExpose({ start, focus, follow, close, reset, flush });
         spellcheck="false"
         enterkeyhint="enter"
         aria-label="Chữ gõ vào trang"
-        :placeholder="kind === 'password' ? 'Gõ mật khẩu' : 'Gõ ở đây, chữ hiện trên trang'"
+        :placeholder="kind === 'password' ? 'Gõ mật khẩu' : hint || 'Gõ ở đây, chữ hiện trên trang'"
         :tabindex="open ? 0 : -1"
         class="h-12 min-w-0 flex-1 appearance-none rounded-2xl bg-[#0e1621] px-3.5 text-base text-white outline-none placeholder:text-[#8899a9] focus:ring-1 focus:ring-(--chat-tick)"
         @input="onInput"
@@ -153,7 +154,8 @@ defineExpose({ start, focus, follow, close, reset, flush });
         Enter
       </button>
     </div>
-    <div v-if="open && !tight" class="flex gap-2">
+    <slot v-if="open && $slots.default" />
+    <div v-else-if="open && !tight" class="flex gap-2">
       <button type="button" class="key" @pointerdown.prevent @click="emit('paste')">
         <ClipboardPaste class="h-4 w-4" />
         Dán

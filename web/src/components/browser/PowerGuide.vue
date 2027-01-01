@@ -69,6 +69,10 @@ const windows = computed(() => {
       text: 'Bật từ xa xong thì máy thức luôn. Windows vốn tự ngủ lại sau 2 phút nếu không ai đụng vào máy.',
       mark: markOf(c && c.sleepsAgain !== null ? c.sleepsAgain === 0 : null),
     },
+    {
+      text: 'Thức dậy thì vào thẳng Windows, không dừng ở màn hình khoá. Ở màn hình khoá thì không điều khiển từ xa được.',
+      mark: markOf(typeof c?.locksOnWake === 'boolean' ? !c.locksOnWake : null),
+    },
   ];
 });
 const all = (marks: Mark[]): Mark =>
@@ -93,6 +97,7 @@ const COMMAND = [
   'powercfg /deviceenablewake (Get-NetAdapter -Physical | ? MediaType -eq 802.3 | select -First 1).InterfaceDescription',
   'reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power" /v HiberbootEnabled /t REG_DWORD /d 0 /f',
   'powercfg /setacvalueindex scheme_current sub_sleep unattendsleep 0',
+  'powercfg /setacvalueindex scheme_current sub_none consolelock 0',
   'powercfg /setactive scheme_current',
 ].join('; ');
 
@@ -230,10 +235,23 @@ const FIXES = [
       </li>
       <li>
         <p class="step">Bật trong BIOS <span class="state">Phải tự xem</span></p>
-        Chỉ cần cho lúc tắt máy hẳn. Vừa bấm nút nguồn thì bấm liên tục phím
-        <kbd>F2</kbd> hoặc <kbd>Delete</kbd>. Với máy ASRock, vào <b>Advanced</b>, chọn
-        <b>ACPI Configuration</b>, đổi <b>PCIE Devices Power On</b> thành <b>Enabled</b>. Có dòng
-        <b>I219 LAN Power On</b> thì bật luôn. Bấm <kbd>F10</kbd> để lưu.
+        Chỉ cần cho lúc tắt máy hẳn. Tên mục dưới đây theo máy ASRock B660M Pro RS, máy khác thì tìm
+        chữ Wake on LAN.
+        <ul class="mt-1.5 list-disc space-y-1.5 pl-4 marker:text-[#93a3b4]">
+          <li>
+            Bấm Restart, máy vừa lên thì bấm liên tục phím <kbd>F2</kbd> hoặc <kbd>Delete</kbd>.
+          </li>
+          <li>Bấm <kbd>F6</kbd> để sang <b>Advanced Mode</b>, rồi vào mục <b>Advanced</b>.</li>
+          <li>
+            Chọn <b>ACPI Configuration</b>, đổi <b>I219 LAN Power On</b> và
+            <b>PCIE Devices Power On</b> thành <b>Enabled</b>.
+          </li>
+          <li>
+            Quay lại bằng <kbd>Esc</kbd>, chọn <b>Chipset Configuration</b>, đổi
+            <b>Deep Sleep</b> thành <b>Disabled</b>.
+          </li>
+          <li>Bấm <kbd>F10</kbd>, chọn <b>OK</b> để lưu.</li>
+        </ul>
       </li>
       <li>
         <p class="step">
@@ -260,7 +278,7 @@ const FIXES = [
               <Copy v-else class="h-4.5 w-4.5" />
             </button>
           </div>
-          <p class="mt-2 text-[13px] text-[#93a3b4]">Dòng này làm ba việc:</p>
+          <p class="mt-2 text-[13px] text-[#93a3b4]">Dòng này làm bốn việc:</p>
         </template>
         <ul class="mt-1.5 space-y-1.5 text-[13px]">
           <li v-for="w in windows" :key="w.text" class="flex gap-2">

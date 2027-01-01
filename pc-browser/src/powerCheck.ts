@@ -10,6 +10,8 @@ export interface PowerCheck {
   fastStartup: boolean | null;
   /** Bật từ xa mà không ai đụng vào thì bao nhiêu giây sau máy ngủ lại, 0 = không ngủ lại */
   sleepsAgain: number | null;
+  /** Thức dậy thì dừng ở màn hình khoá, lúc đó không điều khiển từ xa được */
+  locksOnWake: boolean | null;
   /** Chương trình này tự chạy khi vào Windows */
   autoStart: boolean | null;
   /** Bật máy lên phải gõ mật khẩu mới vào được Windows */
@@ -31,6 +33,8 @@ $p = Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manage
 if ($p) { $r.fastStartup = $p.HiberbootEnabled -eq 1 }
 $hex = [regex]::Matches((powercfg /qh scheme_current sub_sleep unattendsleep | Out-String), '0x([0-9a-f]{8})')
 if ($hex.Count -ge 2) { $r.sleepsAgain = [Convert]::ToInt32($hex[$hex.Count - 2].Groups[1].Value, 16) }
+$hex = [regex]::Matches((powercfg /qh scheme_current sub_none consolelock | Out-String), '0x([0-9a-f]{8})')
+if ($hex.Count -ge 2) { $r.locksOnWake = [Convert]::ToInt32($hex[$hex.Count - 2].Groups[1].Value, 16) -ne 0 }
 $ws = New-Object -ComObject WScript.Shell
 $links = Get-ChildItem ([Environment]::GetFolderPath('Startup')) -Filter *.lnk
 $r.autoStart = [bool]($links | Where-Object { $ws.CreateShortcut($_.FullName).Arguments -match 'chay-ngam\\.vbs' })
@@ -48,6 +52,7 @@ export function checkPower(mac: string): Promise<PowerCheck> {
     wake: null,
     fastStartup: null,
     sleepsAgain: null,
+    locksOnWake: null,
     autoStart: null,
     password: null,
   };

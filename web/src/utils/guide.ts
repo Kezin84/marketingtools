@@ -543,6 +543,26 @@ export const DAILY_STEPS: GuideStep[] = [
     ],
   },
   {
+    id: 'dieu-khien-may-tinh',
+    title: 'Điều khiển cả máy tính từ xa',
+    goal: 'Thấy màn hình máy tính ở nhà, bấm và gõ như đang ngồi trước máy.',
+    blocks: [
+      steps(
+        'Lần đầu: ngồi ở máy tính, vào [Tắt mở PC](/pc-power), bật **Cho phép điều khiển**.',
+        'Trên iPhone hoặc máy tính khác: bật Tailscale, vào [Tắt mở PC](/pc-power), bấm **Điều khiển máy tính**.'
+      ),
+      list(
+        '**Điện thoại, kiểu Chạm**: chạm để bấm, chạm hai cái để mở, giữ rồi nhấc là chuột phải, giữ rồi kéo là kéo thả, hai ngón để phóng to.',
+        '**Điện thoại, kiểu Chuột**: bấm nút **Chuột** để dùng cả màn hình như bàn di chuột, hợp với nút nhỏ.',
+        '**Máy tính khác**: dùng chuột và bàn phím thật. Bấm **Toàn màn hình** để dùng được cả phím Windows, Alt Tab.',
+        '**Chép và dán** chữ qua lại được. Kéo tệp thả vào màn hình là gửi sang Downloads.'
+      ),
+      text(
+        'Lúc có người vào, máy tính hiện bảng báo ở góc phải dưới, bấm **Ngắt** là dừng ngay. Bảng hỏi quyền quản trị và màn hình khoá của Windows thì không bấm từ xa được.'
+      ),
+    ],
+  },
+  {
     id: 'mo-link',
     title: 'Bấm link là mở ngay trong app',
     goal: 'Khách gửi link người, nhóm hay kênh thì xem và nhắn luôn, không bị đẩy ra web khác.',

@@ -1,5 +1,4 @@
 import { spawn } from 'node:child_process';
-import crypto from 'node:crypto';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { remoteAccess } from './access.js';
 import { checkPower } from './powerCheck.js';
@@ -16,6 +15,7 @@ import { phoneLinkView, setPhoneLink, stopPhoneJobs } from './phoneTasks.js';
 import { testProxyConnection } from './proxyTest.js';
 import { assignScript, forgetProfile, removeScript } from './profileScripts.js';
 import { handleFlowRoute } from './flowRoutes.js';
+import { handleDesktopRoute, handleDesktopUpgrade } from './desktop.js';
 import { handleRemoteRoute } from './remote.js';
 import { handleWorkflowRoute } from './workflowRoutes.js';
 import { shutdownAllWorkflowRuns, startScheduler, stopWorkflowRuns } from './workflowRunner.js';
@@ -44,6 +44,7 @@ import {
   normalizeProxyInput,
   proxyRecordToConfig,
   pushLog,
+  tokenMatches,
   toProfileView,
   toProxyPoolView,
   updateProfile,
@@ -114,19 +115,12 @@ function stringList(raw: unknown): string[] {
 }
 
 function checkToken(req: IncomingMessage): boolean {
-  const expected = getConfig().token;
   const raw = req.headers['x-pc-token'];
-  const provided = Array.isArray(raw) ? raw[0] : raw || '';
-  if (!provided || provided.length !== expected.length) return false;
-  try {
-    return crypto.timingSafeEqual(Buffer.from(provided, 'utf8'), Buffer.from(expected, 'utf8'));
-  } catch {
-    return false;
-  }
+  return tokenMatches((Array.isArray(raw) ? raw[0] : raw) || '');
 }
 
 export function createPcBrowserServer(): http.Server {
-  return http.createServer(async (req, res) => {
+  const server = http.createServer(async (req, res) => {
     setCorsHeaders(req, res);
 
     if (req.method === 'OPTIONS') {
@@ -146,7 +140,7 @@ export function createPcBrowserServer(): http.Server {
         return sendJson(res, 200, {
           ok: true,
           app: 'supersonai-pc-browser',
-          version: 4,
+          version: 5,
           camoufoxInstalled: cam.installed,
         });
       }
@@ -181,6 +175,11 @@ export function createPcBrowserServer(): http.Server {
           sendJson,
           readJsonBody,
         });
+        if (handled) return;
+      }
+
+      if (pathname === '/api/desktop' || pathname.startsWith('/api/desktop/')) {
+        const handled = await handleDesktopRoute(req, res, method, url, { sendJson, readJsonBody });
         if (handled) return;
       }
 
@@ -557,4 +556,6 @@ export function createPcBrowserServer(): http.Server {
       return sendJson(res, 400, { error: msg });
     }
   });
+  server.on('upgrade', handleDesktopUpgrade);
+  return server;
 }

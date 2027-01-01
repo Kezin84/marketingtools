@@ -54,8 +54,12 @@ function sendFile(res: ServerResponse, file: string): void {
 }
 
 /** Nhận tệp to, ghi thẳng xuống đĩa chứ không giữ trong bộ nhớ */
-function receiveFile(req: IncomingMessage, rawName: string): Promise<string> {
-  const { name, file } = newUploadPath(rawName);
+export function receiveFile(
+  req: IncomingMessage,
+  rawName: string,
+  dir?: string
+): Promise<string> {
+  const { name, file } = newUploadPath(rawName, dir);
   const tmp = `${file}.dang-tai`;
   return new Promise((resolve, reject) => {
     const out = fs.createWriteStream(tmp);

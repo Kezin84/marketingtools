@@ -195,6 +195,13 @@ export function getConfig(): StoredConfig {
   return configCache;
 }
 
+/** So mã kết nối mà không để lộ đúng được mấy ký tự */
+export function tokenMatches(provided: string): boolean {
+  const a = Buffer.from(provided, 'utf8');
+  const b = Buffer.from(getConfig().token, 'utf8');
+  return a.length === b.length && a.length > 0 && crypto.timingSafeEqual(a, b);
+}
+
 export function getSettings(): SurfSettings {
   return { ...getConfig().settings };
 }

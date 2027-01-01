@@ -15,6 +15,7 @@ import {
   Zap,
 } from 'lucide-vue-next';
 import ConnDialog from '@/components/browser/ConnDialog.vue';
+import DesktopCard from '@/components/browser/DesktopCard.vue';
 import PowerGuide from '@/components/browser/PowerGuide.vue';
 import PageWide from '@/components/page/PageWide.vue';
 import { useConfirmStore } from '@/stores/confirm';
@@ -384,6 +385,8 @@ const manual = ref(false);
               : `Chưa nối được điện thoại chạy app nên chưa bật máy được: ${powerError}`
           }}
         </p>
+
+        <DesktopCard />
 
         <PowerGuide :name="pcName" :phone="phoneState" />
 

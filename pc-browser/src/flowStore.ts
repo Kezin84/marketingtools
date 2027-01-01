@@ -404,9 +404,12 @@ export const listUploads = (): Array<{ name: string; size: number; at: number }>
         .sort((a, b) => b.at - a.at)
     : [];
 /** Chỗ ghi một tệp mới, trùng tên thì thêm số */
-export function newUploadPath(rawName: string): { name: string; file: string } {
-  fs.mkdirSync(UPLOADS_DIR, { recursive: true });
-  return freePath(UPLOADS_DIR, safeName(rawName));
+export function newUploadPath(
+  rawName: string,
+  dir = UPLOADS_DIR
+): { name: string; file: string } {
+  fs.mkdirSync(dir, { recursive: true });
+  return freePath(dir, safeName(rawName));
 }
 function freePath(dir: string, name: string): { name: string; file: string } {
   const ext = path.extname(name);

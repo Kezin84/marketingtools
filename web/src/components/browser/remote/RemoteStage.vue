@@ -1,9 +1,15 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { ChevronDown, ChevronUp } from 'lucide-vue-next';
+import type { DeskCursor, DeskFrame } from '@/utils/pcDesktop';
 
 /**
  * Hình trang đang mở. Một ngón: kéo ngang để xem phần khuất, kéo dọc để cuộn trang, chạm để bấm,
  * giữ rồi kéo để kéo thả. Hai ngón: phóng to, thu nhỏ.
+ *
+ * Có desk là đang xem cả máy tính: mọi thao tác gửi thẳng thành chuột qua sự kiện say. touch: chạm
+ * đâu bấm đó, giữ rồi nhấc là chuột phải. pad: cả khung là bàn di chuột. Cắm chuột thật thì dùng như
+ * chuột của máy đó.
  */
 const props = defineProps<{
   w: number;
@@ -14,6 +20,8 @@ const props = defineProps<{
   /** Địa chỉ trang, đổi trang thì canh lại chỗ xem */
   page?: string;
   mass?: number[];
+  desk?: 'touch' | 'pad';
+  cursor?: DeskCursor;
 }>();
 const emit = defineEmits<{
   tap: [x: number, y: number];
@@ -21,6 +29,7 @@ const emit = defineEmits<{
   scroll: [move: { x: number; y: number; dx: number; dy: number }];
   denied: [];
   lift: [];
+  say: [line: unknown[]];
 }>();
 
 const stage = ref<HTMLElement | null>(null);
@@ -60,6 +69,7 @@ function setZoom(to: number, at = { x: area.value.w / 2, y: area.value.h / 2 }):
 function reset(): void {
   zoom.value = base.value;
   pan.value = { x: (area.value.w - props.w * zoom.value) / 2, y: 0 };
+  if (props.desk && props.cursor) showAt(props.cursor);
   clamp();
   settle(true);
   if (aimed) showAt(aimed);
@@ -180,7 +190,7 @@ const onPage = (p: Spot): Spot => ({
 const isOn = (p: Spot): boolean => p.x >= 0 && p.y >= 0 && p.x < props.w && p.y < props.h;
 
 const touches = new Map<number, Spot>();
-let mode: '' | 'wait' | 'pan' | 'scroll' | 'hold' | 'pinch' = '';
+let mode: '' | 'wait' | 'pan' | 'scroll' | 'hold' | 'pinch' | 'drag' | 'rove' | 'two' = '';
 let from: Spot = { x: 0, y: 0 };
 let last: Spot = { x: 0, y: 0 };
 let speed = 0;
@@ -197,24 +207,128 @@ function showRing(p: Spot, kind: 'tap' | 'hold'): void {
   if (kind === 'tap') ringTimer = window.setTimeout(() => (ring.value = null), 420);
 }
 
+// ---- Chuột của máy tính ----
+const inside = (p: Spot): Spot => ({
+  x: Math.max(0, Math.min(props.w - 1, p.x)),
+  y: Math.max(0, Math.min(props.h - 1, p.y)),
+});
+/** Chỗ con trỏ đang đứng. Đang rê thì tin ngón tay, máy tính báo về luôn chậm hơn một nhịp */
+const mouse = ref<Spot>({ x: 0, y: 0 });
+let rovedAt = 0;
+watch(
+  () => props.cursor,
+  (c) => {
+    if (c && Date.now() - rovedAt > 400) mouse.value = { x: c.x, y: c.y };
+  }
+);
+/** Gom các lần rê, cuộn trong một khung hình thành một lệnh */
+let goTo: Spot | null = null;
+let wheel = { x: 0, y: 0 };
+let sending = 0;
+function queue(): void {
+  sending ||= requestAnimationFrame(flush);
+}
+function flush(): void {
+  cancelAnimationFrame(sending);
+  sending = 0;
+  if (goTo) emit('say', ['m', goTo.x, goTo.y]);
+  goTo = null;
+  if (Math.abs(wheel.x) >= 1 || Math.abs(wheel.y) >= 1) {
+    emit('say', ['w', Math.round(wheel.x), Math.round(wheel.y)]);
+    wheel = { x: 0, y: 0 };
+  }
+}
+function rove(to: Spot): void {
+  const at = inside(to);
+  rovedAt = Date.now();
+  mouse.value = at;
+  goTo = { x: Math.round(at.x), y: Math.round(at.y) };
+  queue();
+}
+function roll(dx: number, dy: number): void {
+  wheel.x += dx;
+  wheel.y += dy;
+  queue();
+}
+function press(button: number, down: boolean, at?: Spot): void {
+  flush();
+  emit('say', at ? ['b', button, down ? 1 : 0, at.x, at.y] : ['b', button, down ? 1 : 0]);
+  if (at) mouse.value = at;
+}
+let tapped = { x: 0, y: 0, t: 0 };
+/** Chạm hai cái liền nhau thì cái sau bấm đúng chỗ cái trước, Windows mới tính là bấm đúp */
+function click(button: number, at?: Spot): void {
+  if (at && button === 0) {
+    const now = Date.now();
+    const near = Math.hypot(at.x - tapped.x, at.y - tapped.y) * zoom.value < 32;
+    if (near && now - tapped.t < 480) at = { x: tapped.x, y: tapped.y };
+    tapped = { ...at, t: now };
+  }
+  press(button, true, at);
+  press(button, false);
+}
+/** Rê tới mép thì hình trôi theo để luôn thấy con trỏ */
+function follow(): void {
+  const { w, h } = area.value;
+  const x = mouse.value.x * zoom.value + pan.value.x;
+  const y = mouse.value.y * zoom.value + pan.value.y;
+  const mx = Math.min(70, w / 4);
+  const my = Math.min(70, h / 4);
+  pan.value = {
+    x: pan.value.x + Math.max(0, mx - x) - Math.max(0, x - w + mx),
+    y: pan.value.y + Math.max(0, my - y) - Math.max(0, y - h + my),
+  };
+  clamp();
+}
+let pressed = 0;
+/** Chuột thật: nút nào đang giữ thì máy tính cũng giữ nút đó */
+function realMouse(e: PointerEvent): void {
+  const at = onPage(inStage(e));
+  // Đầu trỏ ở vùng trống quanh hình thì chỉ nhận khi đang kéo dở
+  if (!isOn(at) && !pressed) return;
+  rove(at);
+  const now = e.type === 'pointercancel' ? 0 : e.buttons;
+  for (const [bit, button] of [
+    [1, 0],
+    [2, 1],
+    [4, 2],
+  ] as const) {
+    if ((now & bit) !== (pressed & bit)) press(button, Boolean(now & bit));
+  }
+  pressed = now & 7;
+}
+/** Nút cuộn bên cạnh bàn di chuột: giữ thì cuộn đều */
+let strip = 0;
+function stripDown(way: number): void {
+  window.clearInterval(strip);
+  roll(0, way * 100);
+  strip = window.setInterval(() => roll(0, way * 45), 70);
+}
+const stripUp = (): void => window.clearInterval(strip);
+
 /** Kéo dọc: còn phần khuất thì kéo hình trước, hết rồi mới cuộn trang */
 function moveY(dy: number, at: Spot): void {
   const before = pan.value.y;
   pan.value.y += dy;
   clamp();
   const left = dy - (pan.value.y - before);
+  if (props.desk) return roll(0, -left / zoom.value);
   if (Math.abs(left) > 0.1) emit('scroll', { ...onPage(at), dx: 0, dy: -left / zoom.value });
 }
 function onDown(e: PointerEvent): void {
-  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  if (e.pointerType === 'mouse' && e.button !== 0 && !props.desk) return;
   (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  if (props.desk && e.pointerType === 'mouse') return realMouse(e);
   cancelAnimationFrame(glide);
   fresh = '';
   const p = inStage(e);
   touches.set(e.pointerId, p);
   window.clearTimeout(holdTimer);
   if (touches.size === 2) {
-    mode = 'pinch';
+    if (mode === 'drag') press(0, false);
+    mode = props.desk === 'pad' ? 'two' : 'pinch';
+    from = { x: 0, y: 0 };
+    movedAt = e.timeStamp;
     const [a, b] = [...touches.values()] as [Spot, Spot];
     gap = Math.hypot(a.x - b.x, a.y - b.y);
     last = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
@@ -235,9 +349,23 @@ function onDown(e: PointerEvent): void {
   }, 450);
 }
 function onMove(e: PointerEvent): void {
+  if (props.desk && e.pointerType === 'mouse') return realMouse(e);
   if (!touches.has(e.pointerId)) return;
   const p = inStage(e);
   touches.set(e.pointerId, p);
+  if (mode === 'two' && touches.size > 1) {
+    // Bàn di chuột: hai ngón đi cùng chiều là cuộn, xa gần nhau là phóng to
+    const [a, b] = [...touches.values()] as [Spot, Spot];
+    const now = Math.hypot(a.x - b.x, a.y - b.y);
+    const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    if (Math.abs(now - gap) > 24) mode = 'pinch';
+    else if (from.x || Math.abs(mid.y - last.y) > 8 || Math.abs(mid.x - last.x) > 8) {
+      from.x = 1;
+      roll((last.x - mid.x) * 2.4, (last.y - mid.y) * 2.4);
+      last = mid;
+    }
+    return;
+  }
   if (mode === 'pinch') {
     if (touches.size < 2) return;
     const [a, b] = [...touches.values()] as [Spot, Spot];
@@ -251,12 +379,44 @@ function onMove(e: PointerEvent): void {
   }
   const dx = p.x - last.x;
   const dy = p.y - last.y;
+  if (mode === 'rove' || (mode === 'drag' && props.desk === 'pad')) {
+    // Rê nhanh thì con trỏ đi xa hơn, như bàn di chuột của laptop
+    const ms = Math.max(1, e.timeStamp - movedAt);
+    const k = (0.9 + Math.min(1.9, (Math.hypot(dx, dy) / ms) * 1.3)) / zoom.value;
+    rove({ x: mouse.value.x + dx * k, y: mouse.value.y + dy * k });
+    follow();
+    movedAt = e.timeStamp;
+    last = p;
+    return;
+  }
+  if (mode === 'drag') {
+    rove(onPage(p));
+    showRing(p, 'hold');
+    last = p;
+    return;
+  }
+  if (mode === 'hold' && props.desk) {
+    if (Math.hypot(p.x - from.x, p.y - from.y) < 9) return;
+    mode = 'drag';
+    if (props.desk === 'pad') ring.value = null;
+    press(0, true, props.desk === 'pad' ? undefined : inside(onPage(from)));
+    return;
+  }
+  if (mode === 'wait' && props.desk === 'pad') {
+    if (Math.hypot(p.x - from.x, p.y - from.y) < 4) return;
+    window.clearTimeout(holdTimer);
+    mode = 'rove';
+    movedAt = e.timeStamp;
+    last = p;
+    return;
+  }
   if (mode === 'wait') {
     const ax = Math.abs(p.x - from.x);
     const ay = Math.abs(p.y - from.y);
     if (ax < 8 && ay < 8) return;
     window.clearTimeout(holdTimer);
     mode = ax > ay && props.w * zoom.value > area.value.w + 1 ? 'pan' : 'scroll';
+    if (props.desk && mode === 'scroll') rove(onPage(from));
   }
   if (mode === 'pan') {
     moved = true;
@@ -276,20 +436,37 @@ function onMove(e: PointerEvent): void {
   last = p;
 }
 function onUp(e: PointerEvent): void {
+  if (props.desk && e.pointerType === 'mouse') return realMouse(e);
   if (!touches.delete(e.pointerId)) return;
   window.clearTimeout(holdTimer);
   const was = mode;
   if (touches.size) {
     // Nhấc một ngón sau khi phóng to thì ngón còn lại không tính là đang kéo
     if (was === 'pinch') mode = 'pinch';
+    if (was === 'two') {
+      // Chạm hai ngón là chuột phải
+      if (!from.x && e.timeStamp - movedAt < 350 && props.canAct) click(1);
+      mode = 'pinch';
+    }
     return;
   }
   mode = '';
+  if (was === 'drag') {
+    ring.value = null;
+    return press(0, false);
+  }
   if (e.type === 'pointercancel') {
     ring.value = null;
     return;
   }
   const at = onPage(from);
+  if (props.desk && (was === 'wait' || was === 'hold')) {
+    const pad = props.desk === 'pad';
+    ring.value = null;
+    if (!props.canAct || (!pad && !isOn(at))) return;
+    if (!pad) showRing(from, 'tap');
+    return click(was === 'hold' ? 1 : 0, pad ? undefined : at);
+  }
   const far = path.length > 1 && Math.hypot(last.x - from.x, last.y - from.y) > 8;
   if (was === 'hold' && far) {
     ring.value = null;
@@ -316,6 +493,11 @@ function onUp(e: PointerEvent): void {
 }
 function onWheel(e: WheelEvent): void {
   const p = inStage(e);
+  if (props.desk) {
+    const line = e.deltaMode ? 40 : 1;
+    const flat = e.shiftKey && !e.deltaX;
+    return roll((flat ? e.deltaY : e.deltaX) * line, flat ? 0 : e.deltaY * line);
+  }
   if (e.ctrlKey) return setZoom(zoom.value * Math.exp(-e.deltaY / 300), p);
   if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
     pan.value.x -= e.deltaX || e.deltaY;
@@ -337,6 +519,21 @@ async function draw(image: Blob): Promise<void> {
   pic.close();
 }
 
+/** Vẽ những ô vừa đổi của màn hình máy tính, giải mã xong hết mới vẽ để khỏi thấy vá víu */
+async function tiles(f: DeskFrame): Promise<void> {
+  const pics = await Promise.all(f.tiles.map((t) => createImageBitmap(t.pic)));
+  const el = canvas.value;
+  if (el) {
+    if (el.width !== f.w || el.height !== f.h) {
+      el.width = f.w;
+      el.height = f.h;
+    }
+    const ctx = el.getContext('2d')!;
+    pics.forEach((p, i) => ctx.drawImage(p, f.tiles[i]!.x, f.tiles[i]!.y));
+  }
+  pics.forEach((p) => p.close());
+}
+
 const size = new ResizeObserver(([e]) => {
   const old = area.value;
   area.value = { w: e!.contentRect.width, h: e!.contentRect.height };
@@ -351,19 +548,24 @@ onMounted(() => size.observe(stage.value!));
 onBeforeUnmount(() => {
   size.disconnect();
   cancelAnimationFrame(glide);
+  cancelAnimationFrame(sending);
+  window.clearInterval(strip);
   window.clearTimeout(holdTimer);
   window.clearTimeout(peekTimer);
   window.clearTimeout(ringTimer);
 });
 watch([() => props.w, () => props.h], reset);
-defineExpose({ draw, toggle, aim, whole });
+/** Bàn phím sắp che bớt thì nhớ chỗ con trỏ để còn thấy chữ đang gõ */
+const aimMouse = (): void => aim({ ...mouse.value });
+defineExpose({ draw, tiles, toggle, aim, aimMouse, whole });
 </script>
 
 <template>
   <div
     ref="stage"
     class="relative min-h-0 min-w-0 flex-1 touch-none overflow-hidden bg-[#0a1018] select-none"
-    :class="canAct ? 'cursor-pointer' : ''"
+    :class="canAct && !desk ? 'cursor-pointer' : ''"
+    :style="desk && canAct ? { cursor: cursor?.look } : undefined"
     @pointerdown="onDown"
     @pointermove="onMove"
     @pointerup="onUp"
@@ -376,7 +578,7 @@ defineExpose({ draw, toggle, aim, whole });
     <canvas
       ref="canvas"
       role="img"
-      aria-label="Màn hình của hồ sơ"
+      :aria-label="desk ? 'Màn hình máy tính' : 'Màn hình của hồ sơ'"
       class="absolute top-0 left-0 max-w-none origin-top-left will-change-transform"
       :style="{
         width: `${w}px`,
@@ -384,6 +586,44 @@ defineExpose({ draw, toggle, aim, whole });
         transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
       }"
     />
+    <svg
+      v-if="desk && canAct && w"
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      class="arrow pointer-events-none absolute top-0 left-0 h-6 w-6"
+      :style="{
+        transform: `translate3d(${pan.x + mouse.x * zoom - 4}px, ${pan.y + mouse.y * zoom - 3}px, 0)`,
+      }"
+    >
+      <path
+        d="M4 3l6.6 17 2.5-7 7-2.5z"
+        fill="#10181f"
+        stroke="#fff"
+        stroke-width="1.6"
+        stroke-linejoin="round"
+      />
+    </svg>
+    <span
+      v-if="desk === 'pad' && canAct"
+      class="absolute right-2.5 bottom-3 flex w-13 flex-col items-center rounded-full bg-[#0e1621]/85 text-[13px] text-[#c3cfda]"
+      @pointerdown.stop
+    >
+      <button
+        v-for="way in [-1, 1]"
+        :key="way"
+        type="button"
+        class="flex h-14 w-13 cursor-pointer items-center justify-center"
+        :class="way < 0 ? 'order-0' : 'order-2'"
+        :aria-label="way < 0 ? 'Cuộn lên' : 'Cuộn xuống'"
+        @pointerdown.stop.prevent="stripDown(way)"
+        @pointerup="stripUp"
+        @pointerleave="stripUp"
+        @pointercancel="stripUp"
+      >
+        <component :is="way < 0 ? ChevronUp : ChevronDown" class="h-5.5 w-5.5" />
+      </button>
+      <span aria-hidden="true" class="order-1">Cuộn</span>
+    </span>
     <span
       v-if="ring"
       :key="ring.kind === 'tap' ? ring.id : 'hold'"
@@ -406,6 +646,15 @@ defineExpose({ draw, toggle, aim, whole });
 </template>
 
 <style scoped>
+/* Có chuột thật thì con trỏ của máy đang cầm đã đủ */
+.arrow {
+  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.5));
+}
+@media (hover: hover) and (pointer: fine) {
+  .arrow {
+    display: none;
+  }
+}
 .ring {
   position: absolute;
   width: 46px;
