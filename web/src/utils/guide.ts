@@ -534,11 +534,11 @@ export const DAILY_STEPS: GuideStep[] = [
     blocks: [
       steps(
         'Vào [Điều khiển máy tính](/pc-power), bấm **Bật máy tính** rồi chờ khoảng nửa phút. Điện thoại chạy app phải bật và nối Wi-Fi ở nhà.',
-        'Muốn cho máy ngủ hay tắt máy thì bật Tailscale trên thiết bị bạn đang cầm.',
-        'Hằng ngày nên **Cho máy ngủ**, bật lại chỉ vài giây. **Tắt máy hẳn** khi nghỉ lâu.'
+        'Muốn cho máy ngủ hay tắt máy thì bật Tailscale trên thiết bị bạn đang cầm, rồi bấm **Nguồn máy tính**.',
+        'Hằng ngày nên **Cho máy ngủ**, bật lại chỉ vài giây. **Tắt máy** khi nghỉ lâu, còn tệp chưa lưu thì máy dừng lại chờ. **Tắt luôn** là ép đóng hết, tệp chưa lưu sẽ mất.'
       ),
       text(
-        'Lần đầu phải chỉnh máy tính vài chỗ. Trang Điều khiển máy tính ghi sẵn từng bước, có lệnh để chép và tự đánh dấu bước nào đã xong.'
+        'Lần đầu phải chỉnh máy tính vài chỗ. Bấm **Cài đặt và hướng dẫn** ở trang Điều khiển máy tính, ở đó ghi sẵn từng bước, có lệnh để chép và tự đánh dấu bước nào đã xong.'
       ),
     ],
   },
@@ -550,13 +550,14 @@ export const DAILY_STEPS: GuideStep[] = [
       steps(
         'Lần đầu: ngồi ở máy tính, vào [Điều khiển máy tính](/pc-power), bấm **Tạo mã PIN** rồi chọn 6 số.',
         'Trên iPhone hoặc máy tính khác: bật Tailscale, vào [Điều khiển máy tính](/pc-power), bấm **Vào điều khiển** rồi nhập mã PIN. Ở máy tính không cần ai bấm đồng ý.',
-        'Muốn đổi mã thì bấm **Đổi mã PIN** ở cùng trang. Quên mã thì ngồi ở máy tính đặt mã mới, không cần mã cũ.'
+        'Ngay ngoài trang cũng xem được hình, **Chụp**, **Gửi tệp**, **Lấy tệp**. Nhập mã một lần, 10 phút không dùng tới mới hỏi lại.',
+        'Muốn đổi mã thì bấm dòng **Mã PIN** ở cùng trang. Quên mã thì ngồi ở máy tính đặt mã mới, không cần mã cũ.'
       ),
       list(
         '**Điện thoại, kiểu Chạm**: chạm để bấm, chạm hai cái để mở, giữ rồi nhấc là chuột phải, giữ rồi kéo là kéo thả, hai ngón để phóng to.',
         '**Điện thoại, kiểu Chuột**: bấm nút **Chuột** để dùng cả màn hình như bàn di chuột, hợp với nút nhỏ.',
         '**Xem đầy màn hình trên điện thoại**: bấm **Xoay ngang** rồi cầm ngang máy. Công cụ nằm trong nút ba chấm ở góc trái.',
-        '**Máy tính khác**: dùng chuột và bàn phím thật. Bấm **Vào toàn màn hình** để dùng được cả phím Windows, Alt Tab.',
+        '**Máy tính khác**: dùng chuột và bàn phím thật. Bấm **Toàn màn hình** để dùng được cả phím Windows, Alt Tab.',
         '**Chụp màn hình**: bấm **Bàn phím** rồi **Chụp màn hình**. Chụp để dán ngay trên máy tính, chụp một vùng, hoặc lưu ảnh về điện thoại.',
         '**Chép và dán** chữ qua lại được. Kéo tệp thả vào màn hình là gửi sang Downloads.'
       ),

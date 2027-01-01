@@ -96,6 +96,8 @@ function checkPin(raw: unknown): { ok: boolean; left: number; wait: number } {
   pushLog('warn', `Nhập sai mã PIN ${TRIES} lần, tạm khoá 5 phút`);
   return { ok, left: 0, wait: waitLeft() };
 }
+const waitText = (seconds: number): string =>
+  `Nhập sai nhiều lần, chờ ${Math.ceil(seconds / 60)} phút rồi thử lại`;
 function savePin(pin: string): void {
   const salt = crypto.randomBytes(16).toString('hex');
   const hash = hashPin(pin, salt).toString('hex');
@@ -154,11 +156,21 @@ interface Session {
   beat: NodeJS.Timeout;
 }
 let active: Session | null = null;
-/** Giấy của người vừa rời ra còn dùng thêm 10 phút, để tệp đang gửi không bị dở dang */
+/** Nhập đúng mã PIN rồi thì 10 phút không dùng tới mới phải nhập lại */
+const PASS_MS = 10 * 60_000;
 const passes = new Map<string, number>();
-const passOk = (pass: string): boolean => {
+/** use: đang dùng thật thì gia hạn. Trang tự hỏi lại đều đều thì không */
+const passOk = (raw: unknown, use = false): boolean => {
   for (const [p, until] of passes) if (until < Date.now()) passes.delete(p);
-  return Boolean(pass) && passes.has(pass);
+  const pass = typeof raw === 'string' ? raw : '';
+  if (!pass || !passes.has(pass)) return false;
+  if (use && passes.get(pass) !== Infinity) passes.set(pass, Date.now() + PASS_MS);
+  return true;
+};
+const newPass = (until: number): string => {
+  const pass = crypto.randomBytes(24).toString('hex');
+  passes.set(pass, until);
+  return pass;
 };
 
 type Why =
@@ -173,8 +185,8 @@ function finish(s: Session, why: Why, text = ''): void {
   s.proc?.stdin?.end();
   const proc = s.proc;
   if (proc) setTimeout(() => proc.exitCode === null && proc.kill(), 2_000).unref();
-  if (why === 'kicked' || why === 'locked' || why === 'changed') passes.delete(s.pass);
-  else if (passes.has(s.pass)) passes.set(s.pass, Date.now() + 10 * 60_000);
+  if (why === 'kicked' || why === 'locked' || why === 'changed') passes.clear();
+  else if (passes.has(s.pass)) passes.set(s.pass, Date.now() + PASS_MS);
   if (active !== s) return;
   active = null;
   const seconds = Math.round((Date.now() - s.since) / 1000);
@@ -265,20 +277,22 @@ async function begin(link: WsLink, hello: Record<string, unknown>): Promise<Sess
   if (!load().pin) return refuse('off');
   // Trang đang mở là bản cũ nên chưa biết hỏi mã PIN
   if (hello.pin === undefined) return refuse('pin', { text: 'Tải lại trang để nhập mã PIN' });
-  if (!hello.pin) return refuse('pin');
-  const check = checkPin(hello.pin);
-  if (!check.ok)
-    return check.wait
-      ? refuse('wait', { seconds: check.wait })
-      : refuse('pin', { left: check.left });
+  const known = passOk(hello.pass, true);
+  if (!hello.pin && !known) return refuse('pin');
+  if (!known) {
+    const check = checkPin(hello.pin);
+    if (!check.ok)
+      return check.wait
+        ? refuse('wait', { seconds: check.wait })
+        : refuse('pin', { left: check.left });
+  }
   const who = safeName(String(hello.who || ''), 'Thiết bị khác').slice(0, 24);
   const beat = setInterval(() => link.send(JSON.stringify({ t: 'hi' })), 4_000);
-  const pass = crypto.randomBytes(24).toString('hex');
+  const pass = newPass(Infinity);
   const s: Session = { link, who, since: Date.now(), proc: null, over: false, pass, beat };
   // Mỗi lúc một người: người vào sau được điều khiển, người trước dừng lại
   if (active) finish(active, 'taken');
   active = s;
-  passes.set(pass, Infinity);
   link.onClose = () => finish(s, 'left');
   let exe: string;
   try {
@@ -363,6 +377,41 @@ export function isHere(req: IncomingMessage): boolean {
   return /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host || '');
 }
 
+// ---- Hình màn hình cho trang Điều khiển máy tính ----
+const shooting = new Map<string, Promise<{ image: string; screens: number }>>();
+function picture(screen: number, full: boolean): Promise<{ image: string; screens: number }> {
+  const key = `${screen} ${full}`;
+  const going = shooting.get(key);
+  if (going) return going;
+  const job = (async () => {
+    const exe = await helperExe();
+    const args = [
+      ...(DEMO ? ['--demo', path.join(DEMO, 'demo.png'), path.join(DEMO, 'lenh.txt')] : []),
+      ...['--pic', String(screen), full ? 'full' : 'small'],
+    ];
+    const out = await new Promise<Buffer>((resolve, reject) => {
+      const room = { encoding: 'buffer' as const, maxBuffer: 80 * 1024 * 1024, timeout: 15_000 };
+      execFile(exe, args, { ...room, windowsHide: true }, (err, data) => {
+        if (!err && data.length > 1) return resolve(data);
+        reject(
+          new Error(
+            (err as { code?: unknown } | null)?.code === 3
+              ? 'Máy tính đang ở màn hình khoá nên không chụp được'
+              : 'Máy tính chưa chụp được màn hình'
+          )
+        );
+      });
+    });
+    const kind = full ? 'image/png' : 'image/jpeg';
+    return {
+      image: `data:${kind};base64,${out.subarray(1).toString('base64')}`,
+      screens: out[0]!,
+    };
+  })().finally(() => shooting.delete(key));
+  shooting.set(key, job);
+  return job;
+}
+
 // ---- Gửi tệp, lấy tệp ----
 const PLACES = {
   downloads: { id: '{374DE290-123F-4565-9164-39C4925E467B}', usual: 'Downloads' },
@@ -432,6 +481,7 @@ export async function handleDesktopRoute(
       // Đặt mã đầu tiên: ngồi ở máy tính, hoặc máy đã từng cho phép điều khiển từ bản trước
       canSet: isHere(req) || Boolean(load().pin) || load().allowed,
       wait: waitLeft(),
+      open: passOk(req.headers['x-desk-pass']),
       here: isHere(req),
       active: active && { who: active.who, since: active.since },
       last: load().last,
@@ -439,6 +489,17 @@ export async function handleDesktopRoute(
 
   if (method === 'GET' && !sub) {
     view();
+    return true;
+  }
+  // Nhập mã PIN ngay trên trang để thấy hình, chụp, gửi và lấy tệp mà không cần vào điều khiển
+  if (method === 'POST' && sub === 'unlock') {
+    const body = await readJsonBody(req);
+    if (!load().pin) throw new Error('Máy tính chưa có mã PIN');
+    const check = checkPin(body.pin);
+    if (check.wait) throw new Error(waitText(check.wait));
+    if (!check.ok) throw new Error(`Mã PIN chưa đúng, còn ${check.left} lần`);
+    pushLog('info', `${safeName(String(body.who || ''), 'Thiết bị khác')} vừa nhập đúng mã PIN`);
+    sendJson(res, 200, { pass: newPass(Date.now() + PASS_MS) });
     return true;
   }
   // Đặt mã, đổi mã. Để trống mã mới là tắt hẳn điều khiển từ xa
@@ -452,8 +513,7 @@ export async function handleDesktopRoute(
       if (!old && !load().allowed) throw new Error('Mã PIN đầu tiên phải đặt khi ngồi ở máy tính');
       if (old) {
         const check = checkPin(body.old);
-        if (check.wait)
-          throw new Error(`Nhập sai nhiều lần, chờ ${Math.ceil(check.wait / 60)} phút rồi thử lại`);
+        if (check.wait) throw new Error(waitText(check.wait));
         if (!check.ok) throw new Error(`Mã PIN cũ chưa đúng, còn ${check.left} lần`);
       }
     }
@@ -475,8 +535,14 @@ export async function handleDesktopRoute(
     view();
     return true;
   }
-  if (!passOk(String(req.headers['x-desk-pass'] || '')))
-    throw new Error('Vào điều khiển bằng mã PIN rồi mới gửi, lấy tệp được');
+  const full = url.searchParams.get('full') === '1';
+  // Hình nhỏ trên trang tự xem lại đều đều nên không tính là đang dùng
+  if (!passOk(req.headers['x-desk-pass'], sub !== 'picture' || full))
+    throw new Error('Nhập mã PIN rồi mới làm được việc này');
+  if (method === 'GET' && sub === 'picture') {
+    sendJson(res, 200, await picture(num(url.searchParams.get('screen'), 0, 15), full));
+    return true;
+  }
   if (method === 'POST' && sub === 'upload') {
     const name = url.searchParams.get('name') || 'tep';
     sendJson(res, 200, { name: await receiveFile(req, name, await folder('downloads')) });

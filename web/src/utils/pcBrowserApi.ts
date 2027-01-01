@@ -631,9 +631,11 @@ export const pcBrowserApi = {
   powerCheck: (conn: PcBrowserConnectionConfig) =>
     request<PcPowerCheck>(conn, '/api/power/check', { timeoutMs: 25_000 }),
 
-  shutdownPc: (conn: PcBrowserConnectionConfig) =>
+  /** gentle: ứng dụng còn tệp chưa lưu thì Windows dừng lại, không ép tắt */
+  shutdownPc: (conn: PcBrowserConnectionConfig, gentle = false) =>
     request<{ ok: boolean; action: string; delaySec: number }>(conn, '/api/power/shutdown', {
       method: 'POST',
+      body: { gentle },
     }),
 
   sleepPc: (conn: PcBrowserConnectionConfig) =>

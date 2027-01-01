@@ -502,10 +502,50 @@ static class Program {
     return hit * 10 > total * 6 ? Whole(w, h) : l;
   }
 
+  /// <summary>Chụp một tấm rồi thoát: một byte số màn hình, sau đó là ảnh. full thì giữ nguyên cỡ.</summary>
+  static int Picture(int n, bool full) {
+    if (Blocked()) return 3;
+    Rectangle r = AreaOf(n);
+    using (Bitmap b = new Bitmap(r.Width, r.Height, PixelFormat.Format24bppRgb))
+    using (MemoryStream m = new MemoryStream()) {
+      using (Graphics g = Graphics.FromImage(b)) {
+        if (demo == null) g.CopyFromScreen(r.Location, Point.Empty, r.Size);
+        else {
+          g.DrawImage(demo, 0, 0, r.Width, r.Height);
+          if (n == 1) g.DrawString("Màn 2", new Font("Segoe UI", 60f), Brushes.Crimson, 100, 100);
+        }
+      }
+      if (full) b.Save(m, ImageFormat.Png);
+      else {
+        int w = Math.Min(1280, r.Width), h = Math.Max(1, r.Height * w / r.Width);
+        ImageCodecInfo jpeg = Array.Find(ImageCodecInfo.GetImageEncoders(), delegate(ImageCodecInfo c) { return c.MimeType == "image/jpeg"; });
+        using (Bitmap small = new Bitmap(w, h, PixelFormat.Format24bppRgb))
+        using (EncoderParameters p = new EncoderParameters(1)) {
+          using (Graphics g = Graphics.FromImage(small)) {
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.DrawImage(b, 0, 0, w, h);
+          }
+          p.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 78L);
+          small.Save(m, jpeg, p);
+        }
+      }
+      output.WriteByte((byte)(demo != null ? 2 : Screen.AllScreens.Length));
+      output.Write(m.GetBuffer(), 0, (int)m.Length);
+      output.Flush();
+    }
+    return 0;
+  }
+
   [STAThread]
   static void Main(string[] args) {
     try { Win.SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch { }
     if (args.Length > 2 && args[0] == "--demo") { demo = new Bitmap(args[1]); demo.SetResolution(96, 96); demoLog = args[2]; }
+    int pic = Array.IndexOf(args, "--pic");
+    if (pic >= 0) {
+      int code = 4;
+      try { code = Picture(int.Parse(args[pic + 1]), args[pic + 2] == "full"); } catch (Exception e) { Console.Error.WriteLine(e.Message); }
+      Environment.Exit(code);
+    }
     notice = new Notice();
     IntPtr force = notice.Handle;
     Thread cap = new Thread(CaptureLoop);

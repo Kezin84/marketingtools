@@ -28,6 +28,8 @@ const DESKTOP_VERSION = 5;
 const SHOT_VERSION = 6;
 /** Bản hỏi mã PIN khi vào điều khiển */
 const PIN_VERSION = 7;
+/** Bản cho xem hình, chụp, gửi tệp ngay trên trang và có hai cách tắt máy */
+const PEEK_VERSION = 8;
 
 export type PcConnectionStatus = 'idle' | 'online' | 'needs_token' | 'offline';
 
@@ -69,6 +71,7 @@ export const usePcBrowserStore = defineStore('pcBrowser', () => {
   const canDesktop = computed(() => (state.value?.version || 0) >= DESKTOP_VERSION);
   const canShot = computed(() => (state.value?.version || 0) >= SHOT_VERSION);
   const canPin = computed(() => (state.value?.version || 0) >= PIN_VERSION);
+  const canPeek = computed(() => (state.value?.version || 0) >= PEEK_VERSION);
   /** Hồ sơ đang mở để điều khiển, trống là không */
   const remoteId = ref('');
   const readyCount = computed(() => profiles.value.filter((p) => p.status === 'ready').length);
@@ -343,6 +346,7 @@ export const usePcBrowserStore = defineStore('pcBrowser', () => {
     canDesktop,
     canShot,
     canPin,
+    canPeek,
     remoteId,
     readyCount,
     checkpointCount,

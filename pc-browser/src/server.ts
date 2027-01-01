@@ -60,6 +60,8 @@ import type {
 } from './types.js';
 
 const MAX_BODY_BYTES = 1024 * 1024; // 1 MB
+/** Đang chạy thử với màn hình giả thì không được tắt hay cho máy ngủ thật */
+const TRYING = Boolean(process.env.PC_DESKTOP_DEMO);
 
 function setCorsHeaders(req: IncomingMessage, res: ServerResponse): void {
   const origin = req.headers.origin;
@@ -140,7 +142,7 @@ export function createPcBrowserServer(): http.Server {
         return sendJson(res, 200, {
           ok: true,
           app: 'supersonai-pc-browser',
-          version: 7,
+          version: 8,
           camoufoxInstalled: cam.installed,
         });
       }
@@ -389,11 +391,15 @@ export function createPcBrowserServer(): http.Server {
         if (process.platform !== 'win32') {
           return sendJson(res, 400, { error: 'Lệnh tắt máy từ xa hiện chỉ hỗ trợ Windows.' });
         }
-        pushLog('warn', 'Nhận lệnh tắt máy tính từ xa — đang đóng gọn các trình duyệt rồi tắt máy...');
-        sendJson(res, 200, { ok: true, action: 'shutdown', delaySec: 5 });
+        // Tắt thường: ứng dụng còn tệp chưa lưu thì Windows dừng lại hỏi. Có /f là ép đóng hết
+        const gentle = (await readJsonBody(req)).gentle === true;
+        pushLog('warn', gentle ? 'Nhận lệnh tắt máy từ xa' : 'Nhận lệnh tắt luôn máy tính từ xa');
+        sendJson(res, 200, { ok: true, action: 'shutdown', delaySec: gentle ? 0 : 5 });
+        const args = gentle ? ['/s', '/t', '0'] : ['/s', '/f', '/t', '5'];
+        if (TRYING) return console.log('[PC-Browser] Chay thu, khong tat may:', args.join(' '));
         void (async () => {
           await Promise.allSettled([shutdownAll(), shutdownAllWorkflowRuns()]);
-          spawn('shutdown', ['/s', '/t', '5', '/c', 'SUPER SONAI dang tat may tinh an toan...'], {
+          spawn('shutdown', args, {
             detached: true,
             stdio: 'ignore',
             windowsHide: true,
@@ -408,6 +414,7 @@ export function createPcBrowserServer(): http.Server {
         }
         pushLog('info', 'Nhận lệnh cho máy tính ngủ (Sleep) — đang đóng gọn trình duyệt...');
         sendJson(res, 200, { ok: true, action: 'sleep' });
+        if (TRYING) return console.log('[PC-Browser] Chay thu, khong cho may ngu');
         void (async () => {
           await Promise.allSettled([shutdownAll(), shutdownAllWorkflowRuns()]);
           await new Promise((r) => setTimeout(r, 800));

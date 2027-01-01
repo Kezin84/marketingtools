@@ -39,8 +39,9 @@ import { usePcBrowserStore } from '@/stores/pcBrowser';
 import { useToastStore } from '@/stores/toast';
 import { keyOfChar, keyOfCode, VK } from '@/utils/deskKeys';
 import { useDesktop } from '@/utils/pcDesktop';
-import { pcDesktopApi } from '@/utils/pcDesktopApi';
+import { useSendFiles } from '@/utils/pcSendFiles';
 import { useRemoteFrame } from '@/utils/remoteFrame';
+import { saveFile, shotName } from '@/utils/saveFile';
 
 /** Điều khiển cả máy tính từ điện thoại hoặc từ máy tính khác. */
 const emit = defineEmits<{ close: [] }>();
@@ -313,25 +314,8 @@ function runTool(t: Tool): void {
 // ---- Gửi tệp, lấy tệp ----
 type Sheet = '' | 'menu' | 'files' | 'shot';
 const sheet = ref<Sheet>('');
-const sending = ref('');
+const { sending, sendFiles } = useSendFiles();
 const over = ref(false);
-async function sendFiles(list: File[]): Promise<void> {
-  if (!list.length || sending.value) return;
-  let last = '';
-  try {
-    for (const [i, f] of list.entries()) {
-      sending.value = list.length > 1 ? `Đang gửi ${i + 1} trên ${list.length}` : 'Đang gửi tệp';
-      last = await pcDesktopApi.upload(store.conn, f);
-    }
-    toast.success(
-      list.length > 1 ? `Đã gửi ${list.length} tệp vào Downloads` : `Đã lưu ${last} vào Downloads`
-    );
-  } catch (err) {
-    toast.error((err as Error).message);
-  } finally {
-    sending.value = '';
-  }
-}
 function pickFiles(e: Event): void {
   const input = e.target as HTMLInputElement;
   const list = [...(input.files || [])];
@@ -389,23 +373,7 @@ async function saveShot(): Promise<void> {
   sheet.value = '';
   const pic = await stage.value?.picture();
   if (!pic) return void toast.error('Chưa lấy được hình');
-  const d = new Date();
-  const two = (n: number): string => String(n).padStart(2, '0');
-  const name = `man-hinh-${two(d.getDate())}${two(d.getMonth() + 1)}-${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}.png`;
-  const file = new File([pic], name, { type: 'image/png' });
-  if (!real.value && navigator.canShare?.({ files: [file] })) {
-    try {
-      await navigator.share({ files: [file] });
-      return;
-    } catch (err) {
-      if ((err as Error).name === 'AbortError') return;
-    }
-  }
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(pic);
-  a.download = name;
-  a.click();
-  window.setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+  await saveFile(new File([pic], shotName(), { type: 'image/png' }), !real.value);
 }
 
 // ---- Trạng thái ----

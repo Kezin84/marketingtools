@@ -6,9 +6,12 @@ import { usePcBrowserStore } from '@/stores/pcBrowser';
 import { useToastStore } from '@/stores/toast';
 import { pcDesktopApi, type DesktopInfo } from '@/utils/pcDesktopApi';
 
-/** Đặt, đổi mã PIN hoặc tắt điều khiển từ xa. Ngồi ở máy tính thì không cần mã cũ. */
-const props = defineProps<{ info: DesktopInfo; off?: boolean }>();
-const emit = defineEmits<{ close: []; done: [info: DesktopInfo] }>();
+/**
+ * set: đặt, đổi mã PIN. off: tắt điều khiển từ xa. open: nhập mã để dùng phần điều khiển ngay trên
+ * trang. Ngồi ở máy tính thì không cần mã cũ.
+ */
+const props = defineProps<{ info: DesktopInfo; mode: 'set' | 'off' | 'open' }>();
+const emit = defineEmits<{ close: []; done: [info: DesktopInfo]; opened: [] }>();
 const store = usePcBrowserStore();
 const toast = useToastStore();
 
@@ -19,9 +22,11 @@ const note = ref('');
 let old = '';
 let next = '';
 
-const title = computed(() =>
-  props.off ? 'Tắt điều khiển từ xa' : props.info.pin ? 'Đổi mã PIN' : 'Tạo mã PIN'
-);
+const title = computed(() => {
+  if (props.mode === 'open') return 'Nhập mã PIN';
+  if (props.mode === 'off') return 'Tắt điều khiển từ xa';
+  return props.info.pin ? 'Đổi mã PIN' : 'Tạo mã PIN';
+});
 const TITLES: Record<Step, string> = {
   old: 'Nhập mã PIN đang dùng',
   new: 'Nhập mã PIN mới',
@@ -46,16 +51,24 @@ async function work(job: () => Promise<DesktopInfo>, fail: Step): Promise<Deskto
   }
 }
 async function enter(pin: string): Promise<void> {
-  if (step.value === 'old') {
+  if (props.mode === 'open') {
+    const info = await work(async () => {
+      await pcDesktopApi.unlock(store.conn, pin);
+      return props.info;
+    }, 'old');
+    if (!info) return;
+    emit('close');
+    emit('opened');
+  } else if (step.value === 'old') {
     const info = await work(
       () =>
-        props.off
+        props.mode === 'off'
           ? pcDesktopApi.setPin(store.conn, '', pin)
           : pcDesktopApi.checkPin(store.conn, pin),
       'old'
     );
     if (!info) return;
-    if (props.off) return finish(info, 'Đã tắt điều khiển từ xa');
+    if (props.mode === 'off') return finish(info, 'Đã tắt điều khiển từ xa');
     old = pin;
     step.value = 'new';
   } else if (step.value === 'new') {

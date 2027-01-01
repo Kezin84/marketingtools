@@ -6,6 +6,7 @@ import { usePcBrowserStore } from '@/stores/pcBrowser';
 import { useToastStore } from '@/stores/toast';
 import { timeAgo } from '@/utils/clock';
 import { pcDesktopApi, type DesktopFile } from '@/utils/pcDesktopApi';
+import { isHandheld, saveFile } from '@/utils/saveFile';
 
 /** Lấy tệp từ thư mục Downloads và màn hình nền của máy tính về máy đang cầm. */
 const emit = defineEmits<{ close: [] }>();
@@ -46,25 +47,9 @@ async function load(): Promise<void> {
 }
 onMounted(load);
 
-const phone = /iPhone|iPad|Android/.test(navigator.userAgent) || navigator.maxTouchPoints > 1;
-async function save(file: File): Promise<void> {
-  if (phone && navigator.canShare?.({ files: [file] })) {
-    try {
-      await navigator.share({ files: [file] });
-      return;
-    } catch (err) {
-      if ((err as Error).name === 'AbortError') return;
-    }
-  }
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(file);
-  a.download = file.name;
-  a.click();
-  window.setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
-}
 async function take(f: DesktopFile): Promise<void> {
   const key = keyOf(f);
-  if (ready.value?.key === key) return save(ready.value.file);
+  if (ready.value?.key === key) return saveFile(ready.value.file);
   if (busy.value) return;
   if (f.size > MAX) {
     toast.info('Tệp trên 500 MB, hãy đưa lên Google Drive rồi tải về');
@@ -74,8 +59,8 @@ async function take(f: DesktopFile): Promise<void> {
   share.value = 0;
   try {
     const file = await pcDesktopApi.download(store.conn, f, (s) => (share.value = s));
-    if (phone) ready.value = { key, file };
-    else await save(file);
+    if (isHandheld) ready.value = { key, file };
+    else await saveFile(file);
   } catch (err) {
     toast.error((err as Error).message);
   } finally {

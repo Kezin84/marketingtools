@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onMounted, ref } from 'vue';
+import { storeToRefs } from 'pinia';
 import { Check, CircleAlert, Copy, Loader2, RefreshCw } from 'lucide-vue-next';
 import { useAuthStore } from '@/stores/auth';
 import { usePcBrowserStore } from '@/stores/pcBrowser';
+import { usePowerCheckStore } from '@/stores/powerCheck';
 import { useSharedPcStore } from '@/stores/sharedPc';
 import { useToastStore } from '@/stores/toast';
-import { pcBrowserApi, type PcPowerCheck } from '@/utils/pcBrowserApi';
 
 /** Cách tắt mở máy tính từ thiết bị khác và phần chỉnh máy một lần, thông tin ghi sẵn để chép. */
 const props = defineProps<{
@@ -26,63 +27,10 @@ const web =
     ? window.location.origin
     : '';
 
-// ---- Máy tính tự xem nó đã chỉnh tới đâu ----
-const check = ref<PcPowerCheck | null>(null);
-const checking = ref(false);
-/** Chương trình trên máy tính còn bản cũ nên chưa tự xem được */
-const old = ref(false);
-async function look(): Promise<void> {
-  if (store.status !== 'online' || checking.value) return;
-  checking.value = true;
-  try {
-    check.value = await pcBrowserApi.powerCheck(store.conn);
-    old.value = false;
-  } catch {
-    check.value = null;
-    old.value = true;
-  } finally {
-    checking.value = false;
-  }
-}
+const power = usePowerCheckStore();
+const { check, checking, old, windows, marks, left } = storeToRefs(power);
+const look = power.look;
 onMounted(() => void shared.load());
-watch(
-  () => store.status,
-  (s) => s === 'online' && void look(),
-  { immediate: true }
-);
-
-type Mark = 'ok' | 'todo' | '';
-const markOf = (good: boolean | null | undefined): Mark =>
-  good === true ? 'ok' : good === false ? 'todo' : '';
-const windows = computed(() => {
-  const c = check.value;
-  return [
-    {
-      text: 'Cho phép dây mạng đánh thức máy.',
-      mark: markOf(c?.wake),
-    },
-    {
-      text: 'Tắt kiểu tắt nhanh của Windows (Fast startup). Tắt máy kiểu này thì không bật lại từ xa được.',
-      mark: markOf(c && c.fastStartup !== null ? !c.fastStartup : null),
-    },
-    {
-      text: 'Bật từ xa xong thì máy thức luôn. Windows vốn tự ngủ lại sau 2 phút nếu không ai đụng vào máy.',
-      mark: markOf(c && c.sleepsAgain !== null ? c.sleepsAgain === 0 : null),
-    },
-    {
-      text: 'Thức dậy thì vào thẳng Windows, không dừng ở màn hình khoá. Ở màn hình khoá thì không điều khiển từ xa được.',
-      mark: markOf(typeof c?.locksOnWake === 'boolean' ? !c.locksOnWake : null),
-    },
-  ];
-});
-const all = (marks: Mark[]): Mark =>
-  marks.includes('todo') ? 'todo' : marks.every((m) => m === 'ok') ? 'ok' : '';
-const marks = computed(() => ({
-  wire: markOf(check.value?.wired),
-  windows: all(windows.value.map((w) => w.mark)),
-  start: markOf(check.value?.autoStart),
-}));
-const left = computed(() => Object.values(marks.value).filter((m) => m === 'todo').length);
 const summary = computed(() => {
   if (checking.value) return 'Đang xem máy tính đã chỉnh tới đâu';
   if (check.value)
@@ -133,7 +81,7 @@ const FIXES = [
 </script>
 
 <template>
-  <section class="pcard">
+  <section class="pcard !bg-black/15">
     <h3 class="text-[15px] font-bold text-white">Tắt mở từ thiết bị khác</h3>
     <ol class="mt-3 list-decimal space-y-2.5 pl-5 text-[#b7c4d1]">
       <li>
@@ -190,7 +138,7 @@ const FIXES = [
         </p>
       </div>
       <div class="rounded-xl bg-black/20 p-3">
-        <p class="font-semibold text-white">Tắt máy hẳn, khi nghỉ lâu</p>
+        <p class="font-semibold text-white">Tắt máy, khi nghỉ lâu</p>
         <p class="mt-1 text-[13px] text-[#93a3b4]">
           {{
             check?.password
@@ -202,7 +150,7 @@ const FIXES = [
     </div>
   </section>
 
-  <section class="pcard">
+  <section class="pcard !bg-black/15">
     <div class="flex items-start justify-between gap-3">
       <div class="min-w-0">
         <h3 class="text-[15px] font-bold text-white">Chỉnh máy tính, làm một lần</h3>
@@ -307,8 +255,8 @@ const FIXES = [
       </li>
       <li>
         <p class="step">Thử một lần</p>
-        Bấm <b>Cho máy ngủ</b>, chờ một phút rồi bấm <b>Bật máy tính</b>. Được rồi thì thử tiếp với
-        <b>Tắt máy hẳn</b>, lúc này nên ngồi gần máy.
+        Bấm <b>Nguồn máy tính</b>, <b>Cho máy ngủ</b>, chờ một phút rồi bấm <b>Bật máy tính</b>.
+        Được rồi thì thử tiếp với <b>Tắt máy</b>, lúc này nên ngồi gần máy.
       </li>
     </ol>
 

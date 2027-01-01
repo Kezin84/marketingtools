@@ -14,6 +14,8 @@ export interface DesktopInfo {
   wait?: number;
   /** Đang ngồi ngay ở máy tính đó */
   here: boolean;
+  /** Thiết bị này đã nhập đúng mã PIN trong 10 phút gần đây */
+  open?: boolean;
   active: { who: string; since: number } | null;
   last: { who: string; at: number; seconds: number } | null;
 }
@@ -25,15 +27,26 @@ export interface DesktopFile {
 }
 
 type Conn = PcBrowserConnectionConfig;
-/** Máy tính đưa khi nhập đúng mã PIN, thiếu thì không gửi, lấy tệp được */
+export function deviceName(): string {
+  const ua = navigator.userAgent;
+  if (/iPhone/.test(ua)) return 'iPhone';
+  if (/iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return 'iPad';
+  return /Android/.test(ua) ? 'Điện thoại Android' : 'Máy tính khác';
+}
+/** Máy tính đưa khi nhập đúng mã PIN, thiếu thì không xem hình, gửi hay lấy tệp được */
 let pass = '';
 const raw = (c: Conn, path: string, init: RequestInit = {}): Promise<Response> =>
-  fetch(`${normalizePcBrowserUrl(c.url)}/api/desktop/${path}`, {
+  fetch(`${normalizePcBrowserUrl(c.url)}/api/desktop${path && '/'}${path}`, {
     ...init,
     headers: { 'X-PC-Token': c.token.trim(), ...(pass ? { 'X-Desk-Pass': pass } : {}) },
   }).catch(() => {
     throw new Error('Mất nối với máy tính');
   });
+async function ask<T>(c: Conn, path: string, init: RequestInit = {}): Promise<T> {
+  const res = await raw(c, path, { signal: AbortSignal.timeout(20_000), ...init });
+  if (!res.ok) throw await failed(res);
+  return (await res.json()) as T;
+}
 const failed = async (res: Response): Promise<Error> => {
   const data = (await res.json().catch(() => ({}))) as { error?: string };
   return new Error(data.error || 'Máy tính không làm được việc này');
@@ -42,7 +55,15 @@ const failed = async (res: Response): Promise<Error> => {
 export const pcDesktopApi = {
   liveUrl: (c: Conn): string =>
     `${normalizePcBrowserUrl(c.url).replace(/^http/, 'ws')}/api/desktop/live`,
-  info: (c: Conn) => req<DesktopInfo>(c, '/api/desktop'),
+  info: (c: Conn) => ask<DesktopInfo>(c, ''),
+  /** Nhập mã PIN ngay trên trang, không vào điều khiển */
+  async unlock(c: Conn, pin: string): Promise<void> {
+    const body = { pin, who: deviceName() };
+    pass = (await req<{ pass: string }>(c, '/api/desktop/unlock', { method: 'POST', body })).pass;
+  },
+  /** full: đúng cỡ màn hình, để lưu. Không thì hình nhỏ cho trang */
+  picture: (c: Conn, screen = 0, full = false) =>
+    ask<{ image: string; screens: number }>(c, `picture?screen=${screen}&full=${full ? 1 : 0}`),
   /** Đặt, đổi mã PIN. Mã mới để trống là tắt điều khiển từ xa */
   setPin: (c: Conn, pin: string, old = '') =>
     req<DesktopInfo>(c, '/api/desktop/pin', {
@@ -56,11 +77,8 @@ export const pcDesktopApi = {
   usePass(now: string): void {
     pass = now;
   },
-  async files(c: Conn): Promise<{ files: DesktopFile[] }> {
-    const res = await raw(c, 'files', { signal: AbortSignal.timeout(20_000) });
-    if (!res.ok) throw await failed(res);
-    return (await res.json()) as { files: DesktopFile[] };
-  },
+  pass: (): string => pass,
+  files: (c: Conn) => ask<{ files: DesktopFile[] }>(c, 'files'),
 
   async upload(c: Conn, file: File): Promise<string> {
     const res = await raw(c, `upload?name=${encodeURIComponent(file.name)}`, {

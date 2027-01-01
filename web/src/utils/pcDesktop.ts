@@ -1,6 +1,6 @@
 import { onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
 import { usePcBrowserStore } from '@/stores/pcBrowser';
-import { pcDesktopApi } from '@/utils/pcDesktopApi';
+import { deviceName, pcDesktopApi } from '@/utils/pcDesktopApi';
 
 /** Một phần hình vừa đổi trên màn hình máy tính */
 export interface DeskTile {
@@ -36,13 +36,6 @@ const LOOKS = [
   'not-allowed',
   'progress',
 ];
-
-function deviceName(): string {
-  const ua = navigator.userAgent;
-  if (/iPhone/.test(ua)) return 'iPhone';
-  if (/iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return 'iPad';
-  return /Android/.test(ua) ? 'Điện thoại Android' : 'Máy tính khác';
-}
 
 /** Nối tới máy tính, nhận hình và gửi chuột, phím. */
 export function useDesktop(paint: (f: DeskFrame) => Promise<void>) {
@@ -137,6 +130,7 @@ export function useDesktop(paint: (f: DeskFrame) => Promise<void>) {
     } else if (msg.t === 'shot') onShot?.(Boolean(msg.ok));
     else if (msg.t === 'end' && ['pin', 'wait', 'changed'].includes(String(msg.why))) {
       pin = '';
+      pcDesktopApi.usePass('');
       state.value = 'pin';
       if (msg.why === 'wait') {
         pinWait.value = Date.now() + Number(msg.seconds) * 1000;
@@ -155,7 +149,7 @@ export function useDesktop(paint: (f: DeskFrame) => Promise<void>) {
     drop();
     end.value = null;
     blocked.value = false;
-    if (store.canPin && !pin) {
+    if (store.canPin && !pin && !pcDesktopApi.pass()) {
       state.value = 'pin';
       return;
     }
@@ -175,6 +169,7 @@ export function useDesktop(paint: (f: DeskFrame) => Promise<void>) {
         JSON.stringify({
           token: store.conn.token.trim(),
           pin,
+          pass: pcDesktopApi.pass(),
           who: deviceName(),
           screen: screen.value,
           ...look(),
@@ -254,7 +249,6 @@ export function useDesktop(paint: (f: DeskFrame) => Promise<void>) {
   });
   onBeforeUnmount(() => {
     gone = true;
-    pcDesktopApi.usePass('');
     window.clearInterval(watchdog);
     window.clearTimeout(retry);
     window.clearTimeout(away);
