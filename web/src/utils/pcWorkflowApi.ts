@@ -16,7 +16,40 @@ export type PcWorkflowStepType =
   | 'type_text'
   | 'view_photo'
   | 'scan_keywords'
-  | 'surf_feed';
+  | 'surf_feed'
+  | 'click'
+  | 'wait_for'
+  | 'select_option'
+  | 'check_box'
+  | 'tab'
+  | 'go_back'
+  | 'close_overlay'
+  | 'press_key'
+  | 'hotkey'
+  | 'hold_click'
+  | 'copy'
+  | 'paste'
+  | 'screenshot'
+  | 'read_value'
+  | 'read_list'
+  | 'each_row'
+  | 'write_row'
+  | 'calc'
+  | 'random_pick'
+  | 'export_table'
+  | 'if'
+  | 'changed'
+  | 'stop'
+  | 'upload_file'
+  | 'download_file';
+
+/** Một chỗ trên trang mà người dùng đã chỉ vào */
+export interface PcTarget {
+  css: string[];
+  text?: string;
+  label: string;
+  frame?: string;
+}
 
 export interface PcWorkflowStep {
   id: string;
@@ -26,6 +59,8 @@ export interface PcWorkflowStep {
   chance?: number;
   params: Record<string, unknown>;
   steps?: PcWorkflowStep[];
+  /** Các bước của ngả không đúng */
+  other?: PcWorkflowStep[];
 }
 
 export interface PcWorkflowDefinition {
@@ -77,6 +112,28 @@ export interface PcWorkflowRun {
   currentStep: string;
   currentStepId?: string;
   status: 'waiting' | 'running' | 'stopping';
+  /** Đang làm dòng nào của bảng */
+  row?: string;
+  /** Chỉ có khi chạy từng bước */
+  debug?: PcRunDebug;
+}
+export interface PcRunDebug {
+  nextId: string;
+  error: string;
+  values: Array<{ name: string; text: string; img?: string }>;
+  notes: Record<string, { ok: boolean; note: string }>;
+}
+
+/** Một việc đã làm trong lượt chạy */
+export interface PcTraceEntry {
+  stepId: string;
+  title: string;
+  row: string;
+  at: number;
+  ms: number;
+  ok: boolean;
+  note: string;
+  img?: string;
 }
 
 /** Số lần một bước đã làm trong một lượt chạy */
@@ -95,11 +152,13 @@ export interface PcRunRecord {
   profileName: string;
   startedAt: number;
   endedAt: number;
-  result: 'ok' | 'stopped' | 'login' | 'checkpoint' | 'error';
+  result: 'ok' | 'stopped' | 'login' | 'checkpoint' | 'verify' | 'error';
   error: string;
   stepsDone: number;
   hitsFound: number;
   counts: Record<string, PcStepCount>;
+  traced?: boolean;
+  rowNo?: number;
 }
 
 export interface PcWorkflowState {
@@ -119,7 +178,7 @@ export class PcWorkflowOutdatedError extends Error {
   }
 }
 
-async function req<T>(
+export async function req<T>(
   conn: PcBrowserConnectionConfig,
   path: string,
   opts: { method?: string; body?: unknown; timeoutMs?: number } = {}
@@ -210,11 +269,16 @@ export const pcWorkflowApi = {
       method: 'POST',
     }),
 
-  run: (conn: PcBrowserConnectionConfig, id: string, targetIds: Array<string | number>) =>
-    req<{ ok: boolean; started: number; skipped: string[] }>(
+  run: (
+    conn: PcBrowserConnectionConfig,
+    id: string,
+    targetIds: Array<string | number>,
+    opts: { debug?: boolean; startRow?: number } = {}
+  ) =>
+    req<{ ok: boolean; started: number; skipped: string[]; runId?: string }>(
       conn,
       `/api/workflows/${encodeURIComponent(id)}/run`,
-      { method: 'POST', body: { targetIds } }
+      { method: 'POST', body: { targetIds, ...opts } }
     ),
 
   stopRuns: (conn: PcBrowserConnectionConfig, runId?: string) =>

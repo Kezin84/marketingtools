@@ -42,6 +42,7 @@ const RESULT: Record<PcRunRecord['result'], string> = {
   stopped: 'dừng giữa chừng',
   login: 'nick cần đăng nhập lại',
   checkpoint: 'nick bị xác minh',
+  verify: 'trang hỏi mã xác minh',
   error: 'gặp lỗi',
 };
 const last = computed(() => {

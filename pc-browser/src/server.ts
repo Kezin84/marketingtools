@@ -14,6 +14,7 @@ import {
 import { phoneLinkView, setPhoneLink, stopPhoneJobs } from './phoneTasks.js';
 import { testProxyConnection } from './proxyTest.js';
 import { assignScript, forgetProfile, removeScript } from './profileScripts.js';
+import { handleFlowRoute } from './flowRoutes.js';
 import { handleWorkflowRoute } from './workflowRoutes.js';
 import { shutdownAllWorkflowRuns, startScheduler, stopWorkflowRuns } from './workflowRunner.js';
 import {
@@ -178,6 +179,11 @@ export function createPcBrowserServer(): http.Server {
           sendJson,
           readJsonBody,
         });
+        if (handled) return;
+      }
+
+      if (pathname.startsWith('/api/flow/')) {
+        const handled = await handleFlowRoute(req, res, method, url, { sendJson, readJsonBody });
         if (handled) return;
       }
 

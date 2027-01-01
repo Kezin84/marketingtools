@@ -16,7 +16,14 @@ const props = defineProps<{
   /** Lượt chạy gần nhất, để ghi số bài đã xem, đã bắt */
   last: PcRunRecord | null;
 }>();
-const emit = defineEmits<{ select: [id: string] }>();
+const emit = defineEmits<{ select: [id: string]; add: [list: PcWorkflowStep[]] }>();
+/** Ô trống trong khung: bấm vào là thêm bước vào đúng ngả đó */
+function press(n: DiagramNode): void {
+  const s = n.step;
+  if (!s) return;
+  if (n.kind !== 'empty') emit('select', s.id);
+  else emit('add', n.id.endsWith(':no') ? (s.other ||= []) : (s.steps ||= []));
+}
 
 const box = ref<HTMLElement | null>(null);
 const width = ref(0);
@@ -113,12 +120,21 @@ const TONE = { line: '#7f8fa0', yes: '#5fd98a', back: '#8fd0ff' };
             v-for="l in map.loops"
             :key="l.id"
             type="button"
-            class="absolute cursor-pointer rounded-[20px] border border-dashed bg-[#8fd0ff]/5 text-left"
-            :class="selected === l.id ? 'border-(--chat-tick) bg-[#8fd0ff]/10' : 'border-[#45607a]'"
+            class="absolute cursor-pointer rounded-[20px] border border-dashed text-left"
+            :class="[
+              l.fork ? 'bg-[#ffc857]/5' : 'bg-[#8fd0ff]/5',
+              selected === l.id
+                ? 'border-(--chat-tick)'
+                : l.fork
+                  ? 'border-[#8a6a22]'
+                  : 'border-[#45607a]',
+            ]"
             :style="{ left: `${l.x}px`, top: `${l.y}px`, width: `${l.w}px`, height: `${l.h}px` }"
             @click="emit('select', l.id)"
           >
-            <span class="absolute top-3 left-5 text-[13px] font-semibold text-[#8fd0ff]">{{
+            <span class="absolute top-3 right-4 truncate text-[13px] font-semibold"
+              :class="l.fork ? 'left-9 text-[#ffc857]' : 'left-5 text-[#8fd0ff]'"
+              >{{
               stepTitle(l.step, vars)
             }}</span>
           </button>
@@ -152,7 +168,7 @@ const TONE = { line: '#7f8fa0', yes: '#5fd98a', back: '#8fd0ff' };
               stroke-width="1.7"
               stroke-linejoin="round"
               :stroke="TONE[e.tone]"
-              :marker-end="`url(#pc-arrow-${e.tone})`"
+              :marker-end="e.bare ? undefined : `url(#pc-arrow-${e.tone})`"
             />
             <text
               v-for="t in map.labels"
@@ -161,7 +177,7 @@ const TONE = { line: '#7f8fa0', yes: '#5fd98a', back: '#8fd0ff' };
               :y="t.y"
               font-size="13"
               font-weight="600"
-              :fill="t.tone === 'line' ? '#a9b8c7' : TONE[t.tone]"
+              :fill="t.tone === 'line' ? '#a9b8c7' : t.tone === 'no' ? '#ffc857' : TONE[t.tone]"
             >
               {{ t.text }}
             </text>
@@ -194,13 +210,13 @@ const TONE = { line: '#7f8fa0', yes: '#5fd98a', back: '#8fd0ff' };
                 n.kind === 'step' && selected === n.step?.id
                   ? 'bg-(--chat-own) ring-2 ring-[#8fd0ff]'
                   : 'bg-[#24384c]',
-                n.step && n.step.type !== 'loop' && !n.step.enabled ? 'opacity-50' : '',
+                n.step && n.kind !== 'empty' && !n.step.enabled ? 'opacity-50' : '',
                 n.kind === 'step' && running.has(n.step!.id)
                   ? 'animate-pulse ring-2 ring-[#5fd98a]'
                   : '',
               ]"
               :style="{ left: `${n.x}px`, top: `${n.y}px`, width: `${n.w}px`, height: `${n.h}px` }"
-              @click="n.step && emit('select', n.step.id)"
+              @click="press(n)"
             >
               <component
                 :is="n.icon"

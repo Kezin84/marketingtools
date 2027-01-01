@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR, DEFAULT_SETTINGS } from './store.js';
 import type { SurfSettings } from './types.js';
+import { BOX_TYPES, FORK_TYPES } from './workflowTypes.js';
 import type {
   KeywordHitRecord,
   TelegramAlertConfig,
@@ -46,6 +47,31 @@ const VALID_STEP_TYPES = new Set<WorkflowStepType>([
   'view_photo',
   'scan_keywords',
   'surf_feed',
+  'click',
+  'wait_for',
+  'select_option',
+  'check_box',
+  'tab',
+  'go_back',
+  'close_overlay',
+  'press_key',
+  'hotkey',
+  'hold_click',
+  'copy',
+  'paste',
+  'screenshot',
+  'read_value',
+  'read_list',
+  'each_row',
+  'write_row',
+  'calc',
+  'random_pick',
+  'export_table',
+  'if',
+  'changed',
+  'stop',
+  'upload_file',
+  'download_file',
 ]);
 
 function uid(prefix: string): string {
@@ -290,8 +316,9 @@ export function buildPresetWorkflows(): WorkflowDefinition[] {
   ];
 }
 
+const MAX_DEPTH = 6;
 function sanitizeSteps(rawSteps: unknown, depth = 0): WorkflowStep[] {
-  if (!Array.isArray(rawSteps) || depth > 3) return [];
+  if (!Array.isArray(rawSteps) || depth > MAX_DEPTH) return [];
   const out: WorkflowStep[] = [];
   for (const item of rawSteps) {
     if (!item || typeof item !== 'object') continue;
@@ -311,7 +338,8 @@ function sanitizeSteps(rawSteps: unknown, depth = 0): WorkflowStep[] {
       enabled: obj.enabled !== false,
       chance,
       params,
-      ...(type === 'loop' ? { steps: sanitizeSteps(obj.steps, depth + 1) } : {}),
+      ...(BOX_TYPES.has(type) ? { steps: sanitizeSteps(obj.steps, depth + 1) } : {}),
+      ...(FORK_TYPES.has(type) ? { other: sanitizeSteps(obj.other, depth + 1) } : {}),
     });
   }
   return out;
@@ -321,7 +349,7 @@ function sanitizeVariables(raw: unknown): Record<string, string> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-    const key = k.trim().replace(/[^a-zA-Z0-9_]/g, '_');
+    const key = k.trim().replace(/[{}\r\n]/g, '_').slice(0, 60);
     if (!key) continue;
     out[key] = String(v ?? '');
   }
@@ -585,6 +613,41 @@ export async function sendTelegramHtmlMessage(
     return { ok: true };
   } catch (err) {
     return { ok: false, error: (err as Error)?.message || 'Không gửi được tin tới Telegram' };
+  }
+}
+
+/** Gửi một tấm ảnh hoặc một tệp kèm lời nhắn */
+export async function sendTelegramFile(
+  file: string,
+  caption: string
+): Promise<{ ok: boolean; error?: string }> {
+  const { botToken, chatId } = loadWorkflowsStore().alertConfig;
+  if (!botToken.trim() || !chatId.trim()) {
+    return { ok: false, error: 'Chưa cấu hình Bot Token hoặc Chat ID Telegram' };
+  }
+  try {
+    const body = fs.readFileSync(file);
+    // Telegram không nhận ảnh quá dài hoặc quá nặng, khi đó gửi dạng tệp
+    const photo = /\.(jpe?g|png|webp)$/i.test(file) && body.length < 9 * 1024 * 1024;
+    const send = async (kind: 'photo' | 'document'): Promise<{ ok: boolean; error?: string }> => {
+      const form = new FormData();
+      form.set('chat_id', chatId.trim());
+      if (caption) form.set('caption', caption.slice(0, 1000));
+      form.set(kind, new Blob([body]), path.basename(file));
+      const res = await fetch(
+        `https://api.telegram.org/bot${encodeURIComponent(botToken.trim())}/${kind === 'photo' ? 'sendPhoto' : 'sendDocument'}`,
+        { method: 'POST', body: form, signal: AbortSignal.timeout(60_000) }
+      );
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; description?: string };
+      return res.ok && data.ok
+        ? { ok: true }
+        : { ok: false, error: data.description || `Telegram trả lỗi ${res.status}` };
+    };
+    const first = await send(photo ? 'photo' : 'document');
+    return first.ok || !photo ? first : await send('document');
+  } catch {
+    // Lỗi mạng có thể chứa địa chỉ kèm mã bot, không đưa nguyên văn ra ngoài
+    return { ok: false, error: 'Không gửi được tới Telegram' };
   }
 }
 

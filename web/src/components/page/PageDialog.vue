@@ -1,14 +1,21 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted } from 'vue';
+import { onBeforeUnmount, onMounted, ref } from 'vue';
 import { X } from 'lucide-vue-next';
 
 /** Hộp nhỏ giữa màn hình, điện thoại thì trượt từ dưới lên. */
-withDefaults(defineProps<{ title: string; sub?: string; wide?: boolean }>(), { sub: '' });
+withDefaults(defineProps<{ title: string; sub?: string; wide?: boolean; size?: 'big' | 'huge' }>(), {
+  sub: '',
+  size: undefined,
+});
 const emit = defineEmits<{ close: [] }>();
 defineSlots<{ default(): unknown; foot?(): unknown; actions?(): unknown }>();
+const root = ref<HTMLElement | null>(null);
 function onKey(e: KeyboardEvent): void {
   if (e.key !== 'Escape' || e.defaultPrevented) return;
   if (document.querySelector('[role="alertdialog"]')) return;
+  // Có hộp khác đang mở chồng lên trên thì để hộp đó đóng trước
+  const open = document.querySelectorAll('[role="dialog"][aria-modal="true"]');
+  if (open[open.length - 1] !== root.value) return;
   emit('close');
 }
 onMounted(() => window.addEventListener('keydown', onKey));
@@ -22,11 +29,20 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
       @click.self="emit('close')"
     >
       <div
+        ref="root"
         role="dialog"
         aria-modal="true"
         :aria-label="title"
         class="flex max-h-[90dvh] w-full flex-col rounded-t-2xl bg-[#17212b] pb-[env(safe-area-inset-bottom)] text-sm text-slate-200 shadow-2xl lg:rounded-2xl"
-        :class="wide ? 'max-w-xl' : 'max-w-md'"
+        :class="
+          size === 'huge'
+            ? 'max-w-[1180px]'
+            : size === 'big'
+              ? 'max-w-5xl'
+              : wide
+                ? 'max-w-xl'
+                : 'max-w-md'
+        "
       >
         <header
           class="flex h-[61px] shrink-0 items-center gap-1 border-b border-black/30 pr-2 pl-4"

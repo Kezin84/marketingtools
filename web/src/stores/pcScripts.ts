@@ -10,6 +10,7 @@ import {
   type PcWorkflowStep,
 } from '@/utils/pcWorkflowApi';
 import { isToday } from '@/utils/pcProfile';
+import { isBox, isFork } from '@/utils/pcStepKinds';
 
 /** Bản nháp đang sửa, giữ lại khi sang trang khác. `id` trống là kịch bản mới chưa lưu. */
 export interface ScriptDraft {
@@ -19,8 +20,15 @@ export interface ScriptDraft {
   variables: Record<string, string>;
   steps: PcWorkflowStep[];
 }
-const draftOf = (w: PcWorkflowDefinition): ScriptDraft =>
-  JSON.parse(
+/** Bước Nếu luôn có đủ hai ngả, bước lặp luôn có danh sách bên trong */
+function fillBoxes(list: PcWorkflowStep[]): void {
+  for (const s of list) {
+    if (isBox(s.type)) fillBoxes((s.steps ||= []));
+    if (isFork(s.type)) fillBoxes((s.other ||= []));
+  }
+}
+function draftOf(w: PcWorkflowDefinition): ScriptDraft {
+  const draft = JSON.parse(
     JSON.stringify({
       id: w.id,
       name: w.name,
@@ -29,6 +37,9 @@ const draftOf = (w: PcWorkflowDefinition): ScriptDraft =>
       steps: w.steps,
     })
   ) as ScriptDraft;
+  fillBoxes(draft.steps);
+  return draft;
+}
 
 /** Kịch bản trên máy tính: danh sách, lượt đang chạy, lượt đã chạy, bài bắt được. */
 export const usePcScriptsStore = defineStore('pcScripts', () => {
@@ -54,6 +65,9 @@ export const usePcScriptsStore = defineStore('pcScripts', () => {
       (best, r) => (r.workflowId === id && (!best || r.endedAt > best.endedAt) ? r : best),
       null
     );
+
+  /** Trang khác nhờ mở đúng một bước để sửa */
+  const focusStep = ref('');
 
   // ---- Bản nháp ----
   const draft = ref<ScriptDraft | null>(null);
@@ -124,14 +138,25 @@ export const usePcScriptsStore = defineStore('pcScripts', () => {
     }
   }
 
+  let viewing = false;
   function setViewing(on: boolean): void {
     window.clearInterval(timer);
+    viewing = false;
     if (!on) return;
     if (browser.status === 'online') void refresh();
+    viewing = true;
     timer = window.setInterval(() => {
       if (!document.hidden && browser.status === 'online') void refresh();
     }, 3_000);
   }
+  // Đang chạy từng bước thì phải thấy kết quả ngay
+  const stepping = computed(() => activeRuns.value.some((r) => r.debug));
+  let quick = 0;
+  watch(stepping, (on) => {
+    window.clearInterval(quick);
+    if (on)
+      quick = window.setInterval(() => viewing && !document.hidden && void refresh(), 600);
+  });
 
   /** Làm một việc trên máy tính rồi tải lại cả hai phần */
   async function act<T>(job: () => Promise<T>): Promise<T> {
@@ -140,8 +165,11 @@ export const usePcScriptsStore = defineStore('pcScripts', () => {
     return res;
   }
 
-  const run = (id: string, profileIds: string[]) =>
-    act(() => pcWorkflowApi.run(browser.conn, id, profileIds));
+  const run = (
+    id: string,
+    profileIds: string[],
+    opts: { debug?: boolean; startRow?: number } = {}
+  ) => act(() => pcWorkflowApi.run(browser.conn, id, profileIds, opts));
   const stop = (runId?: string) => act(() => pcWorkflowApi.stopRuns(browser.conn, runId));
 
   /** Chạy hết các kịch bản đang bật của những hồ sơ này */
@@ -186,6 +214,7 @@ export const usePcScriptsStore = defineStore('pcScripts', () => {
     run,
     runOwn,
     stop,
+    focusStep,
     draft,
     dirty,
     openDraft,

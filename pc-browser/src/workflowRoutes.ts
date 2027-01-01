@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { forgetMemory } from './flowStore.js';
 import { forgetWorkflow } from './profileScripts.js';
 import {
   getWorkflowFullState,
@@ -123,6 +124,7 @@ export async function handleWorkflowRoute(
   if (!action && method === 'DELETE') {
     deleteWorkflow(id);
     forgetWorkflow(id);
+    forgetMemory(id);
     sendJson(res, 200, { ok: true });
     return true;
   }
@@ -139,7 +141,10 @@ export async function handleWorkflowRoute(
     const targetIds = Array.isArray(body.targetIds)
       ? body.targetIds.filter((x): x is string | number => typeof x === 'string' || typeof x === 'number')
       : [];
-    const result = await startWorkflowOnTargets(id, targetIds);
+    const result = await startWorkflowOnTargets(id, targetIds, {
+      debug: body.debug === true && targetIds.length === 1,
+      startRow: Number(body.startRow) || 0,
+    });
     sendJson(res, 200, { ok: true, ...result });
     return true;
   }

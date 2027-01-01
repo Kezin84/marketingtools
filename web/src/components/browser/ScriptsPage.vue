@@ -2,6 +2,9 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   ArrowLeft,
+  ChevronsRight,
+  Eye,
+  Footprints,
   Bookmark,
   Bot,
   Copy,
@@ -20,6 +23,9 @@ import {
   Workflow,
   X,
 } from 'lucide-vue-next';
+import AddStepPanel from '@/components/browser/flow/AddStepPanel.vue';
+import PickPage from '@/components/browser/flow/PickPage.vue';
+import TrialPanel from '@/components/browser/flow/TrialPanel.vue';
 import HitsPanel from '@/components/browser/HitsPanel.vue';
 import RunPanel from '@/components/browser/RunPanel.vue';
 import ScriptDiagram from '@/components/browser/ScriptDiagram.vue';
@@ -35,12 +41,15 @@ import SegTabs from '@/components/page/SegTabs.vue';
 import { useConfirmStore } from '@/stores/confirm';
 import { useLayoutStore } from '@/stores/layout';
 import { usePcBrowserStore } from '@/stores/pcBrowser';
+import { usePcFlowStore } from '@/stores/pcFlow';
 import { usePcScriptsStore } from '@/stores/pcScripts';
 import { useToastStore } from '@/stores/toast';
 import { downloadText } from '@/utils/csv';
 import { foldText } from '@/utils/listChips';
 import type { MoreItem } from '@/utils/moreMenu';
 import type { PcSchedule } from '@/utils/pcBrowserApi';
+import { pcFlowApi } from '@/utils/pcFlowApi';
+import { pageBefore, resolvePage, type StepPlace } from '@/utils/pcStartUrl';
 import {
   copyStep,
   createStep,
@@ -54,6 +63,7 @@ import {
 } from '@/utils/pcSteps';
 import {
   pcWorkflowApi,
+  type PcTarget,
   type PcWorkflowDefinition,
   type PcWorkflowStep,
   type PcWorkflowStepType,
@@ -62,6 +72,7 @@ import {
 /** Mục Kịch bản: chọn kịch bản, sửa từng bước hoặc xem sơ đồ, rồi chọn hồ sơ để chạy. */
 const browser = usePcBrowserStore();
 const scripts = usePcScriptsStore();
+const flow = usePcFlowStore();
 const layout = useLayoutStore();
 const confirmModal = useConfirmStore();
 const toast = useToastStore();
@@ -79,6 +90,9 @@ function useNote(w: PcWorkflowDefinition): string {
   if (users) return `${users} hồ sơ đang dùng`;
   return scripts.lastRunOf(w.id) ? 'Chưa gắn hồ sơ nào' : 'Chưa chạy lần nào';
 }
+
+/** Đang chờ thêm bước vào đâu */
+const adding = ref<(StepPlace & { depth: number }) | null>(null);
 
 // ---- Kịch bản đang mở ----
 const draft = computed(() => scripts.draft);
@@ -104,6 +118,7 @@ watch(
   (id, old) => {
     if (old === '' && id) return;
     selected.value = '';
+    adding.value = null;
     targets.value = id ? scripts.usersOf(id).map((p) => p.id) : [];
     schedule.value = { kind: 'manual' };
   },
@@ -140,6 +155,8 @@ async function create(): Promise<void> {
   );
   phoneOpen.value = true;
   view.value = 'steps';
+  // Đợi phần đổi kịch bản dọn chỗ đang chọn xong đã
+  await nextTick();
   selected.value = scripts.draft!.steps[0]!.id;
 }
 // Máy tính thì luôn có một kịch bản đang mở
@@ -191,11 +208,18 @@ function onKey(e: KeyboardEvent): void {
     void save();
   }
 }
-onMounted(() => window.addEventListener('keydown', onKey));
+onMounted(() => {
+  window.addEventListener('keydown', onKey);
+  const id = scripts.focusStep;
+  scripts.focusStep = '';
+  if (!id || !draft.value || !findStep(draft.value.steps, id)) return;
+  selected.value = id;
+  phoneOpen.value = true;
+  void showStep(id);
+});
 onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
 
 // ---- Thêm, xoá, chép bước ----
-const adding = ref<{ list: PcWorkflowStep[]; index: number; depth: number } | null>(null);
 function addTo(list: PcWorkflowStep[], index = list.length): void {
   const inside = draft.value!.steps === list ? 0 : depthOf(list);
   adding.value = { list, index, depth: inside };
@@ -203,19 +227,104 @@ function addTo(list: PcWorkflowStep[], index = list.length): void {
 function depthOf(list: PcWorkflowStep[], from = draft.value!.steps, depth = 0): number {
   if (from === list) return depth;
   for (const s of from) {
-    const d = s.steps ? depthOf(list, s.steps, depth + 1) : -1;
-    if (d >= 0) return d;
+    for (const inner of [s.steps, s.other]) {
+      const d = inner ? depthOf(list, inner, depth + 1) : -1;
+      if (d >= 0) return d;
+    }
   }
   return -1;
 }
-function insert(type: PcWorkflowStepType): void {
-  const at = adding.value;
-  adding.value = null;
-  if (!at) return;
-  const step = createStep(type);
+/** Cột bên phải chỉ có trên máy tính, và khi người dùng không chọn kiểu bảng lớn */
+const sideAdd = computed(() => layout.isDesktop && !flow.prefs.big);
+function put(step: PcWorkflowStep): void {
+  if (!adding.value) addTo(draft.value!.steps);
+  const at = adding.value!;
   at.list.splice(at.index, 0, step);
-  selected.value = step.id;
+  at.index += 1;
+  flow.used(step.type);
 }
+function insert(type: PcWorkflowStepType): void {
+  const step = createStep(type);
+  put(step);
+  // Cột bên phải để nguyên cho thêm tiếp, bảng lớn thì đóng lại và mở bước vừa thêm
+  if (!sideAdd.value) {
+    adding.value = null;
+    selected.value = step.id;
+  }
+  void showStep(step.id);
+}
+async function showStep(id: string): Promise<void> {
+  await nextTick();
+  document
+    .querySelector(`[data-step="${id}"]`)
+    ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+/** Vừa kéo thả một việc vào danh sách */
+function dropped(step: PcWorkflowStep): void {
+  flow.used(step.type);
+  const s = findStep(draft.value!.steps, step.id);
+  if (s) addTo(s.list, s.index + 1);
+}
+const addWhere = computed(() => {
+  const at = adding.value;
+  const d = draft.value;
+  if (!at || !d || (at.list === d.steps && at.index >= at.list.length)) return '';
+  const prev = at.list[at.index - 1];
+  return prev ? `Thêm vào sau “${stepTitle(prev, d.variables)}”` : 'Thêm vào đầu nhóm này';
+});
+const slotOpen = computed(() => Boolean(adding.value) && sideAdd.value);
+const slot = computed(() => (sideAdd.value && addWhere.value ? adding.value : null));
+const steps = ref<InstanceType<typeof ScriptSteps> | null>(null);
+/** Bấm một bước: đang mở cột Thêm bước thì đóng cột đó để sửa bước */
+function choose(id: string): void {
+  adding.value = null;
+  selected.value = selected.value === id && layout.isDesktop ? '' : id;
+}
+
+// ---- Chỉ trên trang ----
+const trial = computed(() => runs.value.find((r) => r.debug && r.status !== 'stopping') || null);
+const placeOf = (stepId: string): StepPlace => {
+  const s = findStep(draft.value!.steps, stepId);
+  return s || adding.value || { list: draft.value!.steps, index: draft.value!.steps.length };
+};
+const startUrl = (): Promise<string> => {
+  const d = draft.value!;
+  const at = placeOf(flow.asking?.stepId || '');
+  return resolvePage(browser.conn, pageBefore(d.steps, at), d.variables);
+};
+const oldSpot = computed(() => {
+  const ask = flow.asking;
+  if (ask?.mode !== 'spot') return undefined;
+  return findStep(draft.value!.steps, ask.stepId)?.step.params.target as PcTarget | undefined;
+});
+function pointToAdd(): void {
+  if (!adding.value) addTo(draft.value!.steps);
+  flow.askNew('', put);
+}
+/** Kịch bản chưa mở trang nào thì lấy luôn trang vừa chỉ làm bước đầu */
+function keepPage(url: string): void {
+  const d = draft.value!;
+  if (!/^https?:/.test(url) || pageBefore(d.steps, placeOf('')).url) return;
+  const blank = flatSteps(d.steps).find((x) => x.step.type === 'open_url' && !x.step.params.urls);
+  if (blank) {
+    blank.step.params.urls = url;
+    return;
+  }
+  const first = createStep('open_url');
+  first.params.urls = url;
+  d.steps.unshift(first);
+  if (adding.value?.list === d.steps) adding.value.index += 1;
+}
+watch(
+  () => flow.asking,
+  (now, old) => {
+    if (!now && old?.mode === 'new' && !sideAdd.value) adding.value = null;
+  }
+);
+onBeforeUnmount(() => {
+  flow.asking = null;
+  void flow.closePick();
+});
 function duplicate(): void {
   const s = spot.value;
   if (!s) return;
@@ -228,12 +337,11 @@ function removeStep(): void {
   if (!s) return;
   s.list.splice(s.index, 1);
   selected.value = '';
+  adding.value = null;
 }
-/** Bấm ô vòng lặp còn trống thì mở luôn bảng thêm bước */
 function selectOnMap(id: string): void {
+  adding.value = null;
   selected.value = id;
-  const step = findStep(draft.value!.steps, id)?.step;
-  if (step?.type === 'loop' && !step.steps?.length) addTo((step.steps ||= []));
 }
 
 // ---- Đổi tên ngay trên đầu trang ----
@@ -360,6 +468,13 @@ const listMenu = computed<MoreItem[]>(() => [
   { label: 'Lấy lại kịch bản mẫu', icon: RotateCcw, run: () => void restore() },
 ]);
 const scriptMenu = computed<MoreItem[]>(() => [
+  ...(scripts.dirty ? [{ label: 'Bỏ sửa đổi', icon: Undo2, run: undo }] : []),
+  ...(layout.isDesktop
+    ? []
+    : [
+        { label: 'Chạy thử từng bước', icon: Footprints, run: () => void tryOut(true) },
+        { label: 'Chạy thử tới hết', icon: Play, run: () => void tryOut(false) },
+      ]),
   { label: 'Đổi tên, sửa dữ liệu', icon: PencilLine, run: () => (infoOpen.value = true) },
   { label: 'Chép thành kịch bản mới', icon: Copy, run: () => void clone() },
   { label: 'Tải về tệp', icon: Download, run: exportFile },
@@ -378,13 +493,15 @@ async function ready(): Promise<boolean> {
     selected.value = bad.step.id;
     return false;
   }
+  // Trang đang mở để chỉ phải đóng lại, không thì hồ sơ đó báo bận
+  await flow.closePick();
   return save();
 }
 const lowerFirst = (t: string): string => t.charAt(0).toLowerCase() + t.slice(1);
 
 /** Chạy một lượt trên một hồ sơ để xem kịch bản đúng ý chưa */
 const trying = ref(false);
-async function tryOut(): Promise<void> {
+async function tryOut(debug: boolean): Promise<void> {
   const id = targets.value[0];
   if (!id) {
     if (!layout.isDesktop) runOpen.value = true;
@@ -393,15 +510,55 @@ async function tryOut(): Promise<void> {
   trying.value = true;
   try {
     if (!(await ready())) return;
-    const res = await scripts.run(draft.value!.id, [id]);
+    const res = await scripts.run(draft.value!.id, [id], { debug });
     if (!res.started) throw new Error(res.skipped.join(', ') || 'Chưa chạy được');
-    toast.success(`Đang chạy thử trên ${browser.profiles.find((p) => p.id === id)?.name}`);
+    adding.value = null;
+    runOpen.value = false;
+    if (debug) view.value = 'steps';
+    else toast.success(`Đang chạy thử trên ${browser.profiles.find((p) => p.id === id)?.name}`);
   } catch (err) {
     toast.error((err as Error).message);
   } finally {
     trying.value = false;
   }
 }
+const moving = ref(false);
+async function control(action: 'next' | 'all'): Promise<void> {
+  const run = trial.value;
+  if (!run || moving.value) return;
+  moving.value = true;
+  try {
+    const next = findStep(draft.value!.steps, run.debug!.nextId)?.step;
+    await pcFlowApi.control(
+      browser.conn,
+      run.runId,
+      action,
+      next && (JSON.parse(JSON.stringify(next)) as PcWorkflowStep)
+    );
+    await scripts.refresh(false);
+  } catch (err) {
+    toast.error((err as Error).message);
+  } finally {
+    moving.value = false;
+  }
+}
+const trialOpen = ref(false);
+/** Thử xong thì nói kết quả, vì các ghi chú trên từng bước biến mất */
+watch(
+  () => trial.value?.runId || '',
+  (id, old) => {
+    trialOpen.value = false;
+    if (id || !old) return;
+    const r = scripts.history.find((h) => h.runId === old);
+    if (!r || r.result === 'stopped') return;
+    if (r.result === 'ok') toast.success('Chạy thử xong');
+    else toast.error(r.error || 'Chạy thử bị dừng giữa chừng');
+  }
+);
+watch(
+  () => trial.value?.debug?.error,
+  (error) => error && !layout.isDesktop && (trialOpen.value = true)
+);
 async function stop(runId: string): Promise<void> {
   try {
     await scripts.stop(runId);
@@ -424,8 +581,8 @@ const whenText = computed(() =>
 
     <!-- Danh sách kịch bản -->
     <aside
-      class="flex w-full shrink-0 flex-col border-r border-black/30 bg-[#17212b] lg:w-[260px] xl:w-[300px]"
-      :class="view === 'map' ? 'lg:hidden' : ''"
+      class="flex w-full shrink-0 flex-col border-r border-black/30 bg-[#17212b] lg:w-[212px] xl:w-[300px]"
+      :class="view === 'map' || trial ? 'lg:hidden' : slotOpen ? 'lg:max-xl:hidden' : ''"
       aria-label="Các kịch bản"
     >
       <div class="flex items-center gap-1.5 p-3 pr-2">
@@ -514,7 +671,7 @@ const whenText = computed(() =>
           >
             <ArrowLeft class="h-5 w-5" />
           </button>
-          <div class="min-w-0 flex-1 lg:min-w-40">
+          <div class="min-w-0 flex-1 lg:min-w-28">
             <ChipPop
               v-if="view === 'map' && layout.isDesktop"
               :label="draft.name"
@@ -562,22 +719,52 @@ const whenText = computed(() =>
               </h2>
               <p class="truncate text-[13px] text-[#93a3b4]">
                 {{
-                  scripts.dirty ? 'Đang sửa, chưa lưu' : draft.description || 'Bấm một bước để sửa'
+                  trial
+                    ? `Đang thử trên ${trial.targetName}, chưa gửi báo thật`
+                    : scripts.dirty
+                      ? 'Đang sửa, chưa lưu'
+                      : draft.description || 'Bấm một bước để sửa'
                 }}
               </p>
             </template>
           </div>
+          <template v-if="trial && layout.isDesktop">
+            <button type="button" class="pbtn" @click="stop(trial.runId)">
+              <Square class="h-4 w-4" />
+              Dừng thử
+            </button>
+            <button
+              type="button"
+              class="pbtn"
+              :disabled="moving || !trial.debug?.nextId"
+              @click="control('all')"
+            >
+              <ChevronsRight class="h-4 w-4" />
+              Chạy tới hết
+            </button>
+            <button
+              type="button"
+              class="pbtn is-main"
+              :disabled="moving || !trial.debug?.nextId || Boolean(trial.debug.error)"
+              @click="control('next')"
+            >
+              <Loader2 v-if="!trial.debug?.nextId" class="h-4 w-4 animate-spin" />
+              <Play v-else class="h-4 w-4" />
+              Chạy bước tiếp
+            </button>
+          </template>
           <SegTabs
+            v-if="!trial"
             v-model="view"
             :tabs="views"
             label="Cách xem kịch bản"
             fit
             class="shrink-0 max-lg:order-last max-lg:mr-0 max-lg:ml-1 max-lg:w-full"
           />
-          <template v-if="scripts.dirty">
+          <template v-if="scripts.dirty && !trial">
             <button
               type="button"
-              class="icon-btn"
+              class="icon-btn lg:max-2xl:hidden"
               title="Bỏ sửa đổi"
               aria-label="Bỏ sửa đổi"
               @click="undo"
@@ -589,21 +776,50 @@ const whenText = computed(() =>
               Lưu
             </button>
           </template>
-          <button
-            type="button"
-            class="pbtn max-sm:hidden"
-            title="Chạy một lượt trên hồ sơ đầu tiên đang chọn"
-            :disabled="trying"
-            @click="tryOut"
+          <ChipPop
+            v-if="!trial"
+            label="Chạy thử"
+            :icon="trying ? Loader2 : Play"
+            class="max-lg:hidden [&>button]:!h-[38px] [&>button]:!rounded-xl [&>button]:!px-3.5 [&>button]:!text-[#e8edf3]"
           >
-            <Loader2 v-if="trying" class="h-4 w-4 animate-spin" />
-            Chạy thử
-          </button>
-          <MoreMenu :items="scriptMenu" />
+            <template #default="{ close }">
+              <button
+                v-for="t in [
+                  {
+                    debug: true,
+                    icon: Footprints,
+                    name: 'Chạy từng bước',
+                    hint: 'Làm một bước rồi dừng chờ bạn, sai thì sửa ngay',
+                  },
+                  {
+                    debug: false,
+                    icon: Play,
+                    name: 'Chạy một lượt tới hết',
+                    hint: 'Giống lúc chạy thật, có gửi báo',
+                  },
+                ]"
+                :key="t.name"
+                type="button"
+                class="flex w-full cursor-pointer items-start gap-3 rounded-xl p-2.5 text-left hover:bg-white/8"
+                :disabled="trying"
+                @click="
+                  close();
+                  tryOut(t.debug);
+                "
+              >
+                <component :is="t.icon" class="mt-0.5 h-5 w-5 shrink-0 text-(--chat-tick)" />
+                <span>
+                  <span class="block font-semibold text-white">{{ t.name }}</span>
+                  <span class="block text-[13px] text-[#a9b8c7]">{{ t.hint }}</span>
+                </span>
+              </button>
+            </template>
+          </ChipPop>
+          <MoreMenu v-if="!trial" :items="scriptMenu" />
         </header>
 
         <!-- Đang chạy ở đâu -->
-        <div v-if="runs.length" class="shrink-0 space-y-1 bg-[#132a22] px-4 py-2">
+        <div v-if="runs.length && !trial" class="shrink-0 space-y-1 bg-[#132a22] px-4 py-2">
           <div v-for="r in runs" :key="r.runId" class="flex items-center gap-2.5 text-[13px]">
             <Loader2
               v-if="r.status !== 'waiting'"
@@ -635,15 +851,20 @@ const whenText = computed(() =>
           :targets="targets.length"
           :last="draft.id ? scripts.lastRunOf(draft.id) : null"
           @select="selectOnMap"
+          @add="(list) => addTo(list)"
         />
         <div v-else class="min-h-0 flex-1 overflow-y-auto px-3 py-4 lg:px-5">
           <ScriptSteps
+            ref="steps"
             :steps="draft.steps"
             :vars="draft.variables"
             :selected="selected"
             :running="running"
-            @select="(id) => (selected = selected === id && layout.isDesktop ? '' : id)"
-            @add="(list) => addTo(list)"
+            :trial="trial?.debug"
+            :slot="slot"
+            @select="(id) => !trial && choose(id)"
+            @add="(list, index) => addTo(list, index)"
+            @dropped="dropped"
           />
         </div>
 
@@ -651,29 +872,81 @@ const whenText = computed(() =>
         <footer
           class="flex shrink-0 items-center gap-3 border-t border-black/30 bg-[#17212b] p-3 pb-[max(12px,env(safe-area-inset-bottom))] lg:hidden"
         >
-          <button
-            type="button"
-            class="min-w-0 flex-1 cursor-pointer text-left"
-            @click="runOpen = true"
-          >
-            <span class="block text-[13px] text-[#93a3b4]">Chạy trên</span>
-            <span class="block truncate font-bold text-white">{{
-              targets.length ? `${targets.length} hồ sơ, ${whenText}` : 'Chưa chọn hồ sơ'
-            }}</span>
-          </button>
-          <button type="button" class="pbtn is-main !min-h-11 !px-6" @click="runOpen = true">
-            <Play class="h-4 w-4" />
-            Chạy
-          </button>
+          <template v-if="trial">
+            <button
+              type="button"
+              class="pbtn !min-h-11"
+              aria-label="Dừng thử"
+              @click="stop(trial.runId)"
+            >
+              <Square class="h-4 w-4" />
+            </button>
+            <button type="button" class="pbtn !min-h-11" @click="trialOpen = true">
+              <Eye class="h-4 w-4" />
+              Xem trang
+            </button>
+            <button
+              type="button"
+              class="pbtn is-main !min-h-11 min-w-0 flex-1"
+              :disabled="moving || !trial.debug?.nextId || Boolean(trial.debug.error)"
+              @click="control('next')"
+            >
+              <Loader2 v-if="!trial.debug?.nextId" class="h-4 w-4 animate-spin" />
+              <Play v-else class="h-4 w-4" />
+              Bước tiếp
+            </button>
+          </template>
+          <template v-else>
+            <button
+              type="button"
+              class="min-w-0 flex-1 cursor-pointer text-left"
+              @click="runOpen = true"
+            >
+              <span class="block text-[13px] text-[#93a3b4]">Chạy trên</span>
+              <span class="block truncate font-bold text-white">{{
+                targets.length ? `${targets.length} hồ sơ, ${whenText}` : 'Chưa chọn hồ sơ'
+              }}</span>
+            </button>
+            <button type="button" class="pbtn is-main !min-h-11 !px-6" @click="runOpen = true">
+              <Play class="h-4 w-4" />
+              Chạy
+            </button>
+          </template>
         </footer>
       </section>
 
       <!-- Bên phải: bước đang chọn, hoặc chọn hồ sơ để chạy -->
       <aside
-        class="hidden w-[270px] shrink-0 flex-col border-l border-black/30 bg-[#17212b] lg:flex xl:w-[290px]"
-        :aria-label="spot ? 'Bước đang chọn' : 'Chạy kịch bản'"
+        class="hidden shrink-0 flex-col border-l border-black/30 bg-[#17212b] lg:flex"
+        :class="
+          trial
+            ? 'w-[340px] xl:w-[400px]'
+            : slotOpen
+              ? 'w-[300px] xl:w-[335px]'
+              : 'w-[268px] xl:w-[335px]'
+        "
+        :aria-label="
+          trial
+            ? 'Chạy từng bước'
+            : slotOpen
+              ? 'Thêm bước'
+              : spot
+                ? 'Bước đang chọn'
+                : 'Chạy kịch bản'
+        "
       >
-        <template v-if="spot">
+        <TrialPanel v-if="trial && layout.isDesktop" :run="trial" />
+        <AddStepPanel
+          v-else-if="slotOpen"
+          :where="addWhere"
+          :can-box="adding!.depth < MAX_LOOP_DEPTH"
+          @pick="insert"
+          @hold="(type, e) => steps?.startNew(type, e)"
+          @point="pointToAdd"
+          @big="flow.prefs.big = true"
+          @close="adding = null"
+        />
+        <template v-else-if="spot">
           <header class="flex items-center gap-3 p-4 pr-2 pb-3">
             <span
               class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-(--chat-main) text-white"
@@ -693,6 +966,7 @@ const whenText = computed(() =>
           <div class="min-h-0 flex-1 overflow-y-auto px-4 pb-5">
             <StepPanel
               :key="spot.step.id"
+              :steps="draft.steps"
               :step="spot.step"
               :vars="draft.variables"
               @after="addTo(spot.list, spot.index + 1)"
@@ -719,17 +993,27 @@ const whenText = computed(() =>
     </div>
 
     <HitsPanel v-if="hitsOpen" @close="hitsOpen = false" />
+    <PickPage
+      v-if="draft && flow.asking"
+      :ask="flow.asking"
+      :profile-id="targets[0] || ''"
+      :start-url="startUrl"
+      :run-id="trial?.debug?.nextId ? trial.runId : ''"
+      :old="oldSpot"
+      @page="keepPage"
+    />
   </div>
 
   <template v-if="draft">
     <PageDialog
-      v-if="spot && !layout.isDesktop && phoneOpen && !adding"
+      v-if="spot && !layout.isDesktop && phoneOpen && !adding && !trial"
       :title="stepTitle(spot.step, draft.variables)"
       :sub="kindOf(spot.step.type).name"
       @close="selected = ''"
     >
       <StepPanel
         :key="spot.step.id"
+        :steps="draft.steps"
         :step="spot.step"
         :vars="draft.variables"
         @after="addTo(spot.list, spot.index + 1)"
@@ -752,11 +1036,33 @@ const whenText = computed(() =>
         @done="runOpen = false"
       />
     </PageDialog>
+    <PageDialog
+      v-if="trial && trialOpen && !layout.isDesktop && !flow.asking"
+      title="Chạy từng bước"
+      :sub="trial.currentStep"
+      @close="trialOpen = false"
+    >
+      <TrialPanel :run="trial" class="-m-4" />
+      <template #foot>
+        <button
+          type="button"
+          class="pbtn w-full !min-h-11"
+          :disabled="moving || !trial.debug?.nextId"
+          @click="control('all')"
+        >
+          <ChevronsRight class="h-4 w-4" />
+          Chạy tới hết
+        </button>
+      </template>
+    </PageDialog>
     <StepPickDialog
-      v-if="adding"
+      v-if="adding && !sideAdd && !flow.asking"
       :no-loop="adding.depth >= MAX_LOOP_DEPTH"
+      :where="addWhere"
       @close="adding = null"
       @pick="insert"
+      @side="flow.prefs.big = false"
+      @point="pointToAdd"
     />
     <ScriptInfoDialog
       v-if="infoOpen"

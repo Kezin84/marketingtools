@@ -476,6 +476,38 @@ export const DAILY_STEPS: GuideStep[] = [
     ],
   },
   {
+    id: 'kich-ban',
+    title: 'Cho máy tự làm việc trên trang web',
+    goal: 'Ghép từng bước để máy tự mở trang, bấm, gõ, đọc giá, ghi bảng rồi báo cho bạn.',
+    blocks: [
+      text(
+        'Vào [Trình duyệt ảo](/browser), mục **Kịch bản**. Máy tính phải đang bật vì việc chạy trên máy tính, điện thoại chỉ để xem và sửa.'
+      ),
+      title('Ghép kịch bản'),
+      steps(
+        'Bấm **Tạo kịch bản**, ghi địa chỉ trang ở bước đầu.',
+        'Bấm **Thêm bước**, rồi bấm **Chỉ vào trang**. Trang web hiện ra, chạm vào nút, giá hay ô cần làm rồi chọn việc.',
+        'Chưa hiểu bước nào thì xem **ảnh mẫu** của bước đó, có ghi chú trước và sau khi máy làm.',
+        'Bấm **Chạy thử**, chọn **Chạy từng bước**. Máy làm một bước rồi dừng cho bạn xem, sai chỗ nào thì bấm **Chỉ lại**.',
+        'Chọn hồ sơ và giờ chạy rồi bấm **Chạy**.'
+      ),
+      title('Ví dụ theo dõi giá đối thủ'),
+      steps(
+        'Vào mục **Bảng dữ liệu**, tạo bảng có cột Sản phẩm, Link và Giá mới, hoặc đưa tệp Excel vào.',
+        'Trong kịch bản thêm **Lấy từng dòng** của bảng đó. Bên trong là: mở Link, đọc giá, **So với lần trước**.',
+        'Trong nhánh **Đúng thì**, thêm **Báo qua Telegram** và **Ghi vào bảng**.',
+        'Đặt giờ chạy lặp lại là xong.'
+      ),
+      title('Nên biết'),
+      list(
+        '**Nhật ký** ghi lại từng lượt chạy. Bước hỏng có ảnh chụp đúng lúc hỏng, bấm **Sửa bước này** để tới thẳng chỗ cần sửa.',
+        '**Ô mật khẩu** (hình ổ khoá) cất mật khẩu trên máy tính, chỉ gõ được ở đúng trang đã ghi và cất rồi không xem lại được.',
+        '**Sao chép và dán** trong kịch bản dùng bộ nhớ riêng, không đụng tới thứ bạn đang chép trên máy tính.',
+        'Gặp mã xác minh thì máy dừng và báo để bạn tự làm. Nút trả tiền máy cũng không tự bấm.'
+      ),
+    ],
+  },
+  {
     id: 'mo-link',
     title: 'Bấm link là mở ngay trong app',
     goal: 'Khách gửi link người, nhóm hay kênh thì xem và nhắn luôn, không bị đẩy ra web khác.',

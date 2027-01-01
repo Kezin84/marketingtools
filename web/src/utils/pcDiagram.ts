@@ -1,5 +1,5 @@
 import type { PcWorkflowStep } from '@/utils/pcWorkflowApi';
-import { loopAmount } from '@/utils/pcSteps';
+import { isBox, isFork, loopAmount } from '@/utils/pcSteps';
 
 export interface DiagramNode {
   id: string;
@@ -15,17 +15,21 @@ export interface DiagramEdge {
   id: string;
   d: string;
   tone: 'line' | 'yes' | 'back';
+  /** Đoạn nối giữa đường, không vẽ mũi tên */
+  bare?: boolean;
 }
 export interface DiagramLabel {
   id: string;
   x: number;
   y: number;
   text: string;
-  tone: 'line' | 'yes' | 'back';
+  tone: 'line' | 'yes' | 'back' | 'no';
 }
 export interface DiagramLoop {
   id: string;
   step: PcWorkflowStep;
+  /** Khung của bước Nếu, có màu khác khung lặp */
+  fork: boolean;
   x: number;
   y: number;
   w: number;
@@ -51,6 +55,7 @@ interface Exit {
   from?: DiagramNode;
 }
 
+
 const H = 64;
 const GAP_X = 80;
 const GAP_Y = 56;
@@ -58,7 +63,12 @@ const ASK_H = 92;
 const PAD = 48;
 
 const nestOf = (list: PcWorkflowStep[]): number =>
-  Math.max(0, ...list.map((s) => (s.type === 'loop' ? 1 + nestOf(s.steps || []) : 0)));
+  Math.max(
+    0,
+    ...list.map((s) =>
+      isBox(s.type) ? 1 + Math.max(nestOf(s.steps || []), nestOf(s.other || [])) : 0
+    )
+  );
 
 /** Xếp các bước thành ô và đường nối. `cols` là số ô mỗi hàng. */
 export function layoutScript(steps: PcWorkflowStep[], cols: number): Diagram {
@@ -76,8 +86,8 @@ export function layoutScript(steps: PcWorkflowStep[], cols: number): Diagram {
   let busY: number | null = null;
   let exits: Exit[] = [];
 
-  const edge = (d: string, tone: DiagramEdge['tone']): void => {
-    edges.push({ id: `e${edges.length}`, d, tone });
+  const edge = (d: string, tone: DiagramEdge['tone'], bare = false): void => {
+    edges.push({ id: `e${edges.length}`, d, tone, bare });
   };
   const label = (x: number, ly: number, text: string, tone: DiagramLabel['tone']): void => {
     labels.push({ id: `l${labels.length}`, x, y: ly, text, tone });
@@ -189,18 +199,104 @@ export function layoutScript(steps: PcWorkflowStep[], cols: number): Diagram {
 
   function walk(list: PcWorkflowStep[], depth: number): void {
     for (const step of list) {
-      if (step.type === 'loop') placeLoop(step, depth);
+      if (isFork(step.type)) placeFork(step, depth);
+      else if (isBox(step.type)) placeLoop(step, depth);
       else {
         const n = place('step', step.id, step);
         if (step.type === 'scan_keywords') placeAsk(n, step);
+        // Gặp Dừng thì không đi tiếp xuống dưới
+        if (step.type === 'stop' && step.enabled && (step.chance ?? 100) >= 100) exits = [];
       }
     }
+  }
+
+  /** Nếu, thì: một khung có hai phần, phần đúng ở trên, phần không ở dưới, rồi gặp lại nhau */
+  function placeFork(step: PcWorkflowStep, depth: number): void {
+    if (col > 0) newRow();
+    const pad = PAD * (nest - depth);
+    const box: DiagramLoop = {
+      id: step.id,
+      step,
+      fork: true,
+      x: left - pad,
+      y,
+      w: innerW + pad * 2,
+      h: 0,
+    };
+    loops.push(box);
+    const railX = box.x + 20;
+    // Mọi đường tới khung đều dồn về vạch dọc bên trái khung rồi rẽ vào từng ngả
+    for (const e of exits) {
+      const fromY = e.from ? e.from.y + e.from.h : e.y;
+      const bus = y - GAP_Y / 2;
+      edge(
+        e.via !== undefined
+          ? `M${e.x} ${e.y}H${e.via}V${bus}H${railX}V${y - 2}`
+          : `M${e.x} ${fromY}V${bus}H${railX}V${y - 2}`,
+        e.tone
+      );
+    }
+    exits = [];
+    busY = null;
+    const out: Exit[] = [];
+    let railTo = y;
+    const branch = (name: string, tone: 'yes' | 'no', list: PcWorkflowStep[]): void => {
+      y += 48;
+      label(left, y + 2, name, tone);
+      y += 18;
+      const firstAt = nodes.length;
+      const boxAt = loops.length;
+      if (list.length) walk(list, depth + 1);
+      else place('empty', `${step.id}:${tone}`, step);
+      const inner = loops[boxAt];
+      const first = nodes[firstAt]!;
+      const boxed = inner && list[0] && inner.id === list[0].id;
+      const headY = boxed ? inner.y + 24 : first.y + H / 2;
+      edge(`M${railX} ${railTo}V${headY}H${(boxed ? inner.x : first.x) - 2}`, tone === 'yes' ? 'yes' : 'line');
+      railTo = headY;
+      out.push(...exits);
+      exits = [];
+      busY = null;
+      if (col > 0) newRow(0);
+      else y -= GAP_Y;
+    };
+    branch('Đúng thì', 'yes', step.steps || []);
+    branch('Không thì', 'no', step.other || []);
+    // Hai ngả gặp nhau ở chân khung
+    const endY = y + 30;
+    const outX = colX(0) + W / 2;
+    const rightX = box.x + box.w - 16;
+    for (const e of out) {
+      const fromY = e.from ? e.from.y + e.from.h : e.y;
+      const turn = fromY + 14;
+      // Ngả trên phải đi vòng mép phải để không cắt qua ngả dưới
+      edge(
+        e.via !== undefined
+          ? `M${e.x} ${e.y}H${rightX}V${endY}`
+          : `M${e.x} ${fromY}V${turn}H${rightX}V${endY}`,
+        e.tone,
+        true
+      );
+    }
+    if (out.length) edge(`M${rightX} ${endY}H${outX}V${endY + 16}`, 'line', true);
+    box.h = endY + 16 - box.y;
+    y = box.y + box.h + GAP_Y;
+    col = 0;
+    exits = out.length ? [{ x: outX, y: box.y + box.h, tone: 'line' }] : [];
   }
 
   function placeLoop(step: PcWorkflowStep, depth: number): void {
     if (col > 0) newRow();
     const pad = PAD * (nest - depth);
-    const box: DiagramLoop = { id: step.id, step, x: left - pad, y, w: innerW + pad * 2, h: 0 };
+    const box: DiagramLoop = {
+      id: step.id,
+      step,
+      fork: false,
+      x: left - pad,
+      y,
+      w: innerW + pad * 2,
+      h: 0,
+    };
     loops.push(box);
     if (busY === null && exits.length) busY = y - GAP_Y / 2;
     y += 48;
@@ -212,7 +308,7 @@ export function layoutScript(steps: PcWorkflowStep[], cols: number): Diagram {
     else y -= GAP_Y;
     // Quay lại ô đầu của vòng lặp
     const first = nodes[firstAt]!;
-    const nested = inner[0]?.type === 'loop' ? loops.find((l) => l.id === inner[0]!.id) : undefined;
+    const nested = inner[0] && isBox(inner[0].type) ? loops.find((l) => l.id === inner[0]!.id) : undefined;
     const backY = y + 32;
     const backX = box.x + 22;
     const headY = nested ? nested.y + 24 : first.y + H / 2;
@@ -226,7 +322,12 @@ export function layoutScript(steps: PcWorkflowStep[], cols: number): Diagram {
         'back'
       );
     }
-    label(backX + 14, backY + 18, 'Làm lại từ đầu', 'back');
+    label(
+      backX + 14,
+      backY + 18,
+      step.type === 'each_row' ? 'Lấy dòng kế tiếp' : 'Làm lại từ đầu',
+      'back'
+    );
     box.h = backY + 32 - box.y;
     y = box.y + box.h + GAP_Y;
     col = 0;
@@ -236,7 +337,10 @@ export function layoutScript(steps: PcWorkflowStep[], cols: number): Diagram {
     label(
       outX + 14,
       box.y + box.h + 30,
-      step.params.mode === 'count' ? `Đủ ${loopAmount(step)}` : `Hết ${loopAmount(step)}`,
+      step.type === 'each_row'
+        ? 'Hết dòng'
+        : step.params.mode === 'count'
+          ? `Đủ ${loopAmount(step)}` : `Hết ${loopAmount(step)}`,
       'line'
     );
   }

@@ -1,20 +1,46 @@
 <script setup lang="ts">
-import { computed } from 'vue';
-import { Copy, Plus, Trash2 } from 'lucide-vue-next';
+import { computed, provide, ref } from 'vue';
+import { Copy, Image as ImageIcon, Plus, Trash2 } from 'lucide-vue-next';
+import FlowFields from '@/components/browser/flow/FlowFields.vue';
+import SampleCard from '@/components/browser/flow/SampleCard.vue';
+import SampleDialog from '@/components/browser/flow/SampleDialog.vue';
+import TextBox from '@/components/browser/flow/TextBox.vue';
 import NumberPair from '@/components/browser/NumberPair.vue';
 import WordChips from '@/components/browser/WordChips.vue';
 import SwitchToggle from '@/components/page/SwitchToggle.vue';
-import { kindOf, ownName, soleVar } from '@/utils/pcSteps';
+import { NAMES } from '@/utils/pcFlowContext';
+import { sampleKey, STEP_SAMPLES } from '@/utils/pcStepSamples';
+import { kindOf, namesBefore, ownName, soleVar } from '@/utils/pcSteps';
 import type { PcWorkflowStep } from '@/utils/pcWorkflowApi';
 
 /**
  * Các ô sửa của một bước. Bước và dữ liệu là bản nháp của trang Kịch bản, sửa thẳng vào đó,
  * bấm Lưu ở trang mới ghi lại.
  */
-const props = defineProps<{ step: PcWorkflowStep; vars: Record<string, string> }>();
+const props = defineProps<{
+  step: PcWorkflowStep;
+  vars: Record<string, string>;
+  /** Cả kịch bản, để biết trước bước này máy đã nhớ những gì */
+  steps: PcWorkflowStep[];
+  /** Chỉ hiện các ô sửa, dùng khi đang chạy từng bước */
+  plain?: boolean;
+}>();
 const emit = defineEmits<{ after: []; copy: []; remove: [] }>();
 
 const type = computed(() => props.step.type);
+provide(
+  NAMES,
+  computed(() => namesBefore(props.steps, props.step.id, props.vars))
+);
+/** Bước gõ chữ của kịch bản cũ tìm ô bằng mã thì vẫn sửa theo bảng cũ */
+const fresh = computed(
+  () =>
+    Boolean(kindOf(type.value).fields) &&
+    !(type.value === 'type_text' && props.step.params.selector)
+);
+const sample = computed(() => sampleKey(type.value, props.step.params));
+const sampleOn = ref(false);
+const zoom = ref(false);
 /** Ô ghi {{ten}} thì đọc và sửa dữ liệu chung tên đó */
 function text(key: string, fallback = '') {
   return computed({
@@ -35,7 +61,6 @@ const include = text('includeKeywords');
 const exclude = text('excludeKeywords');
 const typed = text('text');
 const texts = text('texts');
-const message = text('message');
 const urlCount = computed(() => urls.value.split(/[\r\n,]+/).filter((x) => x.trim()).length);
 
 const get = (key: string, fallback: number): number => {
@@ -66,7 +91,6 @@ const chances = computed(() =>
   CHANCES.includes(chance.value) ? CHANCES : [...CHANCES, chance.value].sort((a, b) => b - a)
 );
 const SWITCHES: Partial<Record<PcWorkflowStep['type'], Array<[string, string, boolean]>>> = {
-  scroll: [['allowScrollBack', 'Thỉnh thoảng cuộn ngược lên', true]],
   type_text: [['pressEnter', 'Gõ xong bấm Enter', false]],
   scan_keywords: [
     ['ignoreSponsored', 'Bỏ qua bài quảng cáo', true],
@@ -83,17 +107,23 @@ const SWITCHES: Partial<Record<PcWorkflowStep['type'], Array<[string, string, bo
 
 <template>
   <div class="space-y-4.5">
-    <template v-if="type === 'open_url'">
-      <label class="block">
-        <span class="mb-1.5 block font-semibold text-white">Địa chỉ trang</span>
-        <textarea
-          v-model="urls"
-          rows="3"
-          spellcheck="false"
-          class="field break-all"
-          placeholder="Mỗi dòng một trang"
-        />
-      </label>
+    <div v-if="STEP_SAMPLES[sample] && !plain">
+      <button
+        type="button"
+        class="chip"
+        :class="sampleOn ? 'is-on' : ''"
+        :aria-expanded="sampleOn"
+        @click="sampleOn = !sampleOn"
+      >
+        <ImageIcon class="h-3.5 w-3.5" />
+        Xem ảnh mẫu
+      </button>
+      <SampleCard v-if="sampleOn" :kind="sample" brief class="mt-2.5" @open="zoom = true" />
+      <SampleDialog v-if="zoom" :kind="sample" @close="zoom = false" />
+    </div>
+    <FlowFields v-if="fresh" :step="step" :vars="vars" />
+    <template v-else-if="type === 'open_url'">
+      <TextBox v-model="urls" label="Địa chỉ trang" :rows="3" ph="Mỗi dòng một trang" />
       <label v-if="urlCount > 1" class="block">
         <span class="mb-1.5 block font-semibold text-white">Có nhiều trang thì</span>
         <select
@@ -171,16 +201,6 @@ const SWITCHES: Partial<Record<PcWorkflowStep['type'], Array<[string, string, bo
       @update:from="set('minSec', $event)"
       @update:to="set('maxSec', $event)"
     />
-    <NumberPair
-      v-else-if="type === 'scroll'"
-      label="Cuộn mấy nhịp"
-      unit="nhịp"
-      :max="20"
-      :from="get('minFlicks', 2)"
-      :to="get('maxFlicks', 4)"
-      @update:from="set('minFlicks', $event)"
-      @update:to="set('maxFlicks', $event)"
-    />
 
     <template v-else-if="type === 'loop'">
       <div>
@@ -255,17 +275,8 @@ const SWITCHES: Partial<Record<PcWorkflowStep['type'], Array<[string, string, bo
       />
     </template>
 
-    <label v-else-if="type === 'notify'" class="block">
-      <span class="mb-1.5 block font-semibold text-white">Nội dung báo</span>
-      <textarea v-model="message" rows="3" class="field" />
-      <span class="mt-1.5 block text-xs text-[#93a3b4]"
-        >Ghi <code v-pre>{{ profile }}</code> là tên hồ sơ, <code v-pre>{{ url }}</code> là trang
-        đang mở, <code v-pre>{{ hits }}</code> là số bài bắt được.</span
-      >
-    </label>
-
     <div
-      v-for="[key, label, fallback] in SWITCHES[type] || []"
+      v-for="[key, label, fallback] in (!fresh && SWITCHES[type]) || []"
       :key="key"
       class="flex items-center justify-between gap-3"
     >
@@ -299,7 +310,7 @@ const SWITCHES: Partial<Record<PcWorkflowStep['type'], Array<[string, string, bo
       </span>
     </label>
 
-    <div class="space-y-3.5 border-t border-white/8 pt-4">
+    <div v-if="!plain" class="space-y-3.5 border-t border-white/8 pt-4">
       <label v-if="type !== 'loop'" class="block">
         <span class="mb-1.5 block font-semibold text-white">Tên bước</span>
         <input v-model="name" type="text" class="field" :placeholder="kindOf(type).name" />
@@ -327,7 +338,7 @@ const SWITCHES: Partial<Record<PcWorkflowStep['type'], Array<[string, string, bo
         />
       </div>
     </div>
-    <div class="flex flex-wrap gap-2">
+    <div v-if="!plain" class="flex flex-wrap gap-2">
       <button type="button" class="pbtn" @click="emit('after')">
         <Plus class="h-4 w-4" />
         Thêm bước sau

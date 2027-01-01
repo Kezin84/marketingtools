@@ -1,5 +1,7 @@
 import { getCamoufoxStatus } from './browserLauncher.js';
 import { startPhoneTasks, stopPhoneTasks } from './phoneTasks.js';
+import { endAllPicks } from './flowPick.js';
+import { flushTables } from './flowStore.js';
 import { shutdownAll } from './runner.js';
 import { createPcBrowserServer } from './server.js';
 import { getConfig, pushLog } from './store.js';
@@ -58,7 +60,8 @@ async function handleExit(signal: string): Promise<void> {
   console.log(`\n[PC-Browser] Dang dong gon cac cua so trinh duyet (${signal})...`);
   server.close();
   stopPhoneTasks();
-  await Promise.allSettled([shutdownAll(), shutdownAllWorkflowRuns()]);
+  await Promise.allSettled([shutdownAll(), shutdownAllWorkflowRuns(), endAllPicks()]);
+  flushTables();
   process.exit(0);
 }
 

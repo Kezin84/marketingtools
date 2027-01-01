@@ -158,7 +158,8 @@ export function touchesFacebook(wf: WorkflowDefinition): boolean {
           s.type === 'scan_keywords' ||
           (s.type === 'open_url' &&
             /facebook\.com/i.test(`${String(s.params.urls ?? '')} ${vars}`)) ||
-          (s.steps ? walk(s.steps) : false))
+          (s.type === 'tab' && /facebook\.com/i.test(String(s.params.url ?? ''))) ||
+          walk([...(s.steps || []), ...(s.other || [])]))
     );
   return walk(wf.steps);
 }

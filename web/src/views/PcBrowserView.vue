@@ -5,28 +5,34 @@ import {
   Download,
   KeyRound,
   Loader2,
+  LockKeyhole,
   Monitor,
   Network,
   Plus,
   RefreshCw,
   ScrollText,
   SlidersHorizontal,
+  Table2,
   TriangleAlert,
   Users,
 } from 'lucide-vue-next';
 import BrowserSettingsDialog from '@/components/browser/BrowserSettingsDialog.vue';
 import ConnDialog from '@/components/browser/ConnDialog.vue';
 import OtherDevices from '@/components/browser/OtherDevices.vue';
-import LogTab from '@/components/browser/LogTab.vue';
 import ProfilesPage from '@/components/browser/ProfilesPage.vue';
 import ProxyTab from '@/components/browser/ProxyTab.vue';
+import RunsPage from '@/components/browser/RunsPage.vue';
 import ScriptsPage from '@/components/browser/ScriptsPage.vue';
+import SecretsDialog from '@/components/browser/flow/SecretsDialog.vue';
+import TablesPage from '@/components/browser/TablesPage.vue';
 import MoreMenu from '@/components/layout/MoreMenu.vue';
 import PageWide from '@/components/page/PageWide.vue';
 import SegTabs from '@/components/page/SegTabs.vue';
 import { useFacebookPersonalStore } from '@/stores/facebookPersonal';
 import { useLayoutStore } from '@/stores/layout';
+import { useConfirmStore } from '@/stores/confirm';
 import { usePcBrowserStore } from '@/stores/pcBrowser';
+import { usePcFlowStore } from '@/stores/pcFlow';
 import { usePcScriptsStore } from '@/stores/pcScripts';
 import { useToastStore } from '@/stores/toast';
 import type { MoreItem } from '@/utils/moreMenu';
@@ -34,6 +40,8 @@ import { needsHand } from '@/utils/pcProfile';
 
 const store = usePcBrowserStore();
 const scripts = usePcScriptsStore();
+const flow = usePcFlowStore();
+const confirmModal = useConfirmStore();
 const fbPersonal = useFacebookPersonalStore();
 const layout = useLayoutStore();
 const toast = useToastStore();
@@ -48,7 +56,15 @@ onBeforeUnmount(() => {
   scripts.setViewing(false);
 });
 const online = computed(() => store.status === 'online' && Boolean(store.state));
-watch(online, (on) => on && void scripts.refresh());
+watch(
+  online,
+  (on) => {
+    if (!on) return;
+    void scripts.refresh();
+    void flow.load();
+  },
+  { immediate: true }
+);
 
 const tab = ref('profiles');
 const tabs = computed(() => {
@@ -61,16 +77,22 @@ const tabs = computed(() => {
       count: store.profiles.length,
     },
     {
-      id: 'proxies',
-      label: 'Proxy',
-      icon: icons ? Network : undefined,
-      count: store.proxies.length,
-    },
-    {
       id: 'scripts',
       label: 'Kịch bản',
       icon: icons ? Bot : undefined,
       count: scripts.workflows.length,
+    },
+    {
+      id: 'tables',
+      label: 'Bảng dữ liệu',
+      icon: icons ? Table2 : undefined,
+      count: flow.tables.length,
+    },
+    {
+      id: 'proxies',
+      label: 'Proxy',
+      icon: icons ? Network : undefined,
+      count: store.proxies.length,
     },
     { id: 'logs', label: 'Nhật ký', icon: icons ? ScrollText : undefined },
   ];
@@ -78,11 +100,31 @@ const tabs = computed(() => {
 const logOf = ref('all');
 function showLogs(profileId: string): void {
   logOf.value = profileId;
+  logView.value = 'log';
   tab.value = 'logs';
+}
+const logView = ref('runs');
+/** Từ một lượt chạy hỏng, mở đúng bước đó để sửa */
+async function editStep(workflowId: string, stepId: string): Promise<void> {
+  if (scripts.draft?.id !== workflowId) {
+    if (
+      scripts.dirty &&
+      !(await confirmModal.ask({
+        title: 'Bỏ các sửa đổi?',
+        message: `Kịch bản "${scripts.draft?.name}" đang sửa dở, chưa lưu.`,
+        confirmText: 'Bỏ sửa đổi',
+        variant: 'warning',
+      }))
+    )
+      return;
+    scripts.openScript(workflowId);
+  }
+  scripts.focusStep = stepId;
+  tab.value = 'scripts';
 }
 
 const profiles = ref<InstanceType<typeof ProfilesPage> | null>(null);
-const dialog = ref<'' | 'conn' | 'settings'>('');
+const dialog = ref<'' | 'conn' | 'settings' | 'secrets'>('');
 const phoneMenu = computed<MoreItem[]>(() => [
   {
     label: 'Lấy hồ sơ từ nick Facebook',
@@ -95,6 +137,12 @@ const phoneMenu = computed<MoreItem[]>(() => [
     icon: SlidersHorizontal,
     disabled: !online.value,
     run: () => (dialog.value = 'settings'),
+  },
+  {
+    label: 'Ô mật khẩu',
+    icon: LockKeyhole,
+    disabled: !online.value || flow.outdated,
+    run: () => (dialog.value = 'secrets'),
   },
   { label: 'Nối với máy tính', icon: KeyRound, run: () => (dialog.value = 'conn') },
 ]);
@@ -124,7 +172,7 @@ async function install(): Promise<void> {
 <template>
   <PageWide title="Trình duyệt ảo" :sub="layout.isDesktop && online ? '' : sub">
     <template #tabs>
-      <SegTabs v-model="tab" :tabs="tabs" label="Mục trình duyệt ảo" fit scroll />
+      <SegTabs v-model="tab" :tabs="tabs" label="Mục trình duyệt ảo" fit scroll class="lg:max-xl:[&_svg]:hidden" />
     </template>
     <template #actions>
       <div class="hidden flex-1 lg:block" />
@@ -144,13 +192,23 @@ async function install(): Promise<void> {
                 : 'bg-slate-500'
           "
         />
-        {{
+        <span :class="online ? 'max-xl:sr-only' : ''">{{
           online
             ? 'PC đang nối'
             : store.status === 'needs_token'
               ? 'Nhập mã kết nối'
               : 'PC chưa nối'
-        }}
+        }}</span>
+      </button>
+      <button
+        type="button"
+        class="icon-btn max-lg:hidden"
+        title="Ô mật khẩu cho kịch bản"
+        aria-label="Ô mật khẩu cho kịch bản"
+        :disabled="!online || flow.outdated"
+        @click="dialog = 'secrets'"
+      >
+        <LockKeyhole class="h-4.5 w-4.5" />
       </button>
       <button
         type="button"
@@ -229,12 +287,13 @@ async function install(): Promise<void> {
 
     <template v-else-if="store.state">
       <div
-        v-if="store.outdated"
+        v-if="store.outdated || flow.outdated"
         class="flex shrink-0 items-start gap-2.5 bg-[#3a301c] px-4 py-2.5 text-[13px] text-[#ffc857]"
       >
         <TriangleAlert class="mt-0.5 h-4 w-4 shrink-0" />
         <span>
-          Phần trình duyệt ảo trên máy tính còn bản cũ nên chưa gắn được kịch bản. Hãy khởi động lại
+          Phần trình duyệt ảo trên máy tính còn bản cũ nên
+          {{ store.outdated ? 'chưa gắn được kịch bản' : 'các bước mới chưa dùng được' }}. Hãy khởi động lại
           máy tính, hoặc tắt rồi chạy lại <code>bat-trinh-duyet-ao.bat</code>.
         </span>
       </div>
@@ -263,10 +322,12 @@ async function install(): Promise<void> {
       <ProfilesPage v-if="tab === 'profiles'" ref="profiles" @logs="showLogs" />
       <ProxyTab v-else-if="tab === 'proxies'" />
       <ScriptsPage v-else-if="tab === 'scripts'" />
-      <LogTab v-else v-model="logOf" />
+      <TablesPage v-else-if="tab === 'tables'" />
+      <RunsPage v-else v-model:log-of="logOf" v-model:view="logView" @edit="editStep" />
     </template>
   </PageWide>
 
   <ConnDialog v-if="dialog === 'conn'" @close="dialog = ''" />
+  <SecretsDialog v-if="dialog === 'secrets'" @close="dialog = ''" />
   <BrowserSettingsDialog v-if="dialog === 'settings'" @close="dialog = ''" />
 </template>
