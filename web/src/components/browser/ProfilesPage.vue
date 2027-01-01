@@ -13,6 +13,7 @@ import {
   Grid2x2,
   Loader2,
   Monitor,
+  MousePointerClick,
   Network,
   Pause,
   Pencil,
@@ -214,6 +215,12 @@ async function removeAll(list: PcBrowserProfile[]): Promise<void> {
 function menu(p: PcBrowserProfile): MoreItem[] {
   const active = isActive(p);
   return [
+    {
+      label: 'Điều khiển',
+      icon: MousePointerClick,
+      disabled: !canRun.value || !store.canRemote || p.status === 'queued',
+      run: () => (store.remoteId = p.id),
+    },
     {
       label: 'Chạy kịch bản',
       icon: Play,

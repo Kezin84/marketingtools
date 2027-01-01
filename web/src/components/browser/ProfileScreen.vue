@@ -5,7 +5,7 @@ import { usePcBrowserStore } from '@/stores/pcBrowser';
 import { pcBrowserApi, type PcBrowserProfile, type PcScreenShot } from '@/utils/pcBrowserApi';
 
 /** Ảnh cửa sổ của hồ sơ, chỉ hỏi máy tính khi trang này đang mở và cửa sổ đang chạy. */
-const props = withDefaults(defineProps<{ profile: PcBrowserProfile; everySec?: number }>(), {
+const props = withDefaults(defineProps<{ profile: PcBrowserProfile; everySec?: number; small?: boolean }>(), {
   everySec: 4,
 });
 const emit = defineEmits<{ shot: [at: number] }>();
@@ -58,7 +58,7 @@ onBeforeUnmount(() => {
     >
       <Loader2 v-if="live" class="h-6 w-6 animate-spin" />
       <MonitorOff v-else class="h-7 w-7" />
-      <span class="text-[13px]">{{ live ? 'Đang lấy hình' : 'Đang tắt' }}</span>
+      <span v-if="!small" class="text-[13px]">{{ live ? 'Đang lấy hình' : 'Đang tắt' }}</span>
     </div>
   </div>
 </template>

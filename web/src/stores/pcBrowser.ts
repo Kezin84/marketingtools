@@ -21,6 +21,8 @@ const isHere = (url: string): boolean => /^https?:\/\/(127\.0\.0\.1|localhost)\b
 
 /** Bản của chương trình trên PC có gắn kịch bản vào hồ sơ */
 const SCRIPTS_VERSION = 3;
+/** Bản điều khiển được hồ sơ từ thiết bị khác */
+const REMOTE_VERSION = 4;
 
 export type PcConnectionStatus = 'idle' | 'online' | 'needs_token' | 'offline';
 
@@ -58,6 +60,9 @@ export const usePcBrowserStore = defineStore('pcBrowser', () => {
   const isBusy = computed(() => activeCount.value > 0 || queuedCount.value > 0);
   /** Chương trình trên PC còn bản cũ, cần khởi động lại */
   const outdated = computed(() => Boolean(state.value && state.value.version < SCRIPTS_VERSION));
+  const canRemote = computed(() => (state.value?.version || 0) >= REMOTE_VERSION);
+  /** Hồ sơ đang mở để điều khiển, trống là không */
+  const remoteId = ref('');
   const readyCount = computed(() => profiles.value.filter((p) => p.status === 'ready').length);
   const checkpointCount = computed(
     () => profiles.value.filter((p) => p.status === 'checkpoint').length
@@ -326,6 +331,8 @@ export const usePcBrowserStore = defineStore('pcBrowser', () => {
     paused,
     isBusy,
     outdated,
+    canRemote,
+    remoteId,
     readyCount,
     checkpointCount,
     refresh,

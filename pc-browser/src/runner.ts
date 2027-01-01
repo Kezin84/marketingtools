@@ -60,7 +60,7 @@ export function isProfileBusy(profileId: string): boolean {
 /**
  * Mở cửa sổ trình duyệt thật (luôn hiện màn hình) để anh tự đăng nhập Facebook hoặc xử lý checkpoint.
  */
-export async function openManualProfile(profileId: string): Promise<void> {
+export async function openManualProfile(profileId: string, hidden = false): Promise<void> {
   const profile = getProfile(profileId);
   if (!profile) throw new Error('Không tìm thấy hồ sơ nick');
   if (activeSessions.has(profileId)) {
@@ -85,7 +85,8 @@ export async function openManualProfile(profileId: string): Promise<void> {
       expandedCount: 0,
       photosViewed: 0,
       likesDone: 0,
-      currentAction: 'Đang mở cửa sổ cho anh thao tác tay...',
+      currentAction: hidden ? 'Đang mở' : 'Đang mở cửa sổ cho anh thao tác tay...',
+      ...(hidden ? { hidden } : {}),
     },
   };
   const statusBefore =
@@ -94,7 +95,7 @@ export async function openManualProfile(profileId: string): Promise<void> {
   updateProfile(profileId, { status: 'manual', lastError: '' });
 
   try {
-    const context = await launchProfileBrowser(profile, { headless: false });
+    const context = await launchProfileBrowser(profile, { headless: hidden });
     session.context = context;
     // Chưa kịp xem trang thì giữ nguyên trạng thái cũ của nick
     let lastSeenState: 'ready' | 'login_required' | 'checkpoint' | null = null;
@@ -118,9 +119,13 @@ export async function openManualProfile(profileId: string): Promise<void> {
         if (info.uid) lastUid = info.uid;
         if (info.fbName) lastFbName = info.fbName;
         if (info.state === 'ready') {
-          session.live.currentAction = `Đã nhận đăng nhập (${info.fbName || info.uid}) — đóng cửa sổ để lưu`;
+          session.live.currentAction = hidden
+            ? `Đã nhận đăng nhập (${info.fbName || info.uid})`
+            : `Đã nhận đăng nhập (${info.fbName || info.uid}) — đóng cửa sổ để lưu`;
         } else if (info.state === 'checkpoint') {
-          session.live.currentAction = 'Đang ở trang xác minh Facebook — hãy xử lý trên cửa sổ trình duyệt';
+          session.live.currentAction = hidden
+            ? 'Đang ở trang xác minh Facebook'
+            : 'Đang ở trang xác minh Facebook — hãy xử lý trên cửa sổ trình duyệt';
         }
       } catch {
         // Bỏ qua nếu trang đang điều hướng
@@ -149,7 +154,9 @@ export async function openManualProfile(profileId: string): Promise<void> {
           lastSeenState === 'ready' ? 'ok' : 'info',
           lastSeenState === 'ready'
             ? `Đã lưu phiên làm việc (${lastFbName || lastUid || current.name})`
-            : 'Đã đóng cửa sổ thao tác tay',
+            : hidden
+              ? 'Đã đóng hồ sơ mở ẩn'
+              : 'Đã đóng cửa sổ thao tác tay',
           { id: current.id, name: current.name }
         );
       }
@@ -171,8 +178,11 @@ export async function openManualProfile(profileId: string): Promise<void> {
     }
     if (session.stopRequested) return;
 
-    session.live.currentAction = 'Cửa sổ đang mở — thao tác xong cứ đóng cửa sổ lại để lưu phiên';
-    pushLog('info', `Đã mở cửa sổ trình duyệt (${startUrl === NO_START_URL ? 'trang trống' : startUrl}) để anh thao tác tay`, {
+    session.live.currentAction = hidden
+      ? 'Đang mở ẩn để điều khiển từ xa'
+      : 'Cửa sổ đang mở — thao tác xong cứ đóng cửa sổ lại để lưu phiên';
+    const how = hidden ? 'Đã mở ẩn để điều khiển từ xa' : 'Đã mở cửa sổ trình duyệt';
+    pushLog('info', `${how} (${startUrl === NO_START_URL ? 'trang trống' : startUrl})${hidden ? '' : ' để anh thao tác tay'}`, {
       id: profile.id,
       name: profile.name,
     });
@@ -184,7 +194,7 @@ export async function openManualProfile(profileId: string): Promise<void> {
     activeSessions.delete(profileId);
     const msg = (err as Error)?.message || String(err);
     updateProfile(profileId, { status: 'error', lastError: msg });
-    pushLog('error', `Không mở được cửa sổ tay: ${msg}`, { id: profile.id, name: profile.name });
+    pushLog('error', `Không mở được ${hidden ? 'hồ sơ' : 'cửa sổ tay'}: ${msg}`, { id: profile.id, name: profile.name });
     throw err;
   }
 }
@@ -422,6 +432,16 @@ export interface ScreenShot {
   at: number;
 }
 
+/** Cửa sổ mở tay hoặc mở ẩn của hồ sơ, không tính lúc đang đọc, nạp cookie */
+export function handSessionOf(
+  profileId: string
+): { context: BrowserContext | null; hidden: boolean; startedAt: number } | null {
+  const s = activeSessions.get(profileId);
+  return s?.mode === 'manual'
+    ? { context: s.context, hidden: Boolean(s.live.hidden), startedAt: s.live.startedAt }
+    : null;
+}
+
 /** Trang đang mở của hồ sơ: ưu tiên cửa sổ mở tay, không có thì cửa sổ của kịch bản */
 function livePageOf(profileId: string): Page | null {
   const context = activeSessions.get(profileId)?.context || startedScriptOf(profileId)?.context();
@@ -510,7 +530,7 @@ export function getFullState(): PcBrowserStateResponse {
   });
 
   return {
-    version: 3,
+    version: 4,
     camoufoxInstalled: camoufox.installed,
     camoufoxVersion: camoufox.version,
     camoufoxInstalling: camoufox.installing,

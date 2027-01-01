@@ -49,6 +49,7 @@ interface StoredProxies {
 export const DEFAULT_SETTINGS: SurfSettings = {
   concurrency: 2,
   headless: false,
+  remoteAutoClose: true,
   minMinutes: 3,
   maxMinutes: 6,
   scrollPauseMinSec: 4,
@@ -140,6 +141,7 @@ export function sanitizeSettings(input: Partial<SurfSettings>, base = DEFAULT_SE
   return {
     concurrency: clampInt(input.concurrency ?? base.concurrency, base.concurrency, 1, 20),
     headless: Boolean(input.headless ?? base.headless),
+    remoteAutoClose: Boolean(input.remoteAutoClose ?? base.remoteAutoClose),
     minMinutes,
     maxMinutes,
     scrollPauseMinSec,

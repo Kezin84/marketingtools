@@ -15,6 +15,7 @@ import { phoneLinkView, setPhoneLink, stopPhoneJobs } from './phoneTasks.js';
 import { testProxyConnection } from './proxyTest.js';
 import { assignScript, forgetProfile, removeScript } from './profileScripts.js';
 import { handleFlowRoute } from './flowRoutes.js';
+import { handleRemoteRoute } from './remote.js';
 import { handleWorkflowRoute } from './workflowRoutes.js';
 import { shutdownAllWorkflowRuns, startScheduler, stopWorkflowRuns } from './workflowRunner.js';
 import {
@@ -144,7 +145,7 @@ export function createPcBrowserServer(): http.Server {
         return sendJson(res, 200, {
           ok: true,
           app: 'supersonai-pc-browser',
-          version: 3,
+          version: 4,
           camoufoxInstalled: cam.installed,
         });
       }
@@ -179,6 +180,11 @@ export function createPcBrowserServer(): http.Server {
           sendJson,
           readJsonBody,
         });
+        if (handled) return;
+      }
+
+      if (pathname.startsWith('/api/remote/')) {
+        const handled = await handleRemoteRoute(req, res, method, url, { sendJson, readJsonBody });
         if (handled) return;
       }
 

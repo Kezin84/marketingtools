@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { BrowserContext, Page } from 'playwright-core';
 import {
   isPaused,
+  isWatched,
   isWorkflowTargetBusy,
   markScriptStarted,
   notifySlotFreed,
@@ -11,6 +12,8 @@ import {
   releaseScript,
   startedScriptOf,
   startedWorkflowCount,
+  watchedAt,
+  type HoldState,
 } from './automationRegistry.js';
 import { getCamoufoxStatus, launchProfileBrowser } from './browserLauncher.js';
 import { scanFacebookVisiblePosts, splitKeywordList } from './fbKeywordScanner.js';
@@ -72,7 +75,15 @@ interface ActiveWorkflowRun {
   /** Chạy tiếp từ dòng này của bảng */
   startRow: number;
   debug?: RunDebug;
+  /** Người dùng xin tự làm, hoặc trang đòi mã nên máy chờ người dùng nhập */
+  hold: '' | 'hand' | 'code';
+  holdAt: number;
+  /** Máy đã thật sự đứng yên, người dùng bấm vào trang được */
+  holding: boolean;
 }
+/** Nhường tay mà không ai đụng tới nữa thì thôi chờ */
+const HAND_IDLE_MS = 30 * 60_000;
+const CODE_WAIT_MIN = 15;
 
 type DebugMove = 'next' | 'redo' | 'skip';
 /** Chạy từng bước: dừng trước mỗi bước, chờ người dùng bấm */
@@ -114,9 +125,15 @@ function resolveVars(raw: unknown, vars: Record<string, string>): string {
 }
 
 async function sleepStoppable(ms: number, run: ActiveWorkflowRun): Promise<boolean> {
-  const end = Date.now() + Math.max(0, ms);
+  let end = Date.now() + Math.max(0, ms);
   while (Date.now() < end) {
     if (run.stopRequested) return false;
+    // Đang nghỉ lâu thì nhường ngay, nghỉ ngắn giữa các cú bấm thì làm xong đã
+    if (ms > 3000 && run.hold) {
+      const from = Date.now();
+      if (!(await standBy(run))) return false;
+      end += Date.now() - from;
+    }
     await new Promise((r) => setTimeout(r, Math.min(250, Math.max(20, end - Date.now()))));
   }
   return waitWhilePaused(run);
@@ -126,6 +143,76 @@ async function sleepStoppable(ms: number, run: ActiveWorkflowRun): Promise<boole
 async function waitWhilePaused(run: ActiveWorkflowRun): Promise<boolean> {
   while (isPaused() && !run.stopRequested) await new Promise((r) => setTimeout(r, 300));
   return !run.stopRequested;
+}
+
+/** Đứng yên cho người dùng tự làm, tới khi họ bấm chạy tiếp. Trả về false là dừng hẳn. */
+async function standBy(run: ActiveWorkflowRun): Promise<boolean> {
+  while (run.hold && !run.stopRequested) {
+    run.holding = true;
+    if (run.hold === 'hand' && idleOf(run) > HAND_IDLE_MS) {
+      pushLog('warn', `“${run.workflowName}” tạm dừng đã lâu không ai bấm tiếp nên dừng hẳn`, {
+        id: run.targetId,
+        name: run.targetName,
+      });
+      requestStop(run);
+    } else await new Promise((r) => setTimeout(r, 150));
+  }
+  run.holding = false;
+  return !run.stopRequested;
+}
+const idleOf = (run: ActiveWorkflowRun): number =>
+  Date.now() - Math.max(run.holdAt, watchedAt(run.targetId));
+
+/** Trang đòi mã: báo Telegram rồi chờ người dùng vào nhập. Trả về true là làm tiếp được. */
+async function waitForCode(run: ActiveWorkflowRun, reason: string): Promise<boolean> {
+  run.hold = 'code';
+  run.holdAt = Date.now();
+  const doing = run.currentStep;
+  run.currentStep = reason;
+  pushLog('warn', `“${run.workflowName}” đang chờ bạn: ${reason}`, {
+    id: run.targetId,
+    name: run.targetName,
+  });
+  if (getTelegramAlertConfigView().enabled) {
+    void sendTelegramHtmlMessage(
+      escapeHtml(
+        `Kịch bản “${run.workflowName}” trên hồ sơ ${run.targetName} đang chờ bạn. ${reason}. ` +
+          `Mở SUPER SONAI, vào Trình duyệt ảo, chọn hồ sơ này rồi bấm Điều khiển. Máy chờ ${CODE_WAIT_MIN} phút.`
+      )
+    ).catch(() => undefined);
+  }
+  let waiting = true;
+  const timer = setInterval(() => {
+    if (idleOf(run) < CODE_WAIT_MIN * 60_000) return;
+    waiting = false;
+    run.hold = '';
+  }, 1000);
+  const ok = await standBy(run);
+  clearInterval(timer);
+  run.currentStep = doing;
+  return ok && waiting;
+}
+const holdStateOf = (run: ActiveWorkflowRun): HoldState =>
+  run.waiting
+    ? ''
+    : run.debug?.nextId
+      ? 'held'
+      : !run.hold
+        ? ''
+        : !run.holding
+          ? 'wait'
+          : run.hold === 'code'
+            ? 'code'
+            : 'held';
+function setHold(run: ActiveWorkflowRun, on: boolean): void {
+  if (!on) {
+    run.hold = '';
+    // Đang chạy từng bước thì Chạy tiếp là làm bước kế
+    run.debug?.go?.('next');
+  } else if (!run.hold) {
+    run.hold = 'hand';
+    run.holdAt = Date.now();
+  }
 }
 
 /** Gộp tham số của bước lướt bảng tin với mặc định, để bộ lướt dùng được ngay */
@@ -402,7 +489,7 @@ async function executeBrowserSteps(
   let straight = false;
   for (let i = 0; i < steps.length; i++) {
     const step = steps[i]!;
-    if (!(await waitWhilePaused(run))) return false;
+    if (!(await waitWhilePaused(run)) || !(await standBy(run))) return false;
     if (!step.enabled) continue;
     const chance = step.chance ?? 100;
     if (!straight && chance < 100 && Math.random() * 100 > chance) continue;
@@ -453,6 +540,7 @@ async function executeBrowserSteps(
     const host: FlowHost = {
       stopped: () => run.stopRequested,
       sleep: (ms) => sleepStoppable(ms, run),
+      rest: () => standBy(run),
       runSteps: (list) => executeBrowserSteps(list, ctx, run),
       tell: (text) => note(true, text),
       rowFailed: async (err) => {
@@ -479,6 +567,12 @@ async function executeBrowserSteps(
       const clean = err instanceof VerifyError ? err : new Error(text);
       notedErrors.add(clean);
       if (step.type !== 'open_url' && step.type !== 'surf_feed') stepErrors.add(clean);
+      if (err instanceof VerifyError && !deep && !run.debug && (await waitForCode(run, text))) {
+        i -= 1;
+        straight = true;
+        continue;
+      }
+      if (run.stopRequested) throw clean;
       if (run.debug?.on && !deep && !(err instanceof VerifyError)) {
         run.debug.error = text;
         const move = await waitForHand(run, step.id);
@@ -660,7 +754,10 @@ async function runOneStep(
     case 'surf_feed': {
       const outcome = await runNewsFeedSurf(page.context(), surfSettingsOf(p), {
         isStopped: () => run.stopRequested,
-        isPaused,
+        isPaused: () => {
+          if (run.hold) run.holding = true;
+          return isPaused() || Boolean(run.hold);
+        },
         onUpdate: (patch) => {
           Object.assign(run.surf, patch);
           if (patch.currentAction) run.currentStep = patch.currentAction;
@@ -741,6 +838,9 @@ function queueRun(
     counts: {},
     surf: {},
     stopRequested: false,
+    hold: '',
+    holdAt: 0,
+    holding: false,
     waiting: true,
     wf,
     context: null,
@@ -757,7 +857,10 @@ function queueRun(
     started: false,
     stop: () => requestStop(run),
     context: () => run.context || null,
+    page: () => run.env?.page || null,
     statusBefore: () => run.statusBefore,
+    hold: (on) => setHold(run, on),
+    holdState: () => holdStateOf(run),
     live: () => ({
       profileId: targetId,
       mode: 'script',
@@ -772,9 +875,20 @@ function queueRun(
       likesDone: 0,
       ...run.surf,
       currentAction: run.currentStep,
+      ...(holdStateOf(run) ? { hold: holdStateOf(run) as Exclude<HoldState, ''> } : {}),
+      ...stepPlace(run),
     }),
   });
   return run.runId;
+}
+
+/** Đang ở bước lớn thứ mấy */
+function stepPlace(run: ActiveWorkflowRun): { stepNo: number; stepCount: number } | object {
+  const list = run.wf.steps.filter((s) => s.enabled);
+  const has = (s: WorkflowStep): boolean =>
+    s.id === run.currentStepId || [...(s.steps || []), ...(s.other || [])].some(has);
+  const at = list.findIndex(has);
+  return at < 0 ? {} : { stepNo: at + 1, stepCount: list.length };
 }
 
 function markWaiting(run: ActiveWorkflowRun): void {
@@ -961,6 +1075,8 @@ async function runOnBrowserProfile(run: ActiveWorkflowRun): Promise<void> {
     };
     run.env = env;
     context.on('dialog', (d) => {
+      // Người dùng đang tự làm thì để họ trả lời
+      if (run.holding && isWatched(profile.id)) return;
       const yes = env.dialog === 'ok' || d.type() === 'beforeunload';
       void (yes ? d.accept() : d.dismiss()).catch(() => undefined);
     });

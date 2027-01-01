@@ -22,6 +22,7 @@ import OtherDevices from '@/components/browser/OtherDevices.vue';
 import ProfilesPage from '@/components/browser/ProfilesPage.vue';
 import ProxyTab from '@/components/browser/ProxyTab.vue';
 import RunsPage from '@/components/browser/RunsPage.vue';
+import RemotePage from '@/components/browser/remote/RemotePage.vue';
 import ScriptsPage from '@/components/browser/ScriptsPage.vue';
 import SecretsDialog from '@/components/browser/flow/SecretsDialog.vue';
 import TablesPage from '@/components/browser/TablesPage.vue';
@@ -52,6 +53,7 @@ onMounted(() => {
   void fbPersonal.load(fbPersonal.loadState === 'ready');
 });
 onBeforeUnmount(() => {
+  store.remoteId = '';
   store.setViewing(false);
   scripts.setViewing(false);
 });
@@ -327,6 +329,12 @@ async function install(): Promise<void> {
     </template>
   </PageWide>
 
+  <RemotePage
+    v-if="store.remoteId"
+    :id="store.remoteId"
+    @pick="(id) => (store.remoteId = id)"
+    @close="store.remoteId = ''"
+  />
   <ConnDialog v-if="dialog === 'conn'" @close="dialog = ''" />
   <SecretsDialog v-if="dialog === 'secrets'" @close="dialog = ''" />
   <BrowserSettingsDialog v-if="dialog === 'settings'" @close="dialog = ''" />

@@ -53,6 +53,12 @@ export interface PcLiveSessionInfo {
   photosViewed: number;
   likesDone: number;
   currentAction: string;
+  /** Mở ẩn để điều khiển từ xa, trên máy tính không thấy cửa sổ */
+  hidden?: boolean;
+  /** Kịch bản đang nhường cho người dùng: chờ xong bước, đã đứng yên, chờ nhập mã */
+  hold?: 'wait' | 'held' | 'code';
+  stepNo?: number;
+  stepCount?: number;
 }
 
 export type PcSchedule =
@@ -121,6 +127,7 @@ export interface PcBrowserProfile {
 export interface PcSurfSettings {
   concurrency: number;
   headless: boolean;
+  remoteAutoClose?: boolean;
   minMinutes: number;
   maxMinutes: number;
   scrollPauseMinSec: number;

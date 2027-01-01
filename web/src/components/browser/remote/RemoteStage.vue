@@ -1,0 +1,436 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+
+/**
+ * Hình trang đang mở. Một ngón: kéo ngang để xem phần khuất, kéo dọc để cuộn trang, chạm để bấm,
+ * giữ rồi kéo để kéo thả. Hai ngón: phóng to, thu nhỏ.
+ */
+const props = defineProps<{
+  w: number;
+  h: number;
+  /** Đổi toạ độ màn hình sang toạ độ trong khung, vì khung có thể đang xoay ngang */
+  toLocal: (e: { clientX: number; clientY: number }) => { x: number; y: number };
+  canAct: boolean;
+  /** Địa chỉ trang, đổi trang thì canh lại chỗ xem */
+  page?: string;
+  mass?: number[];
+}>();
+const emit = defineEmits<{
+  tap: [x: number, y: number];
+  drag: [points: Array<[number, number]>];
+  scroll: [move: { x: number; y: number; dx: number; dy: number }];
+  denied: [];
+  lift: [];
+}>();
+
+const stage = ref<HTMLElement | null>(null);
+const canvas = ref<HTMLCanvasElement | null>(null);
+const area = ref({ w: 0, h: 0 });
+const zoom = ref(1);
+const pan = ref({ x: 0, y: 0 });
+
+const fit = computed(() =>
+  props.w && area.value.w ? Math.min(area.value.w / props.w, area.value.h / props.h) : 1
+);
+/** Cầm dọc thì phóng cho trang cao vừa khung, chữ mới đủ to để đọc */
+const base = computed(() =>
+  props.h && area.value.w < area.value.h
+    ? Math.max(fit.value, Math.min(1.1, area.value.h / props.h))
+    : fit.value
+);
+const whole = computed(() => zoom.value <= fit.value * 1.02);
+
+function clamp(): void {
+  const { w, h } = area.value;
+  const edge = (size: number, room: number, at: number): number =>
+    size <= room ? (room - size) / 2 : Math.min(0, Math.max(room - size, at));
+  pan.value = {
+    x: edge(props.w * zoom.value, w, pan.value.x),
+    y: edge(props.h * zoom.value, h, pan.value.y),
+  };
+}
+function setZoom(to: number, at = { x: area.value.w / 2, y: area.value.h / 2 }): void {
+  const next = Math.min(3, Math.max(fit.value, to));
+  const k = next / zoom.value;
+  pan.value = { x: at.x - (at.x - pan.value.x) * k, y: at.y - (at.y - pan.value.y) * k };
+  zoom.value = next;
+  clamp();
+  peek();
+}
+function reset(): void {
+  zoom.value = base.value;
+  pan.value = { x: (area.value.w - props.w * zoom.value) / 2, y: 0 };
+  clamp();
+  settle(true);
+  if (aimed) showAt(aimed);
+  peek();
+}
+const toggle = (): void => {
+  if (!whole.value) setZoom(fit.value);
+  else setZoom(base.value > fit.value * 1.02 ? base.value : fit.value * 1.7);
+};
+/**
+ * Cầm dọc chỉ thấy một phần bề ngang, nên canh vào chỗ nhiều nội dung nhất. Đang xem chỗ khác mà chỗ
+ * đó vẫn có nội dung thì để yên.
+ */
+function settle(always = false): void {
+  const mass = props.mass;
+  const see = area.value.w / zoom.value;
+  if (!mass?.length || !props.w || see >= props.w) return;
+  const step = props.w / mass.length;
+  const sum = (from: number): number =>
+    mass.reduce((all, m, i) => {
+      const part = Math.min(from + see, (i + 1) * step) - Math.max(from, i * step);
+      return all + (part > 0 ? (m * part) / step : 0);
+    }, 0);
+  let best = 0;
+  let first = 0;
+  let last = 0;
+  for (let x = 0; ; x = Math.min(props.w - see, x + step / 2)) {
+    const now = sum(x);
+    if (now > best * 1.005 + 0.01) {
+      best = now;
+      first = x;
+      last = x;
+    } else if (best && now > best * 0.995) last = x;
+    if (x >= props.w - see) break;
+  }
+  if (!best) return;
+  if (!always && sum(-pan.value.x / zoom.value) > best * 0.6) return;
+  // Nội dung nằm sát mép trái thì giữ mép trái, nằm giữa thì canh giữa
+  pan.value.x = -(first ? (first + last) / 2 : 0) * zoom.value;
+  clamp();
+}
+/** Trang vừa mở còn tải dần nên canh lại vài lần, người xem chạm vào là thôi */
+let fresh: '' | 'new' | 'next' = 'new';
+let freshUntil = 0;
+/** Đã tự kéo ngang thì sang trang khác vẫn giữ chỗ đang xem */
+let moved = false;
+watch(
+  () => props.page,
+  (now, old) => {
+    if (!now) return;
+    fresh = old && moved ? 'next' : 'new';
+    freshUntil = 0;
+  }
+);
+watch(
+  () => props.mass,
+  (mass) => {
+    if (!fresh || touches.size || aimed || !mass?.some(Boolean)) return;
+    freshUntil ||= Date.now() + 2_500;
+    if (Date.now() > freshUntil) fresh = '';
+    else settle(fresh === 'new');
+  }
+);
+
+/** Ô đang gõ: bàn phím che bớt hay xoay máy thì vẫn kéo cho thấy ô này */
+let aimed: Spot | null = null;
+function aim(at: Spot | null): void {
+  aimed = at;
+  if (at) showAt(at);
+}
+function showAt({ x, y }: Spot): void {
+  const sx = x * zoom.value + pan.value.x;
+  const sy = y * zoom.value + pan.value.y;
+  const { w, h } = area.value;
+  if (sx < 30 || sx > w - 60) pan.value.x += w * 0.3 - sx;
+  if (sy < 30 || sy > h - 40) pan.value.y += h * 0.45 - sy;
+  clamp();
+}
+
+// ---- Khung nhỏ cho biết đang xem phần nào ----
+const peeking = ref(false);
+let peekTimer = 0;
+function peek(): void {
+  peeking.value = true;
+  window.clearTimeout(peekTimer);
+  peekTimer = window.setTimeout(() => (peeking.value = false), 1_400);
+}
+const view = computed(() => {
+  const share = (room: number, size: number): number => Math.min(1, room / (size * zoom.value));
+  const at = (p: number, size: number): number => Math.max(0, -p / (size * zoom.value));
+  return {
+    left: `${at(pan.value.x, props.w) * 100}%`,
+    top: `${at(pan.value.y, props.h) * 100}%`,
+    width: `${share(area.value.w, props.w) * 100}%`,
+    height: `${share(area.value.h, props.h) * 100}%`,
+  };
+});
+
+// ---- Ngón tay ----
+interface Spot {
+  x: number;
+  y: number;
+}
+const inStage = (e: PointerEvent | WheelEvent): Spot => {
+  const p = props.toLocal(e);
+  let el: HTMLElement | null = stage.value;
+  while (el && !el.dataset.remoteRoot) {
+    p.x -= el.offsetLeft;
+    p.y -= el.offsetTop;
+    el = el.offsetParent as HTMLElement | null;
+  }
+  return p;
+};
+const onPage = (p: Spot): Spot => ({
+  x: Math.round((p.x - pan.value.x) / zoom.value),
+  y: Math.round((p.y - pan.value.y) / zoom.value),
+});
+const isOn = (p: Spot): boolean => p.x >= 0 && p.y >= 0 && p.x < props.w && p.y < props.h;
+
+const touches = new Map<number, Spot>();
+let mode: '' | 'wait' | 'pan' | 'scroll' | 'hold' | 'pinch' = '';
+let from: Spot = { x: 0, y: 0 };
+let last: Spot = { x: 0, y: 0 };
+let speed = 0;
+let movedAt = 0;
+let holdTimer = 0;
+let glide = 0;
+let path: Array<[number, number]> = [];
+let gap = 0;
+const ring = ref<(Spot & { kind: 'tap' | 'hold'; id: number }) | null>(null);
+let ringTimer = 0;
+function showRing(p: Spot, kind: 'tap' | 'hold'): void {
+  window.clearTimeout(ringTimer);
+  ring.value = { ...p, kind, id: Date.now() };
+  if (kind === 'tap') ringTimer = window.setTimeout(() => (ring.value = null), 420);
+}
+
+/** Kéo dọc: còn phần khuất thì kéo hình trước, hết rồi mới cuộn trang */
+function moveY(dy: number, at: Spot): void {
+  const before = pan.value.y;
+  pan.value.y += dy;
+  clamp();
+  const left = dy - (pan.value.y - before);
+  if (Math.abs(left) > 0.1) emit('scroll', { ...onPage(at), dx: 0, dy: -left / zoom.value });
+}
+function onDown(e: PointerEvent): void {
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  cancelAnimationFrame(glide);
+  fresh = '';
+  const p = inStage(e);
+  touches.set(e.pointerId, p);
+  window.clearTimeout(holdTimer);
+  if (touches.size === 2) {
+    mode = 'pinch';
+    const [a, b] = [...touches.values()] as [Spot, Spot];
+    gap = Math.hypot(a.x - b.x, a.y - b.y);
+    last = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    ring.value = null;
+    return;
+  }
+  if (touches.size > 1) return;
+  mode = 'wait';
+  from = p;
+  last = p;
+  speed = 0;
+  holdTimer = window.setTimeout(() => {
+    if (mode !== 'wait' || !props.canAct) return;
+    mode = 'hold';
+    path = [[onPage(from).x, onPage(from).y]];
+    showRing(from, 'hold');
+    navigator.vibrate?.(15);
+  }, 450);
+}
+function onMove(e: PointerEvent): void {
+  if (!touches.has(e.pointerId)) return;
+  const p = inStage(e);
+  touches.set(e.pointerId, p);
+  if (mode === 'pinch') {
+    if (touches.size < 2) return;
+    const [a, b] = [...touches.values()] as [Spot, Spot];
+    const now = Math.hypot(a.x - b.x, a.y - b.y);
+    const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    pan.value = { x: pan.value.x + mid.x - last.x, y: pan.value.y + mid.y - last.y };
+    setZoom(zoom.value * (now / Math.max(1, gap)), mid);
+    gap = now;
+    last = mid;
+    return;
+  }
+  const dx = p.x - last.x;
+  const dy = p.y - last.y;
+  if (mode === 'wait') {
+    const ax = Math.abs(p.x - from.x);
+    const ay = Math.abs(p.y - from.y);
+    if (ax < 8 && ay < 8) return;
+    window.clearTimeout(holdTimer);
+    mode = ax > ay && props.w * zoom.value > area.value.w + 1 ? 'pan' : 'scroll';
+  }
+  if (mode === 'pan') {
+    moved = true;
+    pan.value = { x: pan.value.x + dx, y: pan.value.y + dy };
+    clamp();
+    peek();
+  } else if (mode === 'scroll') {
+    moveY(dy, from);
+    const ms = Math.max(1, e.timeStamp - movedAt);
+    speed = speed * 0.4 + (dy / ms) * 0.6;
+  } else if (mode === 'hold') {
+    const at = onPage(p);
+    path.push([at.x, at.y]);
+    showRing(p, 'hold');
+  }
+  movedAt = e.timeStamp;
+  last = p;
+}
+function onUp(e: PointerEvent): void {
+  if (!touches.delete(e.pointerId)) return;
+  window.clearTimeout(holdTimer);
+  const was = mode;
+  if (touches.size) {
+    // Nhấc một ngón sau khi phóng to thì ngón còn lại không tính là đang kéo
+    if (was === 'pinch') mode = 'pinch';
+    return;
+  }
+  mode = '';
+  if (e.type === 'pointercancel') {
+    ring.value = null;
+    return;
+  }
+  const at = onPage(from);
+  const far = path.length > 1 && Math.hypot(last.x - from.x, last.y - from.y) > 8;
+  if (was === 'hold' && far) {
+    ring.value = null;
+    emit('drag', path);
+  } else if (was === 'wait' || was === 'hold') {
+    if (!isOn(at)) return;
+    if (!props.canAct) return emit('denied');
+    showRing(from, 'tap');
+    emit('tap', at.x, at.y);
+  } else if (was === 'scroll' && e.timeStamp - movedAt < 60 && Math.abs(speed) > 0.25) {
+    // Hất tay thì cuộn trôi thêm một đoạn
+    let v = speed;
+    let t = performance.now();
+    const step = (now: number): void => {
+      const ms = Math.min(40, now - t);
+      t = now;
+      moveY(v * ms, from);
+      v *= Math.exp(-ms / 260);
+      if (Math.abs(v) > 0.05) glide = requestAnimationFrame(step);
+    };
+    glide = requestAnimationFrame(step);
+  }
+  path = [];
+}
+function onWheel(e: WheelEvent): void {
+  const p = inStage(e);
+  if (e.ctrlKey) return setZoom(zoom.value * Math.exp(-e.deltaY / 300), p);
+  if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+    pan.value.x -= e.deltaX || e.deltaY;
+    clamp();
+    peek();
+  } else moveY(-e.deltaY, p);
+}
+
+async function draw(image: Blob): Promise<void> {
+  const pic = await createImageBitmap(image);
+  const el = canvas.value;
+  if (el) {
+    if (el.width !== pic.width || el.height !== pic.height) {
+      el.width = pic.width;
+      el.height = pic.height;
+    }
+    el.getContext('2d')!.drawImage(pic, 0, 0);
+  }
+  pic.close();
+}
+
+const size = new ResizeObserver(([e]) => {
+  const old = area.value;
+  area.value = { w: e!.contentRect.width, h: e!.contentRect.height };
+  // Chỉ thấp đi vì bàn phím thì giữ nguyên độ phóng, xoay máy thì tính lại
+  if (Math.abs(old.w - area.value.w) > 4) reset();
+  else {
+    clamp();
+    if (aimed) showAt(aimed);
+  }
+});
+onMounted(() => size.observe(stage.value!));
+onBeforeUnmount(() => {
+  size.disconnect();
+  cancelAnimationFrame(glide);
+  window.clearTimeout(holdTimer);
+  window.clearTimeout(peekTimer);
+  window.clearTimeout(ringTimer);
+});
+watch([() => props.w, () => props.h], reset);
+defineExpose({ draw, toggle, aim, whole });
+</script>
+
+<template>
+  <div
+    ref="stage"
+    class="relative min-h-0 min-w-0 flex-1 touch-none overflow-hidden bg-[#0a1018] select-none"
+    :class="canAct ? 'cursor-pointer' : ''"
+    @pointerdown="onDown"
+    @pointermove="onMove"
+    @pointerup="onUp"
+    @pointercancel="onUp"
+    @wheel.prevent="onWheel"
+    @contextmenu.prevent
+    @mousedown.prevent
+    @touchend.prevent="emit('lift')"
+  >
+    <canvas
+      ref="canvas"
+      role="img"
+      aria-label="Màn hình của hồ sơ"
+      class="absolute top-0 left-0 max-w-none origin-top-left will-change-transform"
+      :style="{
+        width: `${w}px`,
+        height: `${h}px`,
+        transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+      }"
+    />
+    <span
+      v-if="ring"
+      :key="ring.kind === 'tap' ? ring.id : 'hold'"
+      aria-hidden="true"
+      class="ring"
+      :class="ring.kind === 'tap' ? 'is-tap' : ''"
+      :style="{ left: `${ring.x}px`, top: `${ring.y}px` }"
+    />
+    <span
+      v-if="w && !whole"
+      aria-hidden="true"
+      class="pointer-events-none absolute top-2.5 right-2.5 w-24 rounded-md bg-[#0e1621]/80 ring-1 ring-white/35 transition-opacity duration-300"
+      :class="peeking ? 'opacity-100' : 'opacity-0'"
+      :style="{ aspectRatio: `${w} / ${h}` }"
+    >
+      <span class="absolute rounded border-2 border-[#8fd0ff] bg-[#8fd0ff]/25" :style="view" />
+    </span>
+    <slot />
+  </div>
+</template>
+
+<style scoped>
+.ring {
+  position: absolute;
+  width: 46px;
+  height: 46px;
+  margin: -23px 0 0 -23px;
+  border: 2px solid #1e6fc0;
+  border-radius: 50%;
+  background: rgb(30 111 192 / 0.28);
+  pointer-events: none;
+}
+.ring.is-tap {
+  animation: tap 0.4s ease-out forwards;
+}
+@keyframes tap {
+  from {
+    transform: scale(0.5);
+  }
+  to {
+    transform: scale(1.15);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ring.is-tap {
+    animation: none;
+  }
+}
+</style>

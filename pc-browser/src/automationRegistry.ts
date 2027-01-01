@@ -1,4 +1,4 @@
-import type { BrowserContext } from 'playwright-core';
+import type { BrowserContext, Page } from 'playwright-core';
 import type { LiveSessionInfo, ProfileStatus } from './types.js';
 
 /**
@@ -13,12 +13,24 @@ export interface ScriptEntry {
   stop: () => void;
   live: () => LiveSessionInfo;
   context: () => BrowserContext | null;
+  /** Thẻ mà kịch bản đang làm việc */
+  page?: () => Page | null;
   /** Tình trạng nick trước khi chạy, vì lúc chạy trạng thái đã đổi thành đang chạy */
   statusBefore: () => ProfileStatus | undefined;
+  /** Nhường cho người dùng tự làm trên trang. Lượt chỉ chỗ trên trang thì không có. */
+  hold?: (on: boolean) => void;
+  holdState?: () => HoldState;
 }
+/** wait: chờ máy làm xong bước dở. held: đang đứng yên. code: trang đòi mã, chờ người dùng nhập. */
+export type HoldState = '' | 'wait' | 'held' | 'code';
 
 const entries = new Map<string, ScriptEntry>();
 const slotListeners = new Set<() => void>();
+/** Lần cuối có người xem màn hình của hồ sơ từ thiết bị khác */
+const watched = new Map<string, number>();
+export const markWatched = (id: string): void => void watched.set(id, Date.now());
+export const watchedAt = (id: string): number => watched.get(id) || 0;
+export const isWatched = (id: string): boolean => Date.now() - watchedAt(id) < 8_000;
 let paused = false;
 
 export function registerScript(entry: ScriptEntry): void {

@@ -10,6 +10,7 @@ import {
   Info,
   Loader2,
   LogIn,
+  MousePointerClick,
   Network,
   Search,
   Square,
@@ -331,6 +332,26 @@ const proxy = computed(() => {
                 class="aspect-[16/9] w-full"
                 @shot="(at) => (shotAt = at)"
               />
+              <button
+                type="button"
+                class="pbtn is-main mt-3 w-full max-lg:!min-h-12"
+                :disabled="!canRun || !store.canRemote || profile.status === 'queued'"
+                @click="store.remoteId = profile.id"
+              >
+                <MousePointerClick class="h-4.5 w-4.5" />
+                Điều khiển
+              </button>
+              <p class="mt-2 text-[13px] text-[#93a3b4]">
+                {{
+                  !store.canRemote
+                    ? 'Khởi động lại phần trình duyệt ảo trên máy tính thì mới dùng được.'
+                    : live?.hold === 'code'
+                      ? 'Trang đang hỏi mã xác minh, vào nhập rồi cho máy chạy tiếp.'
+                      : live
+                        ? 'Bấm, gõ vào trang ngay từ máy bạn đang cầm.'
+                        : 'Hồ sơ sẽ mở ẩn, không hiện cửa sổ trên máy tính.'
+                }}
+              </p>
               <template v-if="live">
                 <div class="mt-3 flex items-baseline justify-between gap-3">
                   <span class="min-w-0 truncate">{{ doingText(profile) }}</span>

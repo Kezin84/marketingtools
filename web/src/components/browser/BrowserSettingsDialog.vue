@@ -12,13 +12,18 @@ const store = usePcBrowserStore();
 const toast = useToastStore();
 const many = ref(store.settings?.concurrency || 1);
 const visible = ref(!store.settings?.headless);
+const autoClose = ref(store.settings?.remoteAutoClose !== false);
 const busy = ref(false);
 const sys = computed(() => store.state?.system);
 const advised = computed(() => sys.value?.recommendedConcurrency || 1);
 async function save(): Promise<void> {
   busy.value = true;
   try {
-    await store.saveSettings({ concurrency: many.value, headless: !visible.value });
+    await store.saveSettings({
+      concurrency: many.value,
+      headless: !visible.value,
+      ...(store.canRemote ? { remoteAutoClose: autoClose.value } : {}),
+    });
     toast.success('Đã lưu');
     emit('close');
   } catch (err) {
@@ -79,6 +84,15 @@ async function save(): Promise<void> {
           </p>
         </div>
         <SwitchToggle v-model="visible" label="Hiện cửa sổ trên PC" />
+      </div>
+      <div v-if="store.canRemote" class="flex items-center justify-between gap-4">
+        <div>
+          <p class="font-semibold text-white">Tự đóng khi bỏ quên</p>
+          <p class="text-[13px] text-[#93a3b4]">
+            Hồ sơ mở ẩn để điều khiển từ điện thoại, 10 phút không ai xem thì đóng cho nhẹ máy.
+          </p>
+        </div>
+        <SwitchToggle v-model="autoClose" label="Tự đóng khi bỏ quên" />
       </div>
     </div>
     <template #foot>

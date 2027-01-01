@@ -97,6 +97,12 @@ export interface LiveSessionInfo {
   photosViewed: number;
   likesDone: number;
   currentAction: string;
+  /** Mở ẩn để điều khiển từ thiết bị khác, không có cửa sổ trên máy tính */
+  hidden?: boolean;
+  /** Kịch bản đang nhường cho người dùng tự làm, xem HoldState trong automationRegistry */
+  hold?: 'wait' | 'held' | 'code';
+  stepNo?: number;
+  stepCount?: number;
 }
 
 /** Khi nào một kịch bản tự chạy trên hồ sơ */
@@ -229,6 +235,8 @@ export interface SurfSettings {
   concurrency: number;
   /** false = Hiện cửa sổ thật (khuyên dùng), true = Chạy ẩn hoàn toàn */
   headless: boolean;
+  /** Hồ sơ mở ẩn để điều khiển từ xa thì tự đóng sau 10 phút không ai xem */
+  remoteAutoClose: boolean;
   /** Thời gian lướt tối thiểu mỗi nick (phút) */
   minMinutes: number;
   /** Thời gian lướt tối đa mỗi nick (phút) */

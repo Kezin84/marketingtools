@@ -30,16 +30,30 @@ export const TONE_PILL: Record<StatusTone, string> = {
   mute: 'bg-white/8 text-[#c3ced9]',
 };
 
-export const statusOf = (p: PcBrowserProfile) => STATUS[p.status];
+const WAIT_CODE = { label: 'Chờ nhập mã', tone: 'wait' as StatusTone, action: 'Dừng' };
+const HELD = { label: 'Đang tạm dừng', tone: 'wait' as StatusTone, action: 'Dừng' };
+const HIDDEN = { label: 'Đang mở ẩn', tone: 'good' as StatusTone, action: 'Đóng' };
+export const statusOf = (p: PcBrowserProfile) =>
+  p.live?.hold === 'code'
+    ? WAIT_CODE
+    : p.live?.hold === 'held'
+      ? HELD
+      : p.status === 'manual' && p.live?.hidden
+        ? HIDDEN
+        : STATUS[p.status];
 
 /** Đang có cửa sổ hoặc đang chờ tới lượt, nút chính sẽ là dừng lại */
 export const isActive = (p: PcBrowserProfile): boolean =>
   p.status === 'surfing' || p.status === 'manual' || p.status === 'queued';
 export const needsHand = (p: PcBrowserProfile): boolean =>
-  p.status === 'checkpoint' || p.status === 'login_required' || p.status === 'error';
+  p.status === 'checkpoint' ||
+  p.status === 'login_required' ||
+  p.status === 'error' ||
+  p.live?.hold === 'code';
 
 /** Một câu ngắn nói hồ sơ đang làm gì */
 export function doingText(p: PcBrowserProfile): string {
+  if (p.live?.hold === 'code') return 'Trang hỏi mã xác minh, bấm Điều khiển để nhập';
   if (p.status === 'surfing') return p.live?.currentAction || 'Đang mở trình duyệt';
   if (p.status === 'manual') {
     return p.live ? `Bạn mở lúc ${formatShortTime(p.live.startedAt)}` : 'Bạn đang mở';

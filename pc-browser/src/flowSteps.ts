@@ -50,6 +50,8 @@ export interface FlowHost {
   stopped: () => boolean;
   /** Trả về false khi người dùng bấm dừng */
   sleep: (ms: number) => Promise<boolean>;
+  /** Người dùng xin tự làm thì đứng yên ở đây. Chỉ gọi lúc chưa làm gì dở trên trang. */
+  rest: () => Promise<boolean>;
   runSteps: (steps: WorkflowStep[]) => Promise<boolean>;
   /** Kể việc đang làm dở, ví dụ dòng nào trên bao nhiêu dòng */
   tell: (text: string) => void;
@@ -108,11 +110,14 @@ async function waitFor(
   ms: number,
   o: { clickable?: boolean; hidden?: boolean } = {}
 ): Promise<Locator | null> {
-  const end = Date.now() + ms;
+  let end = Date.now() + ms;
   for (;;) {
     const hit = await findOnce(env.page, { ...want, ...o }).catch(() => null);
     if (hit || host.stopped() || Date.now() >= end) return hit;
     if (!(await host.sleep(300))) return null;
+    const from = Date.now();
+    if (!(await host.rest())) return null;
+    end += Date.now() - from;
   }
 }
 async function need(
@@ -704,7 +709,7 @@ export async function runFlowStep(
         while (await findOnce(env.page, { ...want, clickable: false })) {
           if (Date.now() - from > sec * 1000)
             throw new Error(`Chờ ${sec} giây mà “${short(want.name)}” vẫn còn`);
-          if (!(await host.sleep(400))) return done('');
+          if (!(await host.sleep(400)) || !(await host.rest())) return done('');
         }
         return done(`Đã mất sau ${secs(Date.now() - from)}`);
       }

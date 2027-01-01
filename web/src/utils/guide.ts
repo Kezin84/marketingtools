@@ -503,7 +503,27 @@ export const DAILY_STEPS: GuideStep[] = [
         '**Nhật ký** ghi lại từng lượt chạy. Bước hỏng có ảnh chụp đúng lúc hỏng, bấm **Sửa bước này** để tới thẳng chỗ cần sửa.',
         '**Ô mật khẩu** (hình ổ khoá) cất mật khẩu trên máy tính, chỉ gõ được ở đúng trang đã ghi và cất rồi không xem lại được.',
         '**Sao chép và dán** trong kịch bản dùng bộ nhớ riêng, không đụng tới thứ bạn đang chép trên máy tính.',
-        'Gặp mã xác minh thì máy dừng và báo để bạn tự làm. Nút trả tiền máy cũng không tự bấm.'
+        'Gặp mã xác minh thì máy đứng chờ 15 phút và báo qua Telegram. Bạn vào hồ sơ đó, bấm **Điều khiển**, nhập mã rồi bấm **Chạy tiếp**. Nút trả tiền máy cũng không tự bấm.'
+      ),
+    ],
+  },
+  {
+    id: 'dieu-khien-ho-so',
+    title: 'Điều khiển hồ sơ từ điện thoại',
+    goal: 'Ngồi đâu cũng bấm, gõ được vào trang đang mở trên máy tính.',
+    blocks: [
+      text(
+        'Vào [Trình duyệt ảo](/browser), chọn hồ sơ rồi bấm **Điều khiển**. Hồ sơ đang tắt thì mở ẩn, trên máy tính không hiện cửa sổ. Máy tính phải đang bật.'
+      ),
+      list(
+        '**Chạm** để bấm, **vuốt lên xuống** để cuộn, **vuốt ngang** để xem phần khuất, **hai ngón** để phóng to. Muốn kéo thả thì giữ nửa giây rồi kéo.',
+        '**Gõ chữ**: chạm vào ô cần gõ, bàn phím hiện ra, gõ tới đâu chữ lên trang tới đó.',
+        '**Xoay ngang**: thấy cả trang mà không cần tắt khoá xoay của điện thoại.',
+        '**Hồ sơ**: nhảy qua lại giữa các hồ sơ mà không phải thoát ra.',
+        '**Kịch bản đang chạy** thì chỉ xem được. Bấm **Tạm dừng để tự làm**, làm xong bấm **Chạy tiếp**.'
+      ),
+      text(
+        'Thoát ra thì hồ sơ vẫn mở ẩn, 10 phút không ai xem thì tự đóng. Muốn để mở luôn thì tắt **Tự đóng khi bỏ quên** trong Cài đặt chạy.'
       ),
     ],
   },
