@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import {
   Camera,
+  Columns2,
   Download,
   KeyRound,
   Loader2,
@@ -22,6 +23,7 @@ import RowButton from '@/components/page/RowButton.vue';
 import { useConfirmStore } from '@/stores/confirm';
 import { usePcBrowserStore } from '@/stores/pcBrowser';
 import { useToastStore } from '@/stores/toast';
+import { ALL_SCREENS, screenName, useScreenChoice } from '@/utils/pcDesktop';
 import { useSendFiles } from '@/utils/pcSendFiles';
 import { pcDesktopApi, type DesktopInfo } from '@/utils/pcDesktopApi';
 
@@ -47,24 +49,36 @@ async function load(): Promise<void> {
 
 // ---- Hình màn hình, chỉ có sau khi nhập mã PIN ----
 const image = ref('');
-const screens = ref(1);
+const screens = ref(0);
+const {
+  list: choices,
+  now: screen,
+  pick: pickScreen,
+  next: nextScreen,
+} = useScreenChoice(() => screens.value);
 const canLook = computed(
   () => store.canPeek && Boolean(info.value?.open) && !info.value?.here && !opened.value
 );
 let looking = false;
+let again = false;
 async function look(): Promise<void> {
+  if (looking) again = true;
   if (!canLook.value || looking || document.hidden) return;
   looking = true;
+  again = false;
   try {
-    const got = await pcDesktopApi.picture(store.conn);
+    const got = await pcDesktopApi.picture(store.conn, screen.value);
     image.value = got.image;
     screens.value = got.screens;
   } catch {
     // Màn hình đang khoá thì giữ hình trước đó, lần sau xem lại
   } finally {
     looking = false;
+    // Vừa đổi màn trong lúc đang lấy hình cũ
+    if (again) void look();
   }
 }
+watch(screen, () => void look());
 watch(canLook, (now) => {
   if (now) void look();
   else if (!opened.value) image.value = '';
@@ -212,9 +226,17 @@ const last = computed(() => {
         <span class="h-2 w-2 rounded-full bg-[#5fd08a]" />
         Đang bật
       </span>
-      <span v-if="image && screens > 1" class="chip right-2.5 bottom-2.5">
-        {{ screens }} màn hình
-      </span>
+      <button
+        v-if="image && choices.length > 1"
+        type="button"
+        class="chip is-button right-2.5 bottom-2.5"
+        :aria-label="`Đang xem ${screenName(screen).toLowerCase()}, bấm để đổi`"
+        @click="pickScreen(nextScreen())"
+      >
+        <Columns2 v-if="screen === ALL_SCREENS" class="h-4 w-4" />
+        <Monitor v-else class="h-4 w-4" />
+        {{ screenName(screen) }}
+      </button>
       <div
         v-if="over"
         class="pointer-events-none absolute inset-0 flex items-center justify-center rounded-[14px] border-2 border-dashed border-[#8fd0ff] bg-[#0a1018]/85 text-base font-semibold text-white"
@@ -356,6 +378,16 @@ const last = computed(() => {
   font-size: 13px;
   font-weight: 600;
   pointer-events: none;
+}
+.chip.is-button {
+  height: 40px;
+  border-radius: 20px;
+  padding: 0 14px;
+  pointer-events: auto;
+  cursor: pointer;
+}
+.chip.is-button:hover {
+  background: #22303d;
 }
 .go {
   display: flex;

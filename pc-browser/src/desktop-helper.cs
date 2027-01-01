@@ -181,8 +181,11 @@ static class Program {
     lastScreens = now;
     SendText('S', now);
   }
+  /// <summary>Số màn hình có nghĩa là xem mọi màn cùng lúc, ghép đúng chỗ như đang kê trong Windows.</summary>
+  const int ALL = 15;
   static Rectangle AreaOf(int n) {
-    if (demo != null) return new Rectangle(n == 1 ? 1920 : 0, 0, 1920, 1080);
+    if (demo != null) return new Rectangle(n == 1 ? 1920 : 0, 0, n == ALL ? 3840 : 1920, 1080);
+    if (n == ALL) return SystemInformation.VirtualScreen;
     Screen[] all = Screens();
     return all[n >= 0 && n < all.Length ? n : 0].Bounds;
   }
@@ -305,6 +308,13 @@ static class Program {
     });
     SendText('P', ok ? "ok" : "no");
   }
+  static void DemoPaint(Graphics g, int n, int w, int h) {
+    int each = n == ALL ? w / 2 : w;
+    for (int i = 0; i * each < w; i++) {
+      g.DrawImage(demo, new Rectangle(i * each, 0, each, h), new Rectangle(0, 0, 1920, 1080), GraphicsUnit.Pixel);
+      if (n == 1 || i == 1) g.DrawString("Màn 2", new Font("Segoe UI", 60f), Brushes.Crimson, i * each + 100, 100);
+    }
+  }
   static void DemoDraw(Color c, string s) {
     if (s != null && s.Length > 60) s = s.Substring(0, 60);
     lock (gate) using (Graphics g = Graphics.FromImage(demo)) {
@@ -400,6 +410,9 @@ static class Program {
       if (stuck != blocked) { blocked = stuck; SendText('E', stuck ? "blocked" : "ok"); if (!stuck) all = true; }
       if (stuck) { lock (gate) fresh = true; Thread.Sleep(400); continue; }
 
+      // Ghép nhiều màn 4K thì hình quá lớn, iPhone không vẽ nổi, nên thu lại cho vừa
+      int most = (int)(Math.Sqrt(12e6 / ((double)r.Width * r.Height)) * 100);
+      if (s > most) s = Math.Max(10, most);
       int nw = Math.Max(1, r.Width * s / 100), nh = Math.Max(1, r.Height * s / 100);
       if (nw != w || nh != h) {
         if (now != IntPtr.Zero) { Win.SelectObject(mem, IntPtr.Zero); Win.DeleteObject(now); Win.DeleteObject(old); }
@@ -415,8 +428,7 @@ static class Program {
       int cx, cy, kind = 0;
       if (demo != null) {
         lock (gate) using (Graphics g = Graphics.FromHdc(mem)) {
-          g.DrawImage(demo, new Rectangle(0, 0, w, h), new Rectangle(0, 0, 1920, 1080), GraphicsUnit.Pixel);
-          if (screenNo == 1) g.DrawString("Màn 2", new Font("Segoe UI", 60f), Brushes.Crimson, 100, 100);
+          DemoPaint(g, screenNo, w, h);
         }
         cx = demoX; cy = demoY;
       } else {
@@ -511,13 +523,12 @@ static class Program {
       using (Graphics g = Graphics.FromImage(b)) {
         if (demo == null) g.CopyFromScreen(r.Location, Point.Empty, r.Size);
         else {
-          g.DrawImage(demo, 0, 0, r.Width, r.Height);
-          if (n == 1) g.DrawString("Màn 2", new Font("Segoe UI", 60f), Brushes.Crimson, 100, 100);
+          DemoPaint(g, n, r.Width, r.Height);
         }
       }
       if (full) b.Save(m, ImageFormat.Png);
       else {
-        int w = Math.Min(1280, r.Width), h = Math.Max(1, r.Height * w / r.Width);
+        int w = Math.Min(n == ALL ? 1920 : 1280, r.Width), h = Math.Max(1, r.Height * w / r.Width);
         ImageCodecInfo jpeg = Array.Find(ImageCodecInfo.GetImageEncoders(), delegate(ImageCodecInfo c) { return c.MimeType == "image/jpeg"; });
         using (Bitmap small = new Bitmap(w, h, PixelFormat.Format24bppRgb))
         using (EncoderParameters p = new EncoderParameters(1)) {

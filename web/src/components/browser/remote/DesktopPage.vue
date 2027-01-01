@@ -7,6 +7,7 @@ import {
   CircleAlert,
   ClipboardCheck,
   ClipboardPaste,
+  Columns2,
   Download,
   Ellipsis,
   Gauge,
@@ -38,7 +39,7 @@ import RemoteStage from '@/components/browser/remote/RemoteStage.vue';
 import { usePcBrowserStore } from '@/stores/pcBrowser';
 import { useToastStore } from '@/stores/toast';
 import { keyOfChar, keyOfCode, VK } from '@/utils/deskKeys';
-import { useDesktop } from '@/utils/pcDesktop';
+import { ALL_SCREENS, screenName, useDesktop } from '@/utils/pcDesktop';
 import { useSendFiles } from '@/utils/pcSendFiles';
 import { useRemoteFrame } from '@/utils/remoteFrame';
 import { saveFile, shotName } from '@/utils/saveFile';
@@ -56,7 +57,7 @@ const desk = useDesktop(async (f) => {
   seen.value = true;
 });
 const { state, end, lost, screens, screen, size, cursor, admin, blocked, low, say } = desk;
-const { pinNote, pinWait } = desk;
+const { pinNote, pinWait, choices } = desk;
 const on = computed(() => state.value === 'on' && seen.value && !blocked.value);
 const title = computed(() => desk.name.value || store.state?.system.hostname || 'Máy tính Windows');
 
@@ -351,7 +352,7 @@ async function shootScreen(): Promise<void> {
   pcHolds = true;
   toast.success(
     screens.value.length > 1
-      ? `Đã chụp màn ${screen.value + 1}. Bấm Dán ở chỗ cần để ảnh`
+      ? `Đã chụp ${screenName(screen.value).toLowerCase()}. Bấm Dán ở chỗ cần để ảnh`
       : 'Đã chụp màn hình. Bấm Dán ở chỗ cần để ảnh'
   );
 }
@@ -400,9 +401,6 @@ function again(): void {
   seen.value = false;
   desk.open();
 }
-function nextScreen(): void {
-  desk.show((screen.value + 1) % Math.max(1, screens.value.length));
-}
 function toScreen(n: number): void {
   desk.show(n);
   sheet.value = '';
@@ -429,10 +427,10 @@ const TOOLS = computed((): Tool[] => {
   const files = { label: 'Lấy tệp', icon: Download, off: !on.value, run: openFiles };
   const more = { label: 'Thêm', icon: Ellipsis, run: () => (sheet.value = 'menu') };
   const which = {
-    label: `Màn ${screen.value + 1}`,
+    label: screen.value === ALL_SCREENS ? 'Tất cả' : screenName(screen.value),
     icon: Monitor,
     off: state.value !== 'on',
-    run: nextScreen,
+    run: desk.nextScreen,
   };
   const many = screens.value.length > 1;
   if (real.value && !wide.value) {
@@ -575,12 +573,12 @@ onBeforeUnmount(() => {
             v-else-if="screens.length > 1"
             type="button"
             class="bar"
-            :aria-label="`Đang xem màn ${screen + 1}, bấm để đổi`"
+            :aria-label="`Đang xem ${screenName(screen).toLowerCase()}, bấm để đổi`"
             :disabled="state !== 'on'"
-            @click="nextScreen"
+            @click="desk.nextScreen"
           >
             <Monitor class="h-4.5 w-4.5" />
-            Màn {{ screen + 1 }}
+            {{ screenName(screen) }}
           </button>
           <button type="button" class="big" aria-label="Thêm tuỳ chọn" @click="sheet = 'menu'">
             <Ellipsis class="h-5 w-5" />
@@ -595,6 +593,7 @@ onBeforeUnmount(() => {
           :can-act="on"
           :desk="pad && !real ? 'pad' : 'touch'"
           :cursor="cursor"
+          :whole-first="screen === ALL_SCREENS"
           @say="(line) => on && say(...line)"
         >
           <button
@@ -852,7 +851,7 @@ onBeforeUnmount(() => {
         <RemoteSheet v-if="sheet === 'menu'" :title="title" @close="sheet = ''">
           <div v-if="screens.length > 1" class="mb-2 flex gap-2.5">
             <button
-              v-for="(s, i) in screens"
+              v-for="i in choices"
               :key="i"
               type="button"
               class="flex h-16 flex-1 cursor-pointer items-center justify-center gap-2 rounded-2xl text-[15px] font-semibold text-white"
@@ -860,8 +859,9 @@ onBeforeUnmount(() => {
               :aria-pressed="i === screen"
               @click="toScreen(i)"
             >
-              <Monitor class="h-5 w-5" />
-              Màn {{ i + 1 }}
+              <Columns2 v-if="i === ALL_SCREENS" class="h-5 w-5" />
+              <Monitor v-else class="h-5 w-5" />
+              {{ i === ALL_SCREENS ? 'Tất cả' : screenName(i) }}
             </button>
           </div>
           <button type="button" class="line" :disabled="!on" @click="combo(VK.win)">

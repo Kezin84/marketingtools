@@ -142,7 +142,7 @@ export function createPcBrowserServer(): http.Server {
         return sendJson(res, 200, {
           ok: true,
           app: 'supersonai-pc-browser',
-          version: 8,
+          version: 9,
           camoufoxInstalled: cam.installed,
         });
       }

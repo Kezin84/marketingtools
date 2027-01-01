@@ -556,6 +556,7 @@ export const DAILY_STEPS: GuideStep[] = [
       list(
         '**Điện thoại, kiểu Chạm**: chạm để bấm, chạm hai cái để mở, giữ rồi nhấc là chuột phải, giữ rồi kéo là kéo thả, hai ngón để phóng to.',
         '**Điện thoại, kiểu Chuột**: bấm nút **Chuột** để dùng cả màn hình như bàn di chuột, hợp với nút nhỏ.',
+        '**Nhiều màn hình**: bấm **Màn 1** để đổi sang màn khác, hoặc **Tất cả màn** để thấy hết cùng lúc. Trên điện thoại nên xoay ngang cho dễ nhìn.',
         '**Xem đầy màn hình trên điện thoại**: bấm **Xoay ngang** rồi cầm ngang máy. Công cụ nằm trong nút ba chấm ở góc trái.',
         '**Máy tính khác**: dùng chuột và bàn phím thật. Bấm **Toàn màn hình** để dùng được cả phím Windows, Alt Tab.',
         '**Chụp màn hình**: bấm **Bàn phím** rồi **Chụp màn hình**. Chụp để dán ngay trên máy tính, chụp một vùng, hoặc lưu ảnh về điện thoại.',

@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue';
 import { Camera, Download, Loader2 } from 'lucide-vue-next';
 import PageDialog from '@/components/page/PageDialog.vue';
 import { usePcBrowserStore } from '@/stores/pcBrowser';
+import { screenName, useScreenChoice } from '@/utils/pcDesktop';
 import { pcDesktopApi } from '@/utils/pcDesktopApi';
 import { isHandheld, saveFile, shotName } from '@/utils/saveFile';
 
@@ -10,15 +11,15 @@ import { isHandheld, saveFile, shotName } from '@/utils/saveFile';
 const emit = defineEmits<{ close: [] }>();
 const store = usePcBrowserStore();
 const image = ref('');
-const screens = ref(1);
-const screen = ref(0);
+const screens = ref(0);
+const { list: choices, now: screen, pick } = useScreenChoice(() => screens.value);
 const busy = ref(false);
 const failed = ref('');
 let file: File | null = null;
 
 async function shoot(n = screen.value): Promise<void> {
   if (busy.value) return;
-  screen.value = n;
+  if (n !== screen.value) pick(n);
   busy.value = true;
   failed.value = '';
   try {
@@ -35,7 +36,7 @@ async function shoot(n = screen.value): Promise<void> {
 }
 onMounted(() => void shoot());
 const sub = computed(() =>
-  screens.value > 1 ? `Đang xem màn ${screen.value + 1}` : 'Cả màn hình máy tính'
+  screens.value > 1 ? `Đang xem ${screenName(screen.value).toLowerCase()}` : 'Cả màn hình máy tính'
 );
 </script>
 
@@ -43,16 +44,16 @@ const sub = computed(() =>
   <PageDialog title="Ảnh chụp màn hình" :sub="sub" size="big" @close="emit('close')">
     <div v-if="screens > 1" class="mb-3 flex gap-2">
       <button
-        v-for="n in screens"
+        v-for="n in choices"
         :key="n"
         type="button"
         class="pbtn !min-h-11 flex-1"
-        :class="n - 1 === screen ? 'is-main' : ''"
-        :aria-pressed="n - 1 === screen"
+        :class="n === screen ? 'is-main' : ''"
+        :aria-pressed="n === screen"
         :disabled="busy"
-        @click="shoot(n - 1)"
+        @click="shoot(n)"
       >
-        Màn {{ n }}
+        {{ screenName(n) }}
       </button>
     </div>
     <p v-if="failed" class="py-10 text-center text-[#ffb4a8]">{{ failed }}</p>

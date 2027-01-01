@@ -1,4 +1,4 @@
-import { onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { usePcBrowserStore } from '@/stores/pcBrowser';
 import { deviceName, pcDesktopApi } from '@/utils/pcDesktopApi';
 
@@ -21,6 +21,33 @@ export interface DeskCursor {
 }
 export type DeskEnd =
   'token' | 'off' | 'pin' | 'wait' | 'changed' | 'taken' | 'kicked' | 'locked' | 'failed' | 'left';
+
+/** Số màn hình có nghĩa là xem mọi màn cùng lúc, khớp với desktop-helper.cs */
+export const ALL_SCREENS = 15;
+const SCREEN_KEY = 'supersonai_desktop_screen';
+/** Màn đang chọn, nhớ cho lần sau và dùng chung giữa trang với màn hình điều khiển */
+const chosen = ref(Number(localStorage.getItem(SCREEN_KEY)) || 0);
+export const screenName = (n: number): string =>
+  n === ALL_SCREENS ? 'Tất cả màn' : `Màn ${n + 1}`;
+/** Máy có count màn hình thì chọn được những gì, và đang chọn cái nào */
+export function useScreenChoice(count: () => number) {
+  const store = usePcBrowserStore();
+  const list = computed(() => {
+    const each = Array.from({ length: Math.max(1, count()) }, (_, i) => i);
+    return store.canAll && each.length > 1 ? [...each, ALL_SCREENS] : each;
+  });
+  /** Chưa biết có mấy màn thì cứ tin lựa chọn lần trước */
+  const now = computed(() => {
+    if (chosen.value === ALL_SCREENS && !store.canAll) return 0;
+    return count() && !list.value.includes(chosen.value) ? 0 : chosen.value;
+  });
+  function pick(n: number): void {
+    chosen.value = n;
+    localStorage.setItem(SCREEN_KEY, String(n));
+  }
+  const next = (): number => list.value[(list.value.indexOf(now.value) + 1) % list.value.length]!;
+  return { list, now, pick, next };
+}
 
 const LOOKS = [
   'default',
@@ -52,7 +79,10 @@ export function useDesktop(paint: (f: DeskFrame) => Promise<void>) {
   const lost = ref(false);
   const name = ref('');
   const screens = shallowRef<number[][]>([]);
-  const screen = ref(0);
+  /** Màn đã xin lúc nối, để biết trong lúc chờ có đổi sang màn khác không */
+  let asked = 0;
+  const choice = useScreenChoice(() => screens.value.length);
+  const screen = choice.now;
   /** Kích thước thật của màn hình đang xem */
   const size = ref({ w: 0, h: 0 });
   const cursor = ref<DeskCursor>({ x: 0, y: 0, look: 'default' });
@@ -120,9 +150,9 @@ export function useDesktop(paint: (f: DeskFrame) => Promise<void>) {
       name.value = String(msg.name || '');
       state.value = 'on';
       lost.value = false;
+      if (screen.value !== asked) view();
     } else if (msg.t === 'screens') {
       screens.value = msg.list as number[][];
-      if (screen.value >= screens.value.length) show(0);
     } else if (msg.t === 'blocked') blocked.value = Boolean(msg.on);
     else if (msg.t === 'copied') {
       onCopied?.(msg.text as string | null);
@@ -164,7 +194,8 @@ export function useDesktop(paint: (f: DeskFrame) => Promise<void>) {
     link = mine;
     openedAt = heardAt = Date.now();
     mine.binaryType = 'arraybuffer';
-    mine.onopen = () =>
+    mine.onopen = () => {
+      asked = screen.value;
       mine.send(
         JSON.stringify({
           token: store.conn.token.trim(),
@@ -175,6 +206,7 @@ export function useDesktop(paint: (f: DeskFrame) => Promise<void>) {
           ...look(),
         })
       );
+    };
     mine.onmessage = (e: MessageEvent<string | ArrayBuffer>) => {
       if (mine !== link) return;
       heardAt = Date.now();
@@ -203,9 +235,14 @@ export function useDesktop(paint: (f: DeskFrame) => Promise<void>) {
     old?.close();
   }
   function show(n: number): void {
-    screen.value = n;
-    say('view', n, look().quality, look().scale);
+    if (n !== screen.value) choice.pick(n);
+    else view();
   }
+  function view(): void {
+    say('view', screen.value, look().quality, look().scale);
+  }
+  // Đổi vì bấm chọn, vì màn đang xem bị rút ra, hay vì giờ mới biết máy xem được tất cả màn
+  watch(screen, view, { flush: 'sync' });
   function setLow(on: boolean): void {
     low.value = on;
     show(screen.value);
@@ -263,6 +300,8 @@ export function useDesktop(paint: (f: DeskFrame) => Promise<void>) {
     name,
     screens,
     screen,
+    choices: choice.list,
+    nextScreen: () => show(choice.next()),
     size,
     cursor,
     admin,

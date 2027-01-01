@@ -22,6 +22,8 @@ const props = defineProps<{
   mass?: number[];
   desk?: 'touch' | 'pad';
   cursor?: DeskCursor;
+  /** Mở ra là thấy trọn hình, kể cả khi cầm dọc */
+  wholeFirst?: boolean;
 }>();
 const emit = defineEmits<{
   tap: [x: number, y: number];
@@ -42,11 +44,12 @@ const fit = computed(() =>
   props.w && area.value.w ? Math.min(area.value.w / props.w, area.value.h / props.h) : 1
 );
 /** Cầm dọc thì phóng cho trang cao vừa khung, chữ mới đủ to để đọc */
-const base = computed(() =>
+const tall = computed(() =>
   props.h && area.value.w < area.value.h
     ? Math.max(fit.value, Math.min(1.1, area.value.h / props.h))
     : fit.value
 );
+const base = computed(() => (props.wholeFirst ? fit.value : tall.value));
 const whole = computed(() => zoom.value <= fit.value * 1.02);
 
 function clamp(): void {
@@ -77,7 +80,7 @@ function reset(): void {
 }
 const toggle = (): void => {
   if (!whole.value) setZoom(fit.value);
-  else setZoom(base.value > fit.value * 1.02 ? base.value : fit.value * 1.7);
+  else setZoom(tall.value > fit.value * 1.02 ? tall.value : fit.value * 1.7);
 };
 /**
  * Cầm dọc chỉ thấy một phần bề ngang, nên canh vào chỗ nhiều nội dung nhất. Đang xem chỗ khác mà chỗ
