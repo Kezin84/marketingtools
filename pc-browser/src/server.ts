@@ -66,7 +66,7 @@ function setCorsHeaders(req: IncomingMessage, res: ServerResponse): void {
   res.setHeader('Access-Control-Allow-Origin', origin || '*');
   res.setHeader('Vary', 'Origin');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-PC-Token');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-PC-Token, X-Desk-Pass');
   // Bắt buộc để trình duyệt cho trang https:// (Cloudflare Pages) gọi vào 127.0.0.1 trên máy tính
   res.setHeader('Access-Control-Allow-Private-Network', 'true');
   res.setHeader('Access-Control-Max-Age', '600');
@@ -140,7 +140,7 @@ export function createPcBrowserServer(): http.Server {
         return sendJson(res, 200, {
           ok: true,
           app: 'supersonai-pc-browser',
-          version: 5,
+          version: 7,
           camoufoxInstalled: cam.installed,
         });
       }

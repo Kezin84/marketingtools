@@ -530,7 +530,7 @@ export function getFullState(): PcBrowserStateResponse {
   });
 
   return {
-    version: 5,
+    version: 7,
     camoufoxInstalled: camoufox.installed,
     camoufoxVersion: camoufox.version,
     camoufoxInstalling: camoufox.installing,

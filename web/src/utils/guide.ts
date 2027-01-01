@@ -533,12 +533,12 @@ export const DAILY_STEPS: GuideStep[] = [
     goal: 'Ở ngoài vẫn bật được máy tính ở nhà, xong việc thì cho máy ngủ.',
     blocks: [
       steps(
-        'Vào [Tắt mở PC](/pc-power), bấm **Bật máy tính** rồi chờ khoảng nửa phút. Điện thoại chạy app phải bật và nối Wi-Fi ở nhà.',
+        'Vào [Điều khiển máy tính](/pc-power), bấm **Bật máy tính** rồi chờ khoảng nửa phút. Điện thoại chạy app phải bật và nối Wi-Fi ở nhà.',
         'Muốn cho máy ngủ hay tắt máy thì bật Tailscale trên thiết bị bạn đang cầm.',
         'Hằng ngày nên **Cho máy ngủ**, bật lại chỉ vài giây. **Tắt máy hẳn** khi nghỉ lâu.'
       ),
       text(
-        'Lần đầu phải chỉnh máy tính vài chỗ. Trang Tắt mở PC ghi sẵn từng bước, có lệnh để chép và tự đánh dấu bước nào đã xong.'
+        'Lần đầu phải chỉnh máy tính vài chỗ. Trang Điều khiển máy tính ghi sẵn từng bước, có lệnh để chép và tự đánh dấu bước nào đã xong.'
       ),
     ],
   },
@@ -548,17 +548,20 @@ export const DAILY_STEPS: GuideStep[] = [
     goal: 'Thấy màn hình máy tính ở nhà, bấm và gõ như đang ngồi trước máy.',
     blocks: [
       steps(
-        'Lần đầu: ngồi ở máy tính, vào [Tắt mở PC](/pc-power), bật **Cho phép điều khiển**.',
-        'Trên iPhone hoặc máy tính khác: bật Tailscale, vào [Tắt mở PC](/pc-power), bấm **Điều khiển máy tính**.'
+        'Lần đầu: ngồi ở máy tính, vào [Điều khiển máy tính](/pc-power), bấm **Tạo mã PIN** rồi chọn 6 số.',
+        'Trên iPhone hoặc máy tính khác: bật Tailscale, vào [Điều khiển máy tính](/pc-power), bấm **Vào điều khiển** rồi nhập mã PIN. Ở máy tính không cần ai bấm đồng ý.',
+        'Muốn đổi mã thì bấm **Đổi mã PIN** ở cùng trang. Quên mã thì ngồi ở máy tính đặt mã mới, không cần mã cũ.'
       ),
       list(
         '**Điện thoại, kiểu Chạm**: chạm để bấm, chạm hai cái để mở, giữ rồi nhấc là chuột phải, giữ rồi kéo là kéo thả, hai ngón để phóng to.',
         '**Điện thoại, kiểu Chuột**: bấm nút **Chuột** để dùng cả màn hình như bàn di chuột, hợp với nút nhỏ.',
-        '**Máy tính khác**: dùng chuột và bàn phím thật. Bấm **Toàn màn hình** để dùng được cả phím Windows, Alt Tab.',
+        '**Xem đầy màn hình trên điện thoại**: bấm **Xoay ngang** rồi cầm ngang máy. Công cụ nằm trong nút ba chấm ở góc trái.',
+        '**Máy tính khác**: dùng chuột và bàn phím thật. Bấm **Vào toàn màn hình** để dùng được cả phím Windows, Alt Tab.',
+        '**Chụp màn hình**: bấm **Bàn phím** rồi **Chụp màn hình**. Chụp để dán ngay trên máy tính, chụp một vùng, hoặc lưu ảnh về điện thoại.',
         '**Chép và dán** chữ qua lại được. Kéo tệp thả vào màn hình là gửi sang Downloads.'
       ),
       text(
-        'Lúc có người vào, máy tính hiện bảng báo ở góc phải dưới, bấm **Ngắt** là dừng ngay. Bảng hỏi quyền quản trị và màn hình khoá của Windows thì không bấm từ xa được.'
+        'Lúc có người vào, máy tính hiện bảng báo ở góc phải dưới, bấm **Ngắt** là dừng ngay, bấm **Ngắt và không cho vào nữa** là xoá luôn mã PIN. Nhập sai mã 5 lần thì phải chờ 5 phút. Bảng hỏi quyền quản trị và màn hình khoá của Windows thì không bấm từ xa được.'
       ),
     ],
   },

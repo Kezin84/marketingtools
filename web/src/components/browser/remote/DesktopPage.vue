@@ -3,29 +3,35 @@ import { computed, onBeforeUnmount, onMounted, ref, watch, type Component } from
 import {
   AppWindow,
   ArrowLeft,
+  Camera,
   CircleAlert,
+  ClipboardCheck,
   ClipboardPaste,
   Download,
   Ellipsis,
   Gauge,
   Hand,
   Keyboard,
+  KeyboardOff,
   LayoutGrid,
   Loader2,
   LogOut,
   Maximize,
   Minimize,
+  PanelLeftClose,
   Monitor,
   MonitorDown,
   MonitorOff,
   MousePointer2,
   Scan,
+  ScanLine,
   ShieldAlert,
   Smartphone,
   Upload,
   ZoomIn,
 } from 'lucide-vue-next';
 import DesktopFiles from '@/components/browser/remote/DesktopFiles.vue';
+import PinPad from '@/components/browser/remote/PinPad.vue';
 import RemoteKeys from '@/components/browser/remote/RemoteKeys.vue';
 import RemoteSheet from '@/components/browser/remote/RemoteSheet.vue';
 import RemoteStage from '@/components/browser/remote/RemoteStage.vue';
@@ -43,13 +49,13 @@ const toast = useToastStore();
 
 const stage = ref<InstanceType<typeof RemoteStage> | null>(null);
 const keys = ref<InstanceType<typeof RemoteKeys> | null>(null);
-const root = ref<HTMLElement | null>(null);
 const seen = ref(false);
 const desk = useDesktop(async (f) => {
   await stage.value?.tiles(f);
   seen.value = true;
 });
 const { state, end, lost, screens, screen, size, cursor, admin, blocked, low, say } = desk;
+const { pinNote, pinWait } = desk;
 const on = computed(() => state.value === 'on' && seen.value && !blocked.value);
 const title = computed(() => desk.name.value || store.state?.system.hostname || 'Máy tính Windows');
 
@@ -70,16 +76,18 @@ function swapPad(): void {
 }
 const hint = ref('');
 let hintTimer = 0;
-function tip(): void {
+function tip(first = false): void {
   window.clearTimeout(hintTimer);
   hint.value = real.value
     ? ''
-    : pad.value
-      ? 'Rê ngón tay để đưa chuột, chạm để bấm'
-      : 'Giữ rồi nhấc tay để bấm chuột phải';
+    : first && !wide.value
+      ? 'Bấm Xoay ngang để xem đầy màn hình'
+      : pad.value
+        ? 'Rê ngón tay để đưa chuột, chạm để bấm'
+        : 'Giữ rồi nhấc tay để bấm chuột phải';
   hintTimer = window.setTimeout(() => (hint.value = ''), 4_500);
 }
-watch(on, (now) => now && tip(), { once: true });
+watch(on, (now) => now && tip(true), { once: true });
 
 // ---- Gõ bằng thanh gõ chữ ----
 const MODS = [
@@ -256,18 +264,54 @@ function onFull(): void {
   bar.value = !full.value;
   // Để Esc, phím Windows, Alt Tab cũng tới được máy tính đang điều khiển
   if (full.value) void keyLock?.lock?.().catch(() => undefined);
-  else keyLock?.unlock?.();
+  else {
+    keyLock?.unlock?.();
+    // Thoát toàn màn hình thì điện thoại cũng tự bỏ khoá ngang
+    if (sideways.value) turned.value = false;
+    sideways.value = false;
+  }
 }
 function toggleFull(): void {
   if (document.fullscreenElement) void document.exitFullscreen();
+  // Mở cả trang chứ không riêng khung này, để lời báo của app vẫn hiện được
   else
-    root.value
-      ?.requestFullscreen?.()
+    document.documentElement
+      .requestFullscreen?.()
       .catch(() => toast.error('Trình duyệt này không cho mở toàn màn hình'));
 }
 
+// ---- Xoay ngang trên điện thoại: hình chiếm hết màn hình, công cụ cất vào cạnh trái ----
+const tools = ref(false);
+/** Máy Android đã khoá ngang thật. iPhone không cho, nên khung tự quay */
+const sideways = ref(false);
+type Turnable = { lock?: (way: string) => Promise<void>; unlock?: () => void };
+async function turnSide(): Promise<void> {
+  hint.value = '';
+  if (spin.value || sideways.value) {
+    turned.value = false;
+    sideways.value = false;
+    if (document.fullscreenElement) await document.exitFullscreen().catch(() => undefined);
+    return;
+  }
+  turned.value = true;
+  try {
+    if (!document.documentElement.requestFullscreen) return;
+    await document.documentElement.requestFullscreen();
+    const way = window.screen.orientation as unknown as Turnable;
+    if (!way?.lock) return;
+    await way.lock('landscape');
+    sideways.value = true;
+  } catch {
+    // Không khoá ngang được thì vẫn còn khung tự quay
+  }
+}
+function runTool(t: Tool): void {
+  tools.value = false;
+  t.run();
+}
+
 // ---- Gửi tệp, lấy tệp ----
-type Sheet = '' | 'menu' | 'files';
+type Sheet = '' | 'menu' | 'files' | 'shot';
 const sheet = ref<Sheet>('');
 const sending = ref('');
 const over = ref(false);
@@ -300,8 +344,73 @@ function onDrop(e: DragEvent): void {
   void sendFiles([...(e.dataTransfer?.files || [])]);
 }
 
+/** Chừa phần tai thỏ: khung tự quay thì cạnh trái là mép trên của điện thoại */
+const notch = computed(() => `max(8px, env(safe-area-inset-${spin.value ? 'top' : 'left'}))`);
+
+// ---- Chụp màn hình ----
+const shooting = ref(false);
+/** Ảnh nằm trong bộ nhớ tạm của máy tính, nút Dán sẽ dán ảnh đó */
+async function shootScreen(): Promise<void> {
+  if (shooting.value) return;
+  sheet.value = '';
+  // Chương trình trên máy tính còn bản cũ thì nhờ phím tắt của Windows, ảnh gồm mọi màn hình
+  if (!store.canShot) {
+    press(VK.win, 44);
+    pcHolds = true;
+    toast.success('Đã chụp cả màn hình. Bấm Dán ở chỗ cần để ảnh');
+    return;
+  }
+  shooting.value = true;
+  const ok = await desk.shot();
+  shooting.value = false;
+  if (!ok) return void toast.error('Máy tính chưa chụp được, thử lại giúp');
+  pcHolds = true;
+  toast.success(
+    screens.value.length > 1
+      ? `Đã chụp màn ${screen.value + 1}. Bấm Dán ở chỗ cần để ảnh`
+      : 'Đã chụp màn hình. Bấm Dán ở chỗ cần để ảnh'
+  );
+}
+/** Mở công cụ cắt ảnh của Windows */
+function shootPart(): void {
+  sheet.value = '';
+  keys.value?.close();
+  press(VK.win, VK.shift, 83);
+  pcHolds = true;
+  toast.info(
+    real.value
+      ? 'Kéo chuột khoanh vùng cần chụp, xong thì bấm Ctrl V để dán'
+      : pad.value
+        ? 'Giữ Chuột trái rồi rê để khoanh vùng, xong thì bấm Dán'
+        : 'Giữ rồi kéo để khoanh vùng, xong thì bấm Dán'
+  );
+}
+async function saveShot(): Promise<void> {
+  sheet.value = '';
+  const pic = await stage.value?.picture();
+  if (!pic) return void toast.error('Chưa lấy được hình');
+  const d = new Date();
+  const two = (n: number): string => String(n).padStart(2, '0');
+  const name = `man-hinh-${two(d.getDate())}${two(d.getMonth() + 1)}-${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}.png`;
+  const file = new File([pic], name, { type: 'image/png' });
+  if (!real.value && navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file] });
+      return;
+    } catch (err) {
+      if ((err as Error).name === 'AbortError') return;
+    }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(pic);
+  a.download = name;
+  a.click();
+  window.setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+}
+
 // ---- Trạng thái ----
 const sub = computed(() => {
+  if (state.value === 'pin') return { text: 'Chờ nhập mã PIN', dot: 'bg-[#ffc857]' };
   if (state.value === 'end') return { text: 'Đã ngắt', dot: 'bg-[#7f90a0]' };
   if (lost.value) return { text: 'Mất nối, đang thử lại', dot: 'bg-[#ff9d8f]' };
   if (!seen.value) return { text: 'Đang nối', dot: 'bg-[#8fd0ff]' };
@@ -310,10 +419,10 @@ const sub = computed(() => {
 });
 const ENDS: Record<string, string> = {
   token: 'Mã kết nối không đúng. Vào Kết nối PC để nhập lại.',
-  off: 'Máy tính đang tắt Cho phép điều khiển. Chỉ bật lại được khi ngồi ở máy tính.',
+  off: 'Máy tính chưa có mã PIN. Ngồi ở máy tính, mở trang này để tạo mã.',
   taken: 'Một thiết bị khác vừa vào điều khiển.',
   kicked: 'Có người ở máy tính vừa bấm Ngắt.',
-  locked: 'Máy tính vừa tắt Cho phép điều khiển. Chỉ bật lại được khi ngồi ở máy tính.',
+  locked: 'Máy tính vừa tắt điều khiển từ xa. Ngồi ở máy tính tạo mã PIN mới thì vào lại được.',
 };
 const endText = computed(
   () => end.value?.text || ENDS[end.value?.why || ''] || 'Phần điều khiển vừa dừng.'
@@ -381,13 +490,21 @@ const TOOLS = computed((): Tool[] => {
     icon: pad.value ? Hand : MousePointer2,
     run: swapPad,
   };
+  const leave = { label: 'Thoát', icon: LogOut, run: () => emit('close') };
   const turn = {
-    label: spin.value ? 'Xoay dọc' : 'Xoay ngang',
+    label: spin.value || sideways.value ? 'Xoay dọc' : 'Xoay ngang',
     icon: Smartphone,
-    run: () => void (turned.value = !turned.value),
+    run: () => void turnSide(),
   };
   return wide.value
-    ? [...rest, swap, ...(many ? [which] : []), ...(spin.value ? [turn] : []), more]
+    ? [
+        ...rest,
+        swap,
+        ...(many ? [which] : []),
+        ...(spin.value || sideways.value ? [turn] : []),
+        more,
+        leave,
+      ]
     : [...rest, turn, swap];
 });
 function openFiles(): void {
@@ -407,6 +524,7 @@ onMounted(() => {
   window.addEventListener('paste', onPaste, true);
   window.addEventListener('blur', onBlur);
   document.addEventListener('fullscreenchange', onFull);
+  if (document.fullscreenElement) onFull();
   desk.open();
 });
 onBeforeUnmount(() => {
@@ -426,7 +544,6 @@ onBeforeUnmount(() => {
 <template>
   <Teleport to="body">
     <div
-      ref="root"
       class="fixed inset-0 z-[60] overflow-hidden overscroll-none bg-[#0e1621]"
       @dragenter.prevent="over = on"
       @dragover.prevent
@@ -435,16 +552,12 @@ onBeforeUnmount(() => {
       <section
         data-remote-root="1"
         class="absolute top-0 left-0 flex origin-top-left overflow-hidden bg-[#0e1621] text-sm text-slate-200"
-        :class="
-          wide
-            ? 'flex-row pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]'
-            : 'flex-col'
-        "
+        :class="wide ? 'flex-row' : 'flex-col'"
         :style="frameStyle"
         :aria-label="`Điều khiển ${title}`"
       >
         <header
-          v-if="!wide && !tight && bar"
+          v-if="!wide && !tight && (bar || state !== 'on')"
           class="flex shrink-0 items-center gap-0.5 border-b border-black/35 bg-[#17212b] px-1 pt-[max(4px,env(safe-area-inset-top))] pb-1"
         >
           <button type="button" class="big" aria-label="Quay lại" @click="emit('close')">
@@ -517,7 +630,7 @@ onBeforeUnmount(() => {
           @say="(line) => on && say(...line)"
         >
           <button
-            v-if="full && !bar"
+            v-if="full && !bar && !wide && state === 'on'"
             type="button"
             class="absolute top-0 left-1/2 flex h-7 -translate-x-1/2 cursor-pointer items-center rounded-b-xl bg-[#0e1621]/80 px-4 text-[13px] text-[#c3cfda] opacity-60 hover:opacity-100"
             @pointerdown.stop
@@ -527,11 +640,21 @@ onBeforeUnmount(() => {
           >
             Hiện thanh công cụ
           </button>
-          <span v-if="hint && on && !admin" class="note" role="status">
+          <span
+            v-if="hint && on && !admin"
+            class="note"
+            :class="wide ? '!left-17' : ''"
+            role="status"
+          >
             <component :is="pad ? MousePointer2 : Hand" class="h-4 w-4 shrink-0" />
             {{ hint }}
           </span>
-          <span v-if="admin && on" class="note !bg-[#3a301c] !text-[#ffc857]" role="status">
+          <span
+            v-if="admin && on"
+            class="note !bg-[#3a301c] !text-[#ffc857]"
+            :class="wide ? '!left-17' : ''"
+            role="status"
+          >
             <ShieldAlert class="h-4 w-4 shrink-0" />
             Cửa sổ đang mở chạy quyền quản trị, không bấm vào được. Bấm sang cửa sổ khác thì vẫn
             được.
@@ -555,7 +678,26 @@ onBeforeUnmount(() => {
             @pointermove.stop
             @pointerup.stop
           >
-            <template v-if="state === 'end'">
+            <template v-if="state === 'pin'">
+              <PinPad
+                title="Nhập mã PIN"
+                :sub="wide ? undefined : `Để điều khiển ${title}`"
+                :note="pinNote"
+                :wait-until="pinWait"
+                :wide="wide"
+                @done="desk.enter"
+              />
+              <button
+                type="button"
+                class="pbtn !min-h-11 !bg-transparent"
+                :class="wide ? 'absolute top-2 left-2' : ''"
+                @click="emit('close')"
+              >
+                <ArrowLeft class="h-4.5 w-4.5" />
+                Quay lại
+              </button>
+            </template>
+            <template v-else-if="state === 'end'">
               <component
                 :is="end?.why === 'failed' ? CircleAlert : MonitorOff"
                 class="h-8 w-8 text-[#93a3b4]"
@@ -585,30 +727,61 @@ onBeforeUnmount(() => {
         </RemoteStage>
 
         <div
-          v-if="!real || wide || typing"
-          class="flex shrink-0 flex-col bg-[#17212b]"
-          :class="wide ? 'w-[168px] justify-between gap-2 overflow-y-auto p-2' : ''"
+          v-if="wide && !tools && state !== 'pin'"
+          class="absolute top-3 left-3 z-10 flex flex-col gap-2.5"
         >
-          <p
-            v-if="wide"
-            class="flex items-center gap-1.5 px-1 pt-1 text-[13px] text-[#a9b8c7]"
-            aria-live="polite"
+          <button
+            type="button"
+            class="float"
+            aria-label="Hiện công cụ"
+            title="Hiện công cụ"
+            @click="tools = true"
           >
+            <Ellipsis class="h-5 w-5" />
+          </button>
+          <button
+            type="button"
+            class="float"
+            aria-label="Bàn phím"
+            title="Bàn phím"
+            :disabled="!on"
+            @click="openKeys"
+          >
+            <Keyboard class="h-5 w-5" />
+          </button>
+        </div>
+        <div
+          v-if="!real || wide || typing"
+          :class="
+            !wide
+              ? 'flex shrink-0 flex-col bg-[#17212b]'
+              : tools
+                ? 'absolute inset-y-0 left-0 z-10 flex flex-col justify-between gap-2 overflow-y-auto bg-[#17212b] p-2 shadow-2xl'
+                : 'contents'
+          "
+          :style="wide && tools ? { paddingLeft: notch } : undefined"
+        >
+          <div v-if="wide && tools" class="flex w-[160px] items-center gap-1.5 pl-1">
             <span class="h-2 w-2 shrink-0 rounded-full" :class="sub.dot" />
-            <span class="truncate">{{ sub.text }}</span>
-          </p>
+            <span class="min-w-0 flex-1 truncate text-[13px] text-[#a9b8c7]" aria-live="polite">{{
+              sub.text
+            }}</span>
+            <button type="button" class="big" aria-label="Cất công cụ" @click="tools = false">
+              <PanelLeftClose class="h-5 w-5" />
+            </button>
+          </div>
 
           <div
-            v-if="pad && !real && !typing"
+            v-if="pad && !real && !typing && (!wide || tools)"
             class="flex gap-2"
-            :class="wide ? '' : 'px-2.5 pt-2.5'"
+            :class="wide ? 'w-[160px]' : 'px-2.5 pt-2.5'"
           >
             <button
               v-for="(name, n) in ['Chuột trái', 'Chuột phải']"
               :key="name"
               type="button"
               class="click"
-              :class="wide ? '!h-16 !text-[13px]' : ''"
+              :class="wide ? '!h-13 !text-[13px]' : ''"
               :disabled="!on"
               @pointerdown.prevent="button(n, true, $event)"
               @pointerup="button(n, false, $event)"
@@ -666,22 +839,30 @@ onBeforeUnmount(() => {
                 {{ k.label }}
               </button>
             </div>
-            <button
-              v-if="!tight"
-              type="button"
-              class="mx-auto flex h-8 cursor-pointer items-center px-4 text-[13px] text-[#a9b8c7]"
-              @click="keys?.close()"
-            >
-              Xong, ẩn bàn phím
-            </button>
+            <div v-if="!tight" class="flex gap-1.5">
+              <button
+                type="button"
+                class="pkey is-row"
+                :disabled="!on || shooting"
+                @pointerdown.prevent
+                @click="sheet = 'shot'"
+              >
+                <Camera class="h-4.5 w-4.5" />
+                Chụp màn hình
+              </button>
+              <button type="button" class="pkey is-row" @click="keys?.close()">
+                <KeyboardOff class="h-4.5 w-4.5" />
+                Ẩn bàn phím
+              </button>
+            </div>
           </RemoteKeys>
 
           <nav
-            v-if="!typing && (!real || wide)"
+            v-if="!typing && (wide ? tools : !real)"
             aria-label="Công cụ điều khiển"
             :class="
               wide
-                ? 'grid grid-cols-2 gap-2'
+                ? 'grid w-[160px] grid-cols-2 gap-2'
                 : 'flex gap-1 px-2 pt-1.5 pb-[max(8px,env(safe-area-inset-bottom))]'
             "
           >
@@ -692,21 +873,12 @@ onBeforeUnmount(() => {
               class="tool"
               :class="wide ? 'is-wide' : ''"
               :disabled="t.off"
-              @click="t.run"
+              @click="runTool(t)"
             >
               <component :is="t.icon" class="h-5.5 w-5.5" />
               {{ t.label }}
             </button>
           </nav>
-          <button
-            v-if="wide"
-            type="button"
-            class="pbtn !min-h-11 !bg-transparent"
-            @click="emit('close')"
-          >
-            <ArrowLeft class="h-4.5 w-4.5" />
-            Thoát
-          </button>
         </div>
 
         <RemoteSheet v-if="sheet === 'menu'" :title="title" @close="sheet = ''">
@@ -735,6 +907,10 @@ onBeforeUnmount(() => {
           <button type="button" class="line" :disabled="!on" @click="combo(VK.win, VK.d)">
             <MonitorDown class="h-5 w-5 text-[#a5b3c2]" />
             Hiện màn hình nền
+          </button>
+          <button type="button" class="line" :disabled="!on || shooting" @click="sheet = 'shot'">
+            <Camera class="h-5 w-5 text-[#a5b3c2]" />
+            Chụp màn hình
           </button>
           <label class="line" :class="on && !sending ? '' : 'pointer-events-none opacity-40'">
             <Upload class="h-5 w-5 text-[#a5b3c2]" />
@@ -771,6 +947,43 @@ onBeforeUnmount(() => {
             Ngắt điều khiển
           </button>
         </RemoteSheet>
+        <RemoteSheet v-else-if="sheet === 'shot'" title="Chụp màn hình" @close="sheet = ''">
+          <button
+            type="button"
+            class="line"
+            :disabled="!on"
+            @pointerdown.prevent
+            @click="shootScreen"
+          >
+            <ClipboardCheck class="h-5 w-5 text-[#a5b3c2]" />
+            <span>
+              Chụp để dán
+              <span class="block text-[13px] text-[#a9b8c7]"
+                >Ảnh nằm trên máy tính, bấm Dán ở đâu cũng được</span
+              >
+            </span>
+          </button>
+          <button
+            type="button"
+            class="line"
+            :disabled="!on"
+            @pointerdown.prevent
+            @click="shootPart"
+          >
+            <ScanLine class="h-5 w-5 text-[#a5b3c2]" />
+            <span>
+              Chụp một vùng
+              <span class="block text-[13px] text-[#a9b8c7]">Khoanh chỗ cần chụp rồi dán</span>
+            </span>
+          </button>
+          <button type="button" class="line" :disabled="!on" @pointerdown.prevent @click="saveShot">
+            <Download class="h-5 w-5 text-[#a5b3c2]" />
+            <span>
+              {{ real ? 'Lưu ảnh về máy này' : 'Lưu ảnh về điện thoại' }}
+              <span class="block text-[13px] text-[#a9b8c7]">Chụp đúng màn hình đang xem</span>
+            </span>
+          </button>
+        </RemoteSheet>
         <DesktopFiles v-else-if="sheet === 'files'" @close="sheet = ''" />
       </section>
     </div>
@@ -801,6 +1014,21 @@ onBeforeUnmount(() => {
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
+}
+.float {
+  display: flex;
+  width: 44px;
+  height: 44px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: rgb(23 33 43 / 0.82);
+  color: #fff;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.16);
+  cursor: pointer;
+}
+.float:disabled {
+  opacity: 0.4;
 }
 .big:hover,
 .bar:hover {
@@ -877,6 +1105,16 @@ onBeforeUnmount(() => {
   font-size: 14px;
   font-weight: 600;
   cursor: pointer;
+}
+.pkey.is-row {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+}
+.pkey:disabled {
+  opacity: 0.4;
 }
 .pkey:active,
 .pkey.is-on {

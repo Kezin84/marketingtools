@@ -283,6 +283,28 @@ static class Program {
     });
     if (ok) Press(0x11, 0x56); else Type(s);
   }
+  /// <summary>Chụp màn đang xem vào bộ nhớ tạm của máy tính, để bấm dán ở đâu cũng được.</summary>
+  static void Shot() {
+    if (demo != null) { SendText('P', "ok"); return; }
+    bool ok = false;
+    notice.Invoke((MethodInvoker)delegate {
+      // Bảng báo đang có người điều khiển không lọt vào ảnh
+      bool shown = notice.Visible;
+      notice.Visible = false;
+      Thread.Sleep(120);
+      try {
+        Rectangle r = area;
+        using (Bitmap b = new Bitmap(r.Width, r.Height, PixelFormat.Format24bppRgb)) {
+          using (Graphics g = Graphics.FromImage(b)) g.CopyFromScreen(r.Location, Point.Empty, r.Size);
+          for (int n = 0; n < 5 && !ok; n++) {
+            try { Clipboard.SetImage(b); ok = true; } catch { Thread.Sleep(60); }
+          }
+        }
+      } catch { }
+      notice.Visible = shown;
+    });
+    SendText('P', ok ? "ok" : "no");
+  }
   static void DemoDraw(Color c, string s) {
     if (s != null && s.Length > 60) s = s.Substring(0, 60);
     lock (gate) using (Graphics g = Graphics.FromImage(demo)) {
@@ -323,6 +345,7 @@ static class Program {
       case "copy": Copy(n(1) == 0x58 ? 0x58 : 0x43); break;
       case "press": { List<int> l = new List<int>(); for (int i = 1; i < a.Length; i++) l.Add(n(i)); Press(l.ToArray()); } break;
       case "paste": Paste(Text(a[1])); break;
+      case "shot": Shot(); break;
     }
   }
 

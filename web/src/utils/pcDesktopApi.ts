@@ -4,7 +4,14 @@ import { req } from '@/utils/pcWorkflowApi';
 /** Điều khiển cả máy tính, xem pc-browser/src/desktop.ts. */
 export interface DesktopInfo {
   supported: boolean;
-  allowed: boolean;
+  /** Chỉ có ở bản chưa có mã PIN */
+  allowed?: boolean;
+  /** Đã đặt mã PIN chưa */
+  pin?: boolean;
+  /** Thiết bị này được đặt, đổi mã PIN */
+  canSet?: boolean;
+  /** Nhập sai nhiều lần, còn phải chờ bao nhiêu giây */
+  wait?: number;
   /** Đang ngồi ngay ở máy tính đó */
   here: boolean;
   active: { who: string; since: number } | null;
@@ -18,10 +25,12 @@ export interface DesktopFile {
 }
 
 type Conn = PcBrowserConnectionConfig;
+/** Máy tính đưa khi nhập đúng mã PIN, thiếu thì không gửi, lấy tệp được */
+let pass = '';
 const raw = (c: Conn, path: string, init: RequestInit = {}): Promise<Response> =>
   fetch(`${normalizePcBrowserUrl(c.url)}/api/desktop/${path}`, {
     ...init,
-    headers: { 'X-PC-Token': c.token.trim() },
+    headers: { 'X-PC-Token': c.token.trim(), ...(pass ? { 'X-Desk-Pass': pass } : {}) },
   }).catch(() => {
     throw new Error('Mất nối với máy tính');
   });
@@ -34,9 +43,24 @@ export const pcDesktopApi = {
   liveUrl: (c: Conn): string =>
     `${normalizePcBrowserUrl(c.url).replace(/^http/, 'ws')}/api/desktop/live`,
   info: (c: Conn) => req<DesktopInfo>(c, '/api/desktop'),
-  allow: (c: Conn, on: boolean) =>
-    req<DesktopInfo>(c, '/api/desktop/allow', { method: 'POST', body: { on }, timeoutMs: 70_000 }),
-  files: (c: Conn) => req<{ files: DesktopFile[] }>(c, '/api/desktop/files'),
+  /** Đặt, đổi mã PIN. Mã mới để trống là tắt điều khiển từ xa */
+  setPin: (c: Conn, pin: string, old = '') =>
+    req<DesktopInfo>(c, '/api/desktop/pin', {
+      method: 'POST',
+      body: { pin, old },
+      timeoutMs: 70_000,
+    }),
+  /** Mã đang dùng có đúng không, sai thì báo lỗi */
+  checkPin: (c: Conn, old: string) =>
+    req<DesktopInfo>(c, '/api/desktop/pin', { method: 'POST', body: { old, check: true } }),
+  usePass(now: string): void {
+    pass = now;
+  },
+  async files(c: Conn): Promise<{ files: DesktopFile[] }> {
+    const res = await raw(c, 'files', { signal: AbortSignal.timeout(20_000) });
+    if (!res.ok) throw await failed(res);
+    return (await res.json()) as { files: DesktopFile[] };
+  },
 
   async upload(c: Conn, file: File): Promise<string> {
     const res = await raw(c, `upload?name=${encodeURIComponent(file.name)}`, {

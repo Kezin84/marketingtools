@@ -220,7 +220,7 @@ const manual = ref(false);
 </script>
 
 <template>
-  <PageWide title="Tắt mở PC" :sub="pageSub">
+  <PageWide title="Điều khiển máy tính" :sub="pageSub">
     <template #actions>
       <button
         type="button"
@@ -290,9 +290,7 @@ const manual = ref(false);
               >
                 <span class="inline-flex items-center gap-1">
                   <Cpu class="h-3.5 w-3.5" />
-                  RAM trống {{ store.state.system.freeRamGb }}/{{
-                    store.state.system.totalRamGb
-                  }}
+                  RAM trống {{ store.state.system.freeRamGb }}/{{ store.state.system.totalRamGb }}
                   GB
                 </span>
                 <span v-if="store.activeCount + store.manualCount > 0" class="text-sky-300">

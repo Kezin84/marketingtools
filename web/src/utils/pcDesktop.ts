@@ -19,7 +19,8 @@ export interface DeskCursor {
   /** Hình con trỏ theo tên của CSS */
   look: string;
 }
-export type DeskEnd = 'token' | 'off' | 'taken' | 'kicked' | 'locked' | 'failed' | 'left';
+export type DeskEnd =
+  'token' | 'off' | 'pin' | 'wait' | 'changed' | 'taken' | 'kicked' | 'locked' | 'failed' | 'left';
 
 const LOOKS = [
   'default',
@@ -46,7 +47,14 @@ function deviceName(): string {
 /** Nối tới máy tính, nhận hình và gửi chuột, phím. */
 export function useDesktop(paint: (f: DeskFrame) => Promise<void>) {
   const store = usePcBrowserStore();
-  const state = ref<'joining' | 'on' | 'end'>('joining');
+  const state = ref<'pin' | 'joining' | 'on' | 'end'>('joining');
+  /** Lời báo dưới ô nhập mã PIN */
+  const pinNote = ref('');
+  /** Nhập sai nhiều quá, tới lúc này mới được nhập tiếp */
+  const pinWait = ref(0);
+  /** Chỉ nhớ tới khi rời màn hình điều khiển, để rớt mạng nối lại khỏi hỏi lần nữa */
+  let pin = '';
+  let tried = false;
   const end = ref<{ why: DeskEnd; text: string } | null>(null);
   const lost = ref(false);
   const name = ref('');
@@ -68,6 +76,7 @@ export function useDesktop(paint: (f: DeskFrame) => Promise<void>) {
   let heardAt = 0;
   let painting: Promise<void> = Promise.resolve();
   let onCopied: ((text: string | null) => void) | null = null;
+  let onShot: ((ok: boolean) => void) | null = null;
 
   const look = (): { quality: number; scale: number } =>
     low.value ? { quality: 45, scale: 60 } : { quality: 72, scale: 100 };
@@ -112,6 +121,9 @@ export function useDesktop(paint: (f: DeskFrame) => Promise<void>) {
   }
   function onText(msg: Record<string, unknown>): void {
     if (msg.t === 'ready') {
+      tried = false;
+      pinNote.value = '';
+      pcDesktopApi.usePass(String(msg.pass || ''));
       name.value = String(msg.name || '');
       state.value = 'on';
       lost.value = false;
@@ -122,6 +134,16 @@ export function useDesktop(paint: (f: DeskFrame) => Promise<void>) {
     else if (msg.t === 'copied') {
       onCopied?.(msg.text as string | null);
       onCopied = null;
+    } else if (msg.t === 'shot') onShot?.(Boolean(msg.ok));
+    else if (msg.t === 'end' && ['pin', 'wait', 'changed'].includes(String(msg.why))) {
+      pin = '';
+      state.value = 'pin';
+      if (msg.why === 'wait') {
+        pinWait.value = Date.now() + Number(msg.seconds) * 1000;
+        pinNote.value = '';
+      } else if (msg.why === 'changed') pinNote.value = 'Mã PIN vừa được đổi, nhập mã mới';
+      else if (!tried) pinNote.value = '';
+      else pinNote.value = `Mã PIN chưa đúng, còn ${Number(msg.left)} lần`;
     } else if (msg.t === 'end') {
       end.value = { why: msg.why as DeskEnd, text: String(msg.text || '') };
       state.value = 'end';
@@ -131,9 +153,13 @@ export function useDesktop(paint: (f: DeskFrame) => Promise<void>) {
   function open(): void {
     window.clearTimeout(retry);
     drop();
-    state.value = 'joining';
     end.value = null;
     blocked.value = false;
+    if (store.canPin && !pin) {
+      state.value = 'pin';
+      return;
+    }
+    state.value = 'joining';
     let mine: WebSocket;
     try {
       mine = new WebSocket(pcDesktopApi.liveUrl(store.conn));
@@ -148,6 +174,7 @@ export function useDesktop(paint: (f: DeskFrame) => Promise<void>) {
       mine.send(
         JSON.stringify({
           token: store.conn.token.trim(),
+          pin,
           who: deviceName(),
           screen: screen.value,
           ...look(),
@@ -161,9 +188,15 @@ export function useDesktop(paint: (f: DeskFrame) => Promise<void>) {
     };
     mine.onclose = () => mine === link && rejoin();
   }
+  function enter(code: string): void {
+    pin = code;
+    tried = true;
+    pinNote.value = '';
+    open();
+  }
   function rejoin(): void {
     drop();
-    if (gone || state.value === 'end' || document.hidden) return;
+    if (gone || state.value === 'end' || state.value === 'pin' || document.hidden) return;
     lost.value = true;
     state.value = 'joining';
     // Nối được một lúc rồi mới rớt thì thử lại ngay, rớt liên tục thì thưa ra
@@ -192,6 +225,15 @@ export function useDesktop(paint: (f: DeskFrame) => Promise<void>) {
     });
   }
 
+  /** Chụp màn đang xem vào bộ nhớ tạm của máy tính */
+  function shot(): Promise<boolean> {
+    return new Promise((resolve) => {
+      onShot = resolve;
+      if (!say('shot')) resolve(false);
+      window.setTimeout(() => resolve(false), 5_000);
+    });
+  }
+
   // Cất web đi thì nhả phím ngay, nửa phút không quay lại thì thôi điều khiển
   let away = 0;
   function onHide(): void {
@@ -199,7 +241,7 @@ export function useDesktop(paint: (f: DeskFrame) => Promise<void>) {
     if (document.hidden) {
       say('up');
       away = window.setTimeout(drop, 30_000);
-    } else if (!link && state.value !== 'end') open();
+    } else if (!link && state.value !== 'end' && state.value !== 'pin') open();
   }
   const letGo = (): void => void say('up');
   // Mạng chết lặng thì trình duyệt không báo, máy tính vốn nhắn 4 giây một lần
@@ -212,6 +254,7 @@ export function useDesktop(paint: (f: DeskFrame) => Promise<void>) {
   });
   onBeforeUnmount(() => {
     gone = true;
+    pcDesktopApi.usePass('');
     window.clearInterval(watchdog);
     window.clearTimeout(retry);
     window.clearTimeout(away);
@@ -231,10 +274,14 @@ export function useDesktop(paint: (f: DeskFrame) => Promise<void>) {
     admin,
     blocked,
     low,
+    pinNote,
+    pinWait,
+    enter,
     open,
     say,
     show,
     setLow,
     copy,
+    shot,
   };
 }

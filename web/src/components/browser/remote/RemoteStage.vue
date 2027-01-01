@@ -491,6 +491,11 @@ function onUp(e: PointerEvent): void {
   }
   path = [];
 }
+/** Chặn cú bấm giả sau khi chạm vào hình, nhưng nút nằm trên hình thì phải để bấm được */
+function onLift(e: TouchEvent): void {
+  if (!(e.target as HTMLElement).closest('button')) e.preventDefault();
+  emit('lift');
+}
 function onWheel(e: WheelEvent): void {
   const p = inStage(e);
   if (props.desk) {
@@ -557,7 +562,12 @@ onBeforeUnmount(() => {
 watch([() => props.w, () => props.h], reset);
 /** Bàn phím sắp che bớt thì nhớ chỗ con trỏ để còn thấy chữ đang gõ */
 const aimMouse = (): void => aim({ ...mouse.value });
-defineExpose({ draw, tiles, toggle, aim, aimMouse, whole });
+/** Hình đang thấy, đủ cả màn hình dù đang phóng to */
+const picture = (): Promise<Blob | null> =>
+  new Promise((resolve) =>
+    canvas.value ? canvas.value.toBlob(resolve, 'image/png') : resolve(null)
+  );
+defineExpose({ draw, tiles, toggle, aim, aimMouse, whole, picture });
 </script>
 
 <template>
@@ -573,7 +583,7 @@ defineExpose({ draw, tiles, toggle, aim, aimMouse, whole });
     @wheel.prevent="onWheel"
     @contextmenu.prevent
     @mousedown.prevent
-    @touchend.prevent="emit('lift')"
+    @touchend="onLift"
   >
     <canvas
       ref="canvas"
