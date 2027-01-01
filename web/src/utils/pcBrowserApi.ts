@@ -259,6 +259,17 @@ export interface PcRemoteAccess {
   state: 'ready' | 'missing' | 'off' | 'closed';
 }
 
+/** Máy tính đã chỉnh đủ để bật từ xa chưa, null = không đọc được */
+export interface PcPowerCheck {
+  wired: boolean | null;
+  wake: boolean | null;
+  fastStartup: boolean | null;
+  /** Số giây thì máy tự ngủ lại sau khi bật từ xa, 0 = không ngủ lại */
+  sleepsAgain: number | null;
+  autoStart: boolean | null;
+  password: boolean | null;
+}
+
 const STORAGE_KEY = 'supersonai_pc_browser_conn';
 export const DEFAULT_PC_BROWSER_URL = 'http://127.0.0.1:3849';
 
@@ -614,6 +625,9 @@ export const pcBrowserApi = {
 
   clearLogs: (conn: PcBrowserConnectionConfig) =>
     request<{ ok: boolean }>(conn, '/api/logs/clear', { method: 'POST' }),
+
+  powerCheck: (conn: PcBrowserConnectionConfig) =>
+    request<PcPowerCheck>(conn, '/api/power/check', { timeoutMs: 25_000 }),
 
   shutdownPc: (conn: PcBrowserConnectionConfig) =>
     request<{ ok: boolean; action: string; delaySec: number }>(conn, '/api/power/shutdown', {

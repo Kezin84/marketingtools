@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   AlertTriangle,
   Check,
+  ChevronDown,
   Cpu,
   KeyRound,
   Loader2,
@@ -11,20 +12,16 @@ import {
   Power,
   RefreshCw,
   Settings2,
-  Wifi,
   Zap,
 } from 'lucide-vue-next';
 import ConnDialog from '@/components/browser/ConnDialog.vue';
+import PowerGuide from '@/components/browser/PowerGuide.vue';
 import PageWide from '@/components/page/PageWide.vue';
 import { useConfirmStore } from '@/stores/confirm';
 import { usePcBrowserStore } from '@/stores/pcBrowser';
 import { useToastStore } from '@/stores/toast';
 import { pcBrowserApi } from '@/utils/pcBrowserApi';
-import {
-  pcPowerApi,
-  PcPowerOutdatedError,
-  type WorkerPcPowerConfig,
-} from '@/utils/pcPowerApi';
+import { pcPowerApi, PcPowerOutdatedError, type WorkerPcPowerConfig } from '@/utils/pcPowerApi';
 
 const store = usePcBrowserStore();
 const confirmModal = useConfirmStore();
@@ -36,7 +33,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => store.setViewing(false));
 
-// ---- Trạng thái Wake-on-LAN từ điện thoại Realme C55 ----
+// ---- Điện thoại chạy app bấm nguồn hộ qua mạng trong nhà ----
 const powerState = ref<'idle' | 'ready' | 'outdated' | 'error'>('idle');
 const powerConfig = ref<WorkerPcPowerConfig | null>(null);
 const lanBroadcasts = ref<string[]>([]);
@@ -109,7 +106,7 @@ watch(
   (s) => {
     if (s === 'online' && wakingUntil.value > Date.now()) {
       wakingUntil.value = 0;
-      toast.success('Máy tính đã bật lên và kết nối sẵn sàng!');
+      toast.success('Máy tính đã bật');
     }
   }
 );
@@ -120,7 +117,7 @@ async function refreshAll(): Promise<void> {
 
 async function saveMacConfig(): Promise<void> {
   if (!formMac.value.trim()) {
-    toast.error('Hãy nhập địa chỉ MAC của cổng mạng LAN (VD: 9C:6B:00:25:97:56).');
+    toast.error('Hãy nhập địa chỉ MAC của máy tính, ví dụ AA:BB:CC:DD:EE:FF');
     return;
   }
   savingMac.value = true;
@@ -132,7 +129,7 @@ async function saveMacConfig(): Promise<void> {
     });
     powerConfig.value = res.config;
     formMac.value = res.config.mac;
-    toast.success(`Đã lưu MAC ${res.config.mac} vào điện thoại`);
+    toast.success('Đã lưu vào điện thoại');
   } catch (err) {
     toast.error((err as Error).message);
   } finally {
@@ -142,20 +139,20 @@ async function saveMacConfig(): Promise<void> {
 
 async function wakePc(): Promise<void> {
   if (powerState.value === 'outdated') {
-    toast.error('Cần cài gói v95 lên điện thoại Realme C55 trước khi dùng nút Bật máy.');
+    toast.error('Điện thoại chạy app còn bản cũ, cài bản mới rồi mới bật máy được');
     return;
   }
   if (!powerConfig.value?.mac && !formMac.value.trim()) {
-    toast.error('Chưa có địa chỉ MAC máy tính. Hãy nhập MAC bên dưới rồi bấm Lưu.');
+    toast.error(
+      'Điện thoại chưa biết phải bật máy nào. Mở trang này lúc máy tính đang bật một lần.'
+    );
     return;
   }
   actionBusy.value = true;
   try {
-    const res = await pcPowerApi.wake(
-      powerConfig.value?.mac ? undefined : { mac: formMac.value.trim() }
-    );
+    await pcPowerApi.wake(powerConfig.value?.mac ? undefined : { mac: formMac.value.trim() });
     wakingUntil.value = Date.now() + 65_000;
-    toast.success(`Đã gửi tín hiệu bật máy tới ${res.mac} — chờ khoảng 15–30 giây nhé!`);
+    toast.success('Đã bấm nguồn, chờ khoảng nửa phút');
   } catch (err) {
     toast.error((err as Error).message);
   } finally {
@@ -165,9 +162,8 @@ async function wakePc(): Promise<void> {
 
 async function sleepPc(): Promise<void> {
   const ok = await confirmModal.ask({
-    title: 'Cho máy tính ngủ (Sleep)?',
-    message:
-      'Trạm PC sẽ đóng gọn các cửa sổ trình duyệt ảo (lưu sạch cookie/phiên) rồi đưa Windows vào chế độ ngủ êm. Lần sau bấm Bật máy sẽ thức dậy trong vài giây.',
+    title: 'Cho máy tính ngủ?',
+    message: 'Trình duyệt ảo được đóng và lưu lại trước khi máy ngủ. Kịch bản đang chạy sẽ dừng.',
     confirmText: 'Cho máy ngủ',
     variant: 'warning',
   });
@@ -175,7 +171,7 @@ async function sleepPc(): Promise<void> {
   actionBusy.value = true;
   try {
     await pcBrowserApi.sleepPc(store.conn);
-    toast.info('Đã gửi lệnh cho máy tính ngủ an toàn');
+    toast.info('Máy tính đang đi ngủ');
   } catch (err) {
     toast.error((err as Error).message);
   } finally {
@@ -185,17 +181,17 @@ async function sleepPc(): Promise<void> {
 
 async function shutdownPc(): Promise<void> {
   const ok = await confirmModal.ask({
-    title: 'Tắt hẳn máy tính Windows?',
+    title: 'Tắt hẳn máy tính?',
     message:
-      'Trạm PC sẽ đóng gọn các cửa sổ trình duyệt ảo rồi tắt Windows lịch sự (y như Start → Shut down, đếm 5 giây, không sụp nguồn).',
-    confirmText: 'Tắt máy an toàn',
+      'Trình duyệt ảo được đóng và lưu lại rồi máy mới tắt. Kịch bản đang chạy sẽ dừng, việc khác đang làm dở trên máy tính có thể mất.',
+    confirmText: 'Tắt máy',
     variant: 'danger',
   });
   if (!ok) return;
   actionBusy.value = true;
   try {
     await pcBrowserApi.shutdownPc(store.conn);
-    toast.info('Đã gửi lệnh tắt máy an toàn (sau 5 giây)');
+    toast.info('Máy tính tắt sau 5 giây');
   } catch (err) {
     toast.error((err as Error).message);
   } finally {
@@ -210,18 +206,27 @@ const pcName = computed(
   () => store.state?.system.hostname || powerConfig.value?.name || 'Máy tính Windows'
 );
 const pageSub = computed(() => {
-  if (isOnline.value && store.state) {
-    return `${pcName.value} đang bật · RAM trống ${store.state.system.freeRamGb}/${store.state.system.totalRamGb} GB`;
-  }
-  if (store.status === 'needs_token') return 'Máy tính đang bật · Cần nhập mã kết nối';
-  return 'Bật máy từ xa qua điện thoại · Ngủ / Tắt máy an toàn';
+  if (isOnline.value) return `${pcName.value} đang bật`;
+  if (store.status === 'needs_token') return 'Máy tính đang bật, cần nhập mã kết nối';
+  return 'Bật, cho ngủ hoặc tắt máy tính từ xa';
 });
+const phoneState = computed(() => {
+  if (powerState.value === 'idle') return 'wait';
+  if (powerState.value !== 'ready') return 'down';
+  return powerConfig.value ? 'ready' : 'nomac';
+});
+const manual = ref(false);
 </script>
 
 <template>
   <PageWide title="Tắt mở PC" :sub="pageSub">
     <template #actions>
-      <button type="button" class="pbtn max-sm:px-2.5" title="Nối với máy tính" @click="connOpen = true">
+      <button
+        type="button"
+        class="pbtn max-sm:px-2.5"
+        title="Nối với máy tính"
+        @click="connOpen = true"
+      >
         <Settings2 class="h-4 w-4" />
         <span class="hidden sm:inline">Kết nối PC</span>
       </button>
@@ -272,8 +277,8 @@ const pageSub = computed(() => {
                     isOnline
                       ? 'Đang bật'
                       : store.status === 'needs_token'
-                        ? 'Đang bật (chưa nhập mã)'
-                        : 'Đang tắt / Ngủ'
+                        ? 'Đang bật, chưa nhập mã'
+                        : 'Đang tắt hoặc ngủ'
                   }}
                 </span>
               </div>
@@ -284,11 +289,10 @@ const pageSub = computed(() => {
               >
                 <span class="inline-flex items-center gap-1">
                   <Cpu class="h-3.5 w-3.5" />
-                  RAM trống {{ store.state.system.freeRamGb }}/{{ store.state.system.totalRamGb }} GB
-                </span>
-                <span v-if="store.state.system.lanIp" class="inline-flex items-center gap-1">
-                  <Wifi class="h-3.5 w-3.5" />
-                  LAN {{ store.state.system.lanIp }}
+                  RAM trống {{ store.state.system.freeRamGb }}/{{
+                    store.state.system.totalRamGb
+                  }}
+                  GB
                 </span>
                 <span v-if="store.activeCount + store.manualCount > 0" class="text-sky-300">
                   Đang mở {{ store.activeCount + store.manualCount }} trình duyệt ảo
@@ -296,9 +300,13 @@ const pageSub = computed(() => {
               </div>
               <p v-else class="mt-1 text-xs text-[#93a3b4]">
                 {{
-                  powerConfig?.mac
-                    ? `Đã lưu MAC ${powerConfig.mac} trên điện thoại — sẵn sàng bật từ xa`
-                    : 'Chưa lưu địa chỉ MAC máy tính vào điện thoại'
+                  phoneState === 'ready'
+                    ? 'Điện thoại đã sẵn sàng bật máy này'
+                    : phoneState === 'nomac'
+                      ? 'Điện thoại chưa biết phải bật máy nào'
+                      : phoneState === 'down'
+                        ? 'Chưa nối được điện thoại chạy app'
+                        : 'Đang hỏi điện thoại'
                 }}
               </p>
             </div>
@@ -310,10 +318,7 @@ const pageSub = computed(() => {
             class="flex items-center gap-2 rounded-xl bg-emerald-500/12 px-3.5 py-2.5 text-xs text-[#7ee0a0]"
           >
             <Loader2 class="h-4 w-4 shrink-0 animate-spin" />
-            <span>
-              Đã gửi tín hiệu bật máy tới <strong>{{ powerConfig?.mac || formMac }}</strong> — đang
-              chờ Windows khởi động (~15–30 giây)...
-            </span>
+            Đã bấm nguồn, đang chờ Windows mở lên
           </div>
 
           <!-- Cảnh báo nếu PC bật nhưng chưa nhập mã kết nối -->
@@ -321,7 +326,7 @@ const pageSub = computed(() => {
             v-if="store.status === 'needs_token'"
             class="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-500/12 px-3.5 py-2.5 text-xs text-[#ffc857]"
           >
-            <span>Máy tính đang bật nhưng thiết bị này chưa nhập Mã kết nối để điều khiển Ngủ / Tắt máy.</span>
+            <span>Thiết bị này chưa có mã kết nối nên chưa cho ngủ hay tắt máy được.</span>
             <button type="button" class="pbtn" @click="connOpen = true">
               <KeyRound class="h-4 w-4" />
               Nhập mã kết nối
@@ -353,7 +358,7 @@ const pageSub = computed(() => {
               @click="sleepPc"
             >
               <Moon class="h-5 w-5" />
-              Cho máy ngủ (Sleep)
+              Cho máy ngủ
             </button>
 
             <button
@@ -366,108 +371,80 @@ const pageSub = computed(() => {
               Tắt máy hẳn
             </button>
           </div>
-
-          <p class="text-xs leading-relaxed text-[#93a3b4]">
-            • <strong>Cho máy ngủ (Sleep):</strong> Tắt quạt & màn hình, rất bền linh kiện, bấm
-            <em>Bật máy tính</em> dậy trong 2–3 giây.<br />
-            • <strong>Tắt máy hẳn:</strong> Đóng gọn trình duyệt rồi tắt Windows lịch sự (y như bấm
-            <em>Start → Shut down</em>, không sụp nguồn).
-          </p>
         </div>
 
-        <!-- Khối cấu hình Wake-on-LAN trên điện thoại -->
-        <div class="pcard space-y-3.5">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 class="text-[15px] font-bold text-white">Cấu hình Bật máy từ xa (Wake-on-LAN)</h3>
-              <p class="mt-0.5 text-xs text-[#93a3b4]">
-                Lưu địa chỉ MAC trên điện thoại chạy worker (Realme C55) để điện thoại bấm nguồn hộ
-                qua mạng Wi-Fi nhà.
-              </p>
-            </div>
-            <button
-              v-if="store.state?.system.mac"
-              type="button"
-              class="chip"
-              @click="
-                formMac = store.state.system.mac || '';
-                if (store.state.system.hostname) formName = store.state.system.hostname;
-              "
-            >
-              Lấy từ PC ({{ store.state.system.mac }})
-            </button>
-          </div>
+        <p
+          v-if="powerState === 'outdated' || powerState === 'error'"
+          class="flex items-start gap-2.5 rounded-xl bg-[#3a301c] p-3 text-[#ffc857]"
+        >
+          <AlertTriangle class="mt-0.5 h-4 w-4 shrink-0" />
+          {{
+            powerState === 'outdated'
+              ? 'Điện thoại chạy app còn bản cũ nên chưa bật máy được. Cài bản mới lên điện thoại rồi mở lại trang này.'
+              : `Chưa nối được điện thoại chạy app nên chưa bật máy được: ${powerError}`
+          }}
+        </p>
 
-          <div
-            v-if="powerState === 'outdated'"
-            class="flex items-start gap-2.5 rounded-xl bg-amber-500/15 p-3 text-xs text-[#ffc857]"
+        <PowerGuide :name="pcName" :phone="phoneState" />
+
+        <section v-if="powerState === 'ready'" class="pcard !py-2">
+          <button
+            type="button"
+            class="flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 text-left font-semibold text-white"
+            :aria-expanded="manual"
+            @click="manual = !manual"
           >
-            <AlertTriangle class="mt-0.5 h-4 w-4 shrink-0" />
-            <span>
-              Điện thoại chạy worker đang ở bản cũ, chưa có tính năng bật máy tính từ xa. Anh cài
-              gói cập nhật <strong>v95</strong> lên điện thoại rồi bấm làm mới nhé.
-            </span>
-          </div>
-
-          <div
-            v-else-if="powerState === 'error'"
-            class="rounded-xl bg-rose-500/15 p-3 text-xs text-[#ffb4a8]"
-          >
-            Chưa nối được điện thoại chạy worker: {{ powerError }}
-          </div>
-
-          <form v-else class="space-y-3" @submit.prevent="saveMacConfig">
+            Tự nhập máy tính cần bật
+            <ChevronDown
+              class="h-4.5 w-4.5 shrink-0 text-[#93a3b4] transition"
+              :class="manual ? 'rotate-180' : ''"
+            />
+          </button>
+          <form v-if="manual" class="space-y-3 pb-3" @submit.prevent="saveMacConfig">
+            <p class="text-[13px] text-[#93a3b4]">
+              App tự ghi sẵn khi máy tính bật. Chỉ sửa khi đổi máy hoặc đổi dây mạng.
+            </p>
             <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div>
-                <label class="block text-xs text-[#93a3b4]" for="mac-in">Địa chỉ MAC cổng mạng LAN</label>
+              <label class="block">
+                <span class="mb-1.5 block text-[13px] text-[#93a3b4]"
+                  >Địa chỉ MAC của máy tính</span
+                >
                 <input
-                  id="mac-in"
                   v-model="formMac"
                   type="text"
                   spellcheck="false"
-                  placeholder="9C:6B:00:25:97:56"
-                  class="field mt-1 font-mono text-xs uppercase"
+                  autocomplete="off"
+                  placeholder="AA:BB:CC:DD:EE:FF"
+                  class="field uppercase placeholder:normal-case"
                 />
-              </div>
-              <div>
-                <label class="block text-xs text-[#93a3b4]" for="name-in">Tên máy tính</label>
+              </label>
+              <label class="block">
+                <span class="mb-1.5 block text-[13px] text-[#93a3b4]">Tên máy tính</span>
                 <input
-                  id="name-in"
                   v-model="formName"
                   type="text"
                   placeholder="Máy tính Windows"
-                  class="field mt-1 text-xs"
+                  class="field"
                 />
-              </div>
-            </div>
-
-            <div>
-              <label class="block text-xs text-[#93a3b4]" for="bcast-in">
-                Broadcast mạng nhà (để trống = điện thoại tự nhận
-                <template v-if="lanBroadcasts.length">: {{ lanBroadcasts.join(', ') }}</template>)
               </label>
-              <input
-                id="bcast-in"
-                v-model="formBroadcast"
-                type="text"
-                spellcheck="false"
-                placeholder="Để trống để tự động"
-                class="field mt-1 font-mono text-xs"
-              />
             </div>
-
-            <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
-              <p class="text-xs text-[#7f8fa0]">
-                BIOS ASRock: bật <code>PCIe Devices Power On = Enabled</code> để bật được khi tắt hẳn.
-              </p>
-              <button type="submit" class="pbtn is-main" :disabled="savingMac">
-                <Loader2 v-if="savingMac" class="h-4 w-4 animate-spin" />
-                <Check v-else class="h-4 w-4" />
-                Lưu vào điện thoại
-              </button>
-            </div>
+            <label class="block">
+              <span class="mb-1.5 block text-[13px] text-[#93a3b4]">
+                Địa chỉ gửi trong mạng nhà, để trống thì điện thoại tự tìm<template
+                  v-if="lanBroadcasts.length"
+                >
+                  ({{ lanBroadcasts.join(', ') }})</template
+                >
+              </span>
+              <input v-model="formBroadcast" type="text" spellcheck="false" class="field" />
+            </label>
+            <button type="submit" class="pbtn is-main w-full sm:w-auto" :disabled="savingMac">
+              <Loader2 v-if="savingMac" class="h-4 w-4 animate-spin" />
+              <Check v-else class="h-4 w-4" />
+              Lưu vào điện thoại
+            </button>
           </form>
-        </div>
+        </section>
       </div>
     </div>
   </PageWide>

@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { remoteAccess } from './access.js';
+import { checkPower } from './powerCheck.js';
 import { notifySlotFreed, setPaused } from './automationRegistry.js';
 import {
   ensureCamoufoxInstalled,
@@ -381,6 +382,10 @@ export function createPcBrowserServer(): http.Server {
       }
 
       // ---- ĐIỀU KHIỂN NGUỒN MÁY TÍNH (TẮT / NGỦ AN TOÀN) ----
+      if (method === 'GET' && pathname === '/api/power/check') {
+        return sendJson(res, 200, await checkPower(getFullState().system.mac || ''));
+      }
+
       if (method === 'POST' && pathname === '/api/power/shutdown') {
         if (process.platform !== 'win32') {
           return sendJson(res, 400, { error: 'Lệnh tắt máy từ xa hiện chỉ hỗ trợ Windows.' });

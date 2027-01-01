@@ -528,6 +528,21 @@ export const DAILY_STEPS: GuideStep[] = [
     ],
   },
   {
+    id: 'tat-mo-may',
+    title: 'Tắt mở máy tính từ xa',
+    goal: 'Ở ngoài vẫn bật được máy tính ở nhà, xong việc thì cho máy ngủ.',
+    blocks: [
+      steps(
+        'Vào [Tắt mở PC](/pc-power), bấm **Bật máy tính** rồi chờ khoảng nửa phút. Điện thoại chạy app phải bật và nối Wi-Fi ở nhà.',
+        'Muốn cho máy ngủ hay tắt máy thì bật Tailscale trên thiết bị bạn đang cầm.',
+        'Hằng ngày nên **Cho máy ngủ**, bật lại chỉ vài giây. **Tắt máy hẳn** khi nghỉ lâu.'
+      ),
+      text(
+        'Lần đầu phải chỉnh máy tính vài chỗ. Trang Tắt mở PC ghi sẵn từng bước, có lệnh để chép và tự đánh dấu bước nào đã xong.'
+      ),
+    ],
+  },
+  {
     id: 'mo-link',
     title: 'Bấm link là mở ngay trong app',
     goal: 'Khách gửi link người, nhóm hay kênh thì xem và nhắn luôn, không bị đẩy ra web khác.',

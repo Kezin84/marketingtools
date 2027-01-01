@@ -51,7 +51,7 @@ export function normalizeMac(raw: string): string {
     .replace(/[^0-9a-fA-F]/g, '')
     .toUpperCase();
   if (hex.length !== 12) {
-    throw new Error('Địa chỉ MAC không hợp lệ (cần đủ 12 ký tự hex, VD: 9C:6B:00:25:97:56).');
+    throw new Error('Địa chỉ MAC không hợp lệ (cần đủ 12 ký tự hex, ví dụ AA:BB:CC:DD:EE:FF).');
   }
   return hex.match(/.{2}/g)!.join(':');
 }
