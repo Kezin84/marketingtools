@@ -7,6 +7,7 @@ import {
   keepCommentCache,
   peekComments,
   recentComments,
+  setCommentAuthorsListener,
 } from './facebookComments';
 import {
   canReadComments,
@@ -297,6 +298,7 @@ function tick(): void {
 export function startFacebookWatcher(): void {
   if (timer || !env.allowedAdminEmail) return;
   setFlagsListener((pageId, id) => bump(isCommentKey(id) ? 'comment' : 'chat', pageId));
+  setCommentAuthorsListener((pageId) => bump('comment', pageId));
   void ensureScopes();
   timer = setInterval(tick, watchTiming.tick);
 }
@@ -304,6 +306,7 @@ export function startFacebookWatcher(): void {
 export function stopFacebookWatcher(): void {
   if (timer) clearInterval(timer);
   timer = null;
+  setCommentAuthorsListener(null);
 }
 
 export interface FacebookEvents {

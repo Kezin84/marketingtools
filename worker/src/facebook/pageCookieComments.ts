@@ -3,6 +3,13 @@ import path from 'node:path';
 import { readEncrypted, wait, writeEncrypted } from '../autoReply/plainSend';
 import { env } from '../config/env';
 import type { CommentedPost, FacebookComment } from './facebookComments';
+import {
+  isCookieAuthStopError,
+  isCookieNotManagerError,
+  normalizeFacebookPostUrl,
+  postKeyOf,
+  type CommentAuthorSource,
+} from './commentAuthorMatch';
 import type { FacebookPost } from './facebookPosts';
 import type { UploadedFile } from './facebookService';
 import type { FacebookPage } from './facebookStore';
@@ -10,6 +17,7 @@ import { recentDoneCookiePosts } from './pageCookiePosts';
 import {
   createComment,
   exclusive,
+  isNickBusy,
   noteReacted,
   noteSent,
   pickStory,
@@ -414,4 +422,59 @@ export async function likeCookieComment(page: FacebookPage, commentId: string): 
       }),
     });
   });
+}
+
+/** Tên người bình luận có sẵn trong phần đã đọc bằng cookie, không gọi mạng. */
+export function savedCookieAuthors(pageId: string, postId: string): CommentAuthorSource[] {
+  const storyPart = postKeyOf(postId);
+  const known = wallOf(pageId).posts.find((p) => p.id === postId || p.storyId === storyPart);
+  return known?.comments || [];
+}
+
+export interface CookiePostAuthors {
+  /** comments null = bài này chưa mở được */
+  results: Array<{ postId: string; comments: CommentAuthorSource[] | null }>;
+  /** Vì sao dừng giữa chừng, rỗng = đã đọc hết */
+  stopped: '' | 'busy' | 'signedOut' | 'notManager';
+}
+
+/**
+ * Đọc vài bài bằng nick quản lý để lấy tên người bình luận cho đường Graph.
+ * Mỗi lần chỉ giữ nick cho một bài, nick có việc khác thì nhường ngay.
+ */
+export async function readCookiePostAuthors(
+  page: FacebookPage,
+  nickId: string,
+  targets: ReadonlyArray<{ postId: string; url: string }>
+): Promise<CookiePostAuthors> {
+  const results: CookiePostAuthors['results'] = [];
+  const done = (stopped: CookiePostAuthors['stopped']): CookiePostAuthors => ({ results, stopped });
+  let session: Awaited<ReturnType<typeof openSession>> | null = null;
+  let failures = 0;
+  for (const t of targets) {
+    await rest();
+    if (isNickBusy(nickId)) return done('busy');
+    const storyPart = postKeyOf(t.postId);
+    const url =
+      normalizeFacebookPostUrl(t.url) || `https://www.facebook.com/${page.id}/posts/${storyPart}`;
+    let comments: CommentAuthorSource[] | null = null;
+    try {
+      comments = await exclusive(nickId, async () => {
+        session ||= await openSession(nickId);
+        const { rec, html } = await openAsPage(session, page.id, url);
+        return readFacebookHtml(html, rec.uid).comments.map((c) => ({
+          id: normalizeCommentId(c.id),
+          authorName: c.authorName,
+        }));
+      });
+      failures = 0;
+    } catch (err) {
+      if (isCookieAuthStopError(err)) return done('signedOut');
+      if (isCookieNotManagerError(err)) return done('notManager');
+      failures++;
+    }
+    results.push({ postId: t.postId, comments });
+    if (failures >= 2) break;
+  }
+  return done('');
 }

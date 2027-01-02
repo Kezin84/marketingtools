@@ -319,6 +319,24 @@ export function findCookieNickForPage(pageId: string): PersonalAccountRecord | n
   return roleNicks.find((r) => r.status === 'live') || roleNicks[0] || null;
 }
 
+/** Các nick cá nhân có cookie còn đăng nhập đang quản lý Trang này (ưu tiên nick gắn trực tiếp). */
+export function findLiveCookieNicksForPage(pageId: string): PersonalAccountRecord[] {
+  const page = getFacebookState().pages.find((p) => p.id === pageId);
+  const seen = new Set<string>();
+  const out: PersonalAccountRecord[] = [];
+  const push = (r: PersonalAccountRecord | undefined) => {
+    if (!r || seen.has(r.id) || !r.cookie || r.status !== 'live') return;
+    if (r.pageRoles?.[pageId]?.manages === false) return;
+    seen.add(r.id);
+    out.push(r);
+  };
+  for (const id of page?.viaNickIds || []) push(getPersonalRecord(id));
+  for (const r of listPersonalRecords()) {
+    if (r.pageRoles?.[pageId]?.manages === true) push(r);
+  }
+  return out;
+}
+
 export const hasPageCookie = (pageId: string): boolean => Boolean(findCookieNickForPage(pageId));
 
 export function requireCookieNickForPage(pageId: string): PersonalAccountRecord {

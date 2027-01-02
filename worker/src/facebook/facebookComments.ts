@@ -19,6 +19,7 @@ import {
   recentCookieComments,
   writeCookieComment,
 } from './pageCookieComments';
+import { applyKnownCommentAuthors, scheduleCommentAuthorFill } from './commentAuthors';
 
 const MAX_COMMENT = 8000;
 const MAX_PRIVATE = 2000;
@@ -114,6 +115,33 @@ export function keepCommentCache(pageId: string): void {
   if (cached) cached.at = Date.now();
 }
 
+let commentAuthorsListener: ((pageId: string) => void) | null = null;
+/** Nghe lúc vừa lấy thêm được tên người bình luận, để web tải lại */
+export function setCommentAuthorsListener(fn: ((pageId: string) => void) | null): void {
+  commentAuthorsListener = fn;
+}
+
+/** Facebook giấu tên người bình luận với app chưa được duyệt: điền tên đã biết, tên còn thiếu lấy ngầm sau. */
+function withNames(page: FacebookPage, posts: CommentedPost[]): CommentedPost[] {
+  const named = posts.map((x) => ({
+    ...x,
+    comments: applyKnownCommentAuthors(page.id, x.post.id, x.comments),
+  }));
+  scheduleCommentAuthorFill(
+    page,
+    named.map((x) => ({
+      postId: x.post.id,
+      permalink: x.post.permalink,
+      comments: x.comments,
+    })),
+    (pageId) => {
+      dropCommentCache(pageId);
+      commentAuthorsListener?.(pageId);
+    }
+  );
+  return named;
+}
+
 /** Hỏi nhẹ: số bình luận của các bài gần đây có đổi không. */
 export async function peekComments(pageId: string): Promise<string> {
   const page = requirePage(pageId);
@@ -189,12 +217,15 @@ export async function recentComments(
       if (!tooMuch || level === RECENT_SIZES.length - 1) throw err;
     }
   }
-  const value = res.data
-    .filter((p) => p.comments?.data?.length)
-    .map((p) => ({
-      post: toPost(p, page),
-      comments: (p.comments?.data || []).map((c) => toComment(c, pageId)),
-    }));
+  const value = withNames(
+    page,
+    res.data
+      .filter((p) => p.comments?.data?.length)
+      .map((p) => ({
+        post: toPost(p, page),
+        comments: (p.comments?.data || []).map((c) => toComment(c, pageId)),
+      }))
+  );
   recentCache.set(pageId, { at: Date.now(), value });
   return { posts: value, done: doneOf(pageId) };
 }
@@ -227,8 +258,14 @@ export async function postComments(
       )
     )
   );
+  const post =
+    recentCache.get(pageId)?.value.find((x) => x.post.id === postId)?.post ||
+    toPost({ id: postId, created_time: '' }, page);
+  const [named] = withNames(page, [
+    { post, comments: res.data.map((c) => toComment(c, pageId)) },
+  ]);
   return {
-    comments: res.data.map((c) => toComment(c, pageId)),
+    comments: named!.comments,
     after: res.paging?.next ? res.paging.cursors?.after || '' : '',
     done: doneOf(pageId),
   };
